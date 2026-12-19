@@ -19,15 +19,16 @@ import {
   type Dataset, type LabelledSample, type MlpWeightViews,
   type PretrainTask,
 } from "../brain/learning/pretraining.js";
-import { HybridMlpRegressor }
+import { HybridMlpRegressor, ResidualMlpRegressor }
   from "../brain/learning/hybrid-regressor.js";
 import { type ClassificationReport }
   from "../brain/evaluation/metrics.js";
 import { SharedBrainWeights } from "../brain/learning/shared-weights.js";
 import { PRETRAIN_GROUPS } from "./boot-groups.js";
 import {
-  buildLessonDataset, normalizedControls, PERCEPTION_LABELS,
-  SECONDARY_PERCEPTION_COUNT, SERVO_CHANNELS, type LessonDataset,
+  buildLessonDataset, CONTROL_LABELS, normalizedControls, PERCEPTION_LABELS,
+  POLICY_CONTEXT_SIZE, policyContext, SECONDARY_PERCEPTION_COUNT,
+  SERVO_CHANNELS, type LessonDataset, type LessonSample,
 } from "./lesson-samples.js";
 
 export interface BootPretrainOptions {
@@ -41,6 +42,8 @@ export interface BootPretrainOptions {
   readonly hiddenSize?: number;
   readonly learningRate?: number;
   readonly lessonLearningRate?: number;
+  /** Primary four-control loss strength. */
+  readonly controlWeight?: number;
   /** Weight of the seven-instrument secondary constraint. */
   readonly secondaryWeight?: number;
   /** Local gradient-modulated Hebbian strength for lesson regressors. */
@@ -71,6 +74,32 @@ export interface LessonEvaluation {
   readonly controlAccuracy: number;
   readonly perceptionAccuracy: number;
   readonly samples: number;
+}
+
+export const CONTROL_TOLERANCE = 0.01;
+export const INSTRUMENT_TOLERANCE = 0.05;
+export const CONTROL_ACCURACY_TARGET = 0.99;
+export const INSTRUMENT_ACCURACY_TARGET = 0.95;
+
+export interface ChannelToleranceEvaluation {
+  readonly label: string;
+  readonly meanAbsoluteError: number;
+  readonly maxAbsoluteError: number;
+  /** 1 - mean absolute error in full-range normalized units. */
+  readonly accuracy: number;
+  /** Fraction of frames satisfying |AI - instructor| <= tolerance. */
+  readonly withinTolerance: number;
+  readonly tolerance: number;
+  readonly requiredAccuracy: number;
+  readonly passed: boolean;
+}
+
+export interface LessonE2EReport {
+  readonly lesson: string;
+  readonly samples: number;
+  readonly controls: readonly ChannelToleranceEvaluation[];
+  readonly instruments: readonly ChannelToleranceEvaluation[];
+  readonly passed: boolean;
 }
 
 export interface BootGroupSnapshot {
@@ -140,9 +169,9 @@ export interface RunningTask {
 export interface LessonHead {
   readonly dataset: LessonDataset;
   /** Policy: trusted tensor outputs + measured features -> four controls. */
-  readonly policy: HybridMlpRegressor;
+  readonly policy: ResidualMlpRegressor;
   /** Dynamics: perception + four controls -> next perception (10 axes). */
-  readonly dynamics: HybridMlpRegressor;
+  readonly dynamics: ResidualMlpRegressor;
   evaluation: LessonEvaluation | null;
 }
 
@@ -157,7 +186,9 @@ export function defaultOptions(
     hiddenSize: options.hiddenSize ?? 10,
     learningRate: options.learningRate ?? 0.05,
     lessonLearningRate: options.lessonLearningRate ?? 0.01,
-    secondaryWeight: options.secondaryWeight ?? 0.25,
+    // Both terms are strong influencers; neither is a cosmetic metric.
+    controlWeight: options.controlWeight ?? 4.0,
+    secondaryWeight: options.secondaryWeight ?? 2.0,
     hebbianRate: options.hebbianRate ?? 0.001,
     seedBase: options.seedBase ?? 5000,
     profile: options.profile ?? DEFAULT_PROFILE,
@@ -222,12 +253,13 @@ export function buildLessonHead(
   const dataset = buildLessonDataset(school, name, options.lessonTicks);
   const trustedSize = runners.reduce((sum, runner) =>
     sum + runner.model.outputSize, 0);
-  const policy = new HybridMlpRegressor(
-    trustedSize + FEATURE_CHANNELS.length, options.hiddenSize,
-    SERVO_CHANNELS, options.seedBase + 31);
-  const dynamics = new HybridMlpRegressor(
+  const policy = new ResidualMlpRegressor(new HybridMlpRegressor(
+    trustedSize + FEATURE_CHANNELS.length + PERCEPTION_LABELS.length
+      + POLICY_CONTEXT_SIZE, options.hiddenSize,
+    SERVO_CHANNELS, options.seedBase + 31, undefined, true, false, true));
+  const dynamics = new ResidualMlpRegressor(new HybridMlpRegressor(
     PERCEPTION_LABELS.length + SERVO_CHANNELS, options.hiddenSize,
-    PERCEPTION_LABELS.length, options.seedBase + 37);
+    PERCEPTION_LABELS.length, options.seedBase + 37, undefined, true, false, true));
   return { dataset, policy, dynamics, evaluation: null };
 }
 
@@ -237,6 +269,17 @@ export function trustedFeatures(
   const trusted = runners.flatMap((runner) =>
     [...runner.model.predictProbabilities(features)]);
   return [...trusted, ...features];
+}
+
+/** Full observable policy input: trusted tensors, all perception axes, and
+ *  recurrent control/phase context. No instructor target is an input. */
+export function lessonPolicyFeatures(
+  runners: readonly RunningTask[], sample: LessonSample): number[] {
+  return [
+    ...trustedFeatures(runners, sample.features),
+    ...sample.perception,
+    ...policyContext(sample),
+  ];
 }
 
 function clampAccuracy(error: number): number {
@@ -250,8 +293,9 @@ export function evaluateLesson(
   let controlSquared = 0.0;
   let perceptionSquared = 0.0;
   for (const sample of entry.dataset.samples) {
+    const previousControls = normalizedControls(sample.previousControls);
     const predictedControls = entry.policy.predict(
-      trustedFeatures(runners, sample.features));
+      lessonPolicyFeatures(runners, sample), previousControls);
     const targetControls = normalizedControls(sample.controls);
     for (let channel = 0; channel < SERVO_CHANNELS; channel++) {
       const error = predictedControls[channel] - targetControls[channel];
@@ -259,7 +303,7 @@ export function evaluateLesson(
     }
     const predictedNext = entry.dynamics.predict([
       ...sample.perception, ...predictedControls,
-    ]);
+    ], sample.perception);
     for (let index = 0; index < SECONDARY_PERCEPTION_COUNT; index++) {
       const error = predictedNext[index] - sample.nextPerception[index];
       perceptionSquared += error * error;
@@ -270,13 +314,85 @@ export function evaluateLesson(
     : controlSquared / (count * SERVO_CHANNELS);
   const perceptionError = count === 0 ? 0.0
     : perceptionSquared / (count * SECONDARY_PERCEPTION_COUNT);
-  const totalError = controlError + options.secondaryWeight * perceptionError;
+  const totalError = options.controlWeight * controlError
+    + options.secondaryWeight * perceptionError;
   return {
     accuracy: count === 0 ? 0.0 : clampAccuracy(totalError),
     controlError, perceptionError, totalError,
     controlAccuracy: clampAccuracy(controlError),
     perceptionAccuracy: clampAccuracy(perceptionError),
     samples: count,
+  };
+}
+
+function circularNormalizedError(first: number, second: number,
+                                 scale: number): number {
+  const radians = (first - second) * scale;
+  return Math.abs(Math.atan2(Math.sin(radians), Math.cos(radians))) / scale;
+}
+
+function channelToleranceEvaluation(label: string, errors: readonly number[],
+                                    tolerance: number,
+                                    requiredAccuracy: number): ChannelToleranceEvaluation {
+  const count = errors.length;
+  const mean = count === 0 ? Infinity
+    : errors.reduce((sum, value) => sum + value, 0.0) / count;
+  const max = count === 0 ? Infinity : Math.max(...errors);
+  const within = count === 0 ? 0.0
+    : errors.filter((value) => value <= tolerance).length / count;
+  const accuracy = Math.max(0.0, 1.0 - mean);
+  return {
+    label, meanAbsoluteError: mean, maxAbsoluteError: max, accuracy,
+    withinTolerance: within, tolerance, requiredAccuracy,
+    passed: count > 0 && accuracy >= requiredAccuracy
+      && within >= requiredAccuracy,
+  };
+}
+
+/**
+ * Comprehensive-flight acceptance: every control must reach 99% and every
+ * instrument 95%, both as mean absolute accuracy and as the fraction of
+ * frames inside the requested absolute tolerance. Control errors are
+ * divided by two because the training representation is [-1, 1] while the
+ * acceptance percentage refers to the lever's full physical travel.
+ */
+export function evaluateLessonE2E(
+  entry: LessonHead, runners: readonly RunningTask[], lesson: string,
+): LessonE2EReport {
+  const controlErrors = CONTROL_LABELS.map(() => [] as number[]);
+  const instrumentErrors = PERCEPTION_LABELS.slice(0,
+    SECONDARY_PERCEPTION_COUNT).map(() => [] as number[]);
+  for (const sample of entry.dataset.samples) {
+    const previousControls = normalizedControls(sample.previousControls);
+    const predictedControls = entry.policy.predict(
+      lessonPolicyFeatures(runners, sample), previousControls);
+    const targetControls = normalizedControls(sample.controls);
+    for (let channel = 0; channel < SERVO_CHANNELS; channel++) {
+      controlErrors[channel].push(Math.abs(predictedControls[channel]
+        - targetControls[channel]) / 2.0);
+    }
+    const predictedNext = entry.dynamics.predict([
+      ...sample.perception, ...predictedControls,
+    ], sample.perception);
+    for (let index = 0; index < SECONDARY_PERCEPTION_COUNT; index++) {
+      const scale = index === 3 ? Math.PI : index === 5 ? 0.7 : 1.0;
+      const error = index === 3 || index === 5
+        ? circularNormalizedError(predictedNext[index],
+          sample.nextPerception[index], scale)
+        : Math.abs(predictedNext[index] - sample.nextPerception[index]);
+      instrumentErrors[index].push(error);
+    }
+  }
+  const controls = controlErrors.map((errors, index) =>
+    channelToleranceEvaluation(CONTROL_LABELS[index], errors,
+      CONTROL_TOLERANCE, CONTROL_ACCURACY_TARGET));
+  const instruments = instrumentErrors.map((errors, index) =>
+    channelToleranceEvaluation(PERCEPTION_LABELS[index], errors,
+      INSTRUMENT_TOLERANCE, INSTRUMENT_ACCURACY_TARGET));
+  return {
+    lesson, samples: entry.dataset.samples.length, controls, instruments,
+    passed: controls.every((channel) => channel.passed)
+      && instruments.every((channel) => channel.passed),
   };
 }
 
@@ -291,16 +407,21 @@ export function evaluateLesson(
 export function runLessonExamples(
   entry: LessonHead, runners: readonly RunningTask[], name: string,
   options: Required<BootPretrainOptions>): void {
+  const policyEntries: { features: readonly number[]; dOutput: readonly number[] }[] = [];
+  const dynamicsEntries: { features: readonly number[]; dOutput: readonly number[] }[] = [];
+  const tensorEntries: { features: readonly number[]; dInput: readonly number[] }[] = [];
   for (const sample of entry.dataset.samples) {
-    const policyFeatures = trustedFeatures(runners, sample.features);
-    const predictedControls = entry.policy.predict(policyFeatures);
+    const policyFeatures = lessonPolicyFeatures(runners, sample);
+    const previousControls = normalizedControls(sample.previousControls);
+    const predictedControls = entry.policy.predict(policyFeatures,
+      previousControls);
     const targetControls = normalizedControls(sample.controls);
     const primaryError = entry.policy.outputError(policyFeatures,
-      targetControls);
+      previousControls, targetControls);
 
     const predictedDynamicsInput = [...sample.perception, ...predictedControls];
     const secondaryError = entry.dynamics.outputError(predictedDynamicsInput,
-      sample.nextPerception);
+      sample.perception, sample.nextPerception);
     // ASI/VSI/ALT/HEAD/PITCH/BANK/RPM constrain the policy. Tactile axes
     // remain dynamics targets, not an additional policy loss.
     for (let index = SECONDARY_PERCEPTION_COUNT;
@@ -309,30 +430,35 @@ export function runLessonExamples(
     }
     const dynamicsInputError = entry.dynamics.inputError(
       predictedDynamicsInput, secondaryError);
-    const combinedError = primaryError.map((error, channel) => error
+    const combinedError = primaryError.map((error, channel) =>
+      options.controlWeight * error
       + options.secondaryWeight / SECONDARY_PERCEPTION_COUNT
         * (dynamicsInputError[PERCEPTION_LABELS.length + channel] ?? 0.0));
-    const policyInputError = entry.policy.inputError(policyFeatures,
-      combinedError);
+    policyEntries.push({ features: policyFeatures, dOutput: combinedError });
+    tensorEntries.push({ features: sample.features,
+      dInput: entry.policy.inputError(policyFeatures, combinedError) });
 
     // Learn the causal model from the instructor's real controls, not from
     // the student's possibly wrong controls.
     const actualDynamicsInput = [...sample.perception, ...targetControls];
-    const dynamicsError = entry.dynamics.outputError(actualDynamicsInput,
-      sample.nextPerception);
-    entry.dynamics.trainWithOutputError(dynamicsError,
-      options.lessonLearningRate, actualDynamicsInput, options.hebbianRate);
-    entry.policy.trainWithOutputError(combinedError,
-      options.lessonLearningRate, policyFeatures, options.hebbianRate);
+    dynamicsEntries.push({ features: actualDynamicsInput,
+      dOutput: entry.dynamics.outputError(actualDynamicsInput,
+        sample.perception, sample.nextPerception) });
+  }
+  const config = { learningRate: options.lessonLearningRate,
+    hebbianRate: options.hebbianRate };
+  entry.dynamics.trainBatchWithOutputErrors(dynamicsEntries, config);
+  entry.policy.trainBatchWithOutputErrors(policyEntries, config);
 
-    // Trusted intermediate supervision: the lesson error also reaches the
-    // shared perception classifiers through their probability inputs.
+  // Trusted intermediate supervision: the lesson error also reaches the
+  // shared perception classifiers through their probability inputs.
+  for (const tensorEntry of tensorEntries) {
     let offset = 0;
     for (const runner of runners) {
       const size = runner.model.outputSize;
       runner.model.trainWithOutputError(
-        policyInputError.slice(offset, offset + size),
-        options.lessonLearningRate, sample.features);
+        tensorEntry.dInput.slice(offset, offset + size),
+        options.lessonLearningRate, tensorEntry.features);
       offset += size;
     }
   }

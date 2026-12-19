@@ -13,7 +13,7 @@
  * treats absent force channels as unknown rather than inventing them.
  */
 import {
-  FlightSchool, InstructorTwin,
+  ELEMENT_VOCABULARY, FlightSchool, InstructorTwin,
 } from "../learning/school.js";
 import { ACTION_HOLD } from "../learning/servo-tensor.js";
 import { stopCount } from "../learning/instruments.js";
@@ -67,6 +67,12 @@ export interface LessonSample {
   readonly features: readonly number[];
   /** The instructor's actual continuous lever commands, physical units. */
   readonly controls: readonly number[];
+  /** Lever positions before this transition (the recurrent control input). */
+  readonly previousControls: readonly number[];
+  /** Observable maneuver context: which element/phase is being flown. */
+  readonly elementId: number;
+  readonly phaseIndex: number;
+  readonly phaseTicks: number;
   /** Normalized perception at the command's start, in PERCEPTION_LABELS. */
   readonly perception: readonly number[];
   /** Normalized perception after one 20 ms application of the command. */
@@ -92,6 +98,21 @@ export function normalizedControls(controls: ArrayLike<number>): number[] {
   return Array.from({ length: SERVO_CHANNELS }, (_, channel) =>
     normalizedControl(channel, controls[channel]));
 }
+
+/** Recurrent lever state + element/phase context for the policy. */
+export function policyContext(sample: LessonSample,
+                              previousControls = sample.previousControls): number[] {
+  const element = Array.from({ length: ELEMENT_VOCABULARY.length },
+    (_, index) => index === sample.elementId ? 1.0 : 0.0);
+  return [
+    ...normalizedControls(previousControls),
+    ...element,
+    sample.phaseIndex / 64.0,
+    Math.min(1.0, sample.phaseTicks / 1000.0),
+  ];
+}
+
+export const POLICY_CONTEXT_SIZE = SERVO_CHANNELS + ELEMENT_VOCABULARY.length + 2;
 
 /** Read the requested perception inputs in a stable normalized order. */
 export function perceptionFromFrame(frame: SensorFrame): number[] {
@@ -144,11 +165,18 @@ export function buildLessonDataset(school: FlightSchool, lessonName: string,
   for (let tick = 0; tick < ticks && twin.flying; tick++) {
     const decision = twin.observe();
     const before = observeLessonFrame(twin, school, lessonName, tick);
+    const previousControls = Array.from(twin.hand.commands);
+    const phaseIndex = twin.cursor.index;
+    const phaseTicks = twin.cursor.ticks;
     twin.step(school);
     const after = observeLessonFrame(twin, school, lessonName, tick + 1);
     samples.push({
       features: featuresFromFrame(before),
       controls: Array.from(twin.hand.commands),
+      previousControls,
+      elementId: decision.elementId,
+      phaseIndex,
+      phaseTicks,
       perception: perceptionFromFrame(before),
       nextPerception: perceptionFromFrame(after),
       actions: Array.from(decision.actions),

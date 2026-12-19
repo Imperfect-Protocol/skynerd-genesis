@@ -157,8 +157,8 @@ section("lesson error is continuous control plus secondary perception");
     && Number.isFinite(report.controlError)
     && Number.isFinite(report.perceptionError)
     && Number.isFinite(report.totalError)
-    && report.totalError === report.controlError
-      + 0.25 * report.perceptionError
+    && report.totalError === 4.0 * report.controlError
+      + 2.0 * report.perceptionError
     && report.accuracy === lessonRows.find((row) =>
       row.label === "Level cruise")!.accuracy);
   check("repeated hybrid passes reduce the combined lesson error",

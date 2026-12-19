@@ -5,9 +5,10 @@
  * the same error as its third factor: pre-synaptic activity × post-
  * synaptic activity × the backprop descent direction. Thus Hebbian
  * plasticity reinforces the error-correcting pathway instead of drifting
- * on unmodulated co-activity. All outputs are tanh-bounded normalized
- * values, which makes the four control levers and the perception vector
- * share one stable regression surface.
+ * on unmodulated co-activity. Outputs are tanh-bounded by default;
+ * residual lesson models may use linear outputs because their skip
+ * connection already supplies the physical operating point. Batch Adam
+ * and the online update share the same gradient/Hebbian rule.
  */
 import { rngFromSeed } from "../core/seeded-rng.js";
 import { type MlpWeightViews } from "./pretraining.js";
@@ -39,25 +40,79 @@ function bounded(value: number): number {
   return Math.max(-WEIGHT_LIMIT, Math.min(WEIGHT_LIMIT, value));
 }
 
+/** A skip-connected regressor for small 20 ms transitions. The caller
+ *  supplies the residual base (previous controls or current perception);
+ *  the network learns only the correction. */
+export class ResidualMlpRegressor {
+  constructor(readonly model: HybridMlpRegressor) {}
+
+  predict(features: readonly number[], residual: readonly number[]): number[] {
+    const output = this.model.predict(features);
+    return output.map((value, index) => value + residual[index]);
+  }
+
+  outputError(features: readonly number[], residual: readonly number[],
+              target: readonly number[]): number[] {
+    return this.model.outputError(features,
+      target.map((value, index) => value - residual[index]));
+  }
+
+  inputError(features: readonly number[], dOutput: readonly number[]): number[] {
+    return this.model.inputError(features, dOutput);
+  }
+
+  trainBatchWithOutputErrors(
+    entries: readonly { features: readonly number[]; dOutput: readonly number[] }[],
+    config: HybridTrainConfig,
+  ): void {
+    this.model.trainBatchWithOutputErrors(entries, config);
+  }
+
+  trainWithOutputError(dOutput: readonly number[], learningRate: number,
+                       features: readonly number[], hebbianRate = 0.0): void {
+    this.model.trainWithOutputError(dOutput, learningRate, features, hebbianRate);
+  }
+}
+
 export class HybridMlpRegressor {
   private readonly w1: Float64Array;
   private readonly b1: Float64Array;
   private readonly w2: Float64Array;
   private readonly b2: Float64Array;
+  private readonly mW1: Float64Array;
+  private readonly vW1: Float64Array;
+  private readonly mB1: Float64Array;
+  private readonly vB1: Float64Array;
+  private readonly mW2: Float64Array;
+  private readonly vW2: Float64Array;
+  private readonly mB2: Float64Array;
+  private readonly vB2: Float64Array;
+  private adamStep = 0;
   readonly inputSize: number;
   readonly hiddenSize: number;
   readonly outputSize: number;
+  private readonly boundedOutput: boolean;
 
   constructor(inputSize: number, hiddenSize: number, outputSize: number,
               seed: number = 1, views?: MlpWeightViews,
-              initialize: boolean = true) {
+              initialize: boolean = true, boundedOutput: boolean = true,
+              zeroOutput: boolean = false) {
     this.inputSize = inputSize;
     this.hiddenSize = hiddenSize;
     this.outputSize = outputSize;
+    this.boundedOutput = boundedOutput;
     this.w1 = views?.w1 ?? new Float64Array(hiddenSize * inputSize);
     this.b1 = views?.b1 ?? new Float64Array(hiddenSize);
     this.w2 = views?.w2 ?? new Float64Array(outputSize * hiddenSize);
     this.b2 = views?.b2 ?? new Float64Array(outputSize);
+    this.mW1 = new Float64Array(hiddenSize * inputSize);
+    this.vW1 = new Float64Array(hiddenSize * inputSize);
+    this.mB1 = new Float64Array(hiddenSize);
+    this.vB1 = new Float64Array(hiddenSize);
+    this.mW2 = new Float64Array(outputSize * hiddenSize);
+    this.vW2 = new Float64Array(outputSize * hiddenSize);
+    this.mB2 = new Float64Array(outputSize);
+    this.vB2 = new Float64Array(outputSize);
     if (!initialize) {
       return;
     }
@@ -73,6 +128,10 @@ export class HybridMlpRegressor {
       for (let h = 0; h < hiddenSize; h++) {
         this.w2[c * hiddenSize + h] = (rng.uniform() * 2 - 1) * outputScale;
       }
+    }
+    if (zeroOutput) {
+      this.w2.fill(0.0);
+      this.b2.fill(0.0);
     }
   }
 
@@ -92,7 +151,7 @@ export class HybridMlpRegressor {
       for (let h = 0; h < this.hiddenSize; h++) {
         sum += this.w2[c * this.hiddenSize + h] * hidden[h];
       }
-      output[c] = Math.tanh(sum);
+      output[c] = this.boundedOutput ? Math.tanh(sum) : sum;
     }
     return { hidden, output };
   }
@@ -104,8 +163,8 @@ export class HybridMlpRegressor {
   /** dL/d(pre-activation output) for mean squared regression error. */
   outputError(features: readonly number[], target: readonly number[]): number[] {
     const output = this.forward(features).output;
-    return output.map((value, index) =>
-      (value - target[index]) * (1.0 - value * value));
+    return output.map((value, index) => (value - target[index])
+      * (this.boundedOutput ? 1.0 - value * value : 1.0));
   }
 
   /** Propagate an output gradient to this module's input vector. */
@@ -159,6 +218,101 @@ export class HybridMlpRegressor {
         this.w1[index] = bounded(this.w1[index] + backprop + hebbian);
       }
       this.b1[h] = bounded(this.b1[h] + learningRate * descent);
+    }
+  }
+
+  private applyAdam(values: Float64Array, gradients: Float64Array,
+                    first: Float64Array, second: Float64Array,
+                    learningRate: number, step: number): void {
+    const beta1 = 0.9;
+    const beta2 = 0.999;
+    const correction1 = 1.0 - beta1 ** step;
+    const correction2 = 1.0 - beta2 ** step;
+    for (let index = 0; index < values.length; index++) {
+      const gradient = gradients[index];
+      first[index] = beta1 * first[index] + (1.0 - beta1) * gradient;
+      second[index] = beta2 * second[index]
+        + (1.0 - beta2) * gradient * gradient;
+      const estimate = first[index] / correction1;
+      const variance = second[index] / correction2;
+      values[index] = bounded(values[index] - learningRate * estimate
+        / (Math.sqrt(variance) + 1e-8));
+    }
+  }
+
+  /** Batch version of the hybrid rule. Adam handles the correlated flight
+   *  frames; the averaged local Hebbian term is applied beside it. */
+  trainBatchWithOutputErrors(
+    entries: readonly { features: readonly number[]; dOutput: readonly number[] }[],
+    config: HybridTrainConfig,
+  ): void {
+    if (entries.length === 0) {
+      return;
+    }
+    const gW1 = new Float64Array(this.w1.length);
+    const gB1 = new Float64Array(this.b1.length);
+    const gW2 = new Float64Array(this.w2.length);
+    const gB2 = new Float64Array(this.b2.length);
+    const hW1 = new Float64Array(this.w1.length);
+    const hW2 = new Float64Array(this.w2.length);
+    for (const entry of entries) {
+      const { hidden, output } = this.forward(entry.features);
+      const dPre = new Array<number>(this.hiddenSize).fill(0.0);
+      for (let h = 0; h < this.hiddenSize; h++) {
+        let dHidden = 0.0;
+        for (let c = 0; c < this.outputSize; c++) {
+          dHidden += entry.dOutput[c] * this.w2[c * this.hiddenSize + h];
+        }
+        dPre[h] = dHidden * (1.0 - hidden[h] * hidden[h]);
+      }
+      for (let c = 0; c < this.outputSize; c++) {
+        const gradient = entry.dOutput[c];
+        gB2[c] += gradient;
+        for (let h = 0; h < this.hiddenSize; h++) {
+          const index = c * this.hiddenSize + h;
+          gW2[index] += gradient * hidden[h];
+          hW2[index] += -gradient * hidden[h] * output[c];
+        }
+      }
+      for (let h = 0; h < this.hiddenSize; h++) {
+        gB1[h] += dPre[h];
+        for (let i = 0; i < this.inputSize; i++) {
+          const index = h * this.inputSize + i;
+          gW1[index] += dPre[h] * entry.features[i];
+          hW1[index] += -dPre[h] * entry.features[i] * hidden[h];
+        }
+      }
+    }
+    const scale = 1.0 / entries.length;
+    for (const gradient of [gW1, gB1, gW2, gB2, hW1, hW2]) {
+      for (let index = 0; index < gradient.length; index++) {
+        gradient[index] *= scale;
+      }
+    }
+    this.adamStep += 1;
+    this.applyAdam(this.w1, gW1, this.mW1, this.vW1,
+      config.learningRate, this.adamStep);
+    this.applyAdam(this.b1, gB1, this.mB1, this.vB1,
+      config.learningRate, this.adamStep);
+    this.applyAdam(this.w2, gW2, this.mW2, this.vW2,
+      config.learningRate, this.adamStep);
+    this.applyAdam(this.b2, gB2, this.mB2, this.vB2,
+      config.learningRate, this.adamStep);
+    for (let index = 0; index < this.w1.length; index++) {
+      this.w1[index] = bounded(this.w1[index] + config.hebbianRate * hW1[index]);
+    }
+    for (let index = 0; index < this.w2.length; index++) {
+      this.w2[index] = bounded(this.w2[index] + config.hebbianRate * hW2[index]);
+    }
+  }
+
+  trainBatch(samples: readonly RegressionSample[], config: HybridTrainConfig): void {
+    const epochs = config.epochs ?? 1;
+    for (let epoch = 0; epoch < epochs; epoch++) {
+      this.trainBatchWithOutputErrors(samples.map((sample) => ({
+        features: sample.features,
+        dOutput: this.outputError(sample.features, sample.target),
+      })), config);
     }
   }
 

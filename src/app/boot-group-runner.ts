@@ -8,9 +8,9 @@ import { PRETRAIN_GROUPS } from "./boot-groups.js";
 import { SharedBrainWeights } from "../brain/learning/shared-weights.js";
 import {
   ALL_TENSORS, buildLessonHead, buildTensorRunners, defaultOptions,
-  lessonTitle, makeSchool, runLessonExamples, trainOneEpoch,
+  evaluateLessonE2E, lessonTitle, makeSchool, runLessonExamples, trainOneEpoch,
   type BootGroupSnapshot, type BootPretrainOptions, type BootRowStatus,
-  type LessonEvaluation, type LessonHead, type RunningTask,
+  type LessonE2EReport, type LessonEvaluation, type LessonHead, type RunningTask,
 } from "./boot-curriculum.js";
 
 export class BootGroupRunner {
@@ -72,6 +72,16 @@ export class BootGroupRunner {
       runLessonExamples(entry, this.runners, name, this.options);
     }
     this.groupIterations += 1;
+  }
+
+  /** Full-flight acceptance metrics for the comprehensive group. */
+  evaluateE2E(): LessonE2EReport | null {
+    if (this.group !== PRETRAIN_GROUPS.length - 1) {
+      return null;
+    }
+    const entry = this.heads.get("comprehensive");
+    return entry === undefined ? null
+      : evaluateLessonE2E(entry, this.runners, "comprehensive");
   }
 
   snapshot(): BootGroupSnapshot {

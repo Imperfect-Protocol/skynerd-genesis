@@ -29,8 +29,8 @@ import {
   ALL_TENSORS, TASKS, buildTensorRunners, defaultOptions,
   initialGroupRows, makeSchool, totalAccuracyOf,
   type BootGroupSnapshot, type BootPretrainOptions,
-  type BootPretrainRow, type BootPretrainTaskReport, type LessonEvaluation,
-  type RunningTask,
+  type BootPretrainRow, type BootPretrainTaskReport, type LessonE2EReport,
+  type LessonEvaluation, type RunningTask,
 } from "./boot-curriculum.js";
 
 export {
@@ -295,5 +295,12 @@ export class BootPretrainer {
 
   lessonAccuracy(name: string): number | null {
     return this.lessonEvaluation(name)?.accuracy ?? null;
+  }
+
+  /** Headless e2e access; browser workers expose row progress, not their
+   *  private per-channel model state. */
+  comprehensiveEvaluation(): LessonE2EReport | null {
+    return this.groupRunners[this.groupRunners.length - 1]?.evaluateE2E()
+      ?? null;
   }
 }

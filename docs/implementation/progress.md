@@ -293,10 +293,14 @@ checks unchanged.
   (`src/app/lesson-samples.ts`). The old discrete servo-stop classifier is
   no longer the lesson objective.
 - `src/app/boot-curriculum.ts` trains a policy regressor with primary
-  instructor-versus-AI error on Steering X, Steering Y, Rudder and Throttle.
-  A dynamics regressor learns `(perception, controls) -> next perception`;
-  its ASI/VSI/ALT/HEAD/PITCH/BANK/RPM error is a secondary constraint whose
-  gradient flows back into the policy's four control outputs.
+  instructor-versus-AI error on Steering X, Steering Y, Rudder and Throttle
+  (weight 4.0). A dynamics regressor learns `(perception, controls) ->
+  next perception`; its ASI/VSI/ALT/HEAD/PITCH/BANK/RPM error is a strong
+  secondary constraint (weight 2.0) whose gradient flows back into the
+  policy's four control outputs. Phase/element and previous-control context
+  disambiguate the comprehensive maneuver chain; zero-initialized residual
+  corrections and batch Adam fit the 20 ms transitions without destroying
+  the persistence baseline.
 - `src/brain/learning/hybrid-regressor.ts` implements the explicit hybrid
   update from ADR-008: ordinary backprop plus a bounded, local Hebbian term
   modulated by the backprop descent gradient. The four frozen perception
@@ -304,6 +308,10 @@ checks unchanged.
 - `test/brain-hybrid-pretrain.test.ts` verifies the channel contract, every
   tick transition recording, finite gradients, error reduction and a
   measurable hybrid-versus-pure-backprop difference.
+- `test/brain-comprehensive-e2e.test.ts` runs the full 24,031-frame
+  comprehensive flight and requires every control to reach 99% / 1% tolerance
+  and every instrument to reach 95% / 5% tolerance, with per-channel mean,
+  worst-case and within-tolerance diagnostics.
 
 ## Known gaps / next allowed work
 - WebGPU tensor compute (`GpuTensorService`) is deferred per ADR-007; CPU
