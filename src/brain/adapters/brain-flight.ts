@@ -8,13 +8,15 @@
  * Learning is OFF here (M7). Later milestones add shadow/experiment
  * learning modes without changing the control path's determinism.
  */
-import { type EpisodeId, type FrameId, frameId, axisId } from "../core/ids.js";
+import {
+  type EpisodeId, type FrameId, type AxisId, frameId, axisId,
+} from "../core/ids.js";
 import { type SimTick } from "../core/sim-time.js";
 import { type AircraftProfile, DEFAULT_PROFILE }
   from "../config/profile.js";
 import { SimulatorPlant, TRIM_COMMAND } from "./simulator-adapter.js";
 import { EpisodeRecorder } from "./recorder.js";
-import { type SensorFrame } from "./sensor-frame.js";
+import { SensorFrame } from "./sensor-frame.js";
 import { LocationTensor } from "../tensors/location.js";
 import { FlightTensor } from "../tensors/flight.js";
 import { EnergyTensor } from "../tensors/energy.js";
@@ -36,7 +38,12 @@ import {
   RewardModulatedHebbian, type HebbianMode,
 } from "../learning/reward-modulated-hebbian.js";
 import { SURFACE_LIMITS } from "../../physics/surfaces.js";
-import { type TensorFrame } from "../core/tensor.js";
+import {
+  type TensorFrame, type TensorSpec, TensorFrame as FrameClass,
+} from "../core/tensor.js";
+import { AxisActivation } from "../core/axis.js";
+import { AntiHebbianCompetition } from "../learning/anti-hebbian.js";
+import { type Vec3 } from "../../core/vec.js";
 
 export type LearningMode = "off" | "shadow" | "sim_experiment";
 
@@ -60,6 +67,8 @@ export interface BrainFlightOptions {
   readonly ablations?: BrainAblations;
   readonly antiHebbian?: boolean;
   readonly contextAssociations?: boolean;
+  readonly startPosition?: Vec3;
+  readonly startVelocity?: Vec3;
 }
 
 export interface FlightMetrics {
@@ -163,6 +172,8 @@ export class BrainFlight {
       perturb: options.perturb,
       syntheticAerodynamicChannels:
         options.syntheticAerodynamicChannels,
+      startPosition: options.startPosition,
+      startVelocity: options.startVelocity,
     });
     this.location = new LocationTensor(this.profile);
     this.flight = new FlightTensor(this.profile);
@@ -189,11 +200,13 @@ export class BrainFlight {
         dt: this.plant.dt,
         tauSelect: "long",
       }, this.learningMode as HebbianMode);
-    this.recorder.recordMeta({
-      episodeId: options.episodeId, seed: options.seed,
-      ticks: options.ticks, profile: this.profile.version,
-      learningMode: this.learningMode,
-    });
+    if (this.recording) {
+      this.recorder.recordMeta({
+        episodeId: options.episodeId, seed: options.seed,
+        ticks: options.ticks, profile: this.profile.version,
+        learningMode: this.learningMode,
+      });
+    }
   }
 
   get currentTick(): SimTick {
@@ -213,7 +226,9 @@ export class BrainFlight {
       this.decide();
     }
     const result = this.plant.step(this.command);
-    this.recorder.recordFrame(result.frame);
+    if (this.recording) {
+      this.recorder.recordFrame(result.frame);
+    }
     const body = this.plant.aircraft.body;
     this.sumAbsVs += Math.abs(body.velocity.z);
     this.sumAbsBank += Math.abs(body.bank);
@@ -299,17 +314,19 @@ export class BrainFlight {
     this.intuitionProposals.push(intuitionProposal);
     this.decisions.push(reference);
     this.servos.push(servo);
-    this.recorder.recordDecision({
-      decision: reference,
-      servo: {
-        pitchDemand: servo.pitchDemand,
-        rollDemand: servo.rollDemand,
-        yawDemand: servo.yawDemand,
-        powerDemand: servo.powerDemand,
-        leverTargets: [...servo.leverTargets],
-        fallbackApplied: servo.fallbackApplied,
-      },
-    });
+    if (this.recording) {
+      this.recorder.recordDecision({
+        decision: reference,
+        servo: {
+          pitchDemand: servo.pitchDemand,
+          rollDemand: servo.rollDemand,
+          yawDemand: servo.yawDemand,
+          powerDemand: servo.powerDemand,
+          leverTargets: [...servo.leverTargets],
+          fallbackApplied: servo.fallbackApplied,
+        },
+      });
+    }
     // Learning path (off / shadow / sim_experiment): co-activity creates
     // eligibility only; the outcome modulator arrives later.
     let coactivatedKeys: string[] = [];
@@ -323,6 +340,15 @@ export class BrainFlight {
         this.hebbian.coactivate(`FlightTensor.PitchClass.${pitchClass}`,
           `ServoTensor.PowerDemand.${powerClass}`, this.tick),
       ];
+      if (this.contextAssociations) {
+        // H3: one selected cross-tensor context association family.
+        const altitudeBand = loc.activation(axisId("AltitudeBand")).dominant;
+        const rollClass = servo.frame.activation(
+          axisId("RollDemand")).dominant;
+        coactivatedKeys.push(this.hebbian.coactivate(
+          `LocationTensor.AltitudeBand.${altitudeBand}`,
+          `ServoTensor.RollDemand.${rollClass}`, this.tick));
+      }
     }
     this.pendingOutcome = {
       decisionId: reference.decisionId,
@@ -366,25 +392,66 @@ export class BrainFlight {
       eligibilityWindowComplete: true,
     });
     this.outcomes.push(outcome);
-    this.recorder.recordOutcome({
-      decisionId: outcome.decisionId,
-      outcomeId: outcome.outcomeId,
-      outcomeVector: outcome.outcomeVector,
-      plasticityModulator: outcome.plasticityModulator,
-      gateReason: outcome.gateReason,
-      modulatorReason: outcome.modulatorReason,
-    });
+    if (this.recording) {
+      this.recorder.recordOutcome({
+        decisionId: outcome.decisionId,
+        outcomeId: outcome.outcomeId,
+        outcomeVector: outcome.outcomeVector,
+        plasticityModulator: outcome.plasticityModulator,
+        gateReason: outcome.gateReason,
+        modulatorReason: outcome.modulatorReason,
+      });
+    }
     if (this.hebbian !== null && outcome.plasticityGateResult) {
       const applied = this.hebbian.applyModulator(
         outcome.plasticityModulator, this.tick, pending.coactivatedKeys);
-      if (applied.length > 0) {
+      if (this.recording && applied.length > 0) {
         this.recorder.recordMeta({
           kind: "weight-proposal",
           mode: this.learningMode,
           updates: applied,
         });
       }
+      if (this.antiHebbian && this.learningMode === "sim_experiment"
+          && pending.coactivatedKeys.length > 0) {
+        // H2: declared competition group over the power-demand axis.
+        const members = Array.from({ length: 7 }, (_, i) =>
+          `ServoTensor.PowerDemand.${i}`);
+        const competition = new AntiHebbianCompetition(
+          [{ name: "power-demand", members }], 0.5, true);
+        const activeKey = pending.coactivatedKeys[0].split("->")[1];
+        competition.compete(activeKey, this.tick, this.hebbian.store);
+      }
     }
+  }
+
+  /** A frame whose output axes are all explicit unknown (ablation). */
+  private blankFrame(spec: TensorSpec, tick: number, id: FrameId):
+    TensorFrame {
+    const axes = new Map<AxisId, AxisActivation>();
+    for (const axis of spec.outputAxes) {
+      axes.set(axis.id, AxisActivation.unknown(axis, tick,
+        `ablation:${spec.tensorId}`));
+    }
+    return FrameClass.create(spec, id, tick, axes);
+  }
+
+  private nominalIntuition(tick: number) {
+    const frame = this.blankFrame(this.intuition.spec, tick,
+      frameId(`${tick}:intuition-ablated`));
+    return {
+      proposalId: `${tick}:intuition-ablated`,
+      simTick: tick,
+      valid: true,
+      hazardClass: "nominal" as const,
+      severity: "none" as const,
+      recoveryProfile: null,
+      urgency: "monitor" as const,
+      confidenceClass: 3,
+      authorityRequest: "none" as const,
+      reason: "intuition-ablated",
+      frame,
+    };
   }
 
   private safetyFrom(flight: TensorFrame, energy: TensorFrame): SafetyState {
@@ -427,10 +494,12 @@ export class BrainFlight {
   }
 
   private finish(): void {
-    this.recorder.recordOutcome({
-      outcome: this.outcome, ticks: this.tick,
-      decisions: this.decisionCount,
-    });
+    if (this.recording) {
+      this.recorder.recordOutcome({
+        outcome: this.outcome, ticks: this.tick,
+        decisions: this.decisionCount,
+      });
+    }
   }
 
   metrics(): FlightMetrics {
