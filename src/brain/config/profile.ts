@@ -66,6 +66,13 @@ export interface ProfileInput {
   };
   // Configured hazard / recovery profile catalogue (M5).
   readonly recoveryProfiles?: readonly string[];
+  // Deterministic arbitration thresholds (M6; never trainable).
+  readonly arbiter?: {
+    readonly minSensorConfidenceClass: number;
+    readonly protectiveHazardMinConfidenceClass: number;
+    readonly maxAltitudeDeltaM: number;
+    readonly maxReferenceAgeS: number;
+  };
 }
 
 export class AircraftProfile {
