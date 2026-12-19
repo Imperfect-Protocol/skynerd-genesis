@@ -444,7 +444,7 @@ export function runLessonExamples(
   for (let sampleIndex = 0; sampleIndex < totalSamples; sampleIndex++) {
     const sample = entry.dataset.samples[sampleIndex];
     entry.currentSample = sampleIndex + 1;
-    if (sampleIndex % 128 === 0 || sampleIndex === totalSamples - 1) {
+    if (sampleIndex % 50 === 0 || sampleIndex === totalSamples - 1) {
       onProgress?.();
     }
     const policyFeatures = lessonPolicyFeatures(runners, sample);

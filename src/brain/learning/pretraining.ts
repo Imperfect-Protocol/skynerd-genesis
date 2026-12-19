@@ -313,7 +313,7 @@ export class MlpClassifier {
       for (let sampleIndex = 0; sampleIndex < samples.length; sampleIndex++) {
         const sample = samples[sampleIndex];
         if (config.onSample !== undefined
-            && (sampleIndex % 64 === 0
+            && (sampleIndex % 50 === 0
               || sampleIndex === samples.length - 1)) {
           config.onSample(sampleIndex + 1, samples.length);
         }
