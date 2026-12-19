@@ -313,6 +313,32 @@ label.cb input {
 
 /* the AI state log: one row per decision window, newest on top */
 #tabAi { overflow-x: auto; }
+#aiControlPanel {
+  padding: 5px 8px 7px;
+  border-bottom: 1px solid var(--line);
+  background: #06111c;
+}
+#aiControlPanel[hidden] { display: none; }
+.control-chart-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+  color: var(--accent);
+  font: 600 10px var(--mono);
+  letter-spacing: 0.12em;
+}
+.control-chart-note {
+  color: var(--dim);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+#aiControlsChart {
+  display: block;
+  width: 100%;
+  height: 188px;
+}
+#aiTable { min-width: 0; }
 #tabAi table { font-size: 11px; width: max-content; min-width: 100%; }
 #tabAi th, #tabAi td {
   padding: 2px 8px;

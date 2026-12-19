@@ -1,0 +1,93 @@
+/**
+ * AI State control charts: both hands are sampled at the simulator's
+ * 20 ms cadence, and each of the four faces keeps one vertex per frame.
+ */
+import { check, section, finish } from "./harness.js";
+import {
+  CONTROL_CHANNELS, ControlTrace, TRACE_CAPACITY,
+  TRACE_SECONDS_PER_TICK, channelFraction,
+} from "../src/app/control-trace.js";
+import {
+  BAND_ALPHA, allControlChartFaces, controlChartFace,
+} from "../src/app/control-chart.js";
+import { FlightSchoolShow } from "../src/app/school-show.js";
+
+section("the control trace is a 20 ms, four-channel history");
+{
+  check("the four chart faces have the requested names and channel order",
+    CONTROL_CHANNELS.map((entry) => entry.label).join("|")
+      === "Steering X|Steering Y|Rudder|Throttle"
+    && CONTROL_CHANNELS.every((entry, index) => entry.channel === index));
+  check("one trace frame represents exactly 20 ms",
+    TRACE_SECONDS_PER_TICK === 0.02);
+
+  const trace = new ControlTrace(3);
+  trace.sample(1, [0.0, 0.1, -0.1, 0.8], [0.1, 0.0, 0.1, 0.7]);
+  trace.sample(2, [0.1, 0.1, 0.0, 0.8], [0.0, 0.1, 0.0, 0.8]);
+  trace.sample(3, [0.2, 0.2, 0.1, 0.9], [0.1, 0.1, 0.1, 0.8]);
+  trace.sample(4, [0.3, 0.2, 0.2, 1.0], [0.2, 0.2, 0.0, 0.9]);
+  check("the trace is a bounded ring of whole 20 ms frames",
+    trace.frames.length === 3 && trace.frames[0].tick === 2
+    && trace.frames[2].tick === 4
+    && trace.seconds === 3 * TRACE_SECONDS_PER_TICK
+    && trace.frames.every((frame) => frame.instructor.length === 4
+      && frame.ai.length === 4));
+  check("the default history holds six seconds at 50 Hz",
+    TRACE_CAPACITY === 300);
+}
+
+section("each chart face uses every frame and a 25% inter-line band");
+{
+  const trace = new ControlTrace();
+  trace.sample(1, [-0.35, -0.35, -0.35, 0.0], [0.35, 0.35, 0.35, 1.0]);
+  trace.sample(2, [0.35, 0.35, 0.35, 1.0], [-0.35, -0.35, -0.35, 0.0]);
+  const face = controlChartFace(trace, 0, 200, 40, "Steering X");
+  check("both lines have one vertex per 20 ms sample",
+    face.instructor.length === 2 && face.ai.length === 2
+    && face.instructor[0].x === 0 && face.instructor[1].x === 200);
+  check("the band closes instructor-forward and AI-backward",
+    face.band.length === 4
+    && face.band[0] === face.instructor[0]
+    && face.band[1] === face.instructor[1]
+    && face.band[2] === face.ai[1]
+    && face.band[3] === face.ai[0]);
+  check("surface limits map to the top and bottom of a face",
+    face.instructor[0].y === 40 && face.instructor[1].y === 0
+    && face.ai[0].y === 0 && face.ai[1].y === 40
+    && channelFraction(3, 0.5) === 0.5);
+  check("the translucent area between the lines is 25% filled",
+    BAND_ALPHA === 0.25);
+  const faces = allControlChartFaces(trace, 200, 40);
+  check("the renderer builds all four independent faces",
+    faces.length === 4
+    && faces.every((entry, index) =>
+      entry.label === CONTROL_CHANNELS[index].label
+      && entry.instructor.length === trace.frames.length
+      && entry.ai.length === trace.frames.length));
+}
+
+section("FlightSchoolShow records live instructor and AI samples");
+{
+  const show = FlightSchoolShow.withFreshPolicy();
+  for (let tick = 0; tick < 25; tick++) {
+    show.step();
+  }
+  const frames = show.controlTrace.frames;
+  check("the live chart has one frame per simulation tick",
+    frames.length === 25
+    && frames.every((frame, index) => frame.tick === index + 1));
+  check("both live lines contain finite four-lever samples",
+    frames.every((frame) =>
+      [...frame.instructor, ...frame.ai].every((value) =>
+        Number.isFinite(value))));
+  const last = frames[frames.length - 1];
+  check("the AI line is the AI pilot's own proposed controls",
+    last !== undefined
+    && [...last.ai].every((value, index) =>
+      value === show.student.commandedControls[index]));
+  show.flyLesson("level_cruise");
+  check("a new attempt starts a fresh 20 ms trace",
+    show.controlTrace.frames.length === 0);
+}
+
+finish("brain-control-chart.test");

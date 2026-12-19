@@ -270,6 +270,21 @@ checks unchanged.
 - Final suite: **669 checks passed, 0 failed**; `tsc -p tsconfig.web.json`
   also compiles the browser app cleanly.
 
+## AI State control trace chart
+
+- The in-game AI State tab now has a control-trace panel above the Astra
+  table. Four stacked faces — **Steering X**, **Steering Y**, **Rudder**,
+  **Throttle** — draw the instructor and AI lines with a 25%-opacity band
+  between them (`src/app/control-chart.ts`).
+- `src/app/control-trace.ts` records both hands at every 50 Hz simulation
+  tick (one vertex per 20 ms), retaining six seconds of history and
+  resetting at each new attempt. `SoloFlight` exposes the instructor twin's
+  eased levers and the AI pilot's own proposed levers; the chart remains
+  read-only and is hidden for the instructor-less drone-wave scenario.
+- `test/brain-control-chart.test.ts` covers the channel names/order, 20 ms
+  cadence, bounded history, per-frame vertices, band closure/opacity, and
+  live instructor/AI sampling.
+
 ## Known gaps / next allowed work
 - WebGPU tensor compute (`GpuTensorService`) is deferred per ADR-007; CPU
   is the deterministic reference implementation.

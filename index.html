@@ -116,7 +116,16 @@
         <button class="tab" data-tab="ai">AI state</button>
       </div>
       <div class="tab-body" id="tabWiki"></div>
-      <div class="tab-body" id="tabAi" hidden></div>
+      <div class="tab-body" id="tabAi" hidden>
+        <section id="aiControlPanel" aria-label="Instructor and AI controls">
+          <div class="control-chart-head">
+            <span>CONTROL TRACE</span>
+            <span class="control-chart-note">20 ms samples · instructor / AI</span>
+          </div>
+          <canvas id="aiControlsChart"></canvas>
+        </section>
+        <div id="aiTable"></div>
+      </div>
     </div>
 
     <div id="bottomGrip" class="grip" title="drag to resize the log panel — under 10% it hides"></div>

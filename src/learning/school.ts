@@ -1904,6 +1904,18 @@ export class SoloFlight extends ExamFlight {
     return this.twin.flying;
   }
 
+  /** The instructor's eased ideal levers at this tick — the reference
+   *  line of the 20 ms control trace (a copy: the hand stays sealed). */
+  get instructorControls(): Float64Array {
+    return Float64Array.from(this.twin.hand.commands);
+  }
+
+  /** The AI's own proposed levers at this tick — the student's line of
+   *  the 20 ms control trace, whether or not its hands fly. */
+  get aiControls(): Float64Array {
+    return this.ai.commandedControls;
+  }
+
   /** THE UI's STATE VIEW — the AI state log's snapshot of the
    *  student's tensor brain. */
   override stateView(): TensorStateView {

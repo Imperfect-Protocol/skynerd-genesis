@@ -38,6 +38,7 @@ import {
   droneViewOf, type DroneView, FOV_HALF,
 } from "./cockpit.js";
 import { FlightSchoolShow } from "./school-show.js";
+import { drawControlCharts } from "./control-chart.js";
 import { WavesShow } from "./waves-show.js";
 import {
   AstraMonitor, type AstraSnapshot, type AstraTensorView,
@@ -111,6 +112,9 @@ const els = {
   badge: document.getElementById("badge")!,
   tabWiki: document.getElementById("tabWiki")!,
   tabAi: document.getElementById("tabAi")!,
+  aiControlPanel: document.getElementById("aiControlPanel") as HTMLElement,
+  aiControlsChart: document.getElementById("aiControlsChart") as HTMLCanvasElement,
+  aiTable: document.getElementById("aiTable")!,
   results: document.getElementById("results") as HTMLElement,
   cockpit: document.getElementById("cockpit") as HTMLElement,
   cockpitTitle: document.getElementById("cockpit-title")!,
@@ -958,6 +962,14 @@ function renderTabs(): void {
       }
     }
   }
+  // The chart is a separate panel above the table, so the log's keyed
+  // innerHTML update never destroys its canvas or its 20 ms history.
+  const trace = state.scenario === WAVES_SCENARIO
+    ? null : state.school?.controlTrace ?? null;
+  els.aiControlPanel.hidden = trace === null;
+  if (trace !== null) {
+    drawControlCharts(els.aiControlsChart, trace);
+  }
   const bodyHtml = tabs.rows.length > 0
     ? `<table>${AI_TABLE_HEAD}<tbody>` +
       `${tabs.rows.map((r) => `<tr>${tickCellOf(r)}${r.cells}</tr>`).join("")}` +
@@ -965,9 +977,9 @@ function renderTabs(): void {
     : `<p class="chain">${subject.note}</p>`;
   const bodyKey = `${tabs.rows.length}|${tabs.aiLastDecision}|${subject.note}|` +
                   `${tabs.rows[0]?.lastTick ?? -1}`;
-  if (els.tabAi.dataset.key !== bodyKey) {
-    els.tabAi.dataset.key = bodyKey;
-    els.tabAi.innerHTML = bodyHtml;
+  if (els.aiTable.dataset.key !== bodyKey) {
+    els.aiTable.dataset.key = bodyKey;
+    els.aiTable.innerHTML = bodyHtml;
   }
 }
 

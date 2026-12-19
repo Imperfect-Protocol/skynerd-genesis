@@ -23,6 +23,7 @@ import { Scene, type SceneAircraft } from "./scene.js";
 import { hudDelta, readoutOf, type HudDelta } from "./hud-delta.js";
 import type { ControlMode } from "../learning/guardian.js";
 import { controlModeLabel } from "../learning/guardian.js";
+import { ControlTrace } from "./control-trace.js";
 
 const TRAIL_CAP = 1200;
 
@@ -179,6 +180,7 @@ export class FlightSchoolShow {
    * 3000 ft / 80 mph for everything else), in the controls mode the
    * dropdown last chose. */
   private startFlight(): void {
+    this.controlTrace.clear();
     const twin = new InstructorTwin(this.lesson);
     this.flight = new SoloFlight(this.school, this.lesson, this.student,
                                  this.rng, this.demoEpoch++,
@@ -241,6 +243,10 @@ export class FlightSchoolShow {
   get aircraftStateView(): TensorStateView | null {
     return this.flight === null ? null : this.flight.stateView();
   }
+
+  /** The AI State chart's 20 ms instructor/AI lever history. Fresh
+   *  per attempt; read-only to the chart. */
+  readonly controlTrace = new ControlTrace();
 
   /** The Astra monitor's read-only subject: the flying aircraft and its
    *  simulation tick (null while the result holds between attempts). */
@@ -331,7 +337,12 @@ export class FlightSchoolShow {
   step(): void {
     if (this.flight !== null) {
       const flight = this.flight;
-      if (!flight.step()) {
+      const alive = flight.step();
+      // One vertex per 20 ms simulation tick, for BOTH hands — even on
+      // the attempt's final tick, so the chart ends where the flight did.
+      this.controlTrace.sample(flight.tick, flight.instructorControls,
+        flight.aiControls);
+      if (!alive) {
         this.entry.flying = false;
         this.entry.dead = this.school.grounded(flight.aircraft.body);
         const byInstructor = flight.controlsMode === "instructor";

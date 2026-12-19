@@ -316,6 +316,9 @@ export class AiPilot implements Pilot {
                              dt: number) => Float64Array;
   private lastDecision: NetworkDecision | null = null;
   private lastChoices: Int32Array | null = null;
+  /** The AI's own proposed levers, held between its 5 Hz decisions —
+   *  the AI line of the 20 ms control trace. */
+  private commanded: Float64Array | null = null;
   /** Whether the AI's own hands are on the levers — the pair
    *  controllers tell it (the instructor's hands mean the AI's
    *  suggestion earns no flight credit). */
@@ -362,6 +365,12 @@ export class AiPilot implements Pilot {
     this.lastDecision = this.network.decide(sighting.goalId,
       sighting.sense, sighting.candidates, this.rng);
     this.lastChoices = this.lastDecision.actions;
+    // A suggestion-only decision still has its own lever targets; keep
+    // them advancing even though they do not reach the aircraft.
+    if (!this.handsOn) {
+      this.commanded = this.policy.commandFrom(
+        this.commanded ?? new Float64Array(4), this.lastChoices);
+    }
     if (this.lastDecision.acted && this.handsOn) {
       this.recent.push([this.lastDecision.key, this.lastDecision.actions]);
       if (this.recent.length > 10) {
@@ -374,7 +383,9 @@ export class AiPilot implements Pilot {
   applyTo(commands: Float64Array): Float64Array {
     const decision = this.lastDecision;
     if (decision !== null && decision.acted) {
-      return this.policy.commandFrom(commands, decision.actions);
+      const applied = this.policy.commandFrom(commands, decision.actions);
+      this.commanded = Float64Array.from(applied);
+      return applied;
     }
     return commands;
   }
@@ -608,6 +619,13 @@ export class AiPilot implements Pilot {
   /** The AI's last per-channel choices (the panel's AERT strip). */
   get choices(): Int32Array | null {
     return this.lastChoices;
+  }
+
+  /** The AI's own proposed lever targets, for the 20 ms trace. A copy:
+   *  the AI's state stays its own business. */
+  get commandedControls(): Float64Array {
+    return this.commanded === null
+      ? new Float64Array(4) : Float64Array.from(this.commanded);
   }
 
   /** The last decision's summary: the element the AI claims, and
