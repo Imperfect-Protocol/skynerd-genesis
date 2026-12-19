@@ -571,6 +571,35 @@ td .na { color: var(--dim); }
 .boot-table tr.done td { color: #d5ecfa; }
 .boot-table tr.done td:nth-child(3) { color: #7fe0a8; }
 .boot-table tr.training td:nth-child(1) { color: #b9d6e8; }
+/* GROUP SEPARATORS: the curriculum's staged progression. Each header
+ * carries its own TRAIN switch; active rows are lit, the rest dimmed. */
+.boot-table tr.group-head td {
+  padding: 10px 14px 5px;
+  margin-top: 4px;
+  border-bottom: 1px solid var(--line, #12293a);
+  background: #061321;
+  color: #8ec6e6;
+  font: 600 10px var(--mono);
+  letter-spacing: 0.16em;
+}
+.boot-table button.group-train {
+  float: right;
+  padding: 2px 10px;
+  border: 1px solid var(--line, #12293a);
+  border-radius: 0;
+  background: #071320;
+  color: #7fb6d4;
+  font: 600 10px var(--mono);
+  letter-spacing: 0.14em;
+  cursor: pointer;
+}
+.boot-table button.group-train:hover {
+  border-color: #35c8ff;
+  color: #a0e6ff;
+}
+.boot-table tr.idle td { color: #4f6c80; }
+.boot-table tr.lesson td:first-child { padding-left: 28px; }
+.boot-table tr.tensor td:nth-child(3) { color: #7fe0a8; }
 #bootExpand {
   /* a text button in DONE's family, one step dimmer — the details
    * are secondary to the flight */

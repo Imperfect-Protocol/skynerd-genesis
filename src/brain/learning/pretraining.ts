@@ -301,6 +301,60 @@ export class MlpClassifier {
     }
   }
 
+  /** dL/dlogits for a labelled sample — the error `train` backprops.
+   *  A trusted upstream stage can turn a known downstream outcome into
+   *  this gradient signal for its own weights. */
+  outputError(features: readonly number[], label: number): number[] {
+    const probs = this.predictProbabilities(features);
+    return probs.map((prob, classIndex) =>
+      prob - (classIndex === label ? 1 : 0));
+  }
+
+  /** Propagate an output error back to this module's inputs — the
+   *  trusted intermediate target for the preceding stage. */
+  inputError(features: readonly number[],
+             dLogits: readonly number[]): number[] {
+    const hidden = this.hiddenActivations(features);
+    const dInput = new Array<number>(this.inputSize).fill(0.0);
+    for (let h = 0; h < this.hiddenSize; h++) {
+      let dHidden = 0.0;
+      for (let c = 0; c < this.outputSize; c++) {
+        dHidden += dLogits[c] * this.w2[c][h];
+      }
+      dHidden *= 1.0 - hidden[h] * hidden[h];
+      for (let i = 0; i < this.inputSize; i++) {
+        dInput[i] += dHidden * this.w1[h][i];
+      }
+    }
+    return dInput;
+  }
+
+  /** Backprop from a downstream-supplied output error: this module keeps
+   *  its own local error AND receives the error arriving from after it
+   *  ("feed error both ways" in the boot curriculum). */
+  trainWithOutputError(dLogits: readonly number[], learningRate: number,
+                       features: readonly number[]): void {
+    if (this.frozen) {
+      throw new Error("pretraining: classifier is frozen");
+    }
+    const hidden = this.hiddenActivations(features);
+    const dHidden = new Array<number>(this.hiddenSize).fill(0.0);
+    for (let c = 0; c < this.outputSize; c++) {
+      for (let h = 0; h < this.hiddenSize; h++) {
+        dHidden[h] += dLogits[c] * this.w2[c][h];
+        this.w2[c][h] -= learningRate * dLogits[c] * hidden[h];
+      }
+      this.b2[c] -= learningRate * dLogits[c];
+    }
+    for (let h = 0; h < this.hiddenSize; h++) {
+      const dPre = dHidden[h] * (1.0 - hidden[h] * hidden[h]);
+      for (let i = 0; i < this.inputSize; i++) {
+        this.w1[h][i] -= learningRate * dPre * features[i];
+      }
+      this.b1[h] -= learningRate * dPre;
+    }
+  }
+
   evaluate(samples: readonly LabelledSample[]): ClassificationReport {
     const truth = samples.map((sample) => sample.label);
     const predicted: number[] = [];

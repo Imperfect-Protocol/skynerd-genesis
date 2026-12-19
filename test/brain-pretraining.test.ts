@@ -218,4 +218,32 @@ section("frozen pretrained classifiers initialise the Astra tensors");
   void featuresFromFrame;
 }
 
+section("downstream error flows back into a trusted tensor stage");
+{
+  const model = new MlpClassifier(8, 4, ["a", "b"], {
+    datasetVersion: "test/1", labelVersion: "test/1",
+    profileVersion: "test/1", modelVersion: "test-mlp/1",
+  }, 11);
+  const features = [0.2, -0.4, 0.1, 0.3, -0.2, 0.5, -0.1, 0.7];
+  const before = JSON.stringify(model.snapshot());
+  const dOut = model.outputError(features, 1);
+  const dInput = model.inputError(features, dOut);
+  check("the outcome error propagates to this module's inputs",
+    dOut.length === 2 && dInput.length === 8
+    && dInput.every((value) => Number.isFinite(value)));
+  model.trainWithOutputError(dOut, 0.01, features);
+  check("the downstream gradient updates this module's weights",
+    JSON.stringify(model.snapshot()) !== before);
+  model.freeze();
+  check("frozen checkpoints reject further downstream error",
+    (() => {
+      try {
+        model.trainWithOutputError(dOut, 0.01, features);
+        return false;
+      } catch {
+        return true;
+      }
+    })());
+}
+
 finish("brain-pretraining.test");

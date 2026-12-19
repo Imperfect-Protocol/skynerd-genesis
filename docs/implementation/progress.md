@@ -1,27 +1,43 @@
 # Implementation progress
 
-## Boot dialog: the endless Flight School classroom, now with backprop
+## Boot dialog: the endless grouped Flight School, now with backprop
 
 - The initial Flight School dialog is the original **endless** classroom
   screen again (`src/app/main.ts` `bootTraining`): ten Astra cubes with
   pulsing synapses, a filling bar, the live briefing table, and the DONE
   button ("stop the endless classroom and fly") as the only way into
   the world. DONE freezes whatever the brain has become at that moment.
-- Its engine is now Stage A supervised **backpropagation** (`BootPretrainer`):
-  four Astra perception classifiers (`FlightTensor · PitchClass`,
+- The briefing sheet shows **one row per tensor** (all ten Astra tensors),
+  followed by **every Flight School lesson**, arranged in progression
+  groups with a visual separator per group
+  (`src/app/boot-groups.ts`): deterministic tensors → basic flight
+  (including basic climbs/descents/turns) → takeoff → steep turns →
+  stall recovery → spin recovery → comprehensive flight. Each group
+  header has its own **TRAIN** button that switches directly to it;
+  **NEXT GROUP** walks the groups and cycles back to the first.
+- The engine is Stage A supervised **backpropagation** (`BootPretrainer`).
+  One lesson iteration costs **`tensorIterations` (100 by default)**
+  tensor backprop iterations, then one pass over the active group's
+  lessons. The four perception classifiers (`FlightTensor · PitchClass`,
   `FlightTensor · BankClass`, `LocationTensor · AltitudeBand`,
-  `EnergyTensor · StallMargin`) train round-robin on labelled episodes
-  (split by complete episode, no truth leakage into inference features),
-  with live validation accuracy in the table
-  (`tensor · task | backprop epoch | val accuracy`) and cube activity.
-- Training never completes on its own: only DONE ends it, freezing the
-  four checkpoints into a `PretrainedBrain` transplanted into the live
-  Astra stack; the legacy flight stack starts from its priors and
-  adapts online (Stage B Hebbian).
-- `?pretrain_iterations=N` is the test-only escape hatch: after N chunks
-  the dialog presses DONE automatically and enters the world.
-- Tests (`test/brain-boot-pretrain.test.ts`): endless round-robin
-  epochs, DONE freezing, determinism, idempotent stop, monitor wiring.
+  `EnergyTensor · StallMargin`) are trained on labelled episodes split
+  by complete episode, with no truth leakage into inference features.
+- **Trusted intermediate supervision** (`lesson-samples.ts`,
+  `MlpClassifier.outputError/inputError/trainWithOutputError`): the
+  instructor's twin flies each lesson deterministically; the lesson's
+  known outcome supervises a lesson head whose inputs are the already
+  trained tensors' outputs (trusted as pseudo-targets), and that
+  outcome error is propagated back into the tensors too — error flows
+  both ways, as specified.
+- Only DONE ends the classroom, freezing the four checkpoints into a
+  `PretrainedBrain` transplanted into the live Astra stack; the legacy
+  flight stack starts from its priors and adapts online (Stage B
+  Hebbian). `?pretrain_iterations=N` auto-presses DONE after N chunks
+  for tests.
+- Tests (`test/brain-boot-pretrain.test.ts`, `test/brain-pretraining.test.ts`):
+  full curriculum coverage, grouped rows, group switching/wrap, 100-step
+  cadence, trusted-backprop gradient, DONE freezing, determinism,
+  idempotent stop, monitor wiring.
 
 ## Graphics pipeline migration to `imperfect-graphics`
 

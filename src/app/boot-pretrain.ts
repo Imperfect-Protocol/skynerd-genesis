@@ -1,18 +1,19 @@
 /**
  * STAGE A SUPERVISED PRETRAINING for the boot dialog (plan §5.1 /
- * Appendix B.9 Phase 1): the initial Flight School screen trains each
- * Astra perception encoder/classifier independently with supervised
- * BACKPROPAGATION on labelled simulator episodes, split by complete
- * episode.
+ * Appendix B.9 Phase 1): the initial Flight School screen is an ENDLESS
+ * grouped curriculum.
  *
- * The classroom is ENDLESS, exactly like the legacy one: the four
- * classifiers train round-robin until the person presses DONE; only
- * then are their checkpoints frozen into the `PretrainedBrain`
- * transplanted into the live Astra stack.
+ * Group 0 trains the deterministic tensor classifications with local
+ * backpropagation (known intermediate outputs). Each later group trains
+ * its flight lessons: the already-trained tensor classifiers are TRUSTED
+ * to supply the missing intermediate targets for a lesson head ("A's
+ * answer is used as if it were ground truth for B"), and the lesson's
+ * known outcome is backpropagated through the head AND back into the
+ * tensors — error flows both ways. One lesson iteration costs
+ * `tensorIterations` (default 100) tensor backprop iterations.
  *
- * Stage B — reward-modulated Hebbian/STDP online learning — stays
- * separate: it runs during flight (shadow / experiment modes) and never
- * updates these frozen pretrained perception models.
+ * Only the person's DONE press freezes the checkpoints into the
+ * `PretrainedBrain` transplanted into the live Astra stack.
  */
 import { FlightSchool } from "../learning/school.js";
 import { FlightInstruments } from "../learning/instruments.js";
@@ -23,40 +24,50 @@ import {
   FEATURE_CHANNELS, buildDataset, splitByEpisode, MlpClassifier,
   type Dataset, type LabelledSample, type PretrainTask,
 } from "../brain/learning/pretraining.js";
-import {
-  type ClassificationReport,
-} from "../brain/evaluation/metrics.js";
+import { type ClassificationReport }
+  from "../brain/evaluation/metrics.js";
 import {
   PretrainedBrain, type PretrainedModelEntry,
 } from "../brain/learning/pretrained-brain.js";
+import { PRETRAIN_GROUPS } from "./boot-groups.js";
+import { buildLessonDataset, type LessonDataset }
+  from "./lesson-samples.js";
 
 export interface BootPretrainOptions {
   readonly episodes?: number;
   readonly ticksPerEpisode?: number;
-  /** Epochs in one pass through all four classifiers — the fill rate
-   *  of the bar and the cubes. Training itself never stops on its own. */
+  /** Epochs in one tensor pass (the bar/cube fill rate). */
   readonly epochs?: number;
+  /** Tensor backprop iterations per lesson iteration (default 100). */
+  readonly tensorIterations?: number;
+  readonly lessonTicks?: number;
   readonly hiddenSize?: number;
   readonly learningRate?: number;
+  readonly lessonLearningRate?: number;
   readonly seedBase?: number;
   readonly profile?: AircraftProfile;
 }
 
+export type BootRowStatus = "training" | "idle" | "done";
+
 export interface BootPretrainRow {
-  readonly task: string;
-  readonly tensor: string;
-  readonly epoch: number;
-  readonly epochs: number;
+  readonly group: number;
+  readonly groupLabel: string;
+  readonly kind: "tensor" | "lesson";
+  readonly label: string;
+  readonly iteration: number;
+  readonly target: number;
   readonly accuracy: number | null;
-  readonly status: "training" | "done";
+  readonly status: BootRowStatus;
 }
 
 export interface BootPretrainProgress {
   readonly rows: readonly BootPretrainRow[];
   readonly fraction: number;
   readonly done: boolean;
-  /** Per-tensor cube fill (0..1): validation accuracy for pretrained
-   *  tensors; overall classroom progress for the deterministic ones. */
+  readonly activeGroup: number;
+  readonly lessonIterations: number;
+  /** Per-tensor cube fill (0..1). */
   readonly activity: Readonly<Record<string, number>>;
 }
 
@@ -102,13 +113,30 @@ interface RunningTask {
   validationAccuracy: number;
 }
 
+interface LessonHead {
+  readonly dataset: LessonDataset;
+  readonly head: MlpClassifier;
+  accuracy: number | null;
+}
+
+function lessonTitle(name: string): string {
+  const spaced = name.replace(/_/g, " ");
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
 export class BootPretrainer {
-  /** The lesson curriculum the live classroom will fly (same school). */
   readonly school = new FlightSchool(new FlightInstruments(TRIM_SPEED));
   readonly names: readonly string[];
   readonly epochs: number;
+  readonly tensorIterations: number;
   private readonly options: Required<BootPretrainOptions>;
   private readonly runners: readonly RunningTask[];
+  private readonly heads = new Map<string, LessonHead>();
+  private readonly groupIterations: number[] =
+    PRETRAIN_GROUPS.map(() => 0);
+  private activeGroup = 0;
+  private tensorSteps = 0;
+  private tensorCursor = 0;
   private stopped = false;
   private finalized = false;
   private readonly entries: PretrainedModelEntry[] = [];
@@ -119,13 +147,17 @@ export class BootPretrainer {
       episodes: options.episodes ?? 10,
       ticksPerEpisode: options.ticksPerEpisode ?? 180,
       epochs: options.epochs ?? 20,
+      tensorIterations: options.tensorIterations ?? 100,
+      lessonTicks: options.lessonTicks ?? 200,
       hiddenSize: options.hiddenSize ?? 10,
       learningRate: options.learningRate ?? 0.05,
+      lessonLearningRate: options.lessonLearningRate ?? 0.01,
       seedBase: options.seedBase ?? 5000,
       profile: options.profile ?? DEFAULT_PROFILE,
     };
     this.names = [...this.school.lessons.keys()];
     this.epochs = this.options.epochs;
+    this.tensorIterations = this.options.tensorIterations;
     this.runners = TASKS.map((spec, index) => this.newRunner(spec, index));
   }
 
@@ -155,13 +187,33 @@ export class BootPretrainer {
     };
   }
 
+  /** The group the dialog is currently training. */
+  get activeGroupIndex(): number {
+    return this.activeGroup;
+  }
+
+  /** NEXT GROUP — cycles back to the first group after the last one. */
+  nextGroup(): number {
+    this.activeGroup = (this.activeGroup + 1) % PRETRAIN_GROUPS.length;
+    this.tensorSteps = 0;
+    return this.activeGroup;
+  }
+
+  /** TRAIN — jump straight to a group. */
+  setGroup(index: number): void {
+    if (!Number.isInteger(index) || index < 0
+        || index >= PRETRAIN_GROUPS.length) {
+      throw new Error(`boot-pretrain: bad group ${index}`);
+    }
+    this.activeGroup = index;
+    this.tensorSteps = 0;
+  }
+
   /** The classroom is endless: only the person's DONE press ends it. */
   get done(): boolean {
     return this.stopped;
   }
 
-  /** THE DONE BUTTON: stop backpropagation and freeze the checkpoints
-   *  exactly as they stand. */
   finishNow(): void {
     if (this.stopped) {
       return;
@@ -170,29 +222,41 @@ export class BootPretrainer {
     this.finalizeAll();
   }
 
-  /** Train for up to `budgetMs` of wall time, round-robin across the four
-   *  classifiers. Always at least one epoch of work while not stopped,
-   *  so the browser keeps painting and the cubes keep filling. */
+  /** Train for up to `budgetMs` of wall time: `tensorIterations` tensor
+   *  backprop steps, then one pass over the active group's lessons. */
   runChunk(budgetMs: number): BootPretrainProgress {
     const deadline = performance.now() + budgetMs;
-    let didWork = false;
     while (!this.stopped) {
-      for (const runner of this.runners) {
-        if (didWork && performance.now() >= deadline) {
-          return this.progress();
+      if (this.activeGroup > 0
+          && this.tensorSteps >= this.tensorIterations) {
+        this.runLessonPass();
+        this.tensorSteps = 0;
+        if (performance.now() >= deadline) {
+          break;
         }
-        this.trainOneEpoch(runner);
-        didWork = true;
+      }
+      this.trainOneEpoch(this.runners[this.tensorCursor
+        % this.runners.length]);
+      this.tensorCursor += 1;
+      this.tensorSteps += 1;
+      if (performance.now() >= deadline) {
+        break;
       }
     }
     return this.progress();
   }
 
-  /** Deterministic epoch stepping (scripted runs / tests): `count`
-   *  backprop epochs, round-robin across the four classifiers. */
+  /** Deterministic tensor-only stepping (scripted runs / tests). */
   runEpochs(count: number): void {
     for (let index = 0; index < count && !this.stopped; index++) {
       this.trainOneEpoch(this.runners[index % this.runners.length]);
+    }
+  }
+
+  /** Deterministic lesson stepping (scripted runs / tests). */
+  runLessonPasses(count: number): void {
+    for (let index = 0; index < count && !this.stopped; index++) {
+      this.runLessonPass();
     }
   }
 
@@ -207,7 +271,69 @@ export class BootPretrainer {
     runner.validationAccuracy = runner.model.evaluate(runner.validation).accuracy;
   }
 
-  /** Freeze every classifier and record its evaluation once, at DONE. */
+  /** One lesson iteration: trusted tensor outputs -> head -> known
+   *  outcome; the outcome error goes back into the head AND into the
+   *  tensor classifiers (both ways). */
+  private runLessonPass(): void {
+    const group = PRETRAIN_GROUPS[this.activeGroup];
+    for (const name of group.lessons) {
+      const entry = this.lessonHead(name);
+      const trusted = entry.dataset.samples.map((sample) =>
+        this.trustedFeatures(sample.features));
+      for (let index = 0; index < trusted.length; index++) {
+        const sample = entry.dataset.samples[index];
+        const headFeatures = trusted[index];
+        const dOut = entry.head.outputError(headFeatures, sample.label);
+        const dHeadInput = entry.head.inputError(headFeatures, dOut);
+        entry.head.train([{ episode: name, features: headFeatures,
+          label: sample.label }], {
+          hiddenSize: this.options.hiddenSize, epochs: 1,
+          learningRate: this.options.lessonLearningRate, seed: 0,
+        });
+        // Feed the downstream error back into each trusted tensor stage.
+        let offset = 0;
+        for (const runner of this.runners) {
+          const size = runner.model.outputSize;
+          runner.model.trainWithOutputError(
+            dHeadInput.slice(offset, offset + size),
+            this.options.lessonLearningRate, sample.features);
+          offset += size;
+        }
+      }
+      entry.accuracy = entry.head.evaluate(trusted.map((features, index) => ({
+        episode: name, features, label: entry.dataset.samples[index].label,
+      }))).accuracy;
+    }
+    this.groupIterations[this.activeGroup] += 1;
+  }
+
+  private lessonHead(name: string): LessonHead {
+    const existing = this.heads.get(name);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const dataset = buildLessonDataset(this.school, name,
+      this.options.lessonTicks);
+    const trustedSize = this.runners.reduce((sum, runner) =>
+      sum + runner.model.outputSize, 0);
+    const head = new MlpClassifier(trustedSize + FEATURE_CHANNELS.length,
+      this.options.hiddenSize, dataset.labels, {
+        datasetVersion: "lesson-samples/1", labelVersion: `lesson/${name}`,
+        profileVersion: "flight-school/1", modelVersion: `lesson-head/${name}`,
+      }, this.options.seedBase + 31);
+    const entry: LessonHead = { dataset, head, accuracy: null };
+    this.heads.set(name, entry);
+    return entry;
+  }
+
+  /** A's trusted answer for a lesson input: the tensor classifiers'
+   *  probabilities plus the measured features B cannot infer away. */
+  private trustedFeatures(features: readonly number[]): number[] {
+    const trusted = this.runners.flatMap((runner) =>
+      [...runner.model.predictProbabilities(features)]);
+    return [...trusted, ...features];
+  }
+
   private finalizeAll(): void {
     if (this.finalized) {
       return;
@@ -230,45 +356,74 @@ export class BootPretrainer {
     }
   }
 
-  /** The frozen Stage A brain to transplant into the Astra stack. */
   graduate(): PretrainedBrain {
     this.finalizeAll();
     return new PretrainedBrain(this.entries);
   }
 
-  /** Read-only progress snapshot (no training). */
   snapshot(): BootPretrainProgress {
     return this.progress();
   }
 
-  /** Per-task evaluation reports (validation + held-out test). */
   taskReports(): readonly BootPretrainTaskReport[] {
     return [...this.reports.values()];
   }
 
+  lessonAccuracy(name: string): number | null {
+    return this.heads.get(name)?.accuracy ?? null;
+  }
+
   private progress(): BootPretrainProgress {
-    const rows: BootPretrainRow[] = this.runners.map((runner) => ({
-      task: runner.spec.label, tensor: runner.spec.tensorId,
-      epoch: runner.epoch, epochs: this.epochs,
-      accuracy: runner.epoch > 0 ? runner.validationAccuracy : null,
-      status: this.stopped ? "done" : "training",
-    }));
-    const totalEpochs = this.runners.reduce((sum, runner) =>
-      sum + Math.min(runner.epoch, this.epochs), 0);
-    let fraction = Math.min(1.0, totalEpochs / this.runners.length);
-    if (this.stopped) {
-      fraction = 1.0;
+    const rows: BootPretrainRow[] = [];
+    for (let groupIndex = 0; groupIndex < PRETRAIN_GROUPS.length;
+         groupIndex++) {
+      const group = PRETRAIN_GROUPS[groupIndex];
+      const active = groupIndex === this.activeGroup;
+      const status: BootRowStatus = this.stopped ? "done"
+        : active ? "training" : "idle";
+      if (groupIndex === 0) {
+        for (const tensorId of ALL_TENSORS) {
+          const matching = this.runners.filter((runner) =>
+            runner.spec.tensorId === tensorId);
+          const maxEpoch = matching.reduce((max, runner) =>
+            Math.max(max, runner.epoch), 0);
+          const accuracy = matching.length === 0 || maxEpoch === 0 ? null
+            : matching.reduce((max, runner) =>
+              Math.max(max, runner.validationAccuracy), 0);
+          rows.push({
+            group: groupIndex, groupLabel: group.label, kind: "tensor",
+            label: tensorId, iteration: maxEpoch, target: this.epochs,
+            accuracy, status,
+          });
+        }
+      }
+      for (const name of group.lessons) {
+        rows.push({
+          group: groupIndex, groupLabel: group.label, kind: "lesson",
+          label: lessonTitle(name),
+          iteration: this.groupIterations[groupIndex], target: 1,
+          accuracy: this.lessonAccuracy(name), status,
+        });
+      }
     }
+    const groupFraction = (this.activeGroup
+      + (this.tensorSteps / this.tensorIterations))
+      / PRETRAIN_GROUPS.length;
+    const fraction = this.stopped ? 1.0
+      : Math.min(1.0, Math.max(0.0, groupFraction));
     const activity: Record<string, number> = {};
     for (const tensorId of ALL_TENSORS) {
       activity[tensorId] = 0.85 * fraction;
     }
     for (const runner of this.runners) {
       const pass = Math.min(1.0, runner.epoch / this.epochs);
-      activity[runner.spec.tensorId] = Math.max(
-        activity[runner.spec.tensorId],
+      activity[runner.spec.tensorId] = Math.max(activity[runner.spec.tensorId],
         Math.max(0.0, runner.validationAccuracy) * pass);
     }
-    return { rows, fraction, done: this.done, activity };
+    return {
+      rows, fraction, done: this.done, activeGroup: this.activeGroup,
+      lessonIterations: this.groupIterations.reduce((sum, value) =>
+        sum + value, 0), activity,
+    };
   }
 }
