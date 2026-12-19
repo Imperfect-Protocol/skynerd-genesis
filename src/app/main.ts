@@ -1534,8 +1534,9 @@ async function bootTraining(): Promise<void> {
   els.bootFill.style.width = "0%";
   const workerFactory = typeof SharedArrayBuffer === "undefined"
     ? undefined
-    : (url: string): BootWorkerHandle =>
-      new Worker(url, { type: "module" }) as unknown as BootWorkerHandle;
+    : (_url: string): BootWorkerHandle =>
+      new Worker(new URL("./boot-group-worker.js", import.meta.url),
+        { type: "module" }) as unknown as BootWorkerHandle;
   const trainer = new BootPretrainer(undefined, workerFactory);
   const iterationsParam =
     new URLSearchParams(location.search).get("pretrain_iterations");
