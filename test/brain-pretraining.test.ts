@@ -1,0 +1,113 @@
+/**
+ * Stage A pretraining tests: classification metrics/calibration, episode
+ * split, deterministic training, freezing, snapshot round-trip and
+ * held-out evaluation.
+ */
+import { check, section, finish } from "./harness.js";
+import { classificationMetrics } from "../src/brain/evaluation/metrics.js";
+import { DEFAULT_PROFILE } from "../src/brain/config/profile.js";
+import {
+  buildDataset, splitByEpisode, trainAndFreeze, MlpClassifier,
+  FEATURE_CHANNELS,
+} from "../src/brain/learning/pretraining.js";
+
+section("classification metrics: precision, recall, F1, confusion, ECE");
+{
+  const labels = ["a", "b", "c"];
+  const truth = [0, 0, 1, 1, 2, 2];
+  const predicted = [0, 0, 1, 2, 2, 2];
+  const confidence = [1, 1, 0.9, 0.6, 0.8, 0.8];
+  const report = classificationMetrics(labels, truth, predicted,
+    confidence, 5);
+  check("confusion matrix counts exact",
+    report.confusion[0][0] === 2 && report.confusion[1][1] === 1
+    && report.confusion[1][2] === 1 && report.confusion[2][2] === 2);
+  check("accuracy exact", Math.abs(report.accuracy - 5 / 6) < 1e-12);
+  const classA = report.classes[0];
+  check("per-class precision/recall/F1 for class a",
+    classA.precision === 1 && classA.recall === 1 && classA.f1 === 1
+    && classA.support === 2);
+  const classB = report.classes[1];
+  check("per-class metrics for class b",
+    Math.abs(classB.precision - 1) < 1e-12
+    && Math.abs(classB.recall - 0.5) < 1e-12
+    && Math.abs(classB.f1 - 2 / 3) < 1e-12);
+  check("calibration error finite in [0,1]",
+    report.calibrationError >= 0 && report.calibrationError <= 1
+    && Number.isFinite(report.calibrationError));
+  let threw = false;
+  try {
+    classificationMetrics(labels, truth, [0]);
+  } catch {
+    threw = true;
+  }
+  check("length mismatch rejected", threw);
+}
+
+section("episode-level split and no truth leakage");
+{
+  const dataset = buildDataset({
+    task: "PitchClass", episodes: 6, ticksPerEpisode: 60, seedBase: 900,
+  }, DEFAULT_PROFILE);
+  const split = splitByEpisode(dataset, 4, 1);
+  const trainEpisodes = new Set(split.train.map((s) => s.episode));
+  const testEpisodes = new Set(split.test.map((s) => s.episode));
+  const overlap = [...testEpisodes].some((id) => trainEpisodes.has(id));
+  check("split by complete episode with no episode overlap", !overlap);
+  check("every split non-empty",
+    split.train.length > 0 && split.validation.length > 0
+    && split.test.length > 0);
+  check("feature vector uses only measured runtime channels",
+    split.train[0].features.length === FEATURE_CHANNELS.length
+    && !(FEATURE_CHANNELS as readonly string[]).includes("aoa")
+    && dataset.samples.every((sample) =>
+      sample.features.every((value) => Number.isFinite(value))));
+  check("dataset version, label version and profile version recorded",
+    dataset.version.length === 16 && dataset.labelVersion.length > 0
+    && dataset.profileVersion === DEFAULT_PROFILE.version);
+}
+
+section("deterministic training, freezing, checkpoint round-trip");
+{
+  const dataset = buildDataset({
+    task: "PitchClass", episodes: 10, ticksPerEpisode: 100, seedBase: 4200,
+  }, DEFAULT_PROFILE);
+  const split = splitByEpisode(dataset, 7, 1);
+  const config = {
+    hiddenSize: 10, epochs: 25, learningRate: 0.05, seed: 3,
+  };
+  const first = trainAndFreeze(dataset, split, config);
+  const second = trainAndFreeze(dataset, split, config);
+  check("identical seeds yield identical snapshots",
+    JSON.stringify(first.model.snapshot())
+    === JSON.stringify(second.model.snapshot()));
+  check("model is frozen after training", first.model.isFrozen);
+  let threw = false;
+  try {
+    first.model.train(split.train, config);
+  } catch {
+    threw = true;
+  }
+  check("frozen model rejects further training", threw);
+  const restored = MlpClassifier.restore(
+    JSON.parse(JSON.stringify(first.model.snapshot())));
+  check("checkpoint round-trip preserves predictions",
+    JSON.stringify(restored.predictProbabilities(split.test[0].features))
+    === JSON.stringify(
+      first.model.predictProbabilities(split.test[0].features)));
+  check("checkpoint metadata versioned",
+    restored.metadata.datasetVersion === dataset.version
+    && restored.metadata.profileVersion === DEFAULT_PROFILE.version
+    && restored.metadata.modelVersion.length > 0);
+  check("held-out evaluation report produced with finite metrics",
+    Number.isFinite(first.test.accuracy)
+    && first.test.classes.length === dataset.labels.length
+    && first.test.calibrationError >= 0);
+  console.log(`  pretraining held-out PitchClass accuracy: `
+    + `${first.test.accuracy.toFixed(3)}, macroF1: `
+    + `${first.test.macroF1.toFixed(3)}`);
+  check("learns the task above chance on held-out episodes",
+    first.test.accuracy > 1 / dataset.labels.length);
+}
+
+finish("brain-pretraining.test");

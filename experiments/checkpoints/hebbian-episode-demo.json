@@ -1,0 +1,94 @@
+{
+  "version": "hebbian-v1",
+  "mode": "sim_experiment",
+  "weights": {
+    "version": "hebbian-v1",
+    "bounds": {
+      "minWeight": -5,
+      "maxWeight": 5,
+      "initialWeight": 0
+    },
+    "weights": [
+      [
+        "EnergyTensor.StallMargin.7->ServoTensor.PowerDemand.5",
+        -0.40760975811591105
+      ],
+      [
+        "FlightTensor.PitchClass.3->ServoTensor.PowerDemand.5",
+        -0.00790475372053278
+      ],
+      [
+        "FlightTensor.PitchClass.4->ServoTensor.PowerDemand.5",
+        -0.0023818285314234264
+      ],
+      [
+        "FlightTensor.PitchClass.5->ServoTensor.PowerDemand.5",
+        -0.345133918798525
+      ],
+      [
+        "EnergyTensor.StallMargin.7->ServoTensor.PowerDemand.6",
+        -0.5259939877241323
+      ],
+      [
+        "FlightTensor.PitchClass.5->ServoTensor.PowerDemand.6",
+        -0.5259939877241323
+      ]
+    ]
+  },
+  "traces": [
+    [
+      "EnergyTensor.StallMargin.7->ServoTensor.PowerDemand.5",
+      {
+        "short": 2.03321697873194,
+        "long": 8.93012968375196
+      },
+      280
+    ],
+    [
+      "FlightTensor.PitchClass.3->ServoTensor.PowerDemand.5",
+      {
+        "short": 1.1196490101528604,
+        "long": 1.723568171113943
+      },
+      20
+    ],
+    [
+      "FlightTensor.PitchClass.4->ServoTensor.PowerDemand.5",
+      {
+        "short": 0.6703200460356391,
+        "long": 0.9048374180359601
+      },
+      30
+    ],
+    [
+      "FlightTensor.PitchClass.5->ServoTensor.PowerDemand.5",
+      {
+        "short": 2.0331524725494545,
+        "long": 8.727840530172656
+      },
+      280
+    ],
+    [
+      "EnergyTensor.StallMargin.7->ServoTensor.PowerDemand.6",
+      {
+        "short": 3.0332364076207368,
+        "long": 10.079989174569793
+      },
+      590
+    ],
+    [
+      "FlightTensor.PitchClass.5->ServoTensor.PowerDemand.6",
+      {
+        "short": 3.0332364076207368,
+        "long": 10.079989174569793
+      },
+      590
+    ]
+  ],
+  "metadata": {
+    "episode": "pretrain-online-demo",
+    "profileVersion": "battle-c172-synthetic-v1",
+    "learningMode": "sim_experiment",
+    "outcomes": 59
+  }
+}

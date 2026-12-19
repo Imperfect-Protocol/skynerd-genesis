@@ -1,0 +1,350 @@
+/**
+ * Stage A supervised pretraining (gap closure for plan §5.1 / Appendix
+ * B.9): a small deterministic MLP classifier trained with backprop on
+ * labelled simulator episodes, split by COMPLETE EPISODE, with frozen
+ * checkpoints and independent dataset/label/profile/model versioning.
+ * Features come only from measured runtime sensor channels — never from
+ * simulator truth fields.
+ */
+import { rngFromSeed } from "../core/seeded-rng.js";
+import { hashStable } from "../core/hash.js";
+import { Quaternion } from "../../core/quaternion.js";
+import { type AircraftProfile } from "../config/profile.js";
+import { type SensorFrame } from "../adapters/sensor-frame.js";
+import { SimulatorPlant, TRIM_COMMAND }
+  from "../adapters/simulator-adapter.js";
+import { type EpisodeId, episodeId }
+  from "../core/ids.js";
+import {
+  classificationMetrics, type ClassificationReport,
+} from "../evaluation/metrics.js";
+
+export const FEATURE_CHANNELS = [
+  "pitch", "bank", "roll_rate", "pitch_rate", "yaw_rate", "airspeed",
+  "vertical_speed", "altitude",
+] as const;
+
+export interface LabelledSample {
+  readonly episode: string;
+  readonly features: readonly number[];
+  readonly label: number;
+}
+
+export interface DatasetConfig {
+  readonly task: "PitchClass" | "BankClass";
+  readonly episodes: number;
+  readonly ticksPerEpisode: number;
+  readonly seedBase: number;
+}
+
+export interface Dataset {
+  readonly version: string;
+  readonly labelVersion: string;
+  readonly profileVersion: string;
+  readonly task: string;
+  readonly labels: readonly string[];
+  readonly samples: readonly LabelledSample[];
+}
+
+function nearestCentre(value: number, centres: readonly number[]): number {
+  let best = 0;
+  let bestDistance = Infinity;
+  for (let i = 0; i < centres.length; i++) {
+    const distance = Math.abs(value - centres[i]);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = i;
+    }
+  }
+  return best;
+}
+
+const FEATURE_SCALES: Record<string, number> = {
+  pitch: 0.35, bank: 0.7, roll_rate: 2.0, pitch_rate: 1.0, yaw_rate: 1.0,
+  airspeed: 40.0, vertical_speed: 8.0, altitude: 2000.0,
+};
+
+function featuresOf(frame: SensorFrame): number[] {
+  return FEATURE_CHANNELS.map((name) => frame.isValid(name)
+    ? frame.value(name) / FEATURE_SCALES[name] : 0.0);
+}
+
+/** Build a labelled dataset from complete deterministic episodes. */
+export function buildDataset(config: DatasetConfig,
+                            profile: AircraftProfile): Dataset {
+  const labels = config.task === "PitchClass"
+    ? ["strong nose-down", "nose-down", "slight down", "level", "slight up",
+       "nose-up", "strong nose-up"]
+    : ["steep left", "moderate left", "shallow left", "wings level",
+       "shallow right", "moderate right", "steep right"];
+  const centres = config.task === "PitchClass"
+    ? profile.pitchCentresRad : profile.bankCentresRad;
+  const samples: LabelledSample[] = [];
+  for (let episode = 0; episode < config.episodes; episode++) {
+    const id = `dataset-ep-${episode}`;
+    const plant = SimulatorPlantSafe(episodeId(id),
+      config.seedBase + episode, episode);
+    for (let tick = 0; tick < config.ticksPerEpisode; tick++) {
+      const command = Float64Array.from(TRIM_COMMAND);
+      // Excite attitude across the class range deterministically.
+      const phase = episode * 0.7;
+      command[0] = 0.22 * Math.sin(tick * 0.02 + phase)
+        + 0.12 * Math.sin(tick * 0.009 + phase * 2.0);
+      command[1] = 0.02485 + 0.16 * Math.sin(tick * 0.013 + phase)
+        + 0.08 * Math.cos(tick * 0.031 + phase * 0.5);
+      command[3] = 0.55 + 0.35 * Math.sin(tick * 0.01 + phase);
+      const frame = plant.step(command).frame;
+      const rawValue = frame.value(config.task === "PitchClass"
+        ? "pitch" : "bank");
+      samples.push({
+        episode: id,
+        features: featuresOf(frame),
+        label: nearestCentre(rawValue, centres),
+      });
+    }
+  }
+  const version = hashStable({
+    task: config.task, episodes: config.episodes,
+    ticks: config.ticksPerEpisode, seedBase: config.seedBase,
+    profile: profile.version,
+  });
+  return {
+    version,
+    labelVersion: `${config.task}-nearest-centre-v1`,
+    profileVersion: profile.version,
+    task: config.task,
+    labels,
+    samples,
+  };
+}
+
+function SimulatorPlantSafe(id: EpisodeId, seed: number, episode: number) {
+  // Episode 0 starts level; later episodes start with deterministic
+  // attitude perturbation so the dataset covers the class range.
+  const plant = new SimulatorPlant({ episodeId: id, seed, perturb: true });
+  if (episode > 0) {
+    const body = plant.aircraft.body;
+    const roll = ((episode % 5) - 2) * 0.18;
+    const pitch = (((episode * 3) % 5) - 2) * 0.06;
+    body.attitude = Quaternion.fromEuler(0, pitch, roll);
+  }
+  return plant;
+}
+
+/** Split samples by complete episode (never frame-level shuffling). */
+export function splitByEpisode(dataset: Dataset,
+                               trainEpisodes: number,
+                               valEpisodes: number):
+  { train: LabelledSample[]; validation: LabelledSample[];
+    test: LabelledSample[] } {
+  const episodes = [...new Set(dataset.samples.map((s) => s.episode))];
+  const trainSet = new Set(episodes.slice(0, trainEpisodes));
+  const valSet = new Set(episodes.slice(trainEpisodes,
+    trainEpisodes + valEpisodes));
+  return {
+    train: dataset.samples.filter((s) => trainSet.has(s.episode)),
+    validation: dataset.samples.filter((s) => valSet.has(s.episode)),
+    test: dataset.samples.filter((s) =>
+      !trainSet.has(s.episode) && !valSet.has(s.episode)),
+  };
+}
+
+export interface MlpSnapshot {
+  readonly version: string;
+  readonly inputSize: number;
+  readonly hiddenSize: number;
+  readonly outputSize: number;
+  readonly labels: readonly string[];
+  readonly w1: number[][];
+  readonly b1: number[];
+  readonly w2: number[][];
+  readonly b2: number[];
+  readonly metadata: {
+    readonly datasetVersion: string;
+    readonly labelVersion: string;
+    readonly profileVersion: string;
+    readonly modelVersion: string;
+  };
+}
+
+export interface TrainConfig {
+  readonly hiddenSize: number;
+  readonly epochs: number;
+  readonly learningRate: number;
+  readonly seed: number;
+  readonly modelVersion?: string;
+}
+
+export class MlpClassifier {
+  private w1: number[][];
+  private b1: number[];
+  private w2: number[][];
+  private b2: number[];
+  private frozen = false;
+  readonly inputSize: number;
+  readonly hiddenSize: number;
+  readonly outputSize: number;
+  readonly labels: readonly string[];
+  readonly metadata: MlpSnapshot["metadata"];
+
+  constructor(inputSize: number, hiddenSize: number, labels: readonly string[],
+              metadata: MlpSnapshot["metadata"], seed: number = 1) {
+    this.inputSize = inputSize;
+    this.hiddenSize = hiddenSize;
+    this.outputSize = labels.length;
+    this.labels = labels;
+    this.metadata = metadata;
+    const rng = rngFromSeed(seed);
+    const scale = (size: number): number => Math.sqrt(2.0 / size);
+    this.w1 = Array.from({ length: hiddenSize }, () =>
+      Array.from({ length: inputSize },
+        () => (rng.uniform() * 2 - 1) * scale(inputSize)));
+    this.b1 = new Array<number>(hiddenSize).fill(0.0);
+    this.w2 = Array.from({ length: labels.length }, () =>
+      Array.from({ length: hiddenSize },
+        () => (rng.uniform() * 2 - 1) * scale(hiddenSize)));
+    this.b2 = new Array<number>(labels.length).fill(0.0);
+  }
+
+  /** Forward pass; returns softmax probabilities. */
+  predictProbabilities(features: readonly number[]): number[] {
+    const hidden = this.hiddenActivations(features);
+    const logits = this.w2.map((row, c) => row.reduce(
+      (sum, weight, h) => sum + weight * hidden[h], this.b2[c]));
+    const max = Math.max(...logits);
+    const exps = logits.map((value) => Math.exp(value - max));
+    const total = exps.reduce((sum, value) => sum + value, 0);
+    return exps.map((value) => value / total);
+  }
+
+  predict(features: readonly number[]): number {
+    const probs = this.predictProbabilities(features);
+    return probs.indexOf(Math.max(...probs));
+  }
+
+  private hiddenActivations(features: readonly number[]): number[] {
+    return this.w1.map((row, h) => {
+      const sum = row.reduce((acc, weight, i) =>
+        acc + weight * features[i], this.b1[h]);
+      return Math.tanh(sum);
+    });
+  }
+
+  train(samples: readonly LabelledSample[], config: TrainConfig): void {
+    if (this.frozen) {
+      throw new Error("pretraining: classifier is frozen");
+    }
+    for (let epoch = 0; epoch < config.epochs; epoch++) {
+      for (const sample of samples) {
+        const hidden = this.hiddenActivations(sample.features);
+        const logits = this.w2.map((row, c) => row.reduce(
+          (sum, weight, h) => sum + weight * hidden[h], this.b2[c]));
+        const max = Math.max(...logits);
+        const exps = logits.map((value) => Math.exp(value - max));
+        const total = exps.reduce((sum, value) => sum + value, 0);
+        const probs = exps.map((value) => value / total);
+        const dLogits = probs.map((prob, c) =>
+          prob - (c === sample.label ? 1 : 0));
+        const dHidden = new Array<number>(this.hiddenSize).fill(0);
+        for (let c = 0; c < this.outputSize; c++) {
+          for (let h = 0; h < this.hiddenSize; h++) {
+            dHidden[h] += dLogits[c] * this.w2[c][h];
+            this.w2[c][h] -= config.learningRate * dLogits[c] * hidden[h];
+          }
+          this.b2[c] -= config.learningRate * dLogits[c];
+        }
+        for (let h = 0; h < this.hiddenSize; h++) {
+          const dPre = dHidden[h] * (1.0 - hidden[h] * hidden[h]);
+          for (let i = 0; i < this.inputSize; i++) {
+            this.w1[h][i] -= config.learningRate * dPre * sample.features[i];
+          }
+          this.b1[h] -= config.learningRate * dPre;
+        }
+      }
+    }
+  }
+
+  evaluate(samples: readonly LabelledSample[]): ClassificationReport {
+    const truth = samples.map((sample) => sample.label);
+    const predicted: number[] = [];
+    const confidence: number[] = [];
+    for (const sample of samples) {
+      const probs = this.predictProbabilities(sample.features);
+      const best = probs.indexOf(Math.max(...probs));
+      predicted.push(best);
+      confidence.push(probs[best]);
+    }
+    return classificationMetrics(this.labels, truth, predicted, confidence);
+  }
+
+  /** Freeze the checkpoint (no further training). */
+  freeze(): void {
+    this.frozen = true;
+  }
+
+  get isFrozen(): boolean {
+    return this.frozen;
+  }
+
+  snapshot(): MlpSnapshot {
+    return {
+      version: this.metadata.modelVersion,
+      inputSize: this.inputSize,
+      hiddenSize: this.hiddenSize,
+      outputSize: this.outputSize,
+      labels: [...this.labels],
+      w1: this.w1.map((row) => [...row]),
+      b1: [...this.b1],
+      w2: this.w2.map((row) => [...row]),
+      b2: [...this.b2],
+      metadata: { ...this.metadata },
+    };
+  }
+
+  static restore(snapshot: MlpSnapshot): MlpClassifier {
+    const model = new MlpClassifier(snapshot.inputSize,
+      snapshot.hiddenSize, snapshot.labels, snapshot.metadata, 1);
+    model.w1 = snapshot.w1.map((row) => [...row]);
+    model.b1 = [...snapshot.b1];
+    model.w2 = snapshot.w2.map((row) => [...row]);
+    model.b2 = [...snapshot.b2];
+    model.freeze();
+    return model;
+  }
+}
+
+export function trainAndFreeze(dataset: Dataset,
+                              split: { train: readonly LabelledSample[];
+                                       validation: readonly LabelledSample[];
+                                       test: readonly LabelledSample[] },
+                              config: TrainConfig):
+  { model: MlpClassifier; validation: ClassificationReport;
+    test: ClassificationReport } {
+  const modelVersion = config.modelVersion
+    ?? `mlp-${dataset.task.toLowerCase()}-v1`;
+  const model = new MlpClassifier(FEATURE_CHANNELS.length,
+    config.hiddenSize, dataset.labels, {
+      datasetVersion: dataset.version,
+      labelVersion: dataset.labelVersion,
+      profileVersion: dataset.profileVersion,
+      modelVersion,
+    }, config.seed);
+  model.train(split.train, config);
+  model.freeze();
+  return {
+    model,
+    validation: model.evaluate(split.validation),
+    test: model.evaluate(split.test),
+  };
+}
+
+export function classifierMetadata(dataset: Dataset,
+                                   config: TrainConfig): MlpSnapshot["metadata"] {
+  return {
+    datasetVersion: dataset.version,
+    labelVersion: dataset.labelVersion,
+    profileVersion: dataset.profileVersion,
+    modelVersion: config.modelVersion
+      ?? `mlp-${dataset.task.toLowerCase()}-v1`,
+  };
+}

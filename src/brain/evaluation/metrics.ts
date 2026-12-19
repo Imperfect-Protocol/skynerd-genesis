@@ -47,10 +47,6 @@ export function classificationMetrics(
   }
   let correct = 0;
   const classes: ClassMetrics[] = [];
-  for (letIndex(labels)) {
-    const c = letIndexResult;
-    void c;
-  }
   for (let c = 0; c < k; c++) {
     const tp = confusion[c][c];
     let rowSum = 0;
