@@ -46,6 +46,7 @@ import { AntiHebbianCompetition } from "../learning/anti-hebbian.js";
 import { ActiveFeatureSet, type FeatureCandidate }
   from "../mapping/active-feature-set.js";
 import { LearnedServoMap } from "../learning/servo-map.js";
+import { type PretrainedBrain } from "../learning/pretrained-brain.js";
 import { type Vec3 } from "../../core/vec.js";
 import {
   SensorFaultInjector, ActuatorFaultInjector,
@@ -79,6 +80,8 @@ export interface BrainFlightOptions {
   readonly sensorFaults?: SensorFaultConfig;
   readonly actuatorFaults?: ActuatorFaultConfig;
   readonly maxActiveFeatures?: number;
+  /** Frozen Stage A pretrained classifiers for perception initialisation. */
+  readonly pretrained?: PretrainedBrain;
 }
 
 export interface FlightMetrics {
@@ -153,6 +156,7 @@ export class BrainFlight {
   private readonly actuatorFaults: ActuatorFaultInjector | null;
   private readonly activeFeatures: ActiveFeatureSet | null;
   private readonly servoMap: LearnedServoMap | null;
+  private readonly pretrained: PretrainedBrain | undefined;
   readonly outcomes: OutcomeEvent[] = [];
   private readonly request: MissionRequest;
   private readonly decisionEvery = 10;
@@ -202,6 +206,7 @@ export class BrainFlight {
     this.errorTensor = new ErrorTensor(this.profile);
     this.evaluator = new OutcomeEvaluator(this.profile);
     this.learningMode = options.learningMode ?? "off";
+    this.pretrained = options.pretrained;
     this.ablations = options.ablations ?? {};
     this.antiHebbian = options.antiHebbian === true;
     this.contextAssociations = options.contextAssociations === true;
@@ -291,9 +296,12 @@ export class BrainFlight {
     if (this.pendingOutcome !== null) {
       this.closeOutcome(frame);
     }
-    const loc = this.location.observe(frame, frameId(`${this.tick}:loc`));
-    const flt = this.flight.observe(frame, frameId(`${this.tick}:flight`));
-    let en = this.energy.observe(frame, frameId(`${this.tick}:energy`));
+    const loc = this.location.observe(frame, frameId(`${this.tick}:loc`), {},
+      this.pretrained);
+    const flt = this.flight.observe(frame, frameId(`${this.tick}:flight`),
+      this.pretrained);
+    let en = this.energy.observe(frame, frameId(`${this.tick}:energy`),
+      this.pretrained);
     let ctrl = this.controls.observe(frame,
       frameId(`${this.tick}:controls`));
     let man = this.maneuver.observe(frame,
@@ -306,7 +314,8 @@ export class BrainFlight {
           !["aoa", "sideslip", "roll_rate", "yaw_rate", "load_factor"]
             .includes(name))),
         frame.truth);
-      en = this.energy.observe(stripped, frameId(`${this.tick}:energy`));
+      en = this.energy.observe(stripped, frameId(`${this.tick}:energy`),
+        this.pretrained);
     }
     if (this.ablations.controls === true) {
       ctrl = this.blankFrame(this.controls.spec, frame.tick,

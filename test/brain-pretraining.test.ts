@@ -8,8 +8,16 @@ import { classificationMetrics } from "../src/brain/evaluation/metrics.js";
 import { DEFAULT_PROFILE } from "../src/brain/config/profile.js";
 import {
   buildDataset, splitByEpisode, trainAndFreeze, MlpClassifier,
-  FEATURE_CHANNELS,
+  FEATURE_CHANNELS, featuresFromFrame, TASK_LABELS,
 } from "../src/brain/learning/pretraining.js";
+import { PretrainedBrain } from "../src/brain/learning/pretrained-brain.js";
+import { FlightTensor } from "../src/brain/tensors/flight.js";
+import { LocationTensor } from "../src/brain/tensors/location.js";
+import { EnergyTensor } from "../src/brain/tensors/energy.js";
+import { SensorFrame, UNITS, FRAMES, type ChannelReading }
+  from "../src/brain/adapters/sensor-frame.js";
+import { episodeId, frameId, sensorId, axisId }
+  from "../src/brain/core/ids.js";
 
 section("classification metrics: precision, recall, F1, confusion, ECE");
 {
@@ -108,6 +116,106 @@ section("deterministic training, freezing, checkpoint round-trip");
     + `${first.test.macroF1.toFixed(3)}`);
   check("learns the task above chance on held-out episodes",
     first.test.accuracy > 1 / dataset.labels.length);
+}
+
+section("Stage A tasks: altitude band and AoA-labelled stall margin");
+{
+  const altitude = buildDataset({
+    task: "AltitudeBand", episodes: 3, ticksPerEpisode: 30, seedBase: 6100,
+  }, DEFAULT_PROFILE);
+  check("altitude-band dataset uses the configured 8 bands",
+    altitude.labels.length === 8 && altitude.labels === TASK_LABELS.AltitudeBand
+    && altitude.samples.every((s) => s.label >= 0 && s.label < 8));
+  const stall = buildDataset({
+    task: "StallMargin", episodes: 3, ticksPerEpisode: 30, seedBase: 6200,
+  }, DEFAULT_PROFILE);
+  check("stall-margin dataset uses 6 physical classes and measured-only features",
+    stall.labels.length === 6 && stall.labels === TASK_LABELS.StallMargin
+    && stall.samples.every((s) => s.label >= 0 && s.label < 6
+      && s.features.length === FEATURE_CHANNELS.length)
+    && !(FEATURE_CHANNELS as readonly string[]).includes("aoa"));
+}
+
+section("frozen pretrained classifiers initialise the Astra tensors");
+{
+  const dataset = buildDataset({
+    task: "PitchClass", episodes: 5, ticksPerEpisode: 40, seedBase: 6300,
+  }, DEFAULT_PROFILE);
+  const split = splitByEpisode(dataset, 3, 1);
+  const trained = trainAndFreeze(dataset, split, {
+    hiddenSize: 6, epochs: 4, learningRate: 0.05, seed: 5,
+  });
+  const brain = new PretrainedBrain([{
+    task: "PitchClass", tensorId: "FlightTensor", axisId: "PitchClass",
+    snapshot: trained.model.snapshot(),
+  }]);
+  const restored = PretrainedBrain.fromJSON(
+    JSON.parse(JSON.stringify(brain.toJSON())));
+  check("pretrained brain round-trips its frozen checkpoints",
+    restored.has("PitchClass") && !restored.has("BankClass")
+    && restored.model("PitchClass")!.isFrozen);
+
+  const readings = new Map<string, ChannelReading>();
+  const values: Record<string, number> = {
+    altitude: 1500, airspeed: 38, vertical_speed: 0, throttle_position: 0.8,
+    pitch: 0.18, bank: 0.2, heading: 0.4, ground_track: 0.4,
+    turn_coordinator: 0, roll_rate: 0.1, pitch_rate: 0.05, yaw_rate: 0,
+    sideslip: 0, load_factor: 1,
+  };
+  for (const [name, value] of Object.entries(values)) {
+    readings.set(name, { value, valid: true, unit: UNITS.metres,
+      frame: FRAMES.world, confidence: 1, source: sensorId("test") });
+  }
+  const frame = new SensorFrame(episodeId("pretrain-int"), frameId("p0"), 0,
+    0.02, readings);
+  const flight = new FlightTensor(DEFAULT_PROFILE);
+  const withPretrained = flight.observe(frame, frameId("p0"), restored);
+  const probabilities = restored.probabilities("PitchClass", frame)!;
+  const pitchActivation = withPretrained.activation(flight.pitchClass.id);
+  check("pretrained PitchClass activation equals the frozen MLP probabilities",
+    pitchActivation.values.length === 7
+    && [...pitchActivation.values].every((v, i) =>
+      Math.abs(v - probabilities[i]) < 1e-12)
+    && pitchActivation.sourceIds[0] === "pretrained:PitchClass");
+  check("non-pretrained axes still use the deterministic encoder",
+    withPretrained.activation(flight.bankClass.id).sourceIds[0]
+      !== "pretrained:BankClass");
+  const plain = flight.observe(frame, frameId("p0"));
+  check("without pretrained brain the soft encoder is unchanged",
+    plain.activation(flight.pitchClass.id).sourceIds[0] === "test"
+    && plain.activation(flight.pitchClass.id).sourceIds[0]
+      !== "pretrained:PitchClass");
+
+  // Energy StallMargin: pretrained predicts from instruments only (no AoA
+  // sensor channel needed at inference).
+  const stallData = buildDataset({
+    task: "StallMargin", episodes: 3, ticksPerEpisode: 30, seedBase: 6400,
+  }, DEFAULT_PROFILE);
+  const stallTrained = trainAndFreeze(stallData,
+    splitByEpisode(stallData, 2, 1), {
+      hiddenSize: 5, epochs: 3, learningRate: 0.05, seed: 2,
+    });
+  const stallBrain = new PretrainedBrain([{
+    task: "StallMargin", tensorId: "EnergyTensor", axisId: "StallMargin",
+    snapshot: stallTrained.model.snapshot(),
+  }]);
+  const noAoa = new SensorFrame(frame.episodeId, frame.frameId, frame.tick,
+    frame.dt, new Map([...frame.readings].filter(([name]) => name !== "aoa")));
+  const energy = new EnergyTensor(DEFAULT_PROFILE);
+  const energyOut = energy.observe(noAoa, frameId("p0"), stallBrain);
+  const stallProbabilities = stallBrain.probabilities("StallMargin", noAoa)!;
+  const stallActivation = energyOut.activation(energy.stallMargin.id);
+  check("pretrained StallMargin works without an AoA sensor channel",
+    !stallActivation.isUnknown()
+    && stallActivation.sourceIds[0] === "pretrained:StallMargin"
+    && Math.abs(stallActivation.value(0) - stallProbabilities[0]) < 1e-12);
+  const location = new LocationTensor(DEFAULT_PROFILE);
+  const locOut = location.observe(frame, frameId("p0"), {}, restored);
+  check("pretrained brain leaves unmatched Location axes to the encoder",
+    locOut.activation(location.altitudeBand.id).sourceIds[0]
+      !== "pretrained:AltitudeBand");
+  void axisId;
+  void featuresFromFrame;
 }
 
 finish("brain-pretraining.test");

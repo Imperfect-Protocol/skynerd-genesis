@@ -11,6 +11,7 @@ import {
 } from "../core/ids.js";
 import { type SensorFrame } from "../adapters/sensor-frame.js";
 import { type AircraftProfile } from "../config/profile.js";
+import { type PretrainedBrain } from "../learning/pretrained-brain.js";
 import { softScalar, cyclicSectors } from "./encoding.js";
 import {
   assembleFrame, confidenceSpec, confidenceActivation, unknownActivation,
@@ -90,7 +91,8 @@ export class FlightTensor {
     ], "Encoder", modelVersion("flight-v1"), this.profile.version);
   }
 
-  observe(frame: SensorFrame, id: FrameId): TensorFrame {
+  observe(frame: SensorFrame, id: FrameId,
+          pretrained?: PretrainedBrain): TensorFrame {
     const tick = frame.tick;
     const activations = new Map<AxisId, AxisActivation>();
     const scalar = (spec: AxisSpec, channel: string,
@@ -105,8 +107,30 @@ export class FlightTensor {
           unknownActivation(spec, tick, `${channel}-missing`));
       }
     };
-    scalar(this.pitchClass, "pitch", this.profile.pitchCentresRad);
-    scalar(this.bankClass, "bank", this.profile.bankCentresRad);
+    // Stage A pretrained classifiers (frozen): when present they
+    // initialise the encoder; otherwise the deterministic soft encoder.
+    const pretrainedAxis = (spec: AxisSpec, task: string): boolean => {
+      if (pretrained === undefined || !pretrained.has(task)) {
+        return false;
+      }
+      const probabilities = pretrained.probabilities(task, frame);
+      if (probabilities === null
+          || probabilities.length !== spec.cardinality) {
+        return false;
+      }
+      activations.set(spec.id, AxisActivation.create(spec, probabilities, {
+        observedAtTick: tick,
+        confidence: Math.max(...probabilities),
+        sourceIds: [`pretrained:${task}`],
+      }));
+      return true;
+    };
+    if (!pretrainedAxis(this.pitchClass, "PitchClass")) {
+      scalar(this.pitchClass, "pitch", this.profile.pitchCentresRad);
+    }
+    if (!pretrainedAxis(this.bankClass, "BankClass")) {
+      scalar(this.bankClass, "bank", this.profile.bankCentresRad);
+    }
     const heading = frame.get("heading");
     if (heading !== undefined && heading.valid) {
       activations.set(this.headingSector.id, AxisActivation.create(

@@ -14,6 +14,7 @@ import {
 import { type SimTick } from "../core/sim-time.js";
 import { type SensorFrame } from "../adapters/sensor-frame.js";
 import { type AircraftProfile } from "../config/profile.js";
+import { type PretrainedBrain } from "../learning/pretrained-brain.js";
 import { softScalar, cyclicSectors, oneHot } from "./encoding.js";
 import {
   assembleFrame, confidenceSpec, unknownActivation,
@@ -80,13 +81,28 @@ export class LocationTensor {
   }
 
   observe(frame: SensorFrame, id: FrameId,
-          context: LocationContext = {}): TensorFrame {
+          context: LocationContext = {},
+          pretrained?: PretrainedBrain): TensorFrame {
     const tick: SimTick = frame.tick;
     const activations = new Map<AxisId, AxisActivation>();
 
-    // Altitude band: 8 physical bands + explicit unknown slot.
+    // Altitude band: 8 physical bands + explicit unknown slot. A frozen
+    // Stage A pretrained classifier initialises the encoder when present.
     const altitude = frame.get("altitude");
-    if (altitude !== undefined && altitude.valid) {
+    const pretrainedBand = pretrained?.probabilities("AltitudeBand", frame);
+    if (pretrainedBand !== null && pretrainedBand !== undefined
+        && pretrainedBand.length === 8) {
+      const values = new Float64Array(9);
+      for (let i = 0; i < 8; i++) {
+        values[i] = pretrainedBand[i];
+      }
+      activations.set(this.altitudeBand.id, AxisActivation.create(
+        this.altitudeBand, values, {
+          observedAtTick: tick,
+          confidence: Math.max(...pretrainedBand),
+          sourceIds: ["pretrained:AltitudeBand"],
+        }));
+    } else if (altitude !== undefined && altitude.valid) {
       const feet = mToFt(altitude.value);
       const edges = this.profile.altitudeBandEdgesFt;
       let band = 0;

@@ -13,6 +13,7 @@ import {
 } from "../core/ids.js";
 import { type SensorFrame } from "../adapters/sensor-frame.js";
 import { type AircraftProfile } from "../config/profile.js";
+import { type PretrainedBrain } from "../learning/pretrained-brain.js";
 import { softScalar } from "./encoding.js";
 import {
   assembleFrame, confidenceSpec, confidenceActivation, unknownActivation,
@@ -95,7 +96,8 @@ export class EnergyTensor {
     ], "Encoder", modelVersion("energy-v1"), this.profile.version);
   }
 
-  observe(frame: SensorFrame, id: FrameId): TensorFrame {
+  observe(frame: SensorFrame, id: FrameId,
+          pretrained?: PretrainedBrain): TensorFrame {
     const tick = frame.tick;
     const activations = new Map<AxisId, AxisActivation>();
 
@@ -149,9 +151,25 @@ export class EnergyTensor {
         unknownActivation(this.energyTrend, tick, "energy-trend-inputs"));
     }
 
-    // Stall margin: AoA relative to the profile's synthetic critical AoA.
+    // Stall margin: a frozen Stage A pretrained classifier (trained
+    // from simulator AoA labels, inferring from measured instruments
+    // only) initialises this encoder when present; otherwise AoA
+    // relative to the profile's synthetic critical AoA.
     const aoa = frame.get("aoa");
-    if (aoa !== undefined && aoa.valid) {
+    const pretrainedStall = pretrained?.probabilities("StallMargin", frame);
+    if (pretrainedStall !== null && pretrainedStall !== undefined
+        && pretrainedStall.length === 6) {
+      const values = new Float64Array(8);
+      for (let i = 0; i < 6; i++) {
+        values[i] = pretrainedStall[i];
+      }
+      activations.set(this.stallMargin.id, AxisActivation.create(
+        this.stallMargin, values, {
+          observedAtTick: tick,
+          confidence: Math.max(...pretrainedStall),
+          sourceIds: ["pretrained:StallMargin"],
+        }));
+    } else if (aoa !== undefined && aoa.valid) {
       const physical = softScalar(aoa.value,
         this.profile.stallMarginAoaCentresRad);
       const values = new Float64Array(8);

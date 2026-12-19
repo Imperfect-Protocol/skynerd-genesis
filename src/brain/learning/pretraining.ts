@@ -30,8 +30,14 @@ export interface LabelledSample {
   readonly label: number;
 }
 
+export type PretrainTask =
+  | "PitchClass"
+  | "BankClass"
+  | "AltitudeBand"
+  | "StallMargin";
+
 export interface DatasetConfig {
-  readonly task: "PitchClass" | "BankClass";
+  readonly task: PretrainTask;
   readonly episodes: number;
   readonly ticksPerEpisode: number;
   readonly seedBase: number;
@@ -64,21 +70,52 @@ const FEATURE_SCALES: Record<string, number> = {
   airspeed: 40.0, vertical_speed: 8.0, altitude: 2000.0,
 };
 
-function featuresOf(frame: SensorFrame): number[] {
+/** Inference features for a frame — measured runtime channels ONLY
+ *  (never AoA truth, never force channels that are not sensed). */
+export function featuresFromFrame(frame: SensorFrame): number[] {
   return FEATURE_CHANNELS.map((name) => frame.isValid(name)
     ? frame.value(name) / FEATURE_SCALES[name] : 0.0);
+}
+
+export const TASK_LABELS: Readonly<Record<PretrainTask, readonly string[]>> = {
+  PitchClass: ["strong nose-down", "nose-down", "slight down", "level",
+    "slight up", "nose-up", "strong nose-up"],
+  BankClass: ["steep left", "moderate left", "shallow left", "wings level",
+    "shallow right", "moderate right", "steep right"],
+  AltitudeBand: ["under 500 ft", "500-1000 ft", "1000-2000 ft",
+    "2000-3000 ft", "3000-4000 ft", "4000-5000 ft", "5000-6000 ft",
+    "above 6000 ft"],
+  StallMargin: ["comfortable", "reducing", "caution", "warning", "critical",
+    "stalled"],
+};
+
+function taskLabel(task: PretrainTask, frame: SensorFrame,
+                   profile: AircraftProfile): number {
+  switch (task) {
+    case "PitchClass":
+      return nearestCentre(frame.value("pitch"), profile.pitchCentresRad);
+    case "BankClass":
+      return nearestCentre(frame.value("bank"), profile.bankCentresRad);
+    case "AltitudeBand": {
+      const feet = frame.value("altitude") * 3.28084;
+      const edges = profile.altitudeBandEdgesFt;
+      let band = 0;
+      while (band < edges.length && feet >= edges[band]) {
+        band += 1;
+      }
+      return band;
+    }
+    case "StallMargin":
+      // Simulator AoA truth is a LABEL ORACLE ONLY — never a feature.
+      return nearestCentre(frame.truth?.alphaRad ?? 0.0,
+        profile.stallMarginAoaCentresRad);
+  }
 }
 
 /** Build a labelled dataset from complete deterministic episodes. */
 export function buildDataset(config: DatasetConfig,
                             profile: AircraftProfile): Dataset {
-  const labels = config.task === "PitchClass"
-    ? ["strong nose-down", "nose-down", "slight down", "level", "slight up",
-       "nose-up", "strong nose-up"]
-    : ["steep left", "moderate left", "shallow left", "wings level",
-       "shallow right", "moderate right", "steep right"];
-  const centres = config.task === "PitchClass"
-    ? profile.pitchCentresRad : profile.bankCentresRad;
+  const labels = TASK_LABELS[config.task];
   const samples: LabelledSample[] = [];
   for (let episode = 0; episode < config.episodes; episode++) {
     const id = `dataset-ep-${episode}`;
@@ -94,12 +131,10 @@ export function buildDataset(config: DatasetConfig,
         + 0.08 * Math.cos(tick * 0.031 + phase * 0.5);
       command[3] = 0.55 + 0.35 * Math.sin(tick * 0.01 + phase);
       const frame = plant.step(command).frame;
-      const rawValue = frame.value(config.task === "PitchClass"
-        ? "pitch" : "bank");
       samples.push({
         episode: id,
-        features: featuresOf(frame),
-        label: nearestCentre(rawValue, centres),
+        features: featuresFromFrame(frame),
+        label: taskLabel(config.task, frame, profile),
       });
     }
   }
@@ -110,13 +145,15 @@ export function buildDataset(config: DatasetConfig,
   });
   return {
     version,
-    labelVersion: `${config.task}-nearest-centre-v1`,
+    labelVersion: `${config.task}-teacher-v1`,
     profileVersion: profile.version,
     task: config.task,
     labels,
     samples,
   };
 }
+
+
 
 function SimulatorPlantSafe(id: EpisodeId, seed: number, episode: number) {
   // Episode 0 starts level; later episodes start with deterministic

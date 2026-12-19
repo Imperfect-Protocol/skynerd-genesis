@@ -1,5 +1,37 @@
 # Implementation progress
 
+## Boot dialog pretraining: Stage A backpropagation (plan §5.1)
+
+- The initial Flight School dialog (`src/app/main.ts` `bootTraining`) now
+  runs **Stage A supervised pretraining with backpropagation** via
+  `src/app/boot-pretrain.ts` (`BootPretrainer`) instead of the legacy
+  Hebbian classroom:
+  - four independent MLP classifiers — `FlightTensor · PitchClass`,
+    `FlightTensor · BankClass`, `LocationTensor · AltitudeBand`,
+    `EnergyTensor · StallMargin` (the last trained from simulator AoA
+    truth labels but inferring from measured instruments only) — trained
+    deterministically on labelled episodes split by complete episode;
+  - per-task validation accuracy and held-out test metrics
+    (precision/recall/F1/confusion/ECE) recorded; checkpoints frozen;
+  - boot table shows `tensor · task | backprop epoch | val accuracy`;
+    the ten cubes fill from per-tensor validation accuracy (pretrained
+    tensors) / progress (deterministic encoders).
+- `src/brain/learning/pretrained-brain.ts`: frozen `PretrainedBrain`
+  bundle; `FlightTensor`, `LocationTensor` and `EnergyTensor` accept it
+  as an optional frozen encoder initialisation (deterministic soft
+  encoders remain the fallback when no checkpoint exists);
+  `AstraMonitor` / `BrainFlight` accept and report it.
+- Stage B remains separate: reward-modulated Hebbian/STDP online
+  learning runs during flight (shadow / sim_experiment) and never
+  updates the frozen pretrained perception models. The legacy flight
+  control stack starts from its deterministic priors (no Hebbian
+  pretraining) and adapts online; legacy `BootTrainer` remains only for
+  the probe tools.
+- Tests: `test/brain-pretraining.test.ts` (new tasks + frozen tensor
+  integration), `test/brain-boot-pretrain.test.ts` (chunked deterministic
+  backprop pretraining, freezing, early stop, monitor wiring). Final
+  suite: **691 checks passed, 0 failed**; both tsc configs compile.
+
 ## Graphics pipeline migration to `imperfect-graphics`
 
 - The local rendering pipeline (`src/pipeline/**`, 21 files) was deleted;

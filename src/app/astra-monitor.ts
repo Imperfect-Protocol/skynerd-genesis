@@ -41,6 +41,8 @@ import { ActiveFeatureSet, type FeatureCandidate }
   from "../brain/mapping/active-feature-set.js";
 import { defaultMissionRequest }
   from "../brain/adapters/brain-flight.js";
+import { type PretrainedBrain }
+  from "../brain/learning/pretrained-brain.js";
 import { SURFACE_LIMITS } from "../physics/surfaces.js";
 
 export interface AstraAxisLine {
@@ -87,6 +89,8 @@ export interface AstraSnapshot {
    *  with while the classroom trains. */
   readonly activity: Readonly<Record<string, number>>;
   readonly learning: AstraLearningView;
+  /** Frozen Stage A pretrained classifiers active in this monitor. */
+  readonly pretrainedTasks: readonly string[];
   readonly mission: {
     readonly valid: boolean;
     readonly rejectionReason?: string;
@@ -170,6 +174,7 @@ export class AstraMonitor {
   private readonly activeFeatures: ActiveFeatureSet;
   private readonly servoMap: LearnedServoMap;
   private readonly request: MissionRequest;
+  private readonly pretrained: PretrainedBrain | null;
   private readonly episode = episodeId("ui-astra-monitor");
   private snapshot: AstraSnapshot | null = null;
   private lastDecisionTick = -1;
@@ -184,8 +189,10 @@ export class AstraMonitor {
   private readonly activityEma = new Map<string, number>();
 
   constructor(profile: AircraftProfile = DEFAULT_PROFILE,
-              request?: MissionRequest) {
+              request?: MissionRequest,
+              pretrained?: PretrainedBrain | null) {
     this.request = request ?? defaultMissionRequest();
+    this.pretrained = pretrained ?? null;
     this.location = new LocationTensor(profile);
     this.flight = new FlightTensor(profile);
     this.energy = new EnergyTensor(profile);
@@ -242,9 +249,13 @@ export class AstraMonitor {
     const frame = observeAircraft(aircraft, this.world, this.episode,
       frameId(`ui-frame-${tick}`), tick, 0.02,
       { syntheticAerodynamicChannels: true });
-    const loc = this.location.observe(frame, frameId(`ui-${tick}:loc`));
-    const flt = this.flight.observe(frame, frameId(`ui-${tick}:flight`));
-    const en = this.energy.observe(frame, frameId(`ui-${tick}:energy`));
+    const pretrained = this.pretrained ?? undefined;
+    const loc = this.location.observe(frame, frameId(`ui-${tick}:loc`), {},
+      pretrained);
+    const flt = this.flight.observe(frame, frameId(`ui-${tick}:flight`),
+      pretrained);
+    const en = this.energy.observe(frame, frameId(`ui-${tick}:energy`),
+      pretrained);
     const ctrl = this.controls.observe(frame,
       frameId(`ui-${tick}:controls`));
     const man = this.maneuver.observe(frame, frameId(`ui-${tick}:maneuver`));
@@ -377,6 +388,7 @@ export class AstraMonitor {
       },
       tensors,
       activity,
+      pretrainedTasks: this.pretrained?.tasks() ?? [],
       learning: {
         mode: this.hebbian.mode,
         weights: this.hebbian.store.keys().length,

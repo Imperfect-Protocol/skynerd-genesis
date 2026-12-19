@@ -1,4 +1,9 @@
 /**
+ * LEGACY (kept for the frozen legacy-stack probes in tools/): the boot
+ * dialog no longer uses this Hebbian classroom — it now runs Stage A
+ * supervised backpropagation pretraining in `boot-pretrain.ts` (plan
+ * §5.1). This class remains only for the legacy BootTrainer probes.
+ *
  * THE BOOT PRE-LEARNING — THE EVOLUTIONARY CLASSROOM: the flight
  * school runs OFFLINE, before the main scene ever appears — and the
  * class is a FLOCK. One instructor, many students: every repetition
