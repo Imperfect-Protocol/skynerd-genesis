@@ -54,6 +54,7 @@ export interface ProfileInput {
   readonly attitudeRegimeBankRad?: number;
   readonly attitudeRegimePitchRad?: number;
   readonly invertedBankRad?: number;
+  readonly missionAltitudeDeltaCentresM?: readonly number[];
   // Synthetic-model envelope (deterministic guard; never trainable).
   readonly envelope?: {
     readonly maxBankRad: number;
@@ -99,6 +100,7 @@ export class AircraftProfile {
   readonly attitudeRegimeBankRad: number;
   readonly attitudeRegimePitchRad: number;
   readonly invertedBankRad: number;
+  readonly missionAltitudeDeltaCentresM: readonly number[];
   readonly envelope: {
     readonly maxBankRad: number;
     readonly minPitchRad: number;
@@ -163,6 +165,8 @@ export class AircraftProfile {
     this.attitudeRegimeBankRad = input.attitudeRegimeBankRad ?? 60 * deg;
     this.attitudeRegimePitchRad = input.attitudeRegimePitchRad ?? 30 * deg;
     this.invertedBankRad = input.invertedBankRad ?? 120 * deg;
+    this.missionAltitudeDeltaCentresM = input.missionAltitudeDeltaCentresM
+      ?? [-500, -250, -100, 0, 100, 250, 500];
     this.envelope = input.envelope ?? {
       maxBankRad: 50 * deg,       // guardian DANGER_BANK_RAD (synthetic)
       minPitchRad: -15 * deg,     // guardian DANGER_PITCH_RAD (synthetic)
@@ -204,6 +208,7 @@ export class AircraftProfile {
       ["maneuverWindowsS", this.maneuverWindowsS],
       ["turnSeverityStdRateEdges", this.turnSeverityStdRateEdges],
       ["verticalModeEdgesMps", this.verticalModeEdgesMps],
+      ["missionAltitudeDeltaCentresM", this.missionAltitudeDeltaCentresM],
     ];
     for (const [name, values] of tables) {
       if (values.length < 2 || !allFinite(values) || !strictlyAscending(values)) {
