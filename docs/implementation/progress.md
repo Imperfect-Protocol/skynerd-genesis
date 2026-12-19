@@ -151,7 +151,19 @@ with the existing commands:
 Final suite: **655 checks passed, 0 failed**; original 236 frozen-stack
 checks unchanged.
 
-## UX update — all tensors in the live AI State table
+## UX update — all tensors in the live AI State table and boot dialog
+
+- **Boot dialog (initial Flight School screen)**: `src/app/boot-brain.ts`
+  now draws TEN cubes — Mission, Intuition, Location, Flight, Energy,
+  Controls, Maneuver, Servo, ActuatorFeedback, Error — in three tiers
+  (perception / proposals / action+evaluation) with synapses following
+  the plan §2.1 dataflow (Intuition never receives the servo command).
+  Cube fill is the per-tensor classification-confidence EMA accumulated
+  across the whole classroom session (`BootTrainer.monitorSubject` feeds a
+  read-only `AstraMonitor` on the champion student's live aircraft).
+  The legacy 8-cube layout and `tensorCounts` were removed.
+- The live AI State table continues to show all ten Astra tensors during
+  school learning and drone-attack flight (previous UX commit).
 
 - `src/app/astra-monitor.ts`: read-only `AstraMonitor` observing any live
   `Aircraft` at the 5 Hz decision cadence (perception → Mission/Intuition →

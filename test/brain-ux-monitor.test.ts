@@ -5,6 +5,7 @@
  */
 import { check, section, finish } from "./harness.js";
 import { AstraMonitor } from "../src/app/astra-monitor.js";
+import { ASTRA_CUBE_SPOTS } from "../src/app/boot-brain.js";
 import { SimulatorPlant, TRIM_COMMAND }
   from "../src/brain/adapters/simulator-adapter.js";
 import { episodeId } from "../src/brain/core/ids.js";
@@ -14,6 +15,17 @@ const EXPECTED_TENSORS = [
   "EnergyTensor", "ControlsTensor", "ManeuverTensor", "ServoTensor",
   "ActuatorFeedbackTensor", "ErrorTensor",
 ];
+
+section("boot dialog brain view shows all ten Astra tensors");
+{
+  check("boot brain layout has one cube per Astra tensor",
+    ASTRA_CUBE_SPOTS.length === EXPECTED_TENSORS.length
+    && EXPECTED_TENSORS.every((id) =>
+      ASTRA_CUBE_SPOTS.some((spot) => spot.id === id)));
+  check("every boot cube has an output-axis dimension label",
+    ASTRA_CUBE_SPOTS.every((spot) => spot.dims.startsWith("\u2192")
+      && spot.dims.length > 1));
+}
 
 section("AstraMonitor shows every tensor live without touching controls");
 {
@@ -76,11 +88,17 @@ section("AstraMonitor shows every tensor live without touching controls");
     && finalSnapshot.learning.proposed >= 0);
   check("decisions advance only on decision windows",
     finalSnapshot.decisionCount === 6
-    && monitor.update(plant.aircraft, 65) === finalSnapshot
-    && monitor.update(plant.aircraft, 69) === finalSnapshot);
-  const next = monitor.update(plant.aircraft, 70);
+    && monitor.update(plant.aircraft, 55) === finalSnapshot
+    && monitor.update(plant.aircraft, 59) === finalSnapshot);
+  const next = monitor.update(plant.aircraft, 60);
   check("next decision window produces a new snapshot",
     next !== null && next.decisionCount === 7);
+  check("per-tensor activity EMA present and bounded",
+    finalSnapshot.tensors.every((tensor) => {
+      const value = finalSnapshot.activity[tensor.id];
+      return typeof value === "number" && value >= 0 && value <= 1;
+    })
+    && Object.values(finalSnapshot.activity).some((value) => value > 0));
 }
 
 finish("brain-ux-monitor.test");

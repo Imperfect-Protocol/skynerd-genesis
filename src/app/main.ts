@@ -51,7 +51,7 @@ import type { ControlMode } from "../learning/guardian.js";
 import { controlModeLabel } from "../learning/guardian.js";
 import { FlightInstruments } from "../learning/instruments.js";
 import { TRIM_SPEED } from "../learning/flight.js";
-import { drawBrainView, tensorCounts } from "./boot-brain.js";
+import { drawBrainView } from "./boot-brain.js";
 import { ServoPolicy } from "../learning/servo-tensor.js";
 import type { Scene, SceneAircraft } from "./scene.js";
 import { LandUse } from "./land.js";
@@ -1488,6 +1488,12 @@ async function bootTraining(): Promise<void> {
   els.bootDone.onclick = () => { trainer.finishNow(); };
   let done = false;
   const t0 = performance.now();
+  // The Astra cube view: one read-only monitor per training aircraft,
+  // with a persistent activity EMA so the ten cubes fill over the whole
+  // classroom session.
+  let bootMonitor: AstraMonitor | null = null;
+  let bootAircraft: Aircraft | null = null;
+  const bootActivity: Record<string, number> = {};
   while (!done) {
     // Chunked: the browser keeps painting the dialog between chunks —
     // the cubes rotate and the synapses pulse while the tensors fill.
@@ -1495,8 +1501,23 @@ async function bootTraining(): Promise<void> {
     const progress = trainer.runChunk(14.0);
     renderBootTable(progress.rows);
     els.bootFill.style.width = `${(progress.fraction * 100.0).toFixed(1)}%`;
+    const subject = trainer.monitorSubject;
+    if (subject !== null) {
+      if (bootMonitor === null || bootAircraft !== subject.aircraft) {
+        bootMonitor = new AstraMonitor();
+        bootAircraft = subject.aircraft;
+      }
+      const snapshot = bootMonitor.update(subject.aircraft, subject.tick);
+      if (snapshot !== null) {
+        for (const tensor of snapshot.tensors) {
+          const previous = bootActivity[tensor.id] ?? 0.0;
+          const current = snapshot.activity[tensor.id] ?? 0.0;
+          bootActivity[tensor.id] = previous + 0.05 * (current - previous);
+        }
+      }
+    }
     drawBrainView(els.bootBrain, (performance.now() - t0) / 1000.0,
-                  tensorCounts(trainer.policy));
+                  bootActivity);
     done = progress.done;
   }
   // THE BRAIN TRANSPLANT: separate copies of the trained tensors for the

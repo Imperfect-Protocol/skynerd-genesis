@@ -82,6 +82,10 @@ export interface AstraSnapshot {
   readonly simTick: number;
   readonly decision: AstraDecisionView;
   readonly tensors: readonly AstraTensorView[];
+  /** Per-tensor activity EMA (0..1): how confidently each tensor is
+   *  classifying right now — this is what the boot dialog's cubes fill
+   *  with while the classroom trains. */
+  readonly activity: Readonly<Record<string, number>>;
   readonly learning: AstraLearningView;
   readonly mission: {
     readonly valid: boolean;
@@ -176,6 +180,8 @@ export class AstraMonitor {
   private pendingKeys: string[] = [];
   private lastModulator: number | null = null;
   private lastGateReason: string | null = null;
+  /** Per-tensor activity EMA — the boot dialog's cube fill. */
+  private readonly activityEma = new Map<string, number>();
 
   constructor(profile: AircraftProfile = DEFAULT_PROFILE,
               request?: MissionRequest) {
@@ -221,7 +227,7 @@ export class AstraMonitor {
       return this.snapshot;
     }
     const firstObservation = this.snapshot === null;
-    if (!firstObservation && tick % 10 !== 0) {
+    if (!firstObservation && tick - this.lastDecisionTick < 10) {
       return this.snapshot;
     }
     if (tick < this.lastDecisionTick) {
@@ -345,6 +351,18 @@ export class AstraMonitor {
       feedback, errorFrame,
     ];
     const tensors = frames.map(tensorView);
+    const activity: Record<string, number> = {};
+    for (const tensor of tensors) {
+      const instant = tensor.axes
+        .filter((axis) => axis.axis !== "Confidence")
+        .map((axis) => axis.unknown ? 0.0 : axis.confidence);
+      const mean = instant.length === 0 ? 0.0
+        : instant.reduce((sum, value) => sum + value, 0) / instant.length;
+      const previous = this.activityEma.get(tensor.id) ?? 0.0;
+      const next = previous + 0.05 * (mean - previous);
+      this.activityEma.set(tensor.id, next);
+      activity[tensor.id] = next;
+    }
     this.snapshot = {
       decisionCount: this.decisionCount,
       simTick: tick,
@@ -358,6 +376,7 @@ export class AstraMonitor {
         recoveryProfile: reference.recoveryProfile,
       },
       tensors,
+      activity,
       learning: {
         mode: this.hebbian.mode,
         weights: this.hebbian.store.keys().length,

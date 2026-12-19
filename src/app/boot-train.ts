@@ -34,6 +34,7 @@ import { ServoPolicy } from "../learning/servo-tensor.js";
 import { NumpyPcg64 } from "../core/rng.js";
 import { RNG0_STATE, RNG0_INC } from "../learning/school.js";
 import { TRIM_SPEED } from "../learning/flight.js";
+import type { Aircraft } from "../physics/aircraft.js";
 
 /** The class's size: TEN students fly each repetition. The genetic
  *  selection keeps the five best and weaves five new children from
@@ -129,6 +130,8 @@ export class BootTrainer {
   /** The round currently in the air (null = the schedule hands out
    *  the next one). */
   private current: BootRound | null = null;
+  /** The champion's index in the flock (after the last selection). */
+  private championIndex = 0;
   /** The round-robin's position: which lesson of the curriculum the
    *  next repetition flies. */
   private roundIndex = 0;
@@ -170,6 +173,26 @@ export class BootTrainer {
       }
     }
     return this.flock[best];
+  }
+
+  /** The read-only Astra monitor subject: the champion student's
+   *  shadow flight while it is in the air (otherwise the round's first
+   *  live student; null between rounds). Feeds the boot dialog's Astra
+   * cube view — never the controls. */
+  get monitorSubject(): { aircraft: Aircraft; tick: number } | null {
+    const round = this.current;
+    if (round === null) {
+      return null;
+    }
+    let index = this.championIndex;
+    if (!round.live[index]) {
+      index = round.live.findIndex((live) => live);
+      if (index < 0) {
+        return null;
+      }
+    }
+    const flight = round.flights[index];
+    return { aircraft: flight.aircraft, tick: flight.tick };
   }
 
   /** The trained brain — a fresh copy of the champion's tensors,
@@ -315,6 +338,7 @@ export class BootTrainer {
       grade * FITNESS_ALPHA + this.fitness[s] * (1.0 - FITNESS_ALPHA));
     const rank = [...this.flock.keys()].sort(
       (a, b) => composite[b] - composite[a]);
+    this.championIndex = rank[0];
     // The running fitness follows each student's grades (the EMA the
     // champion and the selection read).
     for (let s = 0; s < this.flock.length; s++) {
