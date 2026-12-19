@@ -35,9 +35,11 @@
   Energy StallMargin); all ten tensor rows and the full lesson set are
   shown, but Controls force, Maneuver sequence, Intuition and Mission
   remain deterministic/rule-based encoders in v0.1. Lesson supervision
-  uses the instructor's maneuver phase as the known outcome; graded
-  flight performance is not itself a differentiable target. The dialog
-  never ends on its own; `?pretrain_iterations=N` auto-presses DONE
-  after N chunks for tests.
+  uses the instructor's commanded servo stops (or hold) as the known
+  output; graded flight performance is not itself a differentiable
+  target. The boot bar averages only those measured scenario outputs,
+  so untrained/rule-based tensor rows do not vote. The dialog never
+  ends on its own; `?pretrain_iterations=N` auto-presses DONE after N
+  chunks for tests.
 - Wall-clock profiling is reported separately and never enters neural
   simulation time or deterministic hashes.

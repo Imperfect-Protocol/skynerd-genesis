@@ -1,11 +1,14 @@
 /**
  * Boot dialog Stage A pretraining tests: the endless grouped Flight
  * School curriculum — deterministic tensor classifications, then lesson
- * groups whose known outcomes backprop through trusted tensor outputs
- * and into the tensors themselves — freezes at DONE.
+ * groups whose SERVO OUTPUTS backprop through trusted tensor outputs
+ * and into the tensors themselves — freezes at DONE. The bar reports
+ * the total accuracy measured at each scenario's own output.
  */
 import { check, section, finish } from "./harness.js";
-import { BootPretrainer } from "../src/app/boot-pretrain.js";
+import { BootPretrainer, totalAccuracyOf }
+  from "../src/app/boot-pretrain.js";
+import { SERVO_LABELS } from "../src/app/lesson-samples.js";
 import { PRETRAIN_GROUPS } from "../src/app/boot-groups.js";
 import { AstraMonitor } from "../src/app/astra-monitor.js";
 import { FlightSchool } from "../src/learning/school.js";
@@ -45,7 +48,8 @@ section("boot dialog backtrains endlessly until DONE");
   const trainer = new BootPretrainer(SMALL);
   const first = trainer.runChunk(0);
   check("chunked work paints progress without ending the classroom",
-    !first.done && first.fraction > 0 && first.fraction < 1
+    !first.done && first.fraction >= 0 && first.fraction <= 1
+    && first.fraction === first.totalAccuracy
     && Object.keys(first.activity).length === 10);
   check("the briefing sheet shows every tensor then every lesson",
     first.rows.length === 10 + PRETRAIN_GROUPS
@@ -74,7 +78,7 @@ section("boot dialog backtrains endlessly until DONE");
   endless.finishNow();
   progress = endless.snapshot();
   check("DONE ends the classroom and freezes every checkpoint",
-    progress.done && progress.fraction === 1
+    progress.done && progress.totalAccuracy === totalAccuracyOf(progress.rows)
     && progress.rows.every((row) => row.status === "done"));
   const brain = endless.graduate();
   check("graduate carries four frozen backprop checkpoints",
@@ -127,6 +131,14 @@ section("the lesson groups train through trusted tensor outputs");
     && lessonRows.filter((row) => row.group !== 1)
       .every((row) => row.iteration === 0 && row.accuracy === null)
     && progress.lessonIterations === 2);
+  const report = trainer.lessonEvaluation("level_cruise");
+  check("lesson accuracy is measured at the servo output",
+    report !== null
+    && report.classes.length === SERVO_LABELS.length
+    && SERVO_LABELS.every((label, index) =>
+      report.classes[index].label === label)
+    && report.accuracy === progress.rows.find((row) =>
+      row.kind === "lesson" && row.group === 1)!.accuracy);
   const trainedRow = (): number => trainer.snapshot().rows
     .find((row) => row.kind === "tensor" && row.accuracy !== null)!.iteration;
   const before = trainedRow();
@@ -152,7 +164,8 @@ section("boot pretraining is deterministic and stoppable");
   early.runEpochs(2);
   early.finishNow();
   check("DONE stops early, freezing whatever trained so far",
-    early.done && early.snapshot().fraction === 1
+    early.done
+    && early.snapshot().fraction === early.snapshot().totalAccuracy
     && early.graduate().tasks().length === 4
     && early.snapshot().rows.find((row) => row.kind === "tensor"
       && row.accuracy !== null)!.iteration === 1);
@@ -166,6 +179,24 @@ section("boot pretraining is deterministic and stoppable");
       early.runLessonPasses(100);
       return epochOf() === before;
     })());
+}
+
+section("the progress bar is the total of all measured accuracies");
+{
+  check("one vote per measured scenario, 100% only when all are 100%",
+    totalAccuracyOf([{ accuracy: 1.0 }, { accuracy: 1.0 }]) === 1.0
+    && totalAccuracyOf([{ accuracy: 0.5 }, { accuracy: 1.0 }]) === 0.75
+    && totalAccuracyOf([{ accuracy: null }]) === 0.0);
+  const trainer = new BootPretrainer(SMALL);
+  trainer.runEpochs(8);
+  const progress = trainer.snapshot();
+  const measured = progress.rows.filter((row) => row.accuracy !== null);
+  const expected = measured.reduce((sum, row) => sum + row.accuracy!, 0.0)
+    / measured.length;
+  check("the bar and cube baseline both follow that total",
+    measured.length > 0
+    && progress.totalAccuracy === expected
+    && progress.fraction === expected);
 }
 
 section("frozen pretrained brain feeds the live Astra monitor");

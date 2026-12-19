@@ -7,10 +7,12 @@
  * backpropagation (known intermediate outputs). Each later group trains
  * its flight lessons: the already-trained tensor classifiers are TRUSTED
  * to supply the missing intermediate targets for a lesson head ("A's
- * answer is used as if it were ground truth for B"), and the lesson's
- * known outcome is backpropagated through the head AND back into the
- * tensors — error flows both ways. One lesson iteration costs
- * `tensorIterations` (default 100) tensor backprop iterations.
+ * answer is used as if it were ground truth for B"), and the
+ * instructor's SERVO OUTPUTS are backpropagated through the head AND
+ * back into the tensors — error flows both ways. Accuracy is measured
+ * where the error originates: perception outputs on tensor rows, servo
+ * outputs on lesson rows. One lesson iteration costs `tensorIterations`
+ * (default 100) tensor backprop iterations.
  *
  * Only the person's DONE press freezes the checkpoints into the
  * `PretrainedBrain` transplanted into the live Astra stack.
@@ -30,8 +32,8 @@ import {
   PretrainedBrain, type PretrainedModelEntry,
 } from "../brain/learning/pretrained-brain.js";
 import { PRETRAIN_GROUPS } from "./boot-groups.js";
-import { buildLessonDataset, type LessonDataset }
-  from "./lesson-samples.js";
+import { buildLessonDataset, servoLabelOf, SERVO_CHANNELS,
+  type LessonDataset } from "./lesson-samples.js";
 
 export interface BootPretrainOptions {
   readonly episodes?: number;
@@ -50,6 +52,22 @@ export interface BootPretrainOptions {
 
 export type BootRowStatus = "training" | "idle" | "done";
 
+/** The boot bar's value: one vote per MEASURED scenario, where the
+ *  measurement happens at that scenario's own backprop output
+ *  (perception tensors initially, servo actions in flight lessons). */
+export function totalAccuracyOf(
+  rows: readonly Pick<BootPretrainRow, "accuracy">[]): number {
+  let sum = 0.0;
+  let count = 0;
+  for (const row of rows) {
+    if (row.accuracy !== null) {
+      sum += row.accuracy;
+      count += 1;
+    }
+  }
+  return count === 0 ? 0.0 : Math.min(1.0, Math.max(0.0, sum / count));
+}
+
 export interface BootPretrainRow {
   readonly group: number;
   readonly groupLabel: string;
@@ -63,6 +81,9 @@ export interface BootPretrainRow {
 
 export interface BootPretrainProgress {
   readonly rows: readonly BootPretrainRow[];
+  /** Mean accuracy of every measured scenario (rows with an accuracy). */
+  readonly totalAccuracy: number;
+  /** The bar shows `totalAccuracy`: 100% only when all measured rows are. */
   readonly fraction: number;
   readonly done: boolean;
   readonly activeGroup: number;
@@ -116,7 +137,7 @@ interface RunningTask {
 interface LessonHead {
   readonly dataset: LessonDataset;
   readonly head: MlpClassifier;
-  accuracy: number | null;
+  evaluation: ClassificationReport | null;
 }
 
 function lessonTitle(name: string): string {
@@ -271,22 +292,25 @@ export class BootPretrainer {
     runner.validationAccuracy = runner.model.evaluate(runner.validation).accuracy;
   }
 
-  /** One lesson iteration: trusted tensor outputs -> head -> known
-   *  outcome; the outcome error goes back into the head AND into the
-   *  tensor classifiers (both ways). */
+  /** One lesson iteration: trusted tensor outputs -> head -> the
+   *  instructor's SERVO OUTPUT. The servo error originates at that
+   *  output and goes back into the head AND into the tensor classifiers
+   *  (both ways). Accuracy for the row is measured at the servo output. */
   private runLessonPass(): void {
     const group = PRETRAIN_GROUPS[this.activeGroup];
     for (const name of group.lessons) {
       const entry = this.lessonHead(name);
-      const trusted = entry.dataset.samples.map((sample) =>
-        this.trustedFeatures(sample.features));
-      for (let index = 0; index < trusted.length; index++) {
-        const sample = entry.dataset.samples[index];
-        const headFeatures = trusted[index];
-        const dOut = entry.head.outputError(headFeatures, sample.label);
-        const dHeadInput = entry.head.inputError(headFeatures, dOut);
-        entry.head.train([{ episode: name, features: headFeatures,
-          label: sample.label }], {
+      const examples = entry.dataset.samples.flatMap((sample) =>
+        Array.from({ length: SERVO_CHANNELS }, (_, channel) => ({
+          features: this.trustedFeatures(sample.features, channel),
+          label: servoLabelOf(sample.actions[channel] ?? -1),
+          source: sample.features,
+        })));
+      for (const example of examples) {
+        const dOut = entry.head.outputError(example.features, example.label);
+        const dHeadInput = entry.head.inputError(example.features, dOut);
+        entry.head.train([{ episode: name, features: example.features,
+          label: example.label }], {
           hiddenSize: this.options.hiddenSize, epochs: 1,
           learningRate: this.options.lessonLearningRate, seed: 0,
         });
@@ -296,13 +320,13 @@ export class BootPretrainer {
           const size = runner.model.outputSize;
           runner.model.trainWithOutputError(
             dHeadInput.slice(offset, offset + size),
-            this.options.lessonLearningRate, sample.features);
+            this.options.lessonLearningRate, example.source);
           offset += size;
         }
       }
-      entry.accuracy = entry.head.evaluate(trusted.map((features, index) => ({
-        episode: name, features, label: entry.dataset.samples[index].label,
-      }))).accuracy;
+      entry.evaluation = entry.head.evaluate(examples.map((example) => ({
+        episode: name, features: example.features, label: example.label,
+      })));
     }
     this.groupIterations[this.activeGroup] += 1;
   }
@@ -316,22 +340,27 @@ export class BootPretrainer {
       this.options.lessonTicks);
     const trustedSize = this.runners.reduce((sum, runner) =>
       sum + runner.model.outputSize, 0);
-    const head = new MlpClassifier(trustedSize + FEATURE_CHANNELS.length,
+    const head = new MlpClassifier(
+      trustedSize + FEATURE_CHANNELS.length + SERVO_CHANNELS,
       this.options.hiddenSize, dataset.labels, {
         datasetVersion: "lesson-samples/1", labelVersion: `lesson/${name}`,
         profileVersion: "flight-school/1", modelVersion: `lesson-head/${name}`,
       }, this.options.seedBase + 31);
-    const entry: LessonHead = { dataset, head, accuracy: null };
+    const entry: LessonHead = { dataset, head, evaluation: null };
     this.heads.set(name, entry);
     return entry;
   }
 
   /** A's trusted answer for a lesson input: the tensor classifiers'
-   *  probabilities plus the measured features B cannot infer away. */
-  private trustedFeatures(features: readonly number[]): number[] {
+   *  probabilities plus the measured features and a one-hot servo
+   *  channel — B predicts that channel's lever stop / hold. */
+  private trustedFeatures(features: readonly number[],
+                          channel: number): number[] {
     const trusted = this.runners.flatMap((runner) =>
       [...runner.model.predictProbabilities(features)]);
-    return [...trusted, ...features];
+    const channelId = Array.from({ length: SERVO_CHANNELS },
+      (_, index) => index === channel ? 1.0 : 0.0);
+    return [...trusted, ...features, ...channelId];
   }
 
   private finalizeAll(): void {
@@ -370,7 +399,13 @@ export class BootPretrainer {
   }
 
   lessonAccuracy(name: string): number | null {
-    return this.heads.get(name)?.accuracy ?? null;
+    return this.lessonEvaluation(name)?.accuracy ?? null;
+  }
+
+  /** The lesson's accuracy is measured at the SERVO OUTPUT — the
+   *  output where its backpropagation error originates. */
+  lessonEvaluation(name: string): ClassificationReport | null {
+    return this.heads.get(name)?.evaluation ?? null;
   }
 
   private progress(): BootPretrainProgress {
@@ -406,11 +441,11 @@ export class BootPretrainer {
         });
       }
     }
-    const groupFraction = (this.activeGroup
-      + (this.tensorSteps / this.tensorIterations))
-      / PRETRAIN_GROUPS.length;
-    const fraction = this.stopped ? 1.0
-      : Math.min(1.0, Math.max(0.0, groupFraction));
+    // The bar is no longer a schedule indicator: it is the mean of the
+    // accuracies measured at each scenario's own backprop output. Every
+    // measured row votes once; 100% requires every vote to be 100%.
+    const totalAccuracy = totalAccuracyOf(rows);
+    const fraction = totalAccuracy;
     const activity: Record<string, number> = {};
     for (const tensorId of ALL_TENSORS) {
       activity[tensorId] = 0.85 * fraction;
@@ -421,7 +456,8 @@ export class BootPretrainer {
         Math.max(0.0, runner.validationAccuracy) * pass);
     }
     return {
-      rows, fraction, done: this.done, activeGroup: this.activeGroup,
+      rows, totalAccuracy, fraction, done: this.done,
+      activeGroup: this.activeGroup,
       lessonIterations: this.groupIterations.reduce((sum, value) =>
         sum + value, 0), activity,
     };

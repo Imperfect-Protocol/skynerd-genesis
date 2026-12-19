@@ -25,10 +25,16 @@
 - **Trusted intermediate supervision** (`lesson-samples.ts`,
   `MlpClassifier.outputError/inputError/trainWithOutputError`): the
   instructor's twin flies each lesson deterministically; the lesson's
-  known outcome supervises a lesson head whose inputs are the already
-  trained tensors' outputs (trusted as pseudo-targets), and that
-  outcome error is propagated back into the tensors too — error flows
-  both ways, as specified.
+  commanded **servo stops** (four channels, plus hold) supervise a lesson
+  head whose inputs are the already trained tensors' outputs (trusted as
+  pseudo-targets), and that servo error is propagated back into the
+  tensors too — error flows both ways, as specified.
+- Accuracy is measured **where each scenario backpropagates from**: the
+  perception tensor outputs on the initial class rows, the servo outputs
+  on the flight-lesson rows (`accuracy @ output` in the briefing table).
+  The filling bar is the mean of those measured accuracies (`totalAccuracyOf`):
+  100% only when every measured row is 100%, not merely when the group
+  schedule has advanced.
 - Only DONE ends the classroom, freezing the four checkpoints into a
   `PretrainedBrain` transplanted into the live Astra stack; the legacy
   flight stack starts from its priors and adapts online (Stage B

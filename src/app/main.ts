@@ -1466,16 +1466,17 @@ function renderBootTable(rows: readonly BootPretrainRow[],
     printedGroup = row.group;
     const accuracy = row.accuracy === null ? "\u2013"
       : `${(row.accuracy * 100.0).toFixed(1)}%`;
+    const output = row.kind === "tensor" ? "perception tensor" : "servo";
     return separator + `<tr class="${row.status} ${row.kind}">` +
       `<td>${row.label}</td>` +
       `<td>${row.iteration} / ${row.target}</td>` +
-      `<td>${accuracy}</td>` +
+      `<td title="accuracy at the ${output} output">${accuracy}</td>` +
       `</tr>`;
   }).join("");
   els.bootLog.innerHTML =
     `<table class="boot-table">` +
     `<thead><tr><th>tensor · lesson</th><th>backprop iterations</th>` +
-    `<th>val accuracy</th></tr></thead>` +
+    `<th>accuracy @ output</th></tr></thead>` +
     `<tbody>${body}</tbody>` +
     `</table>`;
   els.bootLog.querySelectorAll<HTMLButtonElement>("button.group-train")
@@ -1538,6 +1539,10 @@ async function bootTraining(): Promise<void> {
     const progress = trainer.runChunk(14.0);
     renderBootTable(progress.rows, (index) => { trainer.setGroup(index); });
     els.bootFill.style.width = `${(progress.fraction * 100.0).toFixed(1)}%`;
+    const accuracyLabel = `TOTAL ACCURACY `
+      + `${(progress.totalAccuracy * 100.0).toFixed(1)}%`;
+    els.bootFill.parentElement!.setAttribute("title", accuracyLabel);
+    els.bootFill.parentElement!.setAttribute("aria-label", accuracyLabel);
     // The ten cubes fill from a persistent activity EMA, as in the
     // original classroom — now driven by the backprop classifiers'
     // live validation accuracy.
