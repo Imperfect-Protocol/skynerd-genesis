@@ -573,10 +573,15 @@ td .na { color: var(--dim); }
  * word, the row itself says it. */
 .boot-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font: 500 12px/1.45 var(--mono);
   color: #8fb6cf;
 }
+.boot-table .boot-col-label { width: 44%; }
+.boot-table .boot-col-iterations { width: 19%; }
+.boot-table .boot-col-samples { width: 19%; }
+.boot-table .boot-col-accuracy { width: 18%; }
 .boot-table th {
   position: sticky;
   top: 0;
@@ -588,11 +593,16 @@ td .na { color: var(--dim); }
   text-transform: uppercase;
   text-align: left;
   border-bottom: 1px solid var(--line, #12293a);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .boot-table td {
   padding: 5px 14px;
   border-bottom: 1px solid rgba(18, 41, 58, 0.55);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .boot-table td:nth-child(2),
 .boot-table td:nth-child(3),

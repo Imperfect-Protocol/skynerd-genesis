@@ -1489,6 +1489,10 @@ function renderBootTable(rows: readonly BootPretrainRow[]): void {
   }).join("");
   els.bootLog.innerHTML =
     `<table class="boot-table">` +
+    `<colgroup>` +
+    `<col class="boot-col-label"><col class="boot-col-iterations">` +
+    `<col class="boot-col-samples"><col class="boot-col-accuracy">` +
+    `</colgroup>` +
     `<thead><tr><th>tensor · lesson</th><th>backprop iterations</th>` +
     `<th>samples</th><th>accuracy @ output</th></tr></thead>` +
     `<tbody>${body}</tbody>` +
