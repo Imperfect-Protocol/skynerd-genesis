@@ -1,0 +1,95 @@
+{
+  "deterministicHash": "4482ee01a81ff9ca",
+  "sequenceVersion": "aa77392e819508b2",
+  "ticks": 400,
+  "dt": 0.02,
+  "modes": {
+    "per_neuron_traces": {
+      "mode": "per_neuron_traces",
+      "eventCount": 6,
+      "orderingPreservation": 1,
+      "missedEventRate": 0,
+      "falseAssociationRate": 0,
+      "localPairJitterTicks": 0,
+      "maxEventsPerTick": 1,
+      "bounded": true,
+      "memoryEntries": 12,
+      "emaReadoutFinal": null
+    },
+    "per_neuron_plus_projection_delay": {
+      "mode": "per_neuron_plus_projection_delay",
+      "eventCount": 6,
+      "orderingPreservation": 1,
+      "missedEventRate": 0,
+      "falseAssociationRate": 0,
+      "localPairJitterTicks": 0,
+      "maxEventsPerTick": 1,
+      "bounded": true,
+      "memoryEntries": 18,
+      "emaReadoutFinal": null
+    },
+    "legacy_tensor_scheduler": {
+      "mode": "legacy_tensor_scheduler",
+      "eventCount": 69,
+      "orderingPreservation": 1,
+      "missedEventRate": 0,
+      "falseAssociationRate": 0,
+      "localPairJitterTicks": 4,
+      "maxEventsPerTick": 3,
+      "bounded": true,
+      "memoryEntries": 6,
+      "emaReadoutFinal": null
+    },
+    "per_synapse_delay": {
+      "mode": "per_synapse_delay",
+      "eventCount": 6,
+      "orderingPreservation": 1,
+      "missedEventRate": 0,
+      "falseAssociationRate": 0,
+      "localPairJitterTicks": 0,
+      "maxEventsPerTick": 1,
+      "bounded": true,
+      "memoryEntries": 12,
+      "emaReadoutFinal": null
+    },
+    "temporal_history_axis": {
+      "mode": "temporal_history_axis",
+      "eventCount": 6,
+      "orderingPreservation": 1,
+      "missedEventRate": 0,
+      "falseAssociationRate": 0,
+      "localPairJitterTicks": 0,
+      "maxEventsPerTick": 6,
+      "bounded": true,
+      "memoryEntries": 30,
+      "emaReadoutFinal": null
+    },
+    "ema_readout": {
+      "mode": "ema_readout",
+      "eventCount": 6,
+      "orderingPreservation": 1,
+      "missedEventRate": 0,
+      "falseAssociationRate": 0,
+      "localPairJitterTicks": 0,
+      "maxEventsPerTick": 1,
+      "bounded": true,
+      "memoryEntries": 12,
+      "emaReadoutFinal": [
+        0.4824043831951884,
+        0.03596732151382172,
+        0.7060069172380169,
+        0.00007953467195075016,
+        0.0038522674618909967,
+        0.9625349455084636
+      ]
+    }
+  },
+  "notes": [
+    "Legacy baseline is the preserved ISRLU stun-sweep scheduler (ADR-001); no log-sigmoid function exists in this repository.",
+    "All timing is simulation ticks; wall-clock profiling is reported separately by the experiment tool and never enters the hash.",
+    "Per-neuron modes preserve local event order; the legacy tensor-wide delay varies with aggregate load and jitters fixed local pairs."
+  ],
+  "profiling": {
+    "totalWallClockMs": 3
+  }
+}

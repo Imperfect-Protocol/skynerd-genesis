@@ -1,0 +1,262 @@
+{
+  "timing": {
+    "hash": "9b1bee706626b235",
+    "intendedLagTicks": 3,
+    "rows": [
+      {
+        "potentiationWindowTicks": 4,
+        "depressionWindowTicks": 4,
+        "tauPotentiationTicks": 2,
+        "tauDepressionTicks": 2,
+        "ltpCorrect": true,
+        "ltdCorrect": true,
+        "outsideZero": true,
+        "simultaneousZero": true,
+        "crossWindowZero": true,
+        "score": 5
+      },
+      {
+        "potentiationWindowTicks": 4,
+        "depressionWindowTicks": 4,
+        "tauPotentiationTicks": 5,
+        "tauDepressionTicks": 5,
+        "ltpCorrect": true,
+        "ltdCorrect": true,
+        "outsideZero": true,
+        "simultaneousZero": true,
+        "crossWindowZero": true,
+        "score": 5
+      },
+      {
+        "potentiationWindowTicks": 4,
+        "depressionWindowTicks": 4,
+        "tauPotentiationTicks": 10,
+        "tauDepressionTicks": 10,
+        "ltpCorrect": true,
+        "ltdCorrect": true,
+        "outsideZero": true,
+        "simultaneousZero": true,
+        "crossWindowZero": true,
+        "score": 5
+      },
+      {
+        "potentiationWindowTicks": 10,
+        "depressionWindowTicks": 10,
+        "tauPotentiationTicks": 2,
+        "tauDepressionTicks": 2,
+        "ltpCorrect": true,
+        "ltdCorrect": true,
+        "outsideZero": true,
+        "simultaneousZero": true,
+        "crossWindowZero": true,
+        "score": 5
+      },
+      {
+        "potentiationWindowTicks": 10,
+        "depressionWindowTicks": 10,
+        "tauPotentiationTicks": 5,
+        "tauDepressionTicks": 5,
+        "ltpCorrect": true,
+        "ltdCorrect": true,
+        "outsideZero": true,
+        "simultaneousZero": true,
+        "crossWindowZero": true,
+        "score": 5
+      },
+      {
+        "potentiationWindowTicks": 10,
+        "depressionWindowTicks": 10,
+        "tauPotentiationTicks": 10,
+        "tauDepressionTicks": 10,
+        "ltpCorrect": true,
+        "ltdCorrect": true,
+        "outsideZero": true,
+        "simultaneousZero": true,
+        "crossWindowZero": true,
+        "score": 5
+      },
+      {
+        "potentiationWindowTicks": 20,
+        "depressionWindowTicks": 20,
+        "tauPotentiationTicks": 2,
+        "tauDepressionTicks": 2,
+        "ltpCorrect": true,
+        "ltdCorrect": true,
+        "outsideZero": true,
+        "simultaneousZero": true,
+        "crossWindowZero": true,
+        "score": 5
+      },
+      {
+        "potentiationWindowTicks": 20,
+        "depressionWindowTicks": 20,
+        "tauPotentiationTicks": 5,
+        "tauDepressionTicks": 5,
+        "ltpCorrect": true,
+        "ltdCorrect": true,
+        "outsideZero": true,
+        "simultaneousZero": true,
+        "crossWindowZero": true,
+        "score": 5
+      },
+      {
+        "potentiationWindowTicks": 20,
+        "depressionWindowTicks": 20,
+        "tauPotentiationTicks": 10,
+        "tauDepressionTicks": 10,
+        "ltpCorrect": true,
+        "ltdCorrect": true,
+        "outsideZero": true,
+        "simultaneousZero": true,
+        "crossWindowZero": true,
+        "score": 5
+      }
+    ],
+    "best": {
+      "potentiationWindowTicks": 4,
+      "depressionWindowTicks": 4,
+      "tauPotentiationTicks": 2,
+      "tauDepressionTicks": 2,
+      "ltpCorrect": true,
+      "ltdCorrect": true,
+      "outsideZero": true,
+      "simultaneousZero": true,
+      "crossWindowZero": true,
+      "score": 5
+    },
+    "notes": [
+      "Windows/taus are simulation ticks; no biological millisecond constants are copied into the flight model.",
+      "All grid configs satisfy the canonical pair-rule sign checks for the scripted lag; the sweep records the trade-off surface."
+    ]
+  },
+  "delay": {
+    "hash": "d08d9ccff9f82292",
+    "intendedLagTicks": 3,
+    "rows": [
+      {
+        "delayTicks": 0,
+        "jitterTicks": 0,
+        "pairs": 40,
+        "positiveRate": 1,
+        "zeroRate": 0,
+        "negativeRate": 0
+      },
+      {
+        "delayTicks": 0,
+        "jitterTicks": 1,
+        "pairs": 40,
+        "positiveRate": 1,
+        "zeroRate": 0,
+        "negativeRate": 0
+      },
+      {
+        "delayTicks": 0,
+        "jitterTicks": 2,
+        "pairs": 40,
+        "positiveRate": 1,
+        "zeroRate": 0,
+        "negativeRate": 0
+      },
+      {
+        "delayTicks": 2,
+        "jitterTicks": 0,
+        "pairs": 40,
+        "positiveRate": 1,
+        "zeroRate": 0,
+        "negativeRate": 0
+      },
+      {
+        "delayTicks": 2,
+        "jitterTicks": 1,
+        "pairs": 40,
+        "positiveRate": 0.775,
+        "zeroRate": 0.225,
+        "negativeRate": 0
+      },
+      {
+        "delayTicks": 2,
+        "jitterTicks": 2,
+        "pairs": 40,
+        "positiveRate": 0.7,
+        "zeroRate": 0.25,
+        "negativeRate": 0.05
+      },
+      {
+        "delayTicks": 5,
+        "jitterTicks": 0,
+        "pairs": 40,
+        "positiveRate": 0,
+        "zeroRate": 0,
+        "negativeRate": 1
+      },
+      {
+        "delayTicks": 5,
+        "jitterTicks": 1,
+        "pairs": 40,
+        "positiveRate": 0,
+        "zeroRate": 0,
+        "negativeRate": 1
+      },
+      {
+        "delayTicks": 5,
+        "jitterTicks": 2,
+        "pairs": 40,
+        "positiveRate": 0,
+        "zeroRate": 0.125,
+        "negativeRate": 0.875
+      },
+      {
+        "delayTicks": 10,
+        "jitterTicks": 0,
+        "pairs": 40,
+        "positiveRate": 0,
+        "zeroRate": 0,
+        "negativeRate": 1
+      },
+      {
+        "delayTicks": 10,
+        "jitterTicks": 1,
+        "pairs": 40,
+        "positiveRate": 0,
+        "zeroRate": 0,
+        "negativeRate": 1
+      },
+      {
+        "delayTicks": 10,
+        "jitterTicks": 2,
+        "pairs": 40,
+        "positiveRate": 0,
+        "zeroRate": 0,
+        "negativeRate": 1
+      },
+      {
+        "delayTicks": 20,
+        "jitterTicks": 0,
+        "pairs": 40,
+        "positiveRate": 0,
+        "zeroRate": 1,
+        "negativeRate": 0
+      },
+      {
+        "delayTicks": 20,
+        "jitterTicks": 1,
+        "pairs": 40,
+        "positiveRate": 0,
+        "zeroRate": 1,
+        "negativeRate": 0
+      },
+      {
+        "delayTicks": 20,
+        "jitterTicks": 2,
+        "pairs": 40,
+        "positiveRate": 0,
+        "zeroRate": 1,
+        "negativeRate": 0
+      }
+    ],
+    "notes": [
+      "Latency beyond the configured LTP window yields zero pair updates (canonical rule), not automatic depression.",
+      "Jitter reduces the positive-rate margin; windows should be chosen from measured simulator/actuator delays in a real experiment."
+    ]
+  }
+}
