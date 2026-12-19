@@ -1,9 +1,14 @@
 /**
  * STAGE A SUPERVISED PRETRAINING for the boot dialog (plan §5.1 /
- * Appendix B.9 Phase 1): the initial Flight School screen now trains
- * each Astra perception encoder/classifier independently with
- * supervised BACKPROPAGATION on labelled simulator episodes, split by
- * complete episode, and freezes the resulting checkpoints.
+ * Appendix B.9 Phase 1): the initial Flight School screen trains each
+ * Astra perception encoder/classifier independently with supervised
+ * BACKPROPAGATION on labelled simulator episodes, split by complete
+ * episode.
+ *
+ * The classroom is ENDLESS, exactly like the legacy one: the four
+ * classifiers train round-robin until the person presses DONE; only
+ * then are their checkpoints frozen into the `PretrainedBrain`
+ * transplanted into the live Astra stack.
  *
  * Stage B — reward-modulated Hebbian/STDP online learning — stays
  * separate: it runs during flight (shadow / experiment modes) and never
@@ -28,6 +33,8 @@ import {
 export interface BootPretrainOptions {
   readonly episodes?: number;
   readonly ticksPerEpisode?: number;
+  /** Epochs in one pass through all four classifiers — the fill rate
+   *  of the bar and the cubes. Training itself never stops on its own. */
   readonly epochs?: number;
   readonly hiddenSize?: number;
   readonly learningRate?: number;
@@ -49,7 +56,7 @@ export interface BootPretrainProgress {
   readonly fraction: number;
   readonly done: boolean;
   /** Per-tensor cube fill (0..1): validation accuracy for pretrained
-   *  tensors; overall progress for the deterministic encoders. */
+   *  tensors; overall classroom progress for the deterministic ones. */
   readonly activity: Readonly<Record<string, number>>;
 }
 
@@ -101,9 +108,9 @@ export class BootPretrainer {
   readonly names: readonly string[];
   readonly epochs: number;
   private readonly options: Required<BootPretrainOptions>;
-  private taskIndex = 0;
-  private current: RunningTask | null = null;
+  private readonly runners: readonly RunningTask[];
   private stopped = false;
+  private finalized = false;
   private readonly entries: PretrainedModelEntry[] = [];
   private readonly reports = new Map<string, BootPretrainTaskReport>();
 
@@ -119,110 +126,119 @@ export class BootPretrainer {
     };
     this.names = [...this.school.lessons.keys()];
     this.epochs = this.options.epochs;
+    this.runners = TASKS.map((spec, index) => this.newRunner(spec, index));
   }
 
-  get done(): boolean {
-    return this.stopped
-      || (this.current === null && this.taskIndex >= TASKS.length);
-  }
-
-  /** The DONE button: stop early, freezing the models as they stand. */
-  finishNow(): void {
-    this.stopped = true;
-  }
-
-  /** Train for up to `budgetMs` of wall time (always at least one epoch
-   *  of work when work remains, so progress is guaranteed). */
-  runChunk(budgetMs: number): BootPretrainProgress {
-    const deadline = performance.now() + budgetMs;
-    let didWork = false;
-    while (!this.stopped) {
-      if (this.current === null) {
-        if (!this.startNextTask()) {
-          break;
-        }
-      }
-      if (didWork && performance.now() >= deadline) {
-        break;
-      }
-      this.trainOneEpoch();
-      didWork = true;
-    }
-    if (this.stopped && this.current !== null) {
-      this.finalizeCurrent();
-    }
-    return this.progress();
-  }
-
-  private startNextTask(): boolean {
-    if (this.taskIndex >= TASKS.length) {
-      return false;
-    }
-    const spec = TASKS[this.taskIndex];
-    this.taskIndex += 1;
+  private newRunner(spec: TaskSpec, index: number): RunningTask {
     const dataset: Dataset = buildDataset({
       task: spec.task,
       episodes: this.options.episodes,
       ticksPerEpisode: this.options.ticksPerEpisode,
-      seedBase: this.options.seedBase + this.taskIndex * 1000,
+      seedBase: this.options.seedBase + index * 1000,
     }, this.options.profile);
     const trainEpisodes = Math.max(1, this.options.episodes - 2);
     const split = splitByEpisode(dataset, trainEpisodes, 1);
-    const model = new MlpClassifier(FEATURE_CHANNELS.length,
-      this.options.hiddenSize, dataset.labels, {
-        datasetVersion: dataset.version,
-        labelVersion: dataset.labelVersion,
-        profileVersion: dataset.profileVersion,
-        modelVersion: `mlp-${spec.task.toLowerCase()}-v1`,
-      }, this.options.seedBase + this.taskIndex * 17);
-    this.current = {
+    return {
       spec,
       train: split.train,
       validation: split.validation,
       test: split.test.length > 0 ? split.test : split.validation,
-      model,
+      model: new MlpClassifier(FEATURE_CHANNELS.length,
+        this.options.hiddenSize, dataset.labels, {
+          datasetVersion: dataset.version,
+          labelVersion: dataset.labelVersion,
+          profileVersion: dataset.profileVersion,
+          modelVersion: `mlp-${spec.task.toLowerCase()}-v1`,
+        }, this.options.seedBase + index * 17),
       epoch: 0,
       validationAccuracy: 0.0,
     };
-    return true;
   }
 
-  private trainOneEpoch(): void {
-    const task = this.current!;
-    task.model.train(task.train, {
+  /** The classroom is endless: only the person's DONE press ends it. */
+  get done(): boolean {
+    return this.stopped;
+  }
+
+  /** THE DONE BUTTON: stop backpropagation and freeze the checkpoints
+   *  exactly as they stand. */
+  finishNow(): void {
+    if (this.stopped) {
+      return;
+    }
+    this.stopped = true;
+    this.finalizeAll();
+  }
+
+  /** Train for up to `budgetMs` of wall time, round-robin across the four
+   *  classifiers. Always at least one epoch of work while not stopped,
+   *  so the browser keeps painting and the cubes keep filling. */
+  runChunk(budgetMs: number): BootPretrainProgress {
+    const deadline = performance.now() + budgetMs;
+    let didWork = false;
+    while (!this.stopped) {
+      for (const runner of this.runners) {
+        if (didWork && performance.now() >= deadline) {
+          return this.progress();
+        }
+        this.trainOneEpoch(runner);
+        didWork = true;
+      }
+    }
+    return this.progress();
+  }
+
+  /** Deterministic epoch stepping (scripted runs / tests): `count`
+   *  backprop epochs, round-robin across the four classifiers. */
+  runEpochs(count: number): void {
+    for (let index = 0; index < count && !this.stopped; index++) {
+      this.trainOneEpoch(this.runners[index % this.runners.length]);
+    }
+  }
+
+  private trainOneEpoch(runner: RunningTask): void {
+    runner.model.train(runner.train, {
       hiddenSize: this.options.hiddenSize,
       epochs: 1,
       learningRate: this.options.learningRate,
       seed: 0,
     });
-    task.epoch += 1;
-    task.validationAccuracy = task.model.evaluate(task.validation).accuracy;
-    if (task.epoch >= this.options.epochs) {
-      this.finalizeCurrent();
-    }
+    runner.epoch += 1;
+    runner.validationAccuracy = runner.model.evaluate(runner.validation).accuracy;
   }
 
-  private finalizeCurrent(): void {
-    const task = this.current!;
-    this.current = null;
-    task.model.freeze();
-    const validation = task.model.evaluate(task.validation);
-    const test = task.model.evaluate(task.test);
-    this.reports.set(task.spec.task, {
-      task: task.spec.task, tensorId: task.spec.tensorId,
-      axisId: task.spec.axisId, validation, test,
-    });
-    this.entries.push({
-      task: task.spec.task,
-      tensorId: task.spec.tensorId,
-      axisId: task.spec.axisId,
-      snapshot: task.model.snapshot(),
-    });
+  /** Freeze every classifier and record its evaluation once, at DONE. */
+  private finalizeAll(): void {
+    if (this.finalized) {
+      return;
+    }
+    this.finalized = true;
+    for (const runner of this.runners) {
+      runner.model.freeze();
+      const validation = runner.model.evaluate(runner.validation);
+      const test = runner.model.evaluate(runner.test);
+      this.reports.set(runner.spec.task, {
+        task: runner.spec.task, tensorId: runner.spec.tensorId,
+        axisId: runner.spec.axisId, validation, test,
+      });
+      this.entries.push({
+        task: runner.spec.task,
+        tensorId: runner.spec.tensorId,
+        axisId: runner.spec.axisId,
+        snapshot: runner.model.snapshot(),
+      });
+    }
   }
 
   /** The frozen Stage A brain to transplant into the Astra stack. */
   graduate(): PretrainedBrain {
+    this.finalizeAll();
     return new PretrainedBrain(this.entries);
+  }
+
+  /** Read-only progress snapshot (no training). */
+  snapshot(): BootPretrainProgress {
+    return this.progress();
   }
 
   /** Per-task evaluation reports (validation + held-out test). */
@@ -231,57 +247,27 @@ export class BootPretrainer {
   }
 
   private progress(): BootPretrainProgress {
-    const rows: BootPretrainRow[] = TASKS.map((spec) => {
-      const report = this.reports.get(spec.task);
-      if (report !== undefined) {
-        return {
-          task: spec.label, tensor: spec.tensorId,
-          epoch: this.options.epochs, epochs: this.options.epochs,
-          accuracy: report.validation.accuracy, status: "done",
-        };
-      }
-      if (this.current !== null && this.current.spec.task === spec.task) {
-        return {
-          task: spec.label, tensor: spec.tensorId,
-          epoch: this.current.epoch, epochs: this.options.epochs,
-          accuracy: this.current.validationAccuracy, status: "training",
-        };
-      }
-      return {
-        task: spec.label, tensor: spec.tensorId,
-        epoch: 0, epochs: this.options.epochs, accuracy: null,
-        status: "training",
-      };
-    });
-    let fraction = this.reports.size;
-    if (this.current !== null) {
-      fraction += this.current.epoch / this.options.epochs;
-    }
-    fraction = Math.min(1.0, fraction / TASKS.length);
-    if (this.stopped && this.reports.size > 0) {
+    const rows: BootPretrainRow[] = this.runners.map((runner) => ({
+      task: runner.spec.label, tensor: runner.spec.tensorId,
+      epoch: runner.epoch, epochs: this.epochs,
+      accuracy: runner.epoch > 0 ? runner.validationAccuracy : null,
+      status: this.stopped ? "done" : "training",
+    }));
+    const totalEpochs = this.runners.reduce((sum, runner) =>
+      sum + Math.min(runner.epoch, this.epochs), 0);
+    let fraction = Math.min(1.0, totalEpochs / this.runners.length);
+    if (this.stopped) {
       fraction = 1.0;
     }
     const activity: Record<string, number> = {};
     for (const tensorId of ALL_TENSORS) {
-      activity[tensorId] = 0.0;
+      activity[tensorId] = 0.85 * fraction;
     }
-    for (const spec of TASKS) {
-      const report = this.reports.get(spec.task);
-      let value = 0.0;
-      if (report !== undefined) {
-        value = report.validation.accuracy;
-      } else if (this.current !== null
-                 && this.current.spec.task === spec.task) {
-        const progressFraction = this.current.epoch / this.options.epochs;
-        value = Math.max(0.0, this.current.validationAccuracy)
-          * progressFraction;
-      }
-      activity[spec.tensorId] = Math.max(activity[spec.tensorId], value);
-    }
-    for (const tensorId of ALL_TENSORS) {
-      if (!TASKS.some((spec) => spec.tensorId === tensorId)) {
-        activity[tensorId] = 0.85 * fraction;
-      }
+    for (const runner of this.runners) {
+      const pass = Math.min(1.0, runner.epoch / this.epochs);
+      activity[runner.spec.tensorId] = Math.max(
+        activity[runner.spec.tensorId],
+        Math.max(0.0, runner.validationAccuracy) * pass);
     }
     return { rows, fraction, done: this.done, activity };
   }

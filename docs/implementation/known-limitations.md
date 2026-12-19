@@ -30,10 +30,12 @@
   mass/CG generalisation is untested.
 - Out-of-distribution detection is a simple envelope/missing-core check, not
   a calibrated OOD model.
-- Stage A backprop pretraining in the boot dialog covers four perception
-  tasks (Flight PitchClass/BankClass, Location AltitudeBand, Energy
-  StallMargin). Controls force, Maneuver sequence, Intuition and Mission
-  pretraining targets remain deterministic/rule-based encoders in v0.1;
-  this is a partial Stage A coverage, not a full multi-tensor campaign.
+- Stage A backprop pretraining in the endless boot dialog covers four
+  perception tasks (Flight PitchClass/BankClass, Location AltitudeBand,
+  Energy StallMargin). Controls force, Maneuver sequence, Intuition and
+  Mission pretraining targets remain deterministic/rule-based encoders
+  in v0.1; this is a partial Stage A coverage, not a full multi-tensor
+  campaign. The dialog never ends on its own; `?pretrain_iterations=N`
+  auto-presses DONE after N chunks for tests.
 - Wall-clock profiling is reported separately and never enters neural
   simulation time or deterministic hashes.

@@ -1,40 +1,27 @@
 # Implementation progress
 
-## Boot dialog pretraining: Stage A backpropagation (plan §5.1)
+## Boot dialog: the endless Flight School classroom, now with backprop
 
-- The initial Flight School dialog (`src/app/main.ts` `bootTraining`) now
-  runs **Stage A supervised pretraining with backpropagation** via
-  `src/app/boot-pretrain.ts` (`BootPretrainer`) instead of the legacy
-  Hebbian classroom:
-  - four independent MLP classifiers — `FlightTensor · PitchClass`,
-    `FlightTensor · BankClass`, `LocationTensor · AltitudeBand`,
-    `EnergyTensor · StallMargin` (the last trained from simulator AoA
-    truth labels but inferring from measured instruments only) — trained
-    deterministically on labelled episodes split by complete episode;
-  - per-task validation accuracy and held-out test metrics
-    (precision/recall/F1/confusion/ECE) recorded; checkpoints frozen;
-  - boot table shows `tensor · task | backprop epoch | val accuracy`;
-    the ten cubes fill from per-tensor validation accuracy (pretrained
-    tensors) / progress (deterministic encoders).
-- `src/brain/learning/pretrained-brain.ts`: frozen `PretrainedBrain`
-  bundle; `FlightTensor`, `LocationTensor` and `EnergyTensor` accept it
-  as an optional frozen encoder initialisation (deterministic soft
-  encoders remain the fallback when no checkpoint exists);
-  `AstraMonitor` / `BrainFlight` accept and report it.
-- Stage B remains separate: reward-modulated Hebbian/STDP online
-  learning runs during flight (shadow / sim_experiment) and never
-  updates the frozen pretrained perception models. The legacy flight
-  control stack starts from its deterministic priors (no Hebbian
-  pretraining) and adapts online; legacy `BootTrainer` remains only for
-  the probe tools.
-- UX contract kept: Stage A is finite but the dialog still **waits for
-  the person** — DONE stops pretraining early (freezing as-is); once
-  complete the button becomes FLY and only that click enters the world
-  (the old endless classroom's contract, restored).
-- Tests: `test/brain-pretraining.test.ts` (new tasks + frozen tensor
-  integration), `test/brain-boot-pretrain.test.ts` (chunked deterministic
-  backprop pretraining, freezing, early stop, monitor wiring). Final
-  suite: **691 checks passed, 0 failed**; both tsc configs compile.
+- The initial Flight School dialog is the original **endless** classroom
+  screen again (`src/app/main.ts` `bootTraining`): ten Astra cubes with
+  pulsing synapses, a filling bar, the live briefing table, and the DONE
+  button ("stop the endless classroom and fly") as the only way into
+  the world. DONE freezes whatever the brain has become at that moment.
+- Its engine is now Stage A supervised **backpropagation** (`BootPretrainer`):
+  four Astra perception classifiers (`FlightTensor · PitchClass`,
+  `FlightTensor · BankClass`, `LocationTensor · AltitudeBand`,
+  `EnergyTensor · StallMargin`) train round-robin on labelled episodes
+  (split by complete episode, no truth leakage into inference features),
+  with live validation accuracy in the table
+  (`tensor · task | backprop epoch | val accuracy`) and cube activity.
+- Training never completes on its own: only DONE ends it, freezing the
+  four checkpoints into a `PretrainedBrain` transplanted into the live
+  Astra stack; the legacy flight stack starts from its priors and
+  adapts online (Stage B Hebbian).
+- `?pretrain_iterations=N` is the test-only escape hatch: after N chunks
+  the dialog presses DONE automatically and enters the world.
+- Tests (`test/brain-boot-pretrain.test.ts`): endless round-robin
+  epochs, DONE freezing, determinism, idempotent stop, monitor wiring.
 
 ## Graphics pipeline migration to `imperfect-graphics`
 

@@ -1,8 +1,9 @@
 /**
  * Boot dialog Stage A pretraining tests: the initial Flight School
- * dialog trains the Astra perception encoders with supervised
- * backpropagation (not Hebbian), freezes the checkpoints, and reports
- * deterministic progress/activity for the ten cubes.
+ * screen is the endless classroom — four Astra perception encoders train
+ * with supervised backpropagation round-robin until the person's DONE,
+ * then freeze into the live Astra monitor. Progress/activity drive the
+ * ten cubes deterministically.
  */
 import { check, section, finish } from "./harness.js";
 import { BootPretrainer } from "../src/app/boot-pretrain.js";
@@ -15,33 +16,42 @@ const SMALL = {
   episodes: 4, ticksPerEpisode: 40, epochs: 3, hiddenSize: 4,
   learningRate: 0.05, seedBase: 7100,
 };
+const TASKS = ["PitchClass", "BankClass", "AltitudeBand", "StallMargin"];
 
-section("boot dialog pretrains Astra encoders with backprop and freezes");
+section("boot dialog backtrains endlessly until DONE");
 {
   const trainer = new BootPretrainer(SMALL);
-  let progress = trainer.runChunk(1000);
-  let guard = 0;
-  while (!progress.done && guard < 200) {
-    progress = trainer.runChunk(1000);
-    guard += 1;
-  }
-  check("all four Stage A tasks complete",
-    progress.done && progress.rows.length === 4
-    && progress.rows.every((row) => row.status === "done"
-      && row.epoch === SMALL.epochs
-      && row.accuracy !== null && Number.isFinite(row.accuracy)));
-  check("progress fraction reaches 1 and cube activity is bounded",
-    progress.fraction === 1
-    && Object.keys(progress.activity).length === 10
+  const first = trainer.runChunk(0);
+  check("chunked work paints progress without ending the classroom",
+    !first.done && first.fraction > 0 && first.fraction < 1
+    && Object.keys(first.activity).length === 10);
+  const endless = new BootPretrainer(SMALL);
+  endless.runEpochs(12);
+  let progress = endless.snapshot();
+  check("all four Stage A tasks train round-robin",
+    progress.rows.length === 4
+    && progress.rows.every((row) => row.epoch === SMALL.epochs
+      && row.accuracy !== null && Number.isFinite(row.accuracy)
+      && row.status === "training"));
+  endless.runEpochs(40);
+  progress = endless.snapshot();
+  check("training continues past the scheduled epochs — only DONE stops",
+    !endless.done
+    && progress.rows.every((row) => row.epoch > SMALL.epochs
+      && row.status === "training")
+    && progress.fraction === 1
     && Object.values(progress.activity).every((v) => v >= 0 && v <= 1));
-  const brain = trainer.graduate();
+
+  endless.finishNow();
+  progress = endless.snapshot();
+  check("DONE ends the classroom and freezes every checkpoint",
+    progress.done && progress.fraction === 1
+    && progress.rows.every((row) => row.status === "done"));
+  const brain = endless.graduate();
   check("graduate carries four frozen backprop checkpoints",
     brain.tasks().length === 4
-    && ["PitchClass", "BankClass", "AltitudeBand", "StallMargin"]
-      .every((task) => brain.has(task))
-    && ["PitchClass", "BankClass", "AltitudeBand", "StallMargin"]
-      .every((task) => brain.model(task)!.isFrozen));
-  const reports = trainer.taskReports();
+    && TASKS.every((task) => brain.has(task) && brain.model(task)!.isFrozen));
+  const reports = endless.taskReports();
   check("per-task validation and held-out test metrics recorded",
     reports.length === 4 && reports.every((report) =>
       Number.isFinite(report.validation.accuracy)
@@ -64,35 +74,34 @@ section("boot pretraining is deterministic and stoppable");
 {
   const runAll = (): string => {
     const trainer = new BootPretrainer(SMALL);
-    let progress = trainer.runChunk(1000);
-    let guard = 0;
-    while (!progress.done && guard < 200) {
-      progress = trainer.runChunk(1000);
-      guard += 1;
-    }
+    trainer.runEpochs(24);
+    trainer.finishNow();
     return JSON.stringify(trainer.graduate().toJSON());
   };
-  check("same seeds yield byte-identical pretrained checkpoints",
+  check("same seeds and epoch count yield byte-identical checkpoints",
     runAll() === runAll());
 
   const early = new BootPretrainer(SMALL);
-  early.runChunk(0);
+  early.runEpochs(2);
   early.finishNow();
-  const stopped = early.runChunk(1000);
   check("DONE stops early, freezing whatever trained so far",
-    stopped.done && stopped.fraction === 1
-    && early.graduate().tasks().length >= 1);
+    early.done && early.snapshot().fraction === 1
+    && early.graduate().tasks().length === 4
+    && early.snapshot().rows[0].epoch === 1);
+  check("DONE is idempotent (epochs do not advance afterwards)",
+    (() => {
+      const before = early.snapshot().rows[0].epoch;
+      early.runChunk(1000);
+      early.runEpochs(100);
+      return early.snapshot().rows[0].epoch === before;
+    })());
 }
 
 section("frozen pretrained brain feeds the live Astra monitor");
 {
   const trainer = new BootPretrainer(SMALL);
-  let progress = trainer.runChunk(1000);
-  let guard = 0;
-  while (!progress.done && guard < 200) {
-    progress = trainer.runChunk(1000);
-    guard += 1;
-  }
+  trainer.runEpochs(8);
+  trainer.finishNow();
   const brain = trainer.graduate();
   const plant = new SimulatorPlant({
     episodeId: episodeId("boot-pretrain-live"), seed: 7 });

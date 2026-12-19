@@ -1449,17 +1449,16 @@ async function fetchJson(url: string): Promise<any> {
   return response.json();
 }
 
-/** The boot details' pretraining table — one row per Stage A task,
- *  live: the tensor/task, backprop epoch progress and validation
- *  accuracy. Rendered as a real table (the dialog's own briefing
- *  sheet). */
+/** The boot details' Stage A table — one row per backprop task: the
+ *  tensor/task, the live epoch count and validation accuracy. Rendered
+ *  as a real table (the dialog's own briefing sheet). */
 function renderBootTable(rows: readonly BootPretrainRow[]): void {
   const body = rows.map((row) => {
     const accuracy = row.accuracy === null ? "\u2013"
       : `${(row.accuracy * 100.0).toFixed(1)}%`;
     return `<tr class="${row.status}">` +
       `<td>${row.task}</td>` +
-      `<td>${row.epoch} / ${row.epochs}</td>` +
+      `<td>${row.epoch}</td>` +
       `<td>${accuracy}</td>` +
       `</tr>`;
   }).join("");
@@ -1486,57 +1485,33 @@ els.bootExpand.addEventListener("click", () => {
 let frameRunning = false;
 
 /**
- * THE OFFLINE PRE-LEARNING — STAGE A SUPERVISED PRETRAINING (plan §5.1):
- * the boot dialog trains the Astra perception encoders with supervised
- * BACKPROPAGATION on labelled simulator episodes (split by complete
- * episode) and freezes the checkpoints. The frozen models are
- * transplanted into the live Astra stack; Stage B online Hebbian/STDP
- * learning runs during flight and never updates them.
+ * THE OFFLINE PRE-LEARNING — ENDLESS STAGE A BACKPROPAGATION (plan §5.1):
+ * the original Flight School screen trains the four Astra perception
+ * classifiers round-robin with supervised backpropagation. The classroom
+ * is ENDLESS — only the person's DONE press freezes the checkpoints and
+ * enters the world. `?pretrain_iterations=N` is the test-only escape
+ * hatch: after N chunks it presses DONE automatically.
  */
 async function bootTraining(): Promise<void> {
   els.bootLog.textContent =
     "skynerd genesis \u2014 Stage A supervised pretraining (backprop)\n";
   els.bootFill.style.width = "0%";
   const trainer = new BootPretrainer();
-  // THE DONE BUTTON: while pretraining runs it stops early (freezing
-  // the models as they stand); once Stage A completes it becomes the
-  // only way out of the dialog — the classroom waits for the person,
-  // exactly as it always has.
-  let stageAComplete = false;
-  const complete = (): void => {
-    // THE TRANSPLANT:
-    //  - the frozen Stage A backprop classifiers initialise the Astra
-    //    perception tensors (live AI State table / monitor);
-    //  - the legacy flight stack still flies the machines; it starts
-    //    from its deterministic priors (NO Hebbian pretraining) and
-    //    adapts online during flight (Stage B Hebbian).
-    state.pretrained = trainer.graduate();
-    const brain = new ServoPolicy();
-    brain.installPriors(0, new NumpyPcg64(RNG0_STATE, RNG0_INC));
-    state.brain = brain;
-    state.golden = [];
-    state.school = new FlightSchoolShow(trainer.school, brain);
-    populateScenarioDropdown([...trainer.school.lessons.keys()]);
-    els.boot.classList.add("hidden");
-    setScenario(els.scenario.value || "takeoff");
-    if (!frameRunning) {
-      frameRunning = true;
-      requestAnimationFrame((ts) => {
-        lastTs = ts;
-        requestAnimationFrame(frame);
-      });
-    }
-  };
+  const iterationsParam =
+    new URLSearchParams(location.search).get("pretrain_iterations");
+  const parsedIterations = iterationsParam === null
+    ? null : Number(iterationsParam);
+  const maxIterations = parsedIterations !== null
+    && Number.isFinite(parsedIterations) && parsedIterations >= 0
+    ? Math.floor(parsedIterations) : null;
+  // THE DONE BUTTON: freeze whatever the classifiers have become and
+  // fly — the only way out of the endless classroom.
   els.bootDone.disabled = false;
-  els.bootDone.onclick = () => {
-    if (!stageAComplete) {
-      trainer.finishNow();
-      return;
-    }
-    complete();
-  };
+  els.bootDone.onclick = () => { trainer.finishNow(); };
   let done = false;
+  let iterations = 0;
   const t0 = performance.now();
+  const bootActivity: Record<string, number> = {};
   while (!done) {
     // Chunked: the browser keeps painting the dialog between chunks —
     // the cubes rotate and the synapses pulse while the tensors fill.
@@ -1544,20 +1519,42 @@ async function bootTraining(): Promise<void> {
     const progress = trainer.runChunk(14.0);
     renderBootTable(progress.rows);
     els.bootFill.style.width = `${(progress.fraction * 100.0).toFixed(1)}%`;
+    // The ten cubes fill from a persistent activity EMA, as in the
+    // original classroom — now driven by the backprop classifiers'
+    // live validation accuracy.
+    for (const tensorId of Object.keys(progress.activity)) {
+      const previous = bootActivity[tensorId] ?? 0.0;
+      bootActivity[tensorId] = previous
+        + 0.05 * (progress.activity[tensorId] - previous);
+    }
     drawBrainView(els.bootBrain, (performance.now() - t0) / 1000.0,
-                  progress.activity);
+                  bootActivity);
+    iterations += 1;
+    if (maxIterations !== null && iterations >= maxIterations) {
+      trainer.finishNow();
+    }
     done = progress.done;
   }
-  // Stage A complete: the frozen classifiers are ready. The dialog
-  // HOLDS — the button (now FLY) is the only way into the world,
-  // the same contract the endless classroom always had.
-  els.bootFill.style.width = "100%";
-  els.bootLog.insertAdjacentHTML("beforeend",
-    `<p class="chain">stage a complete \u2014 frozen perception ` +
-    `classifiers ready; the flight school is waiting for you</p>`);
-  els.bootDone.textContent = "FLY";
-  els.bootDone.title = "fly the trained world";
-  stageAComplete = true;
+  // THE TRANSPLANT: the frozen Stage A classifiers initialise the
+  // Astra perception tensors (live AI State table / monitor); the
+  // legacy flight stack starts from its deterministic priors and
+  // adapts online during flight (Stage B Hebbian).
+  state.pretrained = trainer.graduate();
+  const brain = new ServoPolicy();
+  brain.installPriors(0, new NumpyPcg64(RNG0_STATE, RNG0_INC));
+  state.brain = brain;
+  state.golden = [];
+  state.school = new FlightSchoolShow(trainer.school, brain);
+  populateScenarioDropdown([...trainer.school.lessons.keys()]);
+  els.boot.classList.add("hidden");
+  setScenario(els.scenario.value || "takeoff");
+  if (!frameRunning) {
+    frameRunning = true;
+    requestAnimationFrame((ts) => {
+      lastTs = ts;
+      requestAnimationFrame(frame);
+    });
+  }
 }
 
 async function boot(): Promise<void> {
