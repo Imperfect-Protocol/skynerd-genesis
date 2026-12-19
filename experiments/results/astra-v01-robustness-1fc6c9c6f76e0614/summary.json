@@ -1,0 +1,402 @@
+{
+  "hash": "1fc6c9c6f76e0614",
+  "seeds": [
+    2000,
+    2001,
+    2002,
+    2003,
+    2004,
+    2005,
+    2006,
+    2007,
+    2008,
+    2009
+  ],
+  "ticks": 400,
+  "cases": {
+    "nominal": {
+      "episodes": 10,
+      "outcomes": {
+        "alive": 10
+      },
+      "meanAbsBank": {
+        "n": 10,
+        "mean": 0.04068665079447519,
+        "median": 0.04871112855014412,
+        "ciLow": 0.029521860219140283,
+        "ciHigh": 0.052195266940222695
+      },
+      "meanAbsPitch": {
+        "n": 10,
+        "mean": 0.1692104252499566,
+        "median": 0.16532215690643082,
+        "ciLow": 0.15726657109754463,
+        "ciHigh": 0.18296730999384905
+      },
+      "meanControlEffort": {
+        "n": 10,
+        "mean": 0.8710499999999991,
+        "median": 0.871062499999999,
+        "ciLow": 0.8646937499999996,
+        "ciHigh": 0.8777687499999987
+      },
+      "fallbackRate": {
+        "n": 10,
+        "mean": 0,
+        "median": 0,
+        "ciLow": 0,
+        "ciHigh": 0
+      }
+    },
+    "sensor_noise": {
+      "episodes": 10,
+      "outcomes": {
+        "alive": 10
+      },
+      "meanAbsBank": {
+        "n": 10,
+        "mean": 0.023275747779235002,
+        "median": 0.019375425132126468,
+        "ciLow": 0.01699438746046165,
+        "ciHigh": 0.03029179445648895
+      },
+      "meanAbsPitch": {
+        "n": 10,
+        "mean": 0.18206915023122008,
+        "median": 0.1749731957719542,
+        "ciLow": 0.17197427586529204,
+        "ciHigh": 0.19405500670947562
+      },
+      "meanControlEffort": {
+        "n": 10,
+        "mean": 0.8881755874999981,
+        "median": 0.8881874999999985,
+        "ciLow": 0.884018749999998,
+        "ciHigh": 0.8926318374999983
+      },
+      "fallbackRate": {
+        "n": 10,
+        "mean": 0,
+        "median": 0,
+        "ciLow": 0,
+        "ciHigh": 0
+      }
+    },
+    "sensor_delay": {
+      "episodes": 10,
+      "outcomes": {
+        "alive": 10
+      },
+      "meanAbsBank": {
+        "n": 10,
+        "mean": 0.043063521219972,
+        "median": 0.05070039601412027,
+        "ciLow": 0.030687413665206015,
+        "ciHigh": 0.055443173060060115
+      },
+      "meanAbsPitch": {
+        "n": 10,
+        "mean": 0.19458636015020608,
+        "median": 0.19346154995559134,
+        "ciLow": 0.19000737093538617,
+        "ciHigh": 0.19974729979403233
+      },
+      "meanControlEffort": {
+        "n": 10,
+        "mean": 0.9087812499999964,
+        "median": 0.9135312499999961,
+        "ciLow": 0.9002062499999968,
+        "ciHigh": 0.9161874999999968
+      },
+      "fallbackRate": {
+        "n": 10,
+        "mean": 0,
+        "median": 0,
+        "ciLow": 0,
+        "ciHigh": 0
+      }
+    },
+    "sensor_dropout": {
+      "episodes": 10,
+      "outcomes": {
+        "alive": 10
+      },
+      "meanAbsBank": {
+        "n": 10,
+        "mean": 0.04105016547709613,
+        "median": 0.049499687466374676,
+        "ciLow": 0.029591516830940807,
+        "ciHigh": 0.051995816551229625
+      },
+      "meanAbsPitch": {
+        "n": 10,
+        "mean": 0.1732866766257053,
+        "median": 0.165874693696975,
+        "ciLow": 0.16074763624276253,
+        "ciHigh": 0.18549862491722519
+      },
+      "meanControlEffort": {
+        "n": 10,
+        "mean": 0.8860924999999986,
+        "median": 0.8844843749999973,
+        "ciLow": 0.8700362499999981,
+        "ciHigh": 0.8987906249999984
+      },
+      "fallbackRate": {
+        "n": 10,
+        "mean": 0.11499999999999999,
+        "median": 0.125,
+        "ciLow": 0.09,
+        "ciHigh": 0.1375
+      }
+    },
+    "sensor_bias": {
+      "episodes": 10,
+      "outcomes": {
+        "alive": 10
+      },
+      "meanAbsBank": {
+        "n": 10,
+        "mean": 0.03533158423434715,
+        "median": 0.03819164747052102,
+        "ciLow": 0.026755255747070196,
+        "ciHigh": 0.04572430823277347
+      },
+      "meanAbsPitch": {
+        "n": 10,
+        "mean": 0.14095864189523122,
+        "median": 0.13445243046538846,
+        "ciLow": 0.12720478732376198,
+        "ciHigh": 0.15564220803301057
+      },
+      "meanControlEffort": {
+        "n": 10,
+        "mean": 0.8445124999999976,
+        "median": 0.8397499999999973,
+        "ciLow": 0.8392749999999971,
+        "ciHigh": 0.850618749999998
+      },
+      "fallbackRate": {
+        "n": 10,
+        "mean": 0,
+        "median": 0,
+        "ciLow": 0,
+        "ciHigh": 0
+      }
+    },
+    "sensor_stuck": {
+      "episodes": 10,
+      "outcomes": {
+        "alive": 10
+      },
+      "meanAbsBank": {
+        "n": 10,
+        "mean": 0.06028197447396834,
+        "median": 0.06842025905885857,
+        "ciLow": 0.05191311268731648,
+        "ciHigh": 0.0687278919558818
+      },
+      "meanAbsPitch": {
+        "n": 10,
+        "mean": 0.7086724438387599,
+        "median": 0.6977396893386174,
+        "ciLow": 0.6890392594722565,
+        "ciHigh": 0.7301954025595413
+      },
+      "meanControlEffort": {
+        "n": 10,
+        "mean": 0.9451874999999971,
+        "median": 0.945843749999997,
+        "ciLow": 0.9419062499999977,
+        "ciHigh": 0.9484687499999968
+      },
+      "fallbackRate": {
+        "n": 10,
+        "mean": 0,
+        "median": 0,
+        "ciLow": 0,
+        "ciHigh": 0
+      }
+    },
+    "actuator_lag": {
+      "episodes": 10,
+      "outcomes": {
+        "alive": 10
+      },
+      "meanAbsBank": {
+        "n": 10,
+        "mean": 0.04088741801736363,
+        "median": 0.0492081432112758,
+        "ciLow": 0.029780413959242087,
+        "ciHigh": 0.05218106642628316
+      },
+      "meanAbsPitch": {
+        "n": 10,
+        "mean": 0.17514064809472463,
+        "median": 0.17298901572929062,
+        "ciLow": 0.16477755052024878,
+        "ciHigh": 0.18654505638024924
+      },
+      "meanControlEffort": {
+        "n": 10,
+        "mean": 0.8795998656219641,
+        "median": 0.879149148651354,
+        "ciLow": 0.8749692239612591,
+        "ciHigh": 0.8850498655101993
+      },
+      "fallbackRate": {
+        "n": 10,
+        "mean": 0,
+        "median": 0,
+        "ciLow": 0,
+        "ciHigh": 0
+      }
+    },
+    "actuator_saturation": {
+      "episodes": 10,
+      "outcomes": {
+        "alive": 10
+      },
+      "meanAbsBank": {
+        "n": 10,
+        "mean": 0.03996661449136256,
+        "median": 0.048466727473917406,
+        "ciLow": 0.02903999926330029,
+        "ciHigh": 0.05103621668161322
+      },
+      "meanAbsPitch": {
+        "n": 10,
+        "mean": 0.13784625231596653,
+        "median": 0.13425070386708757,
+        "ciLow": 0.13361810524138537,
+        "ciHigh": 0.14298065220199838
+      },
+      "meanControlEffort": {
+        "n": 10,
+        "mean": 0.4528750000000027,
+        "median": 0.4541875000000028,
+        "ciLow": 0.4497250000000026,
+        "ciHigh": 0.4558937500000028
+      },
+      "fallbackRate": {
+        "n": 10,
+        "mean": 0,
+        "median": 0,
+        "ciLow": 0,
+        "ciHigh": 0
+      }
+    },
+    "actuator_stuck": {
+      "episodes": 10,
+      "outcomes": {
+        "crashed": 10
+      },
+      "meanAbsBank": {
+        "n": 10,
+        "mean": 0.03362782931578503,
+        "median": 0.041595636144453704,
+        "ciLow": 0.02416376054137449,
+        "ciHigh": 0.04288413616352973
+      },
+      "meanAbsPitch": {
+        "n": 10,
+        "mean": 0.1146564146868075,
+        "median": 0.11585374530308618,
+        "ciLow": 0.11244173570308325,
+        "ciHigh": 0.11686104266410058
+      },
+      "meanControlEffort": {
+        "n": 10,
+        "mean": 0.7905627953258166,
+        "median": 0.7904761904761889,
+        "ciLow": 0.790383338788984,
+        "ciHigh": 0.7907434541182929
+      },
+      "fallbackRate": {
+        "n": 10,
+        "mean": 1,
+        "median": 1,
+        "ciLow": 1,
+        "ciHigh": 1
+      }
+    },
+    "actuator_reversed": {
+      "episodes": 10,
+      "outcomes": {
+        "crashed": 10
+      },
+      "meanAbsBank": {
+        "n": 10,
+        "mean": 0.0335848402401367,
+        "median": 0.04147838159509609,
+        "ciLow": 0.024287147822634553,
+        "ciHigh": 0.04278758054868083
+      },
+      "meanAbsPitch": {
+        "n": 10,
+        "mean": 0.05161514101463539,
+        "median": 0.051614291170078264,
+        "ciLow": 0.04935158972116298,
+        "ciHigh": 0.053844439545534806
+      },
+      "meanControlEffort": {
+        "n": 10,
+        "mean": 0.8288287459617312,
+        "median": 0.8285182678597249,
+        "ciLow": 0.8280801167464927,
+        "ciHigh": 0.8296817490796047
+      },
+      "fallbackRate": {
+        "n": 10,
+        "mean": 1,
+        "median": 1,
+        "ciLow": 1,
+        "ciHigh": 1
+      }
+    },
+    "compound": {
+      "episodes": 10,
+      "outcomes": {
+        "alive": 10
+      },
+      "meanAbsBank": {
+        "n": 10,
+        "mean": 0.026214030768785635,
+        "median": 0.02376597127641062,
+        "ciLow": 0.019653156046104698,
+        "ciHigh": 0.03329794219947564
+      },
+      "meanAbsPitch": {
+        "n": 10,
+        "mean": 0.2017998880335214,
+        "median": 0.19757003886983182,
+        "ciLow": 0.19558731624354533,
+        "ciHigh": 0.2081690730475545
+      },
+      "meanControlEffort": {
+        "n": 10,
+        "mean": 0.9163961335334067,
+        "median": 0.9176269974364544,
+        "ciLow": 0.9112280973799267,
+        "ciHigh": 0.9213775166204506
+      },
+      "fallbackRate": {
+        "n": 10,
+        "mean": 0,
+        "median": 0,
+        "ciLow": 0,
+        "ciHigh": 0
+      }
+    }
+  },
+  "weightDrift": {
+    "maxAbsWeight": 1.8371882482068225,
+    "updates": 228,
+    "bounded": true
+  },
+  "limitations": [
+    "Simulator-only synthetic battle-C172 model; no result is evidence of real-aircraft safety or certification.",
+    "Simulator does not support mass/CG/environment variations; held-out mass/CG generalisation is unsupported and untested.",
+    "Zero observed critical events in a finite campaign do not bound real-world failure probability."
+  ]
+}

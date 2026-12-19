@@ -1,18 +1,117 @@
 # Implementation progress
 
-## Milestone M0 — Repository and simulator reconnaissance: COMPLETE
+All milestones M0–M11 implemented in `src/brain/**` beside the untouched,
+golden-frozen `src/learning/**` stack (ADR-002). Every milestone gate ran
+with the existing commands:
 
-- **Repository state:** branch `skynerd_new_brain`, HEAD `62c5725`, clean tree.
-- **Changes made:** none to source code. Added
-  `docs/implementation/discovery-report.md` (the M0 deliverable).
-- **Commands executed:** `tsc -p tsconfig.json` (exit 0);
-  `node build/test/run.js` (**236 checks passed, 0 failed**).
-- **Deliverable:** `docs/implementation/discovery-report.md`.
-- **Exit gate:** PASS.
-- **Blockers:** none for M1. Open design decisions recorded as proposed
-  ADR-001…ADR-006 in the discovery report (scheduler identity, module home,
-  ControlsTensor force semantics, configuration, EnergyTensor boundary,
-  eligibility semantics).
-- **Next allowed milestone:** M1 — core tensor contracts and deterministic
-  time (`src/brain/core/`), per plan §9 M1 and appendix guidance (Appendix A
-  temporal instrumentation before any learning-rule change).
+- `tsc -p tsconfig.json` (exit 0, strict)
+- `node build/test/run.js` (**581 checks passed, 0 failed**; original
+  236 checks unchanged and still passing)
+
+## Milestone log
+
+### M0 — Repository and simulator reconnaissance: COMPLETE
+- Deliverable: `docs/implementation/discovery-report.md`.
+- Findings: synthetic 1111 kg battle-C172 simulator; no force sensors;
+  no sensor-error model; no log-sigmoid scheduler (ISRLU stun sweep is
+  the legacy baseline, ADR-001); frozen Python-parity learning stack.
+- Gate: PASS (236/236 baseline checks).
+
+### M1 — Core tensor contracts and deterministic time: COMPLETE
+- `src/brain/core/`: branded ids, `SimClock`/`FrameOrdering`,
+  `AxisSpec`/`AxisActivation` (cardinality, finite values, confidence,
+  normalization, explicit unknown vs zero), `TensorSpec`/`TensorFrame`
+  preserving `A x B -> C x D` named axes, JSON round-trip.
+- Tests: `test/brain-contracts.test.ts` — cardinality, NaN/Inf,
+  unknown vs zero, stale/out-of-order, normalization, axis order across
+  serialization, unflattened shape notation. Gate: PASS.
+
+### M2 — Simulator adapter, recording and replay: COMPLETE
+- `src/brain/adapters/`: `SensorFrame` (raw channels, units, frames,
+  validity, confidence, separate `TruthFrame`), `SimulatorPlant`
+  (deterministic seed reset, separate commanded vs measured actuators),
+  `EpisodeRecorder`/`EpisodeReplay` JSONL, unit conversions.
+- Tests: `test/brain-adapter.test.ts` — exact replay, absent sensor
+  invalid, unit conversions, command/measurement separation. Gate: PASS.
+
+### M3 — Axis encoding and perception tensors: COMPLETE
+- `src/brain/config/profile.ts` (versioned profile; synthetic model
+  constants, ADR-004); `src/brain/tensors/encoding.ts` (soft scalar,
+  cyclic sectors, multi-label, confidence); LocationTensor,
+  FlightTensor, ControlsTensor (force-based, synthetic fixture only,
+  ADR-003).
+- Tests: `test/brain-perception.test.ts` — centres, adjacent classes,
+  0/360 wraparound, force polarity, invalidity propagation, no truth
+  leakage, held-out dataset metric (100% agreement on 1440 frames).
+  Gate: PASS.
+
+### M4 — EnergyTensor and ManeuverTensor: COMPLETE
+- AoA-based StallMargin with explicit unknown (ADR-005); asymmetry /
+  departure require configured evidence; multi-scale sim-time windows,
+  hysteresis, phase machine, frame-loss robustness.
+- Tests: `test/brain-energy-maneuver.test.ts`. Gate: PASS.
+
+### M5 — MissionTensor and IntuitionTensor: COMPLETE
+- Schema-validated `MissionRequest` (reject reasons), MissionProposal;
+  IntuitionTensor perception-only input guard, hazard/severity/
+  recovery-profile/urgency/authority proposals, abstention on unknown
+  hazard/unconfigured profile.
+- Tests: `test/brain-mission-intuition.test.ts`. Gate: PASS.
+
+### M6 — Deterministic ActionArbiter: COMPLETE
+- Priority state machine with explicit reason codes, envelope guard,
+  configured fallback; A1–A10 cases + 200 randomized envelope/determinism
+  property checks; no learning hook.
+- Tests: `test/brain-arbiter.test.ts`. Gate: PASS.
+
+### M7 — ServoTensor with non-learning baseline: COMPLETE
+- Bounded supervisory demands (7/7/5/7) and continuous lever targets with
+  independent clamp + rate limit; deterministic closed-loop `BrainFlight`
+  runner with complete action/response log and baseline metrics
+  (500 ticks, alive, mean|VS| 2.53 m/s, effort 0.889).
+- Tests: `test/brain-servo.test.ts`. Gate: PASS.
+
+### M8 — Actuator feedback, ErrorTensor, OutcomeEvaluator, PlasticityGate: COMPLETE
+- Separate commanded/measured tracking, saturation/fault detection,
+  signed error conventions, nine-component OutcomeVector, lexicographic
+  safety modulator, explicit gate block reasons.
+- Tests: `test/brain-outcome.test.ts`. Gate: PASS.
+
+### M9 — Hebbian eligibility traces and shadow learning (+ Appendices A/B): COMPLETE
+- Sim-time exponential traces (short/long), sparse weight store with
+  bounds and exact checkpoints, reward-modulated updates, off/shadow/
+  sim_experiment modes, anti-Hebbian declared groups, pair-based STDP
+  reference rule with arrival-time delays and independent flags, event
+  encoder, per-neuron temporal instrumentation (tick barriers, delivery
+  delays, EMA readout, overflow/stale failure).
+- Tests: `test/brain-learning.test.ts`, `test/brain-temporal-stdp.test.ts`
+  — shadow replay byte-identical to learning-off; all Appendix A/B
+  acceptance items covered. Gate: PASS.
+
+### M10 — Controlled experiments and ablations: COMPLETE
+- `src/brain/evaluation/`: metrics with deterministic bootstrap CIs,
+  config hashing, paired-seed runner (B0/B1/H1/H2/H3/A1–A4), report
+  formatter; config `experiments/configs/astra-v01-default.json`.
+- Run artifact: `experiments/results/astra-v01-default-f132d2f0a3ad9b29/`
+  (20 seeds × 3 scenarios × 9 variants, config hash
+  `f132d2f0a3ad9b29`). Negative result retained: H1/H2/H3 control metrics
+  equal B1 in v0.1 because learned weights are not yet wired into Servo.
+- Tests: `test/brain-experiments.test.ts`. Gate: PASS.
+
+### M11 — Robustness, fault and generalisation campaign: COMPLETE
+- `src/brain/adapters/fault-injection.ts` (sensor noise/delay/dropout/
+  bias/stuck; actuator lag/saturation/stuck/reversed);
+  `src/brain/evaluation/robustness.ts` (11 fault cases, OOD detection,
+  extended-adaptation weight drift).
+- Run artifact: `experiments/results/astra-v01-robustness-1fc6c9c6f76e0614/`
+  (10 seeds, hash `1fc6c9c6f76e0614`).
+- Tests: `test/brain-robustness.test.ts`. Gate: PASS.
+
+## Known gaps / next allowed work
+- Learned weights are computed and checkpointed but not yet consumed by
+  ServoTensor; wiring that is a future experiment (with paired-seed gates).
+- WebGPU tensor compute (`GpuTensorService`) is still unbuilt; CPU is the
+  deterministic reference implementation.
+- Simulator does not support mass/CG/environment variations.
+- No physical-aircraft or hardware I/O exists by design; no result is
+  evidence of real-aircraft safety or certification.

@@ -19,3 +19,4 @@ import "./brain-outcome.test.js";
 import "./brain-learning.test.js";
 import "./brain-temporal-stdp.test.js";
 import "./brain-experiments.test.js";
+import "./brain-robustness.test.js";

@@ -44,6 +44,10 @@ import {
 import { AxisActivation } from "../core/axis.js";
 import { AntiHebbianCompetition } from "../learning/anti-hebbian.js";
 import { type Vec3 } from "../../core/vec.js";
+import {
+  SensorFaultInjector, ActuatorFaultInjector,
+  type SensorFaultConfig, type ActuatorFaultConfig,
+} from "./fault-injection.js";
 
 export type LearningMode = "off" | "shadow" | "sim_experiment";
 
@@ -69,6 +73,8 @@ export interface BrainFlightOptions {
   readonly contextAssociations?: boolean;
   readonly startPosition?: Vec3;
   readonly startVelocity?: Vec3;
+  readonly sensorFaults?: SensorFaultConfig;
+  readonly actuatorFaults?: ActuatorFaultConfig;
 }
 
 export interface FlightMetrics {
@@ -139,6 +145,8 @@ export class BrainFlight {
   private readonly antiHebbian: boolean;
   private readonly contextAssociations: boolean;
   private readonly recording: boolean;
+  private readonly sensorFaults: SensorFaultInjector | null;
+  private readonly actuatorFaults: ActuatorFaultInjector | null;
   readonly outcomes: OutcomeEvent[] = [];
   private readonly request: MissionRequest;
   private readonly decisionEvery = 10;
@@ -192,6 +200,10 @@ export class BrainFlight {
     this.antiHebbian = options.antiHebbian === true;
     this.contextAssociations = options.contextAssociations === true;
     this.recording = options.record !== false;
+    this.sensorFaults = options.sensorFaults !== undefined
+      ? new SensorFaultInjector(options.sensorFaults) : null;
+    this.actuatorFaults = options.actuatorFaults !== undefined
+      ? new ActuatorFaultInjector(options.actuatorFaults) : null;
     this.hebbian = this.learningMode === "off" ? null
       : new RewardModulatedHebbian({
         learningRate: 0.1,
@@ -225,7 +237,9 @@ export class BrainFlight {
     if (this.tick % this.decisionEvery === 0) {
       this.decide();
     }
-    const result = this.plant.step(this.command);
+    const appliedCommand = this.actuatorFaults !== null
+      ? this.actuatorFaults.apply(this.command) : this.command;
+    const result = this.plant.step(appliedCommand);
     if (this.recording) {
       this.recorder.recordFrame(result.frame);
     }
@@ -256,7 +270,9 @@ export class BrainFlight {
   }
 
   private decide(): void {
-    const frame = this.plant.observe();
+    const rawFrame = this.plant.observe();
+    const frame = this.sensorFaults !== null
+      ? this.sensorFaults.apply(rawFrame) : rawFrame;
     if (this.pendingOutcome !== null) {
       this.closeOutcome(frame);
     }
@@ -388,6 +404,11 @@ export class BrainFlight {
       reference: pending.reference,
       errorFrame,
       actuatorFeedbackFrame: feedbackFrame,
+      safetyFlags: {
+        actuatorFault: this.actuatorFaults?.isFault === true,
+        actuatorSaturation: feedbackFrame.activation(
+          axisId("Saturation")).dominant >= 1,
+      },
       learningMode: this.learningMode,
       eligibilityWindowComplete: true,
     });
@@ -473,7 +494,7 @@ export class BrainFlight {
       sensorConfidenceClass: Math.min(flightConfidence, energyConfidence),
       sensorsDisagree: false,
       criticalInputStale: false,
-      actuatorFault: false,
+      actuatorFault: this.actuatorFaults?.isFault === true,
       actuatorSaturated: saturated,
     };
   }

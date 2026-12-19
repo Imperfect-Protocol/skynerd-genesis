@@ -21,3 +21,10 @@
   additive in `src/brain/**`.
 - WebGPU is used for rendering only; `GpuTensorService` remains unbuilt — all
   tensor compute is CPU (deterministic reference implementation).
+- Learned weights (H1/H2/H3) are computed and logged/checkpointed but are not
+  yet consumed by ServoTensor, so their control metrics match B1 in v0.1 —
+  retained as a negative result.
+- Simulator does not support mass/CG/environment variations; held-out
+  mass/CG generalisation is untested.
+- Out-of-distribution detection is a simple envelope/missing-core check, not
+  a calibrated OOD model.
