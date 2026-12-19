@@ -184,6 +184,23 @@ section("lesson error is continuous control plus secondary perception");
     group.tensorSteps === SMALL.tensorIterations);
 }
 
+section("the briefing table reports throttled sample progress");
+{
+  const trainer = new BootPretrainer(SMALL);
+  const first = await trainer.runChunk(0);
+  const tensorRows = first.rows.filter((row) => row.kind === "tensor");
+  check("the first headless paint advances tensor samples immediately",
+    tensorRows.some((row) => row.samples > 0 && row.sample > 0)
+    && tensorRows.every((row) => row.sample <= row.samples));
+  trainer.runLessonPasses(1);
+  const rows = trainer.snapshot().rows;
+  const lessonRows = rows.filter((row) => row.kind === "lesson");
+  check("lesson rows expose current sample / total samples",
+    lessonRows.every((row) => row.samples > 0
+      && row.sample === row.samples)
+    && lessonRows.some((row) => row.samples >= 10));
+}
+
 section("the browser gives one worker per group and one shared buffer");
 {
   const inits: BootWorkerInit[] = [];

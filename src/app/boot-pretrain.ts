@@ -92,6 +92,7 @@ export class BootPretrainer {
   private readonly snapshots = new Map<number, BootGroupSnapshot>();
   private stopped = false;
   private finalized = false;
+  private headlessCursor = 0;
   private readonly entries: PretrainedModelEntry[] = [];
   private readonly reports = new Map<string, BootPretrainTaskReport>();
 
@@ -168,21 +169,20 @@ export class BootPretrainer {
       return this.snapshot();
     }
     const deadline = performance.now() + budgetMs;
-    let first = true;
     while (!this.stopped) {
-      for (const runner of this.groupRunners) {
-        if (runner.group === 0) {
-          runner.runTensorIterations(1);
-        } else {
-          runner.runTensorIterations(this.tensorIterations);
-          runner.runLessonPass();
-        }
+      const runner = this.groupRunners[this.headlessCursor];
+      this.headlessCursor = (this.headlessCursor + 1)
+        % this.groupRunners.length;
+      if (runner.group === 0) {
+        runner.runTensorIterations(1);
+      } else {
+        runner.runTensorIterations(this.tensorIterations);
+        runner.runLessonPass();
       }
-      this.syncHeadless();
-      if (!first && performance.now() >= deadline) {
+      this.snapshots.set(runner.group, runner.snapshot());
+      if (performance.now() >= deadline) {
         break;
       }
-      first = false;
     }
     return this.snapshot();
   }

@@ -1470,7 +1470,7 @@ function renderBootTable(rows: readonly BootPretrainRow[]): void {
   let printedGroup = -1;
   const body = rows.map((row) => {
     const separator = row.group === printedGroup ? ""
-      : `<tr class="group-head"><td colspan="3">` +
+      : `<tr class="group-head"><td colspan="4">` +
         `<span>${String(row.group + 1).padStart(2, "0")} · ` +
         `${row.groupLabel} · TRAINING</span></td></tr>`;
     printedGroup = row.group;
@@ -1478,16 +1478,19 @@ function renderBootTable(rows: readonly BootPretrainRow[]): void {
       : `${(row.accuracy * 100.0).toFixed(1)}%`;
     const output = row.kind === "tensor" ? "perception tensor"
       : "control + perception";
+    const samples = row.samples > 0 ? row.samples : "\u2013";
     return separator + `<tr class="${row.status} ${row.kind}">` +
       `<td>${row.label}</td>` +
       `<td>${row.iteration} / ${row.target}</td>` +
+      `<td title="current training sample / total samples">` +
+      `${row.sample} / ${samples}</td>` +
       `<td title="accuracy at the ${output} output">${accuracy}</td>` +
       `</tr>`;
   }).join("");
   els.bootLog.innerHTML =
     `<table class="boot-table">` +
     `<thead><tr><th>tensor · lesson</th><th>backprop iterations</th>` +
-    `<th>accuracy @ output</th></tr></thead>` +
+    `<th>samples</th><th>accuracy @ output</th></tr></thead>` +
     `<tbody>${body}</tbody>` +
     `</table>`;
   // shrunk mode: keep the LAST row in view — the classroom is there

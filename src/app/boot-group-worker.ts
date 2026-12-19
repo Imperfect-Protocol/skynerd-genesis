@@ -16,21 +16,35 @@ import {
 type Incoming = BootWorkerInit | BootWorkerStop;
 
 let runner: BootGroupRunner | null = null;
+let lastProgressAt = 0.0;
+
+function postProgress(force: boolean = false): void {
+  if (runner === null) {
+    return;
+  }
+  const now = performance.now();
+  if (!force && now - lastProgressAt < 50.0) {
+    return;
+  }
+  lastProgressAt = now;
+  const message: BootWorkerProgress = {
+    type: "progress", snapshot: runner.snapshot(),
+  };
+  self.postMessage(message);
+}
 
 function loop(): void {
   if (runner === null || runner.done) {
     return;
   }
+  const report = (): void => { postProgress(); };
   if (runner.group === 0) {
-    runner.runTensorIterations(1);
+    runner.runTensorIterations(1, report);
   } else {
-    runner.runTensorIterations(runner.options.tensorIterations);
-    runner.runLessonPass();
+    runner.runTensorIterations(runner.options.tensorIterations, report);
+    runner.runLessonPass(report);
   }
-  const message: BootWorkerProgress = {
-    type: "progress", snapshot: runner.snapshot(),
-  };
-  self.postMessage(message);
+  postProgress(true);
   setTimeout(loop, 0);
 }
 
@@ -44,6 +58,7 @@ self.onmessage = (event: MessageEvent<Incoming>): void => {
     })), message.buffer);
     runner = new BootGroupRunner(message.group, shared, message.options,
       false);
+    postProgress(true);
     loop();
     return;
   }

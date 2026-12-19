@@ -220,6 +220,8 @@ export interface TrainConfig {
   readonly learningRate: number;
   readonly seed: number;
   readonly modelVersion?: string;
+  /** Optional throttled progress callback (1-based sample within an epoch). */
+  readonly onSample?: (sample: number, total: number) => void;
 }
 
 export class MlpClassifier {
@@ -308,7 +310,13 @@ export class MlpClassifier {
       throw new Error("pretraining: classifier is frozen");
     }
     for (let epoch = 0; epoch < config.epochs; epoch++) {
-      for (const sample of samples) {
+      for (let sampleIndex = 0; sampleIndex < samples.length; sampleIndex++) {
+        const sample = samples[sampleIndex];
+        if (config.onSample !== undefined
+            && (sampleIndex % 64 === 0
+              || sampleIndex === samples.length - 1)) {
+          config.onSample(sampleIndex + 1, samples.length);
+        }
         const hidden = this.hiddenActivations(sample.features);
         const logits = new Array<number>(this.outputSize);
         for (let c = 0; c < this.outputSize; c++) {

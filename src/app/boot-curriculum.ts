@@ -65,6 +65,9 @@ export interface BootPretrainRow {
   readonly label: string;
   readonly iteration: number;
   readonly target: number;
+  /** Current sample within the active epoch/pass, and its total. */
+  readonly sample: number;
+  readonly samples: number;
   readonly accuracy: number | null;
   readonly status: BootRowStatus;
 }
@@ -168,6 +171,8 @@ export interface RunningTask {
   readonly model: MlpClassifier;
   epoch: number;
   validationAccuracy: number;
+  currentSample: number;
+  totalSamples: number;
 }
 
 export interface LessonHead {
@@ -177,6 +182,8 @@ export interface LessonHead {
   /** Dynamics: perception + four controls -> next perception (10 axes). */
   readonly dynamics: ResidualMlpRegressor;
   evaluation: LessonEvaluation | null;
+  currentSample: number;
+  totalSamples: number;
 }
 
 export function defaultOptions(
@@ -234,20 +241,32 @@ export function buildTensorRunners(
         }, options.seedBase + index * 17, views, initialize),
       epoch: 0,
       validationAccuracy: 0.0,
+      currentSample: 0,
+      totalSamples: split.train.length,
     };
   });
 }
 
 export function trainOneEpoch(runner: RunningTask,
-                              options: Required<BootPretrainOptions>): void {
+                              options: Required<BootPretrainOptions>,
+                              onProgress?: () => void): void {
+  runner.currentSample = 0;
+  runner.totalSamples = runner.train.length;
   runner.model.train(runner.train, {
     hiddenSize: options.hiddenSize,
     epochs: 1,
     learningRate: options.learningRate,
     seed: 0,
+    onSample: (sample, total) => {
+      runner.currentSample = sample;
+      runner.totalSamples = total;
+      onProgress?.();
+    },
   });
   runner.epoch += 1;
   runner.validationAccuracy = runner.model.evaluate(runner.validation).accuracy;
+  runner.currentSample = runner.totalSamples;
+  onProgress?.();
 }
 
 export function buildLessonHead(
@@ -264,7 +283,10 @@ export function buildLessonHead(
   const dynamics = new ResidualMlpRegressor(new HybridMlpRegressor(
     PERCEPTION_LABELS.length + SERVO_CHANNELS, options.hiddenSize,
     PERCEPTION_LABELS.length, options.seedBase + 37, undefined, true, false, true));
-  return { dataset, policy, dynamics, evaluation: null };
+  return {
+    dataset, policy, dynamics, evaluation: null,
+    currentSample: 0, totalSamples: dataset.samples.length,
+  };
 }
 
 /** Trusted tensor probabilities followed by the measured feature vector. */
@@ -410,11 +432,21 @@ export function evaluateLessonE2E(
  */
 export function runLessonExamples(
   entry: LessonHead, runners: readonly RunningTask[], name: string,
-  options: Required<BootPretrainOptions>): void {
+  options: Required<BootPretrainOptions>,
+  onProgress?: () => void): void {
   const policyEntries: { features: readonly number[]; dOutput: readonly number[] }[] = [];
   const dynamicsEntries: { features: readonly number[]; dOutput: readonly number[] }[] = [];
   const tensorEntries: { features: readonly number[]; dInput: readonly number[] }[] = [];
-  for (const sample of entry.dataset.samples) {
+  const totalSamples = entry.dataset.samples.length;
+  entry.totalSamples = totalSamples;
+  entry.currentSample = 0;
+  onProgress?.();
+  for (let sampleIndex = 0; sampleIndex < totalSamples; sampleIndex++) {
+    const sample = entry.dataset.samples[sampleIndex];
+    entry.currentSample = sampleIndex + 1;
+    if (sampleIndex % 128 === 0 || sampleIndex === totalSamples - 1) {
+      onProgress?.();
+    }
     const policyFeatures = lessonPolicyFeatures(runners, sample);
     const previousControls = normalizedControls(sample.previousControls);
     const predictedControls = entry.policy.predict(policyFeatures,
@@ -476,12 +508,12 @@ export function initialGroupRows(group: number, target: number,
   if (group === 0) {
     return ALL_TENSORS.map((tensorId) => ({
       group, groupLabel: label, kind: "tensor" as const, label: tensorId,
-      iteration: 0, target, accuracy: null, status,
+      iteration: 0, target, sample: 0, samples: 0, accuracy: null, status,
     }));
   }
   return PRETRAIN_GROUPS[group].lessons.map((name) => ({
     group, groupLabel: label, kind: "lesson" as const,
     label: lessonTitle(name), iteration: 0, target: 1,
-    accuracy: null, status,
+    sample: 0, samples: 0, accuracy: null, status,
   }));
 }

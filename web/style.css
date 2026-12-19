@@ -595,12 +595,13 @@ td .na { color: var(--dim); }
   white-space: nowrap;
 }
 .boot-table td:nth-child(2),
-.boot-table td:nth-child(3) {
+.boot-table td:nth-child(3),
+.boot-table td:nth-child(4) {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 .boot-table tr.done td { color: #d5ecfa; }
-.boot-table tr.done td:nth-child(3) { color: #7fe0a8; }
+.boot-table tr.done td:nth-child(4) { color: #7fe0a8; }
 .boot-table tr.training td:nth-child(1) { color: #b9d6e8; }
 /* GROUP SEPARATORS: the curriculum's staged progression. Each header
  * carries its own TRAIN switch; active rows are lit, the rest dimmed. */

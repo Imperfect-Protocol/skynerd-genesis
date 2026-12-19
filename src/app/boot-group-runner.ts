@@ -50,15 +50,15 @@ export class BootGroupRunner {
 
   /** Tensor-only stepping: group 0's own loop, and the shared-prefix
    *  work every lesson group performs before its lesson pass. */
-  runTensorIterations(count: number): void {
+  runTensorIterations(count: number, onProgress?: () => void): void {
     for (let index = 0; index < count && !this.stopped; index++) {
       trainOneEpoch(this.runners[this.tensorCursor
-        % this.runners.length], this.options);
+        % this.runners.length], this.options, onProgress);
       this.tensorCursor += 1;
     }
   }
 
-  runLessonPass(): void {
+  runLessonPass(onProgress?: () => void): void {
     if (this.stopped) {
       return;
     }
@@ -69,7 +69,8 @@ export class BootGroupRunner {
           this.options);
         this.heads.set(name, entry);
       }
-      runLessonExamples(entry, this.runners, name, this.options);
+      onProgress?.();
+      runLessonExamples(entry, this.runners, name, this.options, onProgress);
     }
     this.groupIterations += 1;
   }
@@ -95,21 +96,30 @@ export class BootGroupRunner {
         const accuracy = matching.length === 0 || epoch === 0 ? null
           : matching.reduce((max, runner) =>
             Math.max(max, runner.validationAccuracy), 0);
+        const sample = matching.reduce((max, runner) =>
+          Math.max(max, runner.currentSample), 0);
+        const samples = matching.reduce((max, runner) =>
+          Math.max(max, runner.totalSamples), 0);
         return {
           group: this.group, groupLabel: PRETRAIN_GROUPS[this.group].label,
           kind: "tensor" as const, label: tensorId, iteration: epoch,
-          target: this.options.epochs, accuracy, status,
+          target: this.options.epochs, sample, samples, accuracy, status,
         };
       });
       return { group: this.group, rows, lessonIterations: 0, evaluations: {} };
     }
-    const rows = PRETRAIN_GROUPS[this.group].lessons.map((name) => ({
-      group: this.group, groupLabel: PRETRAIN_GROUPS[this.group].label,
-      kind: "lesson" as const, label: lessonTitle(name),
-      iteration: this.groupIterations, target: 1,
-      accuracy: this.heads.get(name)?.evaluation?.accuracy ?? null,
-      status,
-    }));
+    const rows = PRETRAIN_GROUPS[this.group].lessons.map((name) => {
+      const head = this.heads.get(name);
+      return {
+        group: this.group, groupLabel: PRETRAIN_GROUPS[this.group].label,
+        kind: "lesson" as const, label: lessonTitle(name),
+        iteration: this.groupIterations, target: 1,
+        sample: head?.currentSample ?? 0,
+        samples: head?.totalSamples ?? 0,
+        accuracy: head?.evaluation?.accuracy ?? null,
+        status,
+      };
+    });
     const evaluations: Record<string, LessonEvaluation | null> = {};
     for (const [name, head] of this.heads) {
       evaluations[name] = head.evaluation;
