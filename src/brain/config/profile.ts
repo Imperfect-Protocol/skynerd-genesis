@@ -73,6 +73,12 @@ export interface ProfileInput {
     readonly maxAltitudeDeltaM: number;
     readonly maxReferenceAgeS: number;
   };
+  // Baseline servo output bounds/rate limits (M7; never trainable).
+  readonly servo?: {
+    readonly maxSurfaceRateRadS: number;
+    readonly maxThrottleRatePerS: number;
+    readonly trimThrottle: number;
+  };
 }
 
 export class AircraftProfile {
@@ -117,6 +123,17 @@ export class AircraftProfile {
     readonly minAltitudeAglM: number;
   };
   readonly recoveryProfiles: readonly string[];
+  readonly arbiter: {
+    readonly minSensorConfidenceClass: number;
+    readonly protectiveHazardMinConfidenceClass: number;
+    readonly maxAltitudeDeltaM: number;
+    readonly maxReferenceAgeS: number;
+  };
+  readonly servo: {
+    readonly maxSurfaceRateRadS: number;
+    readonly maxThrottleRatePerS: number;
+    readonly trimThrottle: number;
+  };
 
   constructor(input: ProfileInput = {}) {
     const deg = Math.PI / 180.0;
@@ -184,6 +201,17 @@ export class AircraftProfile {
     };
     this.recoveryProfiles = input.recoveryProfiles
       ?? ["synthetic:push-reduce-aoa", "synthetic:wings-level-recover"];
+    this.arbiter = input.arbiter ?? {
+      minSensorConfidenceClass: 2,
+      protectiveHazardMinConfidenceClass: 2,
+      maxAltitudeDeltaM: 500,
+      maxReferenceAgeS: 1.0,
+    };
+    this.servo = input.servo ?? {
+      maxSurfaceRateRadS: 1.0,
+      maxThrottleRatePerS: 0.5,
+      trimThrottle: 0.8,
+    };
     this.validate();
   }
 
