@@ -73,7 +73,7 @@ export class ActuatorFeedbackTensor {
     ], [
       this.commandTracking, this.saturation, this.faultClass,
       this.controlAuthority, this.confidence,
-    ], "Encoder", modelVersion("actuator-feedback-v1"));
+    ], "Encoder", modelVersion("actuator-feedback-v1"), this.profile.version);
   }
 
   observe(observation: ActuatorFeedbackObservation, id: FrameId): TensorFrame {

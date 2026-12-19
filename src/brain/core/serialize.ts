@@ -23,6 +23,7 @@ interface TensorSpecJson {
   outputs: AxisSpecJson[];
   modelKind: string;
   version: string;
+  configVersion?: string;
 }
 
 interface FrameJson {
@@ -59,6 +60,7 @@ export function encodeSpec(spec: TensorSpec): TensorSpecJson {
     })),
     modelKind: spec.modelKind,
     version: spec.version,
+    configVersion: spec.configVersion,
   };
 }
 
@@ -71,7 +73,8 @@ export function decodeSpec(json: TensorSpecJson): TensorSpec {
   });
   return new TensorSpec(tensorId(json.tensorId), inputs,
     json.outputs.map((axis) => specById.get(axis.id)!),
-    json.modelKind as TensorSpec["modelKind"], modelVersion(json.version));
+    json.modelKind as TensorSpec["modelKind"], modelVersion(json.version),
+    json.configVersion ?? "");
 }
 
 /** Serialize a frame; axis order is the array order and is preserved. */

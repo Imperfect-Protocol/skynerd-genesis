@@ -77,7 +77,7 @@ export class ControlsTensor {
     ], [
       this.pitchLoad, this.rollLoad, this.rudderLoad, this.forceRate,
       this.vibrationCue, this.sensorSource, this.confidence,
-    ], "Encoder", modelVersion("controls-v1"));
+    ], "Encoder", modelVersion("controls-v1"), this.profile.version);
   }
 
   observe(frame: SensorFrame, id: FrameId): TensorFrame {

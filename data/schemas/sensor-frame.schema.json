@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://skynerd.local/schemas/sensor-frame.schema.json",
+  "title": "SensorFrame",
+  "type": "object",
+  "required": ["schemaVersion", "episodeId", "frameId", "tick", "dt", "readings"],
+  "properties": {
+    "schemaVersion": { "const": "sensor-frame/1" },
+    "episodeId": { "type": "string", "minLength": 1 },
+    "frameId": { "type": "string", "minLength": 1 },
+    "tick": { "type": "integer", "minimum": 0 },
+    "dt": { "type": "number", "exclusiveMinimum": 0 },
+    "readings": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          { "type": "string", "minLength": 1 },
+          {
+            "type": "object",
+            "required": ["value", "valid", "unit", "frame", "confidence", "source"],
+            "properties": {
+              "value": { "type": "number" },
+              "valid": { "type": "boolean" },
+              "unit": { "type": "string" },
+              "frame": { "type": "string" },
+              "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+              "source": { "type": "string" }
+            }
+          }
+        ],
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "truth": {
+      "type": "object",
+      "description": "Simulator-only labels/evaluation; never a runtime input."
+    }
+  }
+}

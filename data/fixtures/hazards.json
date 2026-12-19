@@ -1,0 +1,57 @@
+[
+  {
+    "name": "nominal",
+    "sensor": { "aoa": 0.05, "bank": 0.0, "airspeed": 38, "altitude": 1500, "vertical_speed": 0 },
+    "expect": { "hazard": "nominal", "profile": null }
+  },
+  {
+    "name": "stall_warning",
+    "sensor": { "aoa": 0.25 },
+    "expect": { "hazard": "stall warning", "profile": "synthetic:push-reduce-aoa" }
+  },
+  {
+    "name": "stall",
+    "sensor": { "aoa": 0.40 },
+    "expect": { "hazard": "stall", "profile": "synthetic:push-reduce-aoa" }
+  },
+  {
+    "name": "asymmetric_stall",
+    "sensor": { "aoa": 0.40, "sideslip": -0.12 },
+    "expect": { "hazard": "asymmetric stall", "profile": "synthetic:push-reduce-aoa" }
+  },
+  {
+    "name": "incipient_spin",
+    "sensor": { "aoa": 0.40, "sideslip": 0.0, "yaw_rate": -0.8, "roll_rate": -1.0 },
+    "repeatTicks": 1,
+    "expect": { "hazard": "incipient spin", "profile": "synthetic:push-reduce-aoa" }
+  },
+  {
+    "name": "established_departure",
+    "sensor": { "aoa": 0.40, "sideslip": 0.0, "yaw_rate": -0.8, "roll_rate": -1.0 },
+    "repeatTicks": 25,
+    "expect": { "hazard": "established departure", "profile": "synthetic:push-reduce-aoa" }
+  },
+  {
+    "name": "unusual_attitude",
+    "sensor": { "bank": 1.2 },
+    "expect": { "hazard": "unusual attitude", "profile": "synthetic:wings-level-recover" }
+  },
+  {
+    "name": "low_energy_trend",
+    "sensor": { "airspeed": 20, "altitude": 1000, "vertical_speed": -5, "aoa": 0.05 },
+    "repeatTicks": 40,
+    "altitudeSlopePerTick": -0.3,
+    "expect": { "hazard": "low-energy trend", "profile": null }
+  },
+  {
+    "name": "actuator_or_sensor_fault",
+    "sensor": {},
+    "actuatorHealth": { "fault": true },
+    "expect": { "hazard": "actuator or sensor fault", "profile": null }
+  },
+  {
+    "name": "unknown",
+    "emptySensors": true,
+    "expect": { "hazard": "unknown", "profile": null }
+  }
+]

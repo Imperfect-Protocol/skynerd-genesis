@@ -96,7 +96,7 @@ export class ServoTensor {
     ], [
       this.pitchDemand, this.rollDemand, this.yawCoordinationDemand,
       this.powerDemand, this.confidence,
-    ], "Encoder", modelVersion("servo-baseline-v1"));
+    ], "Encoder", modelVersion("servo-baseline-v1"), this.profile.version);
   }
 
   reset(): void {

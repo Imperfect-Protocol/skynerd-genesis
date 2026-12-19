@@ -76,7 +76,7 @@ export class LocationTensor {
     ], [
       this.altitudeBand, this.headingSector, this.groundTrackSector,
       this.bearingToTarget, this.routeRelation, this.fixConfidence,
-    ], "Encoder", modelVersion("location-v1"));
+    ], "Encoder", modelVersion("location-v1"), this.profile.version);
   }
 
   observe(frame: SensorFrame, id: FrameId,

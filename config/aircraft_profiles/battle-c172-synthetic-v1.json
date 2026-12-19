@@ -1,0 +1,30 @@
+{
+  "version": "battle-c172-synthetic-v1",
+  "note": "Synthetic 1111 kg battle-C172 simulator-model constants. NOT aircraft POH limits or real-aircraft procedures.",
+  "criticalAoaRad": 0.35,
+  "recoveryProfiles": [
+    "synthetic:push-reduce-aoa",
+    "synthetic:wings-level-recover"
+  ],
+  "envelope": {
+    "maxBankRad": 0.8726646259971648,
+    "minPitchRad": -0.2617993877991494,
+    "maxPitchRad": 0.4363323129985824,
+    "minSpeedMps": 24.587208092999997,
+    "maxSpeedMps": 64.81718875999999,
+    "minAltitudeAglM": 15.0
+  },
+  "arbiter": {
+    "minSensorConfidenceClass": 2,
+    "protectiveHazardMinConfidenceClass": 2,
+    "maxAltitudeDeltaM": 500,
+    "maxReferenceAgeS": 1.0
+  },
+  "servo": {
+    "maxSurfaceRateRadS": 1.0,
+    "maxThrottleRatePerS": 0.5,
+    "trimThrottle": 0.8
+  },
+  "maneuverWindowsS": [0.6, 2.0, 6.0],
+  "maneuverHysteresisS": 0.4
+}

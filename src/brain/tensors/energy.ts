@@ -92,7 +92,7 @@ export class EnergyTensor {
       this.kineticReserve, this.potentialReserve, this.energyTrend,
       this.stallMargin, this.wingAsymmetry, this.departureState,
       this.propulsiveMargin, this.confidence,
-    ], "Encoder", modelVersion("energy-v1"));
+    ], "Encoder", modelVersion("energy-v1"), this.profile.version);
   }
 
   observe(frame: SensorFrame, id: FrameId): TensorFrame {

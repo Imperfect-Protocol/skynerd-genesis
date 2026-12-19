@@ -82,6 +82,16 @@ export class FrameOrdering {
     return (nowTick - observedTick) * dt > maxAgeSeconds;
   }
 
+  /** Fail closed on a stale frame (throws SimTimeError). */
+  static assertFresh(observedTick: SimTick, nowTick: SimTick,
+                     maxAgeSeconds: number, dt: number): void {
+    if (FrameOrdering.isStale(observedTick, nowTick, maxAgeSeconds, dt)) {
+      throw new SimTimeError(
+        `stale frame: observed at ${observedTick}, now ${nowTick}, `
+        + `max age ${maxAgeSeconds}s`);
+    }
+  }
+
   reset(): void {
     this.newestTick = -1;
   }

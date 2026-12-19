@@ -35,6 +35,7 @@ export class TensorSpec {
     readonly outputAxes: readonly AxisSpec[],
     readonly modelKind: ModelKind,
     readonly version: ModelVersion,
+    readonly configVersion: string = "",
   ) {
     if (inputAxes.length === 0 && modelKind !== "Encoder") {
       throw new TensorSpecError(tensorId,
@@ -58,6 +59,15 @@ export class TensorSpec {
       throw new TensorSpecError(this.tensorId, `undeclared output axis ${axis}`);
     }
     return spec;
+  }
+
+  /**
+   * Validate that the declared runtime inputs are present in the
+   * available input set (ids like `SensorFrame.pitch`). Returns the
+   * missing declared inputs.
+   */
+  missingInputs(available: ReadonlySet<string>): readonly AxisRef[] {
+    return this.inputAxes.filter((ref) => !available.has(ref.id));
   }
 
   /** Whether the frame carries exactly the declared output axes. */

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://skynerd.local/schemas/outcome-event.schema.json",
+  "title": "OutcomeEvent",
+  "type": "object",
+  "required": ["episodeId", "outcomeId", "decisionId",
+    "evaluationWindowStart", "evaluationWindowEnd", "stateBeforeId",
+    "stateAfterId", "errorAxes", "outcomeVector", "plasticityModulator",
+    "plasticityGateResult", "gateReason", "modulatorReason"],
+  "properties": {
+    "episodeId": { "type": "string" },
+    "outcomeId": { "type": "string" },
+    "decisionId": { "type": "string" },
+    "evaluationWindowStart": { "type": "integer", "minimum": 0 },
+    "evaluationWindowEnd": { "type": "integer", "minimum": 0 },
+    "stateBeforeId": { "type": "string" },
+    "stateAfterId": { "type": "string" },
+    "measuredActuatorFeedbackId": { "type": ["string", "null"] },
+    "errorAxes": { "type": "array", "items": { "type": "integer" } },
+    "outcomeVector": {
+      "type": "object",
+      "required": ["safetyMarginDelta", "criticalEnvelopeEvent",
+        "missionProgressDelta", "trackingErrorDelta",
+        "stabilityOrOscillationDelta", "energyMarginDelta",
+        "actuatorSaturationOrFault", "controlEffortCost",
+        "confidenceAndDataQuality"],
+      "properties": {
+        "safetyMarginDelta": { "type": "number" },
+        "criticalEnvelopeEvent": { "type": "boolean" },
+        "missionProgressDelta": { "type": "number" },
+        "trackingErrorDelta": { "type": "number" },
+        "stabilityOrOscillationDelta": { "type": "number" },
+        "energyMarginDelta": { "type": "number" },
+        "actuatorSaturationOrFault": { "type": "boolean" },
+        "controlEffortCost": { "type": "number" },
+        "confidenceAndDataQuality": { "type": "number" }
+      }
+    },
+    "plasticityModulator": { "type": "number", "minimum": -1, "maximum": 1 },
+    "plasticityGateResult": { "type": "boolean" },
+    "gateReason": { "type": "string" },
+    "modulatorReason": { "type": "string" }
+  }
+}

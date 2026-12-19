@@ -1,0 +1,47 @@
+{
+  "version": "brain-config-v1",
+  "brain": {
+    "mode": "simulator_research",
+    "learning_mode": "off",
+    "deterministic_replay": true,
+    "allow_hardware_io": false
+  },
+  "learning": {
+    "enabled": false,
+    "eligibility": {
+      "short_tau_sim_seconds": 0.5,
+      "long_tau_sim_seconds": 2.0
+    },
+    "hebbian": {
+      "learning_rate": 0.1,
+      "min_weight": -5.0,
+      "max_weight": 5.0
+    },
+    "anti_hebbian": {
+      "enabled": false,
+      "groups": []
+    },
+    "plasticity_gate": {
+      "require_valid_outcome": true,
+      "require_sensor_confidence": true,
+      "freeze_on_critical_event": true,
+      "freeze_on_actuator_fault": true
+    }
+  },
+  "safety": {
+    "arbiter_trainable": false,
+    "envelope_guard_enabled": true,
+    "actuator_bounds_enabled": true,
+    "unknown_state_policy": "abstain_or_fallback"
+  },
+  "logging": {
+    "record_raw_frames": true,
+    "record_tensor_activations": true,
+    "record_decisions": true,
+    "record_outcomes": true,
+    "record_weight_changes": true
+  },
+  "profile": {
+    "version": "battle-c172-synthetic-v1"
+  }
+}

@@ -43,6 +43,8 @@ import {
 } from "../core/tensor.js";
 import { AxisActivation } from "../core/axis.js";
 import { AntiHebbianCompetition } from "../learning/anti-hebbian.js";
+import { ActiveFeatureSet, type FeatureCandidate }
+  from "../mapping/active-feature-set.js";
 import { type Vec3 } from "../../core/vec.js";
 import {
   SensorFaultInjector, ActuatorFaultInjector,
@@ -75,6 +77,7 @@ export interface BrainFlightOptions {
   readonly startVelocity?: Vec3;
   readonly sensorFaults?: SensorFaultConfig;
   readonly actuatorFaults?: ActuatorFaultConfig;
+  readonly maxActiveFeatures?: number;
 }
 
 export interface FlightMetrics {
@@ -147,6 +150,7 @@ export class BrainFlight {
   private readonly recording: boolean;
   private readonly sensorFaults: SensorFaultInjector | null;
   private readonly actuatorFaults: ActuatorFaultInjector | null;
+  private readonly activeFeatures: ActiveFeatureSet | null;
   readonly outcomes: OutcomeEvent[] = [];
   private readonly request: MissionRequest;
   private readonly decisionEvery = 10;
@@ -212,6 +216,11 @@ export class BrainFlight {
         dt: this.plant.dt,
         tauSelect: "long",
       }, this.learningMode as HebbianMode);
+    this.activeFeatures = this.hebbian === null ? null
+      : new ActiveFeatureSet({
+        maxActive: options.maxActiveFeatures ?? 4,
+        threshold: 0.2,
+      });
     if (this.recording) {
       this.recorder.recordMeta({
         episodeId: options.episodeId, seed: options.seed,
@@ -347,23 +356,43 @@ export class BrainFlight {
     // eligibility only; the outcome modulator arrives later.
     let coactivatedKeys: string[] = [];
     if (this.hebbian !== null) {
-      const stallClass = en.activation(axisId("StallMargin")).dominant;
-      const pitchClass = flt.activation(axisId("PitchClass")).dominant;
-      const powerClass = servo.frame.activation(axisId("PowerDemand")).dominant;
-      coactivatedKeys = [
-        this.hebbian.coactivate(`EnergyTensor.StallMargin.${stallClass}`,
-          `ServoTensor.PowerDemand.${powerClass}`, this.tick),
-        this.hebbian.coactivate(`FlightTensor.PitchClass.${pitchClass}`,
-          `ServoTensor.PowerDemand.${powerClass}`, this.tick),
+      const stall = en.activation(axisId("StallMargin"));
+      const pitch = flt.activation(axisId("PitchClass"));
+      const power = servo.frame.activation(axisId("PowerDemand"));
+      const stallClass = stall.dominant;
+      const pitchClass = pitch.dominant;
+      const powerClass = power.dominant;
+      const candidates: FeatureCandidate[] = [
+        { key: `EnergyTensor.StallMargin.${stallClass}`
+            + `->ServoTensor.PowerDemand.${powerClass}`,
+          score: stall.value(stallClass) * power.value(powerClass) },
+        { key: `FlightTensor.PitchClass.${pitchClass}`
+            + `->ServoTensor.PowerDemand.${powerClass}`,
+          score: pitch.value(pitchClass) * power.value(powerClass) },
       ];
       if (this.contextAssociations) {
         // H3: one selected cross-tensor context association family.
-        const altitudeBand = loc.activation(axisId("AltitudeBand")).dominant;
-        const rollClass = servo.frame.activation(
-          axisId("RollDemand")).dominant;
-        coactivatedKeys.push(this.hebbian.coactivate(
-          `LocationTensor.AltitudeBand.${altitudeBand}`,
-          `ServoTensor.RollDemand.${rollClass}`, this.tick));
+        const altitudeBand = loc.activation(axisId("AltitudeBand"));
+        const roll = servo.frame.activation(axisId("RollDemand"));
+        candidates.push({
+          key: `LocationTensor.AltitudeBand.${altitudeBand.dominant}`
+            + `->ServoTensor.RollDemand.${roll.dominant}`,
+          score: altitudeBand.value(altitudeBand.dominant)
+            * roll.value(roll.dominant),
+        });
+      }
+      const selection = this.activeFeatures!.select(candidates);
+      if (this.recording && selection.truncated > 0) {
+        this.recorder.recordMeta({
+          kind: "active-feature-truncation",
+          truncated: selection.truncated,
+          droppedKeys: selection.droppedKeys,
+        });
+      }
+      for (const candidate of selection.active) {
+        const [source, target] = candidate.key.split("->");
+        coactivatedKeys.push(this.hebbian.coactivate(source, target,
+          this.tick));
       }
     }
     this.pendingOutcome = {

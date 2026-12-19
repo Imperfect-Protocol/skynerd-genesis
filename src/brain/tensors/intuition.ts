@@ -120,7 +120,7 @@ export class IntuitionTensor {
     ], [
       this.hazardClass, this.severity, this.recoveryProfile, this.urgency,
       this.confidence, this.authorityRequest,
-    ], "Encoder", modelVersion("intuition-v1"));
+    ], "Encoder", modelVersion("intuition-v1"), this.profile.version);
   }
 
   propose(observation: IntuitionObservation, id: FrameId): IntuitionProposal {

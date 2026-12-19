@@ -87,7 +87,7 @@ export class FlightTensor {
       this.pitchClass, this.bankClass, this.headingSector, this.turnRate,
       this.verticalMotion, this.speedRegime, this.coordination,
       this.loadState, this.confidence,
-    ], "Encoder", modelVersion("flight-v1"));
+    ], "Encoder", modelVersion("flight-v1"), this.profile.version);
   }
 
   observe(frame: SensorFrame, id: FrameId): TensorFrame {

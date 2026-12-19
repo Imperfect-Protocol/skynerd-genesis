@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://skynerd.local/schemas/mission-request.schema.json",
+  "title": "MissionRequest",
+  "type": "object",
+  "required": ["requestId", "intent", "target", "routeConstraints",
+    "allowedModes", "priority", "validFrom", "expiresAt", "issuer",
+    "operatorApproval"],
+  "properties": {
+    "requestId": { "type": "string", "minLength": 1 },
+    "intent": { "enum": ["navigate", "hold", "climb", "descend",
+      "return_home", "recover"] },
+    "target": {
+      "type": "object",
+      "required": ["coordinateFrame"],
+      "properties": {
+        "waypointId": { "type": "string" },
+        "coordinate": {
+          "type": "object",
+          "required": ["x", "y", "z"],
+          "properties": {
+            "x": { "type": "number" }, "y": { "type": "number" },
+            "z": { "type": "number" }
+          }
+        },
+        "coordinateFrame": { "const": "world" }
+      }
+    },
+    "targetAltitude": {
+      "type": "object",
+      "required": ["value", "unit", "datum"],
+      "properties": {
+        "value": { "type": "number" },
+        "unit": { "enum": ["m", "ft"] },
+        "datum": { "enum": ["msl", "agl"] }
+      }
+    },
+    "targetTrack": {
+      "type": "object",
+      "required": ["value", "unit", "reference"],
+      "properties": {
+        "value": { "type": "number" },
+        "unit": { "enum": ["rad", "deg"] },
+        "reference": { "const": "true" }
+      }
+    },
+    "targetSpeed": {
+      "type": "object",
+      "required": ["value", "unit", "speedType"],
+      "properties": {
+        "value": { "type": "number" },
+        "unit": { "enum": ["m/s", "kt"] },
+        "speedType": { "enum": ["ias", "tas", "ground"] }
+      }
+    },
+    "routeConstraints": { "type": "array", "items": { "type": "string" } },
+    "allowedModes": { "type": "array", "minItems": 1,
+      "items": { "type": "string" } },
+    "priority": { "enum": ["low", "normal", "high"] },
+    "validFrom": { "type": "integer", "minimum": 0 },
+    "expiresAt": { "type": "integer", "minimum": 0 },
+    "issuer": { "type": "string", "minLength": 1 },
+    "operatorApproval": { "enum": ["approved", "pending", "rejected"] }
+  }
+}

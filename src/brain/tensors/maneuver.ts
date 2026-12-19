@@ -87,7 +87,7 @@ export class ManeuverTensor {
       this.verticalMode, this.turnDirection, this.turnSeverity,
       this.attitudeRegime, this.maneuverPattern, this.patternPhase,
       this.confidence,
-    ], "Encoder", modelVersion("maneuver-v1"));
+    ], "Encoder", modelVersion("maneuver-v1"), this.profile.version);
   }
 
   observe(frame: SensorFrame, id: FrameId,

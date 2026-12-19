@@ -79,7 +79,11 @@ export interface SensorFrameOptions {
   readonly syntheticAerodynamicChannels?: boolean;
 }
 
+export const SENSOR_FRAME_SCHEMA = "sensor-frame/1";
+
 export class SensorFrame {
+  readonly schemaVersion = SENSOR_FRAME_SCHEMA;
+
   constructor(
     readonly episodeId: EpisodeId,
     readonly frameId: FrameId,
@@ -172,9 +176,15 @@ export class SensorFrame {
     return reading.value;
   }
 
+  /** Whether this frame is stale at `nowTick` for `maxAgeSeconds`. */
+  isStaleAt(nowTick: SimTick, maxAgeSeconds: number): boolean {
+    return (nowTick - this.tick) * this.dt > maxAgeSeconds;
+  }
+
   /** JSON-safe plain object (Map becomes an array of [name, reading]). */
   toJSON(): unknown {
     return {
+      schemaVersion: SENSOR_FRAME_SCHEMA,
       episodeId: this.episodeId,
       frameId: this.frameId,
       tick: this.tick,
@@ -185,10 +195,16 @@ export class SensorFrame {
   }
 
   static fromJSON(json: {
+    schemaVersion?: string;
     episodeId: string; frameId: string; tick: number; dt: number;
     readings: Array<[string, ChannelReading]>;
     truth?: TruthFrame;
   }): SensorFrame {
+    if (json.schemaVersion !== undefined
+        && json.schemaVersion !== SENSOR_FRAME_SCHEMA) {
+      throw new SensorFrameError(
+        `unsupported schema version ${json.schemaVersion}`);
+    }
     const readings = new Map<string, ChannelReading>();
     for (const [name, reading] of json.readings) {
       readings.set(name, { ...reading, source: sensorId(reading.source) });

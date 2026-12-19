@@ -1,0 +1,80 @@
+[
+  {
+    "name": "valid_navigate",
+    "nowTick": 100,
+    "request": {
+      "requestId": "fixture-valid",
+      "intent": "navigate",
+      "target": { "waypointId": "wp-1", "coordinateFrame": "world" },
+      "targetAltitude": { "value": 1500, "unit": "m", "datum": "msl" },
+      "targetTrack": { "value": 1.5707963267948966, "unit": "rad", "reference": "true" },
+      "targetSpeed": { "value": 40, "unit": "m/s", "speedType": "ias" },
+      "routeConstraints": [],
+      "allowedModes": ["navigate"],
+      "priority": "normal",
+      "validFrom": 0,
+      "expiresAt": 10000,
+      "issuer": "operator",
+      "operatorApproval": "approved"
+    },
+    "expect": { "valid": true }
+  },
+  {
+    "name": "expired_request",
+    "nowTick": 500,
+    "request": {
+      "requestId": "fixture-expired",
+      "intent": "navigate",
+      "target": { "waypointId": "wp-1", "coordinateFrame": "world" },
+      "routeConstraints": [],
+      "allowedModes": ["navigate"],
+      "priority": "normal",
+      "validFrom": 0,
+      "expiresAt": 100,
+      "issuer": "operator",
+      "operatorApproval": "approved"
+    },
+    "expect": { "valid": false, "reason": "expired" }
+  },
+  {
+    "name": "unauthorised_request",
+    "nowTick": 100,
+    "request": {
+      "requestId": "fixture-unauthorised",
+      "intent": "climb",
+      "target": { "waypointId": "wp-1", "coordinateFrame": "world" },
+      "routeConstraints": [],
+      "allowedModes": ["climb"],
+      "priority": "normal",
+      "validFrom": 0,
+      "expiresAt": 10000,
+      "issuer": "operator",
+      "operatorApproval": "pending"
+    },
+    "expect": { "valid": false, "reason": "unauthorised" }
+  },
+  {
+    "name": "malformed_request",
+    "nowTick": 100,
+    "request": { "requestId": "fixture-malformed" },
+    "expect": { "valid": false, "reason": "malformed" }
+  },
+  {
+    "name": "infeasible_altitude",
+    "nowTick": 100,
+    "request": {
+      "requestId": "fixture-infeasible",
+      "intent": "climb",
+      "target": { "waypointId": "wp-1", "coordinateFrame": "world" },
+      "targetAltitude": { "value": 99999, "unit": "m", "datum": "msl" },
+      "routeConstraints": [],
+      "allowedModes": ["climb"],
+      "priority": "normal",
+      "validFrom": 0,
+      "expiresAt": 10000,
+      "issuer": "operator",
+      "operatorApproval": "approved"
+    },
+    "expect": { "valid": false, "reason": "infeasible" }
+  }
+]

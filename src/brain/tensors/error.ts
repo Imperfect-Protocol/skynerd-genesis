@@ -98,7 +98,7 @@ export class ErrorTensor {
       this.trackError, this.altitudeError, this.speedError,
       this.attitudeError, this.energyError, this.safetyDelta,
       this.actionEffect, this.confidence,
-    ], "Encoder", modelVersion("error-v1"));
+    ], "Encoder", modelVersion("error-v1"), this.profile.version);
   }
 
   /** Compute the signed scalar errors (exposed for tests and metrics). */

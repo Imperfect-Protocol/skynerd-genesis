@@ -222,7 +222,7 @@ export class MissionTensor {
       this.missionMode, this.desiredTrack, this.desiredAltitudeDelta,
       this.desiredSpeedRegime, this.routePhase, this.priority,
       this.confidence,
-    ], "Encoder", modelVersion("mission-v1"));
+    ], "Encoder", modelVersion("mission-v1"), this.profile.version);
   }
 
   propose(request: unknown, nowTick: SimTick, locationFrame: Frame,

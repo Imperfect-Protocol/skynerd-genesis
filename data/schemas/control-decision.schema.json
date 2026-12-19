@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://skynerd.local/schemas/control-decision.schema.json",
+  "title": "ControlDecision",
+  "type": "object",
+  "required": ["decisionId", "simTick", "source", "mode", "reason",
+    "constraintsApplied", "rejected", "agreement", "learningAllowed"],
+  "properties": {
+    "decisionId": { "type": "string", "minLength": 1 },
+    "simTick": { "type": "integer", "minimum": 0 },
+    "source": { "enum": ["mission", "intuition", "fallback", "abstain"] },
+    "mode": { "type": "string" },
+    "reason": { "type": "string" },
+    "missionProposalId": { "type": ["string", "null"] },
+    "intuitionProposalId": { "type": ["string", "null"] },
+    "desiredTrackRad": { "type": ["number", "null"] },
+    "desiredAltitudeDeltaM": { "type": ["number", "null"] },
+    "desiredSpeedRegime": { "type": ["integer", "null"] },
+    "recoveryProfile": { "type": ["string", "null"] },
+    "constraintsApplied": { "type": "array", "items": { "type": "string" } },
+    "rejected": { "type": "array", "items": { "type": "string" } },
+    "agreement": { "enum": ["agree", "neutral", "conflict"] },
+    "learningAllowed": { "type": "boolean" }
+  }
+}
