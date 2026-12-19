@@ -11,7 +11,11 @@
     "sourceMap": false,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "preserveSymlinks": true
+    "preserveSymlinks": true,
+    "paths": {
+      "imperfect-graphics": ["./imperfect-graphics/src/index.ts"],
+      "imperfect-graphics/*": ["./imperfect-graphics/src/*"]
+    }
   },
   "include": ["src/**/*.ts"]
 }

@@ -10,24 +10,24 @@ import { check, finish, section } from "./harness.js";
 import {
   DEFAULT_FEATURES, GpuWorldRenderer, GROUND_GRADE, SKY_MOODS,
   CRASH_FLOOR_EYE_M, IsoCamera, BoxGeometry,
-} from "../src/graphics.js";
-import { hash01v, WGSL_CHECKER, WGSL_COMMON } from "../imperfect-graphics/src/core/wgsl.js";
+} from "imperfect-graphics";
+import { hash01v, WGSL_CHECKER, WGSL_COMMON } from "imperfect-graphics/core/wgsl";
 import { hash01 } from "../src/app/land.js";
-import { Camera } from "../imperfect-graphics/src/scene/camera.js";
-import { Clump } from "../imperfect-graphics/src/scene/clump.js";
-import { ConeGeometry } from "../imperfect-graphics/src/geometries/cone.js";
-import { QuadGeometry } from "../imperfect-graphics/src/geometries/quad.js";
-import { Light } from "../imperfect-graphics/src/scene/light.js";
-import { RenderClump, Scene } from "../imperfect-graphics/src/scene/scene.js";
-import { KernelQueue } from "../imperfect-graphics/src/core/kernel-queue.js";
-import type { WgpuRenderPassEncoder } from "../imperfect-graphics/src/types.js";
+import { Camera } from "imperfect-graphics/scene/camera";
+import { Clump } from "imperfect-graphics/scene/clump";
+import { ConeGeometry } from "imperfect-graphics/geometries/cone";
+import { QuadGeometry } from "imperfect-graphics/geometries/quad";
+import { Light } from "imperfect-graphics/scene/light";
+import { RenderClump, Scene } from "imperfect-graphics/scene/scene";
+import { KernelQueue } from "imperfect-graphics/core/kernel-queue";
+import type { WgpuRenderPassEncoder } from "imperfect-graphics/types";
 import {
   frustumPlanes, rayAabb, sphereCulled,
-} from "../imperfect-graphics/src/util/intersect.js";
+} from "imperfect-graphics/util/intersect";
 
-section("graphics: the app surface is the imperfect-graphics library");
+section("graphics: the app imports the imperfect-graphics package");
 {
-  check("the single graphics door re-exports the library surface",
+  check("the package surface is importable directly",
     typeof GpuWorldRenderer.create === "function"
     && typeof DEFAULT_FEATURES === "object"
     && typeof GROUND_GRADE === "number"
@@ -42,6 +42,14 @@ section("graphics: the app surface is the imperfect-graphics library");
     localPipelineGone = true;
   }
   check("the duplicated local src/pipeline tree is gone", localPipelineGone);
+  let localGraphicsShimGone = false;
+  try {
+    readFileSync("src/graphics.ts", "utf8");
+  } catch {
+    localGraphicsShimGone = true;
+  }
+  check("the local src/graphics.ts shim is gone (package import used)",
+    localGraphicsShimGone);
 }
 
 section("pipeline: the world renderer's laws, headless");

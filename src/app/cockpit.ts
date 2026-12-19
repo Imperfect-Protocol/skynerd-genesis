@@ -33,8 +33,8 @@ import { Flora, hash01, SUN_DIR,
          type TreeSpot, type HouseSpot, type CloudSpot } from "./land.js";
 import type { SceneAircraft } from "./scene.js";
 import { levelOf } from "../learning/instruments.js";
-import type { WorldRenderer } from "../graphics.js";
-import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "../graphics.js";
+import type { WorldRenderer } from "imperfect-graphics";
+import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { RENDER_STATE } from "./render-state.js";
 
 /** One aircraft's instantaneous reading, for the cockpit and controls. */

@@ -37,20 +37,24 @@
 - The local rendering pipeline (`src/pipeline/**`, 21 files) was deleted;
   the app now consumes the sibling workspace library `imperfect-graphics`
   (reached via this repo's `imperfect-graphics` symlink).
-- `src/graphics.ts` is the app's single import door
-  (`export * from "../imperfect-graphics/src/index.js"`); `main.ts`,
-  `cockpit.ts`, `render-state.ts` and `ground-render.ts` import from it.
+- App code (`main.ts`, `cockpit.ts`, `render-state.ts`,
+  `ground-render.ts`) imports the package directly:
+  `import ... from "imperfect-graphics"` (no local shim module).
 - Toolchain: both tsconfigs switched to `module: esnext` +
   `moduleResolution: bundler` (needed for the library's extensionless
   specifiers; SkyNERD's own `.js` specifiers still typecheck — bundler
-  mode maps them to `.ts`), with `preserveSymlinks: true` so tsc emits
+  mode maps them to `.ts`), with `paths` mapping the package to
+  `./imperfect-graphics/src/*` and `preserveSymlinks: true` so tsc emits
   the library into `build*/imperfect-graphics/`. The build scripts run
   `tools/fix-graphics-imports.mjs` after every tsc pass to give the
   emitted library files `.js` import extensions (the browser is
   unbundled — dev-server serves `build-web/` raw — and Node ESM also
   requires extensions). The dev server re-runs the idempotent fixer
-  after each `tsc --watch` rebuild. `vite.config.js` also aliases the
-  package for real `vite build` runs.
+  after each `tsc --watch` rebuild. Runtime resolution of the bare
+  package specifier: an import map in `index.html` for the unbundled
+  browser, `tools/graphics-loader.mjs` (registered by
+  `tools/test-run.mjs`) for Node tests, and `vite.config.js` alias for
+  real `vite build` runs.
 - `test/pipeline.test.ts` now gates the LIBRARY's laws through the same
   door, with an explicit migration check (surface exports present;
   local `src/pipeline` gone). Geometry expectations updated to the

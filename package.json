@@ -11,10 +11,11 @@
     "build:node": "tsc -p tsconfig.json && node tools/fix-graphics-imports.mjs",
     "build:wasmer": "npm run build && cp -R reference wasmer.toml app.yaml ./dist",
     "deploy:wasmer": "cd dist && wasmer deploy",
-    "test": "tsc -p tsconfig.json && node tools/fix-graphics-imports.mjs && node build/test/run.js",
+    "test": "tsc -p tsconfig.json && node tools/fix-graphics-imports.mjs && node tools/test-run.mjs",
     "clean": "rm -rf build build-web dist"
   },
   "devDependencies": {
+    "imperfect-graphics": "file:../imperfect-graphics",
     "vite": "^6.4.3",
     "vite-plugin-standalone": "^2.0.0-alpha.5"
   }

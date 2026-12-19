@@ -63,7 +63,7 @@ import { LandUse } from "./land.js";
 import {
   DEFAULT_FEATURES, GpuWorldRenderer,
   type RenderFeatures, type TimeOfDay, type WgpuCanvasElement,
-} from "../graphics.js";
+} from "imperfect-graphics";
 
 /** The library's minimal WebGPU canvas shape (HTMLCanvasElement at
  *  runtime; the DOM lib has no "webgpu" overload). */
