@@ -37,9 +37,10 @@
   remain deterministic/rule-based encoders in v0.1. Lesson supervision
   uses the instructor's commanded servo stops (or hold) as the known
   output; graded flight performance is not itself a differentiable
-  target. The boot bar averages only those measured scenario outputs,
-  so untrained/rule-based tensor rows do not vote. The dialog never
-  ends on its own; `?pretrain_iterations=N` auto-presses DONE after N
-  chunks for tests.
+  target. The boot bar averages every scenario row and counts uncomputed
+  accuracies as 0; the seven rule-based tensor rows without Stage A
+  classifiers therefore keep the bar below 100% until they are trained.
+  The dialog never ends on its own; `?pretrain_iterations=N` auto-presses
+  DONE after N chunks for tests.
 - Wall-clock profiling is reported separately and never enters neural
   simulation time or deterministic hashes.

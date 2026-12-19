@@ -52,20 +52,17 @@ export interface BootPretrainOptions {
 
 export type BootRowStatus = "training" | "idle" | "done";
 
-/** The boot bar's value: one vote per MEASURED scenario, where the
- *  measurement happens at that scenario's own backprop output
- *  (perception tensors initially, servo actions in flight lessons). */
+/** The boot bar's value: one vote per scenario row, measured at that
+ *  scenario's own backprop output (perception tensors initially, servo
+ *  actions in flight lessons). A row whose accuracy is not yet computed
+ *  votes 0, so the bar reaches 100% only when EVERY row is 100%. */
 export function totalAccuracyOf(
   rows: readonly Pick<BootPretrainRow, "accuracy">[]): number {
-  let sum = 0.0;
-  let count = 0;
-  for (const row of rows) {
-    if (row.accuracy !== null) {
-      sum += row.accuracy;
-      count += 1;
-    }
+  if (rows.length === 0) {
+    return 0.0;
   }
-  return count === 0 ? 0.0 : Math.min(1.0, Math.max(0.0, sum / count));
+  const sum = rows.reduce((total, row) => total + (row.accuracy ?? 0.0), 0.0);
+  return Math.min(1.0, Math.max(0.0, sum / rows.length));
 }
 
 export interface BootPretrainRow {
@@ -81,9 +78,9 @@ export interface BootPretrainRow {
 
 export interface BootPretrainProgress {
   readonly rows: readonly BootPretrainRow[];
-  /** Mean accuracy of every measured scenario (rows with an accuracy). */
+  /** Mean accuracy over all scenario rows; uncomputed rows count as 0. */
   readonly totalAccuracy: number;
-  /** The bar shows `totalAccuracy`: 100% only when all measured rows are. */
+  /** The bar shows `totalAccuracy`: 100% only when every row is 100%. */
   readonly fraction: number;
   readonly done: boolean;
   readonly activeGroup: number;
@@ -441,9 +438,9 @@ export class BootPretrainer {
         });
       }
     }
-    // The bar is no longer a schedule indicator: it is the mean of the
-    // accuracies measured at each scenario's own backprop output. Every
-    // measured row votes once; 100% requires every vote to be 100%.
+    // The bar is no longer a schedule indicator: it is the mean over all
+    // scenario rows of their accuracy at their own backprop output. Rows
+    // not yet computed count as 0; 100% requires every row to be 100%.
     const totalAccuracy = totalAccuracyOf(rows);
     const fraction = totalAccuracy;
     const activity: Record<string, number> = {};

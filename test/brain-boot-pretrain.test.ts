@@ -181,20 +181,21 @@ section("boot pretraining is deterministic and stoppable");
     })());
 }
 
-section("the progress bar is the total of all measured accuracies");
+section("the progress bar is the total of all scenario accuracies");
 {
-  check("one vote per measured scenario, 100% only when all are 100%",
+  check("one vote per row; uncomputed values count as zero",
     totalAccuracyOf([{ accuracy: 1.0 }, { accuracy: 1.0 }]) === 1.0
+    && totalAccuracyOf([{ accuracy: 1.0 }, { accuracy: null }]) === 0.5
     && totalAccuracyOf([{ accuracy: 0.5 }, { accuracy: 1.0 }]) === 0.75
-    && totalAccuracyOf([{ accuracy: null }]) === 0.0);
+    && totalAccuracyOf([{ accuracy: null }]) === 0.0
+    && totalAccuracyOf([]) === 0.0);
   const trainer = new BootPretrainer(SMALL);
   trainer.runEpochs(8);
   const progress = trainer.snapshot();
-  const measured = progress.rows.filter((row) => row.accuracy !== null);
-  const expected = measured.reduce((sum, row) => sum + row.accuracy!, 0.0)
-    / measured.length;
+  const expected = progress.rows.reduce((sum, row) =>
+    sum + (row.accuracy ?? 0.0), 0.0) / progress.rows.length;
   check("the bar and cube baseline both follow that total",
-    measured.length > 0
+    progress.rows.some((row) => row.accuracy === null)
     && progress.totalAccuracy === expected
     && progress.fraction === expected);
 }

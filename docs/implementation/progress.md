@@ -32,9 +32,10 @@
 - Accuracy is measured **where each scenario backpropagates from**: the
   perception tensor outputs on the initial class rows, the servo outputs
   on the flight-lesson rows (`accuracy @ output` in the briefing table).
-  The filling bar is the mean of those measured accuracies (`totalAccuracyOf`):
-  100% only when every measured row is 100%, not merely when the group
-  schedule has advanced.
+  The filling bar is the mean over **all** scenario rows (`totalAccuracyOf`):
+  a row whose accuracy is not yet computed contributes 0, so the bar reads
+  100% only when every row is 100%, not merely when the group schedule has
+  advanced.
 - Only DONE ends the classroom, freezing the four checkpoints into a
   `PretrainedBrain` transplanted into the live Astra stack; the legacy
   flight stack starts from its priors and adapts online (Stage B
