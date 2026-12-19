@@ -24,7 +24,7 @@ export const UNITS = {
 export const FRAMES = {
   world: "world+z-up",
   body: "body+X-fwd+Y-right+Z-up",
-  pilot: "pilot-force-push-positive-pull-negative",
+  pilot: "pilot-force-pull-positive-push-negative",
   none: "none",
 } as const;
 

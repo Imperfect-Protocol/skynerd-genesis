@@ -10,3 +10,4 @@ import "./school.test.js";
 import "./pipeline.test.js";
 import "./brain-contracts.test.js";
 import "./brain-adapter.test.js";
+import "./brain-perception.test.js";
