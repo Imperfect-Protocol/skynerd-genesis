@@ -107,11 +107,55 @@ with the existing commands:
   (10 seeds, hash `1fc6c9c6f76e0614`).
 - Tests: `test/brain-robustness.test.ts`. Gate: PASS.
 
+## Gap-closure pass (after full audit against plan + appendices)
+
+- **Fail-closed config loader** (`src/brain/config/loader.ts`, JSON config
+  under `config/learning/`, aircraft profile JSON under
+  `config/aircraft_profiles/`): rejects missing mode-required values,
+  placeholders, hardware I/O, trainable arbiter, empty anti-Hebbian groups.
+- **Contract polish:** `SensorFrame` schema version, `TensorSpec` profile
+  config version (serialized), `FrameOrdering.assertFresh`, declared
+  input-axis validation (`missingInputs`), active-feature top-K cap with
+  truncation logging (`src/brain/mapping/active-feature-set.ts`).
+- **Schemas & fixtures:** `data/schemas/*.json`, labelled fixtures in
+  `data/fixtures/` (mission requests + hazard/profile catalogue).
+- **Property suite:** `test/brain-gap-closure.test.ts` covers all §11.2
+  properties (finite outputs, cardinality, confidence monotonicity, safe
+  servo bounds, off/shadow invariants, bounds, arbitration determinism).
+- **Stage A pretraining** (`src/brain/learning/pretraining.ts`,
+  `tools/run-pretraining.mjs`): deterministic MLP, episode-level split,
+  frozen checkpoints, per-class precision/recall/F1/confusion/ECE
+  (`classificationMetrics`), artifacts in `experiments/checkpoints/` and
+  `experiments/results/astra-pretrain-2a5eeea6c37dcfea/`.
+- **Appendix A.7 comparison** (`src/brain/temporal/scheduler-comparison.ts`,
+  `tools/run-gap-experiments.mjs`): legacy ISRLU stun scheduler vs
+  per-neuron / projection-delay / per-synapse-delay / history-axis /
+  EMA-readout modes on one recorded episode; report in
+  `experiments/results/astra-scheduler-comparison-4482ee01a81ff9ca/`.
+- **Appendix B gaps:** continuous differential-Hebbian baseline
+  (`differential-hebbian.ts`), conjunction/context gating
+  (`conjunction.ts`), STDP timing + delay sweeps
+  (`src/brain/evaluation/stdp-sweeps.ts`, report in
+  `experiments/results/astra-stdp-sweeps-9aa1592ca6dc03d2/`).
+- **Guarded learned servo bias:** `LearnedServoMap` applies bounded
+  power-demand bias only in `sim_experiment`; off/shadow outputs remain
+  identical. Experiment artifacts refreshed as `astra-v03-default`
+  (hash `a7cb1bdd94726453`); H1 differs from B1 on some metrics.
+- **Expanded metrics & forgetting:** experiment summary now includes
+  fallback/critical-envelope/proposal-rejection/update-magnitude metrics;
+  robustness report adds mean weight, saturation count and a forgetting
+  probe (unrelated retention 1.0, delayed negative modulation reduces).
+- **ADR-007:** CPU-first tensor compute; WebGPU tensor service deferred
+  pending profiling case + parity harness.
+
+Final suite: **655 checks passed, 0 failed**; original 236 frozen-stack
+checks unchanged.
+
 ## Known gaps / next allowed work
-- Learned weights are computed and checkpointed but not yet consumed by
-  ServoTensor; wiring that is a future experiment (with paired-seed gates).
-- WebGPU tensor compute (`GpuTensorService`) is still unbuilt; CPU is the
-  deterministic reference implementation.
+- WebGPU tensor compute (`GpuTensorService`) is deferred per ADR-007; CPU
+  is the deterministic reference implementation.
 - Simulator does not support mass/CG/environment variations.
+- Pretraining covers two classes as a working pipeline, not a full
+  multi-tensor campaign.
 - No physical-aircraft or hardware I/O exists by design; no result is
   evidence of real-aircraft safety or certification.

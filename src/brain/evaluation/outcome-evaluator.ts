@@ -103,7 +103,7 @@ export class OutcomeEvaluator {
       === true || input.safetyFlags?.actuatorFault === true
       || this.actuatorFlagged(input.actuatorFeedbackFrame);
     const criticalEnvelopeEvent = input.safetyFlags?.criticalEnvelopeEvent
-      === true || envelopeViolation || safetyDeltaClass === 0;
+      === true || envelopeViolation;
 
     const desiredDelta = reference.desiredAltitudeDeltaM ?? 0.0;
     const actualDelta = after.value("altitude") - before.value("altitude");

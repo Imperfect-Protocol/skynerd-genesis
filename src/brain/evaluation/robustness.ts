@@ -13,6 +13,8 @@ import { type SensorFaultConfig, type ActuatorFaultConfig }
   from "../adapters/fault-injection.js";
 import { type MetricSummary, summarize, hashStable }
   from "./metrics.js";
+import { RewardModulatedHebbian }
+  from "../learning/reward-modulated-hebbian.js";
 
 export interface RobustnessCase {
   readonly name: string;
@@ -63,8 +65,15 @@ export interface RobustnessReport {
   readonly cases: Record<string, RobustnessCaseSummary>;
   readonly weightDrift: {
     readonly maxAbsWeight: number;
+    readonly meanAbsWeight: number;
+    readonly saturatedCount: number;
     readonly updates: number;
     readonly bounded: boolean;
+    readonly forgettingProbe: {
+      readonly learnedWeight: number;
+      readonly unrelatedRetention: number;
+      readonly forgettingRatio: number;
+    };
   };
   readonly limitations: readonly string[];
 }
@@ -114,6 +123,8 @@ export function runRobustnessCampaign(seeds: readonly number[],
     record: false,
   }).run();
   let maxAbsWeight = 0.0;
+  let sumAbsWeight = 0.0;
+  let saturatedCount = 0;
   let bounded = true;
   let updates = 0;
   if (longRun.hebbian !== null) {
@@ -121,17 +132,54 @@ export function runRobustnessCampaign(seeds: readonly number[],
     for (const key of longRun.hebbian.store.keys()) {
       const weight = longRun.hebbian.store.get(key);
       maxAbsWeight = Math.max(maxAbsWeight, Math.abs(weight));
+      sumAbsWeight += Math.abs(weight);
+      if (Math.abs(weight) >= 4.999) {
+        saturatedCount += 1;
+      }
       if (!Number.isFinite(weight) || weight < -5.0 || weight > 5.0) {
         bounded = false;
       }
     }
   }
+  const weightCount = longRun.hebbian === null ? 0
+    : longRun.hebbian.store.keys().length;
+  const meanAbsWeight = weightCount === 0 ? 0 : sumAbsWeight / weightCount;
+
+  // Forgetting probe: unrelated activity must not erase a stored weight;
+  // delayed negative modulation of the decayed trace reduces it.
+  const probe = new RewardModulatedHebbian({
+    learningRate: 0.1,
+    eligibility: { shortTauS: 0.5, longTauS: 2.0 },
+    bounds: { minWeight: -5.0, maxWeight: 5.0, initialWeight: 0.0 },
+    dt: 0.02,
+    tauSelect: "long",
+  }, "sim_experiment");
+  const probeKey = probe.coactivate("Probe.P", "Probe.Q", 0, 1.0);
+  probe.applyModulator(1.0, 0);
+  const learnedWeight = probe.store.get(probeKey);
+  for (let tick = 1; tick <= 200; tick++) {
+    probe.coactivate("Other.X", "Other.Y", tick, 1.0);
+    probe.applyModulator(0.2, tick, ["Other.X->Other.Y"]);
+  }
+  const afterUnrelated = probe.store.get(probeKey);
+  probe.applyModulator(-0.5, 200, [probeKey]);
+  const afterForgetting = probe.store.get(probeKey);
+  const forgettingProbe = {
+    learnedWeight,
+    unrelatedRetention: learnedWeight === 0 ? 1
+      : afterUnrelated / learnedWeight,
+    forgettingRatio: learnedWeight === 0 ? 1
+      : afterForgetting / learnedWeight,
+  };
 
   const summaryBody = { seeds, ticks, cases };
   return {
     hash: hashStable(summaryBody),
     seeds, ticks, cases,
-    weightDrift: { maxAbsWeight, updates, bounded },
+    weightDrift: {
+      maxAbsWeight, meanAbsWeight, saturatedCount, updates, bounded,
+      forgettingProbe,
+    },
     limitations: [
       "Simulator-only synthetic battle-C172 model; no result is "
       + "evidence of real-aircraft safety or certification.",

@@ -1,0 +1,2164 @@
+{
+  "configHash": "a7cb1bdd94726453",
+  "config": {
+    "id": "astra-v03-default",
+    "seeds": [
+      1000,
+      1001,
+      1002,
+      1003,
+      1004,
+      1005,
+      1006,
+      1007,
+      1008,
+      1009,
+      1010,
+      1011,
+      1012,
+      1013,
+      1014,
+      1015,
+      1016,
+      1017,
+      1018,
+      1019
+    ],
+    "ticks": 400,
+    "scenarios": [
+      "nominal_climb",
+      "descent",
+      "disturbed"
+    ],
+    "variants": [
+      "B0",
+      "B1",
+      "H1",
+      "H2",
+      "H3",
+      "A1",
+      "A2",
+      "A3",
+      "A4"
+    ]
+  },
+  "results": {
+    "nominal_climb": {
+      "B0": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 1.2386373798831716,
+            "median": 1.238637379883171,
+            "ciLow": 1.2386373798831716,
+            "ciHigh": 1.2386373798831716
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.04993214601964416,
+            "median": 0.04993214601964418,
+            "ciLow": 0.04993214601964416,
+            "ciHigh": 0.04993214601964416
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.8385314950482549,
+            "median": 0.8385314950482551,
+            "ciLow": 0.8385314950482549,
+            "ciHigh": 0.8385314950482549
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      },
+      "B1": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 2.343126881728195,
+            "median": 2.3431268817281947,
+            "ciLow": 2.343126881728195,
+            "ciHigh": 2.343126881728195
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.17159362527261243,
+            "median": 0.1715936252726124,
+            "ciLow": 0.17159362527261243,
+            "ciHigh": 0.17159362527261243
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.8730624999999981,
+            "median": 0.873062499999998,
+            "ciLow": 0.8730624999999981,
+            "ciHigh": 0.8730624999999981
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.9200000000000003,
+            "median": 0.92,
+            "ciLow": 0.9200000000000003,
+            "ciHigh": 0.9200000000000003
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      },
+      "H1": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 0.9657178314531902,
+            "median": 0.9657178314531903,
+            "ciLow": 0.9657178314531902,
+            "ciHigh": 0.9657178314531902
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.14137871809824648,
+            "median": 0.14137871809824645,
+            "ciLow": 0.14137871809824648,
+            "ciHigh": 0.14137871809824648
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.7238749999999977,
+            "median": 0.7238749999999977,
+            "ciLow": 0.7238749999999977,
+            "ciHigh": 0.7238749999999977
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0.015522429185591375,
+            "median": 0.015522429185591368,
+            "ciLow": 0.015522429185591375,
+            "ciHigh": 0.015522429185591375
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 54,
+          "median": 54,
+          "ciLow": 54,
+          "ciHigh": 54
+        }
+      },
+      "H2": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 0.9657178314531902,
+            "median": 0.9657178314531903,
+            "ciLow": 0.9657178314531902,
+            "ciHigh": 0.9657178314531902
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.14137871809824648,
+            "median": 0.14137871809824645,
+            "ciLow": 0.14137871809824648,
+            "ciHigh": 0.14137871809824648
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.7238749999999977,
+            "median": 0.7238749999999977,
+            "ciLow": 0.7238749999999977,
+            "ciHigh": 0.7238749999999977
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0.015522429185591375,
+            "median": 0.015522429185591368,
+            "ciLow": 0.015522429185591375,
+            "ciHigh": 0.015522429185591375
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 54,
+          "median": 54,
+          "ciLow": 54,
+          "ciHigh": 54
+        }
+      },
+      "H3": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 0.9657178314531902,
+            "median": 0.9657178314531903,
+            "ciLow": 0.9657178314531902,
+            "ciHigh": 0.9657178314531902
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.14137871809824648,
+            "median": 0.14137871809824645,
+            "ciLow": 0.14137871809824648,
+            "ciHigh": 0.14137871809824648
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.7238749999999977,
+            "median": 0.7238749999999977,
+            "ciLow": 0.7238749999999977,
+            "ciHigh": 0.7238749999999977
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0.015844309590467308,
+            "median": 0.01584430959046731,
+            "ciLow": 0.015844309590467308,
+            "ciHigh": 0.015844309590467308
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 81,
+          "median": 81,
+          "ciLow": 81,
+          "ciHigh": 81
+        }
+      },
+      "A1": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 2.343126881728195,
+            "median": 2.3431268817281947,
+            "ciLow": 2.343126881728195,
+            "ciHigh": 2.343126881728195
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.17159362527261243,
+            "median": 0.1715936252726124,
+            "ciLow": 0.17159362527261243,
+            "ciHigh": 0.17159362527261243
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.8730624999999981,
+            "median": 0.873062499999998,
+            "ciLow": 0.8730624999999981,
+            "ciHigh": 0.8730624999999981
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.9200000000000003,
+            "median": 0.92,
+            "ciLow": 0.9200000000000003,
+            "ciHigh": 0.9200000000000003
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      },
+      "A2": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 2.343126881728195,
+            "median": 2.3431268817281947,
+            "ciLow": 2.343126881728195,
+            "ciHigh": 2.343126881728195
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.17159362527261243,
+            "median": 0.1715936252726124,
+            "ciLow": 0.17159362527261243,
+            "ciHigh": 0.17159362527261243
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.8730624999999981,
+            "median": 0.873062499999998,
+            "ciLow": 0.8730624999999981,
+            "ciHigh": 0.8730624999999981
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.9200000000000003,
+            "median": 0.92,
+            "ciLow": 0.9200000000000003,
+            "ciHigh": 0.9200000000000003
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      },
+      "A3": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 2.343126881728195,
+            "median": 2.3431268817281947,
+            "ciLow": 2.343126881728195,
+            "ciHigh": 2.343126881728195
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.17159362527261243,
+            "median": 0.1715936252726124,
+            "ciLow": 0.17159362527261243,
+            "ciHigh": 0.17159362527261243
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.8730624999999981,
+            "median": 0.873062499999998,
+            "ciLow": 0.8730624999999981,
+            "ciHigh": 0.8730624999999981
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.9200000000000003,
+            "median": 0.92,
+            "ciLow": 0.9200000000000003,
+            "ciHigh": 0.9200000000000003
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      },
+      "A4": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 2.343126881728195,
+            "median": 2.3431268817281947,
+            "ciLow": 2.343126881728195,
+            "ciHigh": 2.343126881728195
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.17159362527261243,
+            "median": 0.1715936252726124,
+            "ciLow": 0.17159362527261243,
+            "ciHigh": 0.17159362527261243
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.8730624999999981,
+            "median": 0.873062499999998,
+            "ciLow": 0.8730624999999981,
+            "ciHigh": 0.8730624999999981
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.9200000000000003,
+            "median": 0.92,
+            "ciLow": 0.9200000000000003,
+            "ciHigh": 0.9200000000000003
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      }
+    },
+    "descent": {
+      "B0": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 0.7837050885153569,
+            "median": 0.7968075585751043,
+            "ciLow": 0.7445135372572501,
+            "ciHigh": 0.8247283814836688
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.0018854864089993216,
+            "median": 0.001857550001261526,
+            "ciLow": 0.0015138315258126029,
+            "ciHigh": 0.002268407146698028
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.06432122579605429,
+            "median": 0.06467268568531921,
+            "ciLow": 0.06336229575046066,
+            "ciHigh": 0.06532066494765207
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.8215487108389711,
+            "median": 0.822303405043914,
+            "ciLow": 0.8205000293493256,
+            "ciHigh": 0.8226053745527455
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      },
+      "B1": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 12.8317625834429,
+            "median": 12.831782822601012,
+            "ciLow": 12.799828141324584,
+            "ciHigh": 12.861325087131267
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.023417040632232464,
+            "median": 0.024883008322451175,
+            "ciLow": 0.018407675498965975,
+            "ciHigh": 0.02857737790643209
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.2533486722111293,
+            "median": 0.2534475237747518,
+            "ciLow": 0.25287996969121807,
+            "ciHigh": 0.2537502902439969
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.6987753749999974,
+            "median": 0.6993878749999974,
+            "ciLow": 0.6960534999999973,
+            "ciHigh": 0.7018191249999974
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0.7705128205128207,
+            "median": 0.7692307692307693,
+            "ciLow": 0.7525641025641029,
+            "ciHigh": 0.7858974358974361
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      },
+      "H1": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 12.661692481101595,
+            "median": 12.67759261233892,
+            "ciLow": 12.627480530581407,
+            "ciHigh": 12.697083765914597
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.0232840964105853,
+            "median": 0.02472974695457518,
+            "ciLow": 0.018313373731624484,
+            "ciHigh": 0.028413484449651482
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.2542179712315522,
+            "median": 0.2545209382251476,
+            "ciLow": 0.25361565291723803,
+            "ciHigh": 0.25481194352624625
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.5536222500000018,
+            "median": 0.5536691250000019,
+            "ciLow": 0.5511253750000018,
+            "ciHigh": 0.5564191250000016
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0.7961538461538464,
+            "median": 0.7948717948717948,
+            "ciLow": 0.7833333333333337,
+            "ciHigh": 0.807692307692308
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0.03659750661194123,
+            "median": 0.03795235539334348,
+            "ciLow": 0.035074344219758656,
+            "ciHigh": 0.03801181292469517
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 13.6,
+          "median": 14,
+          "ciLow": 13.2,
+          "ciHigh": 14
+        }
+      },
+      "H2": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 12.661692481101595,
+            "median": 12.67759261233892,
+            "ciLow": 12.627480530581407,
+            "ciHigh": 12.697083765914597
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.0232840964105853,
+            "median": 0.02472974695457518,
+            "ciLow": 0.018313373731624484,
+            "ciHigh": 0.028413484449651482
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.2542179712315522,
+            "median": 0.2545209382251476,
+            "ciLow": 0.25361565291723803,
+            "ciHigh": 0.25481194352624625
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.5536222500000018,
+            "median": 0.5536691250000019,
+            "ciLow": 0.5511253750000018,
+            "ciHigh": 0.5564191250000016
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0.7961538461538464,
+            "median": 0.7948717948717948,
+            "ciLow": 0.7833333333333337,
+            "ciHigh": 0.807692307692308
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0.03659750661194123,
+            "median": 0.03795235539334348,
+            "ciLow": 0.035074344219758656,
+            "ciHigh": 0.03801181292469517
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 13.6,
+          "median": 14,
+          "ciLow": 13.2,
+          "ciHigh": 14
+        }
+      },
+      "H3": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 12.661692481101595,
+            "median": 12.67759261233892,
+            "ciLow": 12.627480530581407,
+            "ciHigh": 12.697083765914597
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.0232840964105853,
+            "median": 0.02472974695457518,
+            "ciLow": 0.018313373731624484,
+            "ciHigh": 0.028413484449651482
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.2542179712315522,
+            "median": 0.2545209382251476,
+            "ciLow": 0.25361565291723803,
+            "ciHigh": 0.25481194352624625
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.5536222500000018,
+            "median": 0.5536691250000019,
+            "ciLow": 0.5511253750000018,
+            "ciHigh": 0.5564191250000016
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0.7961538461538464,
+            "median": 0.7948717948717948,
+            "ciLow": 0.7833333333333337,
+            "ciHigh": 0.807692307692308
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0.043283738686943074,
+            "median": 0.044611976457103866,
+            "ciLow": 0.04179612869389,
+            "ciHigh": 0.04465702996039108
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 20.4,
+          "median": 21,
+          "ciLow": 19.8,
+          "ciHigh": 21
+        }
+      },
+      "A1": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 12.8317625834429,
+            "median": 12.831782822601012,
+            "ciLow": 12.799828141324584,
+            "ciHigh": 12.861325087131267
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.023417040632232464,
+            "median": 0.024883008322451175,
+            "ciLow": 0.018407675498965975,
+            "ciHigh": 0.02857737790643209
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.2533486722111293,
+            "median": 0.2534475237747518,
+            "ciLow": 0.25287996969121807,
+            "ciHigh": 0.2537502902439969
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.6987753749999974,
+            "median": 0.6993878749999974,
+            "ciLow": 0.6960534999999973,
+            "ciHigh": 0.7018191249999974
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0.7705128205128207,
+            "median": 0.7692307692307693,
+            "ciLow": 0.7525641025641029,
+            "ciHigh": 0.7858974358974361
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      },
+      "A2": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 12.8317625834429,
+            "median": 12.831782822601012,
+            "ciLow": 12.799828141324584,
+            "ciHigh": 12.861325087131267
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.023417040632232464,
+            "median": 0.024883008322451175,
+            "ciLow": 0.018407675498965975,
+            "ciHigh": 0.02857737790643209
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.2533486722111293,
+            "median": 0.2534475237747518,
+            "ciLow": 0.25287996969121807,
+            "ciHigh": 0.2537502902439969
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.6987753749999974,
+            "median": 0.6993878749999974,
+            "ciLow": 0.6960534999999973,
+            "ciHigh": 0.7018191249999974
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0.7705128205128207,
+            "median": 0.7692307692307693,
+            "ciLow": 0.7525641025641029,
+            "ciHigh": 0.7858974358974361
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      },
+      "A3": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 12.8317625834429,
+            "median": 12.831782822601012,
+            "ciLow": 12.799828141324584,
+            "ciHigh": 12.861325087131267
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.023417040632232464,
+            "median": 0.024883008322451175,
+            "ciLow": 0.018407675498965975,
+            "ciHigh": 0.02857737790643209
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.2533486722111293,
+            "median": 0.2534475237747518,
+            "ciLow": 0.25287996969121807,
+            "ciHigh": 0.2537502902439969
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.6987753749999974,
+            "median": 0.6993878749999974,
+            "ciLow": 0.6960534999999973,
+            "ciHigh": 0.7018191249999974
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0.7705128205128207,
+            "median": 0.7692307692307693,
+            "ciLow": 0.7525641025641029,
+            "ciHigh": 0.7858974358974361
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      },
+      "A4": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 12.8317625834429,
+            "median": 12.831782822601012,
+            "ciLow": 12.799828141324584,
+            "ciHigh": 12.861325087131267
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.023417040632232464,
+            "median": 0.024883008322451175,
+            "ciLow": 0.018407675498965975,
+            "ciHigh": 0.02857737790643209
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.2533486722111293,
+            "median": 0.2534475237747518,
+            "ciLow": 0.25287996969121807,
+            "ciHigh": 0.2537502902439969
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.6987753749999974,
+            "median": 0.6993878749999974,
+            "ciLow": 0.6960534999999973,
+            "ciHigh": 0.7018191249999974
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0.7705128205128207,
+            "median": 0.7692307692307693,
+            "ciLow": 0.7525641025641029,
+            "ciHigh": 0.7858974358974361
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      }
+    },
+    "disturbed": {
+      "B0": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 1.313978595276128,
+            "median": 1.328102678540338,
+            "ciLow": 1.2600685909369018,
+            "ciHigh": 1.372636157575493
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.0018707162760666664,
+            "median": 0.0018415717535648223,
+            "ciLow": 0.0014983560641624565,
+            "ciHigh": 0.0022523106244742206
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.05078086274629412,
+            "median": 0.05108166076477841,
+            "ciLow": 0.050315303444696945,
+            "ciHigh": 0.05124253703632178
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.8422177326132602,
+            "median": 0.8431591437302521,
+            "ciLow": 0.8404837571019164,
+            "ciHigh": 0.8439584656130805
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      },
+      "B1": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 2.2116945202054117,
+            "median": 2.1955962477642124,
+            "ciLow": 1.9421962472343874,
+            "ciHigh": 2.4571514653772732
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.03208033665075263,
+            "median": 0.030075483666739268,
+            "ciLow": 0.025595345042993017,
+            "ciHigh": 0.03878066797238923
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.16964838812338853,
+            "median": 0.1703075789095927,
+            "ciLow": 0.1625052146444288,
+            "ciHigh": 0.1762174702007097
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.8766812499999987,
+            "median": 0.8760624999999981,
+            "ciLow": 0.8707656249999992,
+            "ciHigh": 0.8814343749999987
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.9180000000000004,
+            "median": 0.92,
+            "ciLow": 0.915,
+            "ciHigh": 0.9200000000000003
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      },
+      "H1": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 0.9981793417775593,
+            "median": 0.874628839194385,
+            "ciLow": 0.8430170131450092,
+            "ciHigh": 1.15883478169092
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.031571239618337486,
+            "median": 0.029823176267621654,
+            "ciLow": 0.02512338655465111,
+            "ciHigh": 0.0382140742955457
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.14540145895464912,
+            "median": 0.14222257182100917,
+            "ciLow": 0.141577385001393,
+            "ciHigh": 0.1499272405737963
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.7328093749999977,
+            "median": 0.7339999999999974,
+            "ciLow": 0.7281781249999978,
+            "ciHigh": 0.7380124999999975
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0.014795974993073372,
+            "median": 0.014769974642182621,
+            "ciLow": 0.014447652559096672,
+            "ciHigh": 0.015138367355621999
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 59.9,
+          "median": 61,
+          "ciLow": 57,
+          "ciHigh": 62.9
+        }
+      },
+      "H2": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 0.9981793417775593,
+            "median": 0.874628839194385,
+            "ciLow": 0.8430170131450092,
+            "ciHigh": 1.15883478169092
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.031571239618337486,
+            "median": 0.029823176267621654,
+            "ciLow": 0.02512338655465111,
+            "ciHigh": 0.0382140742955457
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.14540145895464912,
+            "median": 0.14222257182100917,
+            "ciLow": 0.141577385001393,
+            "ciHigh": 0.1499272405737963
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.7328093749999977,
+            "median": 0.7339999999999974,
+            "ciLow": 0.7281781249999978,
+            "ciHigh": 0.7380124999999975
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0.014795974993073372,
+            "median": 0.014769974642182621,
+            "ciLow": 0.014447652559096672,
+            "ciHigh": 0.015138367355621999
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 59.9,
+          "median": 61,
+          "ciLow": 57,
+          "ciHigh": 62.9
+        }
+      },
+      "H3": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 0.9981793417775593,
+            "median": 0.874628839194385,
+            "ciLow": 0.8430170131450092,
+            "ciHigh": 1.15883478169092
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.031571239618337486,
+            "median": 0.029823176267621654,
+            "ciLow": 0.02512338655465111,
+            "ciHigh": 0.0382140742955457
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.14540145895464912,
+            "median": 0.14222257182100917,
+            "ciLow": 0.141577385001393,
+            "ciHigh": 0.1499272405737963
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.7328093749999977,
+            "median": 0.7339999999999974,
+            "ciLow": 0.7281781249999978,
+            "ciHigh": 0.7380124999999975
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.8000000000000002,
+            "median": 0.8,
+            "ciLow": 0.8000000000000002,
+            "ciHigh": 0.8000000000000002
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0.015246713775709098,
+            "median": 0.015266487554077685,
+            "ciLow": 0.015001700501288231,
+            "ciHigh": 0.015495021901040911
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 89.85,
+          "median": 91.5,
+          "ciLow": 85.5,
+          "ciHigh": 94.35
+        }
+      },
+      "A1": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 2.2116945202054117,
+            "median": 2.1955962477642124,
+            "ciLow": 1.9421962472343874,
+            "ciHigh": 2.4571514653772732
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.03208033665075263,
+            "median": 0.030075483666739268,
+            "ciLow": 0.025595345042993017,
+            "ciHigh": 0.03878066797238923
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.16964838812338853,
+            "median": 0.1703075789095927,
+            "ciLow": 0.1625052146444288,
+            "ciHigh": 0.1762174702007097
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.8766812499999987,
+            "median": 0.8760624999999981,
+            "ciLow": 0.8707656249999992,
+            "ciHigh": 0.8814343749999987
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.9180000000000004,
+            "median": 0.92,
+            "ciLow": 0.915,
+            "ciHigh": 0.9200000000000003
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      },
+      "A2": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 2.2116945202054117,
+            "median": 2.1955962477642124,
+            "ciLow": 1.9421962472343874,
+            "ciHigh": 2.4571514653772732
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.03208033665075263,
+            "median": 0.030075483666739268,
+            "ciLow": 0.025595345042993017,
+            "ciHigh": 0.03878066797238923
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.16964838812338853,
+            "median": 0.1703075789095927,
+            "ciLow": 0.1625052146444288,
+            "ciHigh": 0.1762174702007097
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.8766812499999987,
+            "median": 0.8760624999999981,
+            "ciLow": 0.8707656249999992,
+            "ciHigh": 0.8814343749999987
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.9180000000000004,
+            "median": 0.92,
+            "ciLow": 0.915,
+            "ciHigh": 0.9200000000000003
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      },
+      "A3": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 2.2116945202054117,
+            "median": 2.1955962477642124,
+            "ciLow": 1.9421962472343874,
+            "ciHigh": 2.4571514653772732
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.03208033665075263,
+            "median": 0.030075483666739268,
+            "ciLow": 0.025595345042993017,
+            "ciHigh": 0.03878066797238923
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.16964838812338853,
+            "median": 0.1703075789095927,
+            "ciLow": 0.1625052146444288,
+            "ciHigh": 0.1762174702007097
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.8766812499999987,
+            "median": 0.8760624999999981,
+            "ciLow": 0.8707656249999992,
+            "ciHigh": 0.8814343749999987
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.9180000000000004,
+            "median": 0.92,
+            "ciLow": 0.915,
+            "ciHigh": 0.9200000000000003
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      },
+      "A4": {
+        "episodes": 20,
+        "outcomes": {
+          "alive": 20
+        },
+        "metrics": {
+          "meanAbsVerticalSpeed": {
+            "n": 20,
+            "mean": 2.2116945202054117,
+            "median": 2.1955962477642124,
+            "ciLow": 1.9421962472343874,
+            "ciHigh": 2.4571514653772732
+          },
+          "meanAbsBank": {
+            "n": 20,
+            "mean": 0.03208033665075263,
+            "median": 0.030075483666739268,
+            "ciLow": 0.025595345042993017,
+            "ciHigh": 0.03878066797238923
+          },
+          "meanAbsPitch": {
+            "n": 20,
+            "mean": 0.16964838812338853,
+            "median": 0.1703075789095927,
+            "ciLow": 0.1625052146444288,
+            "ciHigh": 0.1762174702007097
+          },
+          "meanControlEffort": {
+            "n": 20,
+            "mean": 0.8766812499999987,
+            "median": 0.8760624999999981,
+            "ciLow": 0.8707656249999992,
+            "ciHigh": 0.8814343749999987
+          },
+          "maxSurfaceExcursion": {
+            "n": 20,
+            "mean": 0.9180000000000004,
+            "median": 0.92,
+            "ciLow": 0.915,
+            "ciHigh": 0.9200000000000003
+          },
+          "fallbackRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "criticalEnvelopeRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "proposalRejectionRate": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          },
+          "updateMagnitudeMean": {
+            "n": 20,
+            "mean": 0,
+            "median": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        },
+        "learningUpdates": {
+          "n": 20,
+          "mean": 0,
+          "median": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      }
+    }
+  },
+  "notes": [
+    "All results are simulator-only on the synthetic battle-C172 model; they do not establish real-aircraft safety or certification.",
+    "H1/H2/H3 adapt the sparse weight store in sim_experiment mode and the guarded LearnedServoMap may bias the power demand within its bounds; any metric difference or parity versus B1 is reported honestly, including negative results.",
+    "A zero-event finite simulator test is not a guarantee of safety."
+  ]
+}

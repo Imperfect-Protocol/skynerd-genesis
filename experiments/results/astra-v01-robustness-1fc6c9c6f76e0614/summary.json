@@ -390,9 +390,16 @@
     }
   },
   "weightDrift": {
-    "maxAbsWeight": 1.8371882482068225,
-    "updates": 228,
-    "bounded": true
+    "maxAbsWeight": 2.0593617273497418,
+    "meanAbsWeight": 0.5909023221919308,
+    "saturatedCount": 0,
+    "updates": 214,
+    "bounded": true,
+    "forgettingProbe": {
+      "learnedWeight": 0.1,
+      "unrelatedRetention": 1,
+      "forgettingRatio": 0.9323323583816929
+    }
   },
   "limitations": [
     "Simulator-only synthetic battle-C172 model; no result is evidence of real-aircraft safety or certification.",

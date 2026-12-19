@@ -10,6 +10,7 @@ import { BrainFlight, type BrainFlightOptions }
   from "../adapters/brain-flight.js";
 import { SimulatorPlant } from "../adapters/simulator-adapter.js";
 import { stabilizeTargets } from "../../learning/guardian.js";
+import { DEFAULT_PROFILE } from "../config/profile.js";
 import { type MetricSummary, summarize, hashStable }
   from "./metrics.js";
 
@@ -37,7 +38,8 @@ export interface ExperimentResult {
 
 const METRIC_KEYS = [
   "meanAbsVerticalSpeed", "meanAbsBank", "meanAbsPitch",
-  "meanControlEffort", "maxSurfaceExcursion",
+  "meanControlEffort", "maxSurfaceExcursion", "fallbackRate",
+  "criticalEnvelopeRate", "proposalRejectionRate", "updateMagnitudeMean",
 ] as const;
 
 export const SCENARIO_IDS = ["nominal_climb", "descent", "disturbed"] as const;
@@ -136,6 +138,8 @@ function runBaseline(scenarioId: string, seed: number,
   let sumEffort = 0.0;
   let maxExcursion = 0.0;
   let outcome = "alive";
+  let envelopeExcursions = 0;
+  const env = DEFAULT_PROFILE.envelope;
   for (let tick = 0; tick < ticks; tick++) {
     const targets = stabilizeTargets(capturedAlt, plant.aircraft.body);
     const result = plant.step(targets);
@@ -143,6 +147,13 @@ function runBaseline(scenarioId: string, seed: number,
     sumAbsVs += Math.abs(body.velocity.z);
     sumAbsBank += Math.abs(body.bank);
     sumAbsPitch += Math.abs(body.deckPitch);
+    if (Math.abs(body.bank) > env.maxBankRad
+        || body.deckPitch < env.minPitchRad
+        || body.deckPitch > env.maxPitchRad
+        || body.velocity.length() < env.minSpeedMps
+        || body.velocity.length() > env.maxSpeedMps) {
+      envelopeExcursions += 1;
+    }
     for (let channel = 0; channel < 4; channel++) {
       const position = result.measuredActuators[channel];
       sumEffort += Math.abs(position);
@@ -168,6 +179,10 @@ function runBaseline(scenarioId: string, seed: number,
       meanAbsPitch: sumAbsPitch / elapsed,
       meanControlEffort: sumEffort / elapsed,
       maxSurfaceExcursion: maxExcursion,
+      fallbackRate: 0,
+      criticalEnvelopeRate: envelopeExcursions / elapsed,
+      proposalRejectionRate: 0,
+      updateMagnitudeMean: 0,
     },
     learningUpdates: 0,
   };
@@ -204,6 +219,12 @@ export function runExperiment(config: ExperimentConfig): ExperimentResult {
         }
         const run = new BrainFlight(flightOptions(variant, scenario, seed,
           config.ticks, `${variant}-${scenario}-${seed}`)).run();
+        const updates = run.hebbian === null ? [] : run.hebbian.updates;
+        const fallback = run.servos.filter((s) => s.fallbackApplied).length;
+        const rejected = run.decisions.filter((d) =>
+          d.source === "abstain" || d.source === "fallback").length;
+        const critical = run.outcomes.filter((o) =>
+          o.outcomeVector.criticalEnvelopeEvent).length;
         episodes.push({
           outcome: run.metrics.outcome,
           values: {
@@ -212,9 +233,17 @@ export function runExperiment(config: ExperimentConfig): ExperimentResult {
             meanAbsPitch: run.metrics.meanAbsPitch,
             meanControlEffort: run.metrics.meanControlEffort,
             maxSurfaceExcursion: run.metrics.maxSurfaceExcursion,
+            fallbackRate: run.servos.length === 0 ? 0
+              : fallback / run.servos.length,
+            criticalEnvelopeRate: run.outcomes.length === 0 ? 0
+              : critical / run.outcomes.length,
+            proposalRejectionRate: run.decisions.length === 0 ? 0
+              : rejected / run.decisions.length,
+            updateMagnitudeMean: updates.length === 0 ? 0
+              : updates.reduce((sum, u) => sum + Math.abs(u.delta), 0)
+                / updates.length,
           },
-          learningUpdates: run.hebbian === null ? 0
-            : run.hebbian.updates.length,
+          learningUpdates: updates.length,
         });
       }
       results[scenario][variant] = summarizeVariant(episodes);
@@ -223,10 +252,10 @@ export function runExperiment(config: ExperimentConfig): ExperimentResult {
   const notes = [
     "All results are simulator-only on the synthetic battle-C172 model; "
     + "they do not establish real-aircraft safety or certification.",
-    "H1/H2/H3 currently adapt only the learning log/weight store; the "
-    + "baseline servo path does not yet consume learned weights, so any "
-    + "control-metric parity with B1 is expected and retained as a "
-    + "negative result.",
+    "H1/H2/H3 adapt the sparse weight store in sim_experiment mode and "
+    + "the guarded LearnedServoMap may bias the power demand within its "
+    + "bounds; any metric difference or parity versus B1 is reported "
+    + "honestly, including negative results.",
     "A zero-event finite simulator test is not a guarantee of safety.",
   ];
   return {
@@ -249,8 +278,8 @@ export function formatReport(result: ExperimentResult): string {
     lines.push(`## Scenario: ${scenario}`);
     lines.push("");
     lines.push("| Variant | Episodes | Outcomes | Mean VS (m/s) | Mean bank (rad) | "
-      + "Mean pitch (rad) | Effort | Learning updates |");
-    lines.push("|---|---:|---|---:|---:|---:|---:|---:|");
+      + "Mean pitch (rad) | Effort | Fallback | Critical env | Learning updates |");
+    lines.push("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|");
     for (const variant of result.config.variants) {
       const summary = result.results[scenario][variant];
       const outcomeText = Object.entries(summary.outcomes)
@@ -260,6 +289,7 @@ export function formatReport(result: ExperimentResult): string {
       lines.push(`| ${variant} | ${summary.episodes} | ${outcomeText} | `
         + `${metric("meanAbsVerticalSpeed")} | ${metric("meanAbsBank")} | `
         + `${metric("meanAbsPitch")} | ${metric("meanControlEffort")} | `
+        + `${metric("fallbackRate")} | ${metric("criticalEnvelopeRate")} | `
         + `${summary.learningUpdates.mean.toFixed(2)} |`);
     }
     lines.push("");

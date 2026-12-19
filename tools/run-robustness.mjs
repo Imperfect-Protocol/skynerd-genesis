@@ -29,7 +29,12 @@ for (const [name, summary] of Object.entries(report.cases)) {
     + `${summary.meanAbsPitch.mean.toFixed(3)} |`);
 }
 lines.push("", `Weight drift: maxAbs=${report.weightDrift.maxAbsWeight.toFixed(3)}, `
+  + `meanAbs=${report.weightDrift.meanAbsWeight.toFixed(3)}, `
+  + `saturated=${report.weightDrift.saturatedCount}, `
   + `updates=${report.weightDrift.updates}, bounded=${report.weightDrift.bounded}`,
+  `Forgetting probe: learned=${report.weightDrift.forgettingProbe.learnedWeight.toFixed(3)}, `
+  + `unrelatedRetention=${report.weightDrift.forgettingProbe.unrelatedRetention.toFixed(3)}, `
+  + `forgettingRatio=${report.weightDrift.forgettingProbe.forgettingRatio.toFixed(3)}`,
   "", "## Limitations", "");
 for (const limitation of report.limitations) {
   lines.push(`- ${limitation}`);

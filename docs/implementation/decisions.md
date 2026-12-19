@@ -12,3 +12,6 @@
   with honest `unknown`; frozen classifier untouched.
 - [ADR-006](../adr/ADR-006-eligibility-semantics.md) — sim-time exponential
   eligibility traces in a new module; legacy path preserved.
+- [ADR-007](../adr/ADR-007-cpu-tensor-compute.md) — CPU-first tensor compute
+  as the deterministic reference; WebGPU tensor service deferred until a
+  profiling case and CPU/GPU parity harness exist.

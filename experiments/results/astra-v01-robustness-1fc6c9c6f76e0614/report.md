@@ -18,7 +18,8 @@ Ticks: 400
 | actuator_reversed | 10 | crashed=10 | 1.000 | 0.034 | 0.052 |
 | compound | 10 | alive=10 | 0.000 | 0.026 | 0.202 |
 
-Weight drift: maxAbs=1.837, updates=228, bounded=true
+Weight drift: maxAbs=2.059, meanAbs=0.591, saturated=0, updates=214, bounded=true
+Forgetting probe: learned=0.100, unrelatedRetention=1.000, forgettingRatio=0.932
 
 ## Limitations
 

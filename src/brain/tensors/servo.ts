@@ -20,6 +20,7 @@ import { softScalar } from "./encoding.js";
 import { assembleFrame, confidenceSpec, confidenceActivation }
   from "./common.js";
 import { SURFACE_LIMITS } from "../../physics/surfaces.js";
+import { type LearnedServoMap } from "../learning/servo-map.js";
 
 export const PITCH_DEMAND_LABELS = [
   "strong nose-down", "nose-down", "slight nose-down", "neutral",
@@ -48,6 +49,11 @@ export interface ServoInput {
   readonly actuatorHealth?: {
     readonly trackingError?: number;
     readonly authority?: number;
+  };
+  /** Guarded learned bias — only present in sim_experiment mode. */
+  readonly learned?: {
+    readonly map: LearnedServoMap;
+    readonly contextKeys: readonly string[];
   };
 }
 
@@ -167,6 +173,14 @@ export class ServoTensor {
     roll = clamp(roll, -1.0, 1.0);
     yaw = clamp(yaw, -1.0, 1.0);
     power = clamp(power, 0.0, 1.0);
+
+    // Guarded learned bias: sim_experiment only, bounded, then clamped
+    // and rate-limited below exactly like the baseline demand.
+    if (input.learned !== undefined) {
+      const expected = input.learned.map.expectedClass(
+        "ServoTensor.PowerDemand", 7, input.learned.contextKeys);
+      power = input.learned.map.applyDemand(power, expected, 7, 0.0, 1.0);
+    }
 
     // Map to lever targets, then independent clamp + rate limit.
     const raw = new Float64Array([

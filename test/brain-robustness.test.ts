@@ -119,7 +119,13 @@ section("robustness campaign: all fault cases run and are reproducible");
   check("campaign reports outcomes and bounded weight drift",
     Object.values(report.cases).every((summary) =>
       Object.values(summary.outcomes).reduce((a, b) => a + b, 0) === 2)
-    && report.weightDrift.bounded);
+    && report.weightDrift.bounded
+    && Number.isFinite(report.weightDrift.meanAbsWeight));
+  check("forgetting probe: unrelated activity retains weight, delayed negative modulation forgets",
+    report.weightDrift.forgettingProbe.unrelatedRetention === 1
+    && report.weightDrift.forgettingProbe.learnedWeight > 0
+    && report.weightDrift.forgettingProbe.forgettingRatio > 0
+    && report.weightDrift.forgettingProbe.forgettingRatio < 1);
   check("limitations recorded (no real-aircraft safety claim)",
     report.limitations.some((line) => line.includes("real-aircraft")));
   for (const faultCase of ROBUSTNESS_NAMES(report)) {

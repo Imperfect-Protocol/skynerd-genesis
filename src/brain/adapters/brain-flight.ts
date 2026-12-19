@@ -45,6 +45,7 @@ import { AxisActivation } from "../core/axis.js";
 import { AntiHebbianCompetition } from "../learning/anti-hebbian.js";
 import { ActiveFeatureSet, type FeatureCandidate }
   from "../mapping/active-feature-set.js";
+import { LearnedServoMap } from "../learning/servo-map.js";
 import { type Vec3 } from "../../core/vec.js";
 import {
   SensorFaultInjector, ActuatorFaultInjector,
@@ -151,6 +152,7 @@ export class BrainFlight {
   private readonly sensorFaults: SensorFaultInjector | null;
   private readonly actuatorFaults: ActuatorFaultInjector | null;
   private readonly activeFeatures: ActiveFeatureSet | null;
+  private readonly servoMap: LearnedServoMap | null;
   readonly outcomes: OutcomeEvent[] = [];
   private readonly request: MissionRequest;
   private readonly decisionEvery = 10;
@@ -221,6 +223,10 @@ export class BrainFlight {
         maxActive: options.maxActiveFeatures ?? 4,
         threshold: 0.2,
       });
+    this.servoMap = this.hebbian === null ? null
+      : new LearnedServoMap(this.hebbian.store,
+        this.learningMode as HebbianMode,
+        { gain: 0.25, maxAbsDelta: 0.2 });
     if (this.recording) {
       this.recorder.recordMeta({
         episodeId: options.episodeId, seed: options.seed,
@@ -327,11 +333,18 @@ export class BrainFlight {
       intuition: intuitionProposal,
       safety,
     });
+    const stallKey = `EnergyTensor.StallMargin.${
+      en.activation(axisId("StallMargin")).dominant}`;
+    const pitchKey = `FlightTensor.PitchClass.${
+      flt.activation(axisId("PitchClass")).dominant}`;
     const servo = this.servo.step({
       tick: this.tick,
       reference,
       flight: flt,
       energy: en,
+      learned: this.servoMap !== null
+        ? { map: this.servoMap, contextKeys: [stallKey, pitchKey] }
+        : undefined,
     }, frameId(`${this.tick}:servo`),
       this.plant.dt * this.decisionEvery);
     this.command = servo.leverTargets;

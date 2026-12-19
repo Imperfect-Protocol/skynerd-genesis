@@ -15,6 +15,18 @@ import {
 import {
   runTraceTimingSweep, runDelayRobustness, formatSweepReport,
 } from "../src/brain/evaluation/stdp-sweeps.js";
+import { LearnedServoMap }
+  from "../src/brain/learning/servo-map.js";
+import { RewardModulatedHebbian }
+  from "../src/brain/learning/reward-modulated-hebbian.js";
+import { ServoTensor } from "../src/brain/tensors/servo.js";
+import { FlightTensor } from "../src/brain/tensors/flight.js";
+import { EnergyTensor } from "../src/brain/tensors/energy.js";
+import { DEFAULT_PROFILE } from "../src/brain/config/profile.js";
+import { SensorFrame, UNITS, FRAMES, type ChannelReading }
+  from "../src/brain/adapters/sensor-frame.js";
+import { episodeId, frameId, sensorId, decisionId }
+  from "../src/brain/core/ids.js";
 
 section("continuous differential-Hebbian baseline (STDP-06)");
 {
@@ -129,6 +141,82 @@ section("Appendix B.13: timing and delay sweeps");
   check("sweep report includes both sweeps and hashes",
     report.includes(timing.hash) && report.includes(delay.hash)
     && report.includes("Delay robustness"));
+}
+
+section("guarded learned servo bias: sim_experiment only, bounded");
+{
+  const config = {
+    learningRate: 0.5,
+    eligibility: { shortTauS: 0.5, longTauS: 2.0 },
+    bounds: { minWeight: -5.0, maxWeight: 5.0, initialWeight: 0.0 },
+    dt: 0.02, tauSelect: "long" as const,
+  };
+  const values: Record<string, number> = {
+    altitude: 1500, airspeed: 38, vertical_speed: 0, throttle_position: 0.8,
+    aoa: 0.05, sideslip: 0, roll_rate: 0, yaw_rate: 0, load_factor: 1,
+    pitch: 0, bank: 0, heading: 0, ground_track: 0, turn_coordinator: 0,
+  };
+  const readings = new Map<string, ChannelReading>();
+  for (const [name, value] of Object.entries(values)) {
+    readings.set(name, { value, valid: true, unit: UNITS.metres,
+      frame: FRAMES.world, confidence: 1, source: sensorId("test") });
+  }
+  const frame = new SensorFrame(episodeId("servo-map"), frameId("s0"), 0,
+    0.02, readings);
+  const flight = new FlightTensor(DEFAULT_PROFILE)
+    .observe(frame, frameId("s0"));
+  const energy = new EnergyTensor(DEFAULT_PROFILE)
+    .observe(frame, frameId("s0"));
+  const reference = {
+    decisionId: decisionId("d0"), simTick: 0, source: "mission" as const,
+    mode: "navigate", desiredTrackRad: 0, desiredAltitudeDeltaM: 0,
+    desiredSpeedRegime: 3, recoveryProfile: null, constraintsApplied: [],
+    reason: "MISSION_ACCEPTED" as const, missionProposalId: "m",
+    intuitionProposalId: "i", agreement: "agree" as const, rejected: [],
+    learningAllowed: true,
+  };
+  const contextKeys = ["EnergyTensor.StallMargin.0",
+    "FlightTensor.PitchClass.3"];
+  const learnedStore = new RewardModulatedHebbian(config, "sim_experiment");
+  // Strong positive association from context to idle power (class 0).
+  for (const source of contextKeys) {
+    const key = learnedStore.coactivate(source, "ServoTensor.PowerDemand.0",
+      0, 1.0);
+    learnedStore.trace.increment(key, 0, 9.0);
+    learnedStore.applyModulator(1.0, 0);
+  }
+  const baseServo = new ServoTensor(DEFAULT_PROFILE);
+  const baseline = baseServo.step({ tick: 0, reference, flight,
+    energy }, frameId("s1"), 0.2);
+  const experimentServo = new ServoTensor(DEFAULT_PROFILE);
+  const experiment = experimentServo.step({
+    tick: 0, reference, flight, energy,
+    learned: {
+      map: new LearnedServoMap(learnedStore.store, "sim_experiment",
+        { gain: 0.25, maxAbsDelta: 0.2 }),
+      contextKeys,
+    },
+  }, frameId("s2"), 0.2);
+  check("sim_experiment learned bias changes power demand within bounds",
+    experiment.powerDemand < baseline.powerDemand
+    && Math.abs(experiment.powerDemand - baseline.powerDemand) <= 0.2 + 1e-9
+    && experiment.powerDemand >= 0 && experiment.powerDemand <= 1);
+  const shadowServo = new ServoTensor(DEFAULT_PROFILE);
+  const shadow = shadowServo.step({
+    tick: 0, reference, flight, energy,
+    learned: {
+      map: new LearnedServoMap(learnedStore.store, "shadow",
+        { gain: 0.25, maxAbsDelta: 0.2 }),
+      contextKeys,
+    },
+  }, frameId("s3"), 0.2);
+  check("shadow mode never alters control outputs",
+    shadow.powerDemand === baseline.powerDemand
+    && JSON.stringify([...shadow.leverTargets])
+      === JSON.stringify([...baseline.leverTargets]));
+  check("learned bias never bypasses output bounds/rate limits",
+    [...experiment.leverTargets].every((value, channel) =>
+      value >= -0.35 - 1e-12 && value <= (channel === 3 ? 1.0 : 0.35) + 1e-12));
 }
 
 finish("brain-gap-experiments.test");

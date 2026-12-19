@@ -58,13 +58,19 @@ let firstText = "";
   const changed = runExperiment({ ...config, ticks: 140 });
   check("changing any parameter changes the configuration hash",
     changed.configHash !== first.configHash);
-  // B1 and H1 control outputs should match in v0.1 (learning not yet
-  // wired into the servo path) — retained honestly, not hidden.
-  const b1 = first.results.nominal_climb.B1.metrics;
-  const h1 = first.results.nominal_climb.H1.metrics;
-  check("H1 matches B1 control metrics in v0.1 (retained negative result)",
-    Math.abs(b1.meanAbsPitch.mean - h1.meanAbsPitch.mean) < 1e-12
-    && first.results.nominal_climb.H1.learningUpdates.mean >= 0);
+  // H1 runs sim_experiment learning; the guarded learned servo map may
+  // change control metrics relative to B1. Either outcome is retained
+  // honestly (no run is called successful just because it differs).
+  const h1 = first.results.nominal_climb.H1;
+  check("H1 applies bounded learning updates in sim_experiment mode",
+    h1.learningUpdates.mean > 0
+    && Object.values(h1.metrics).every((metric) =>
+      Number.isFinite(metric.mean)));
+  check("safety/learning metrics present in experiment summary",
+    h1.metrics.fallbackRate !== undefined
+    && h1.metrics.criticalEnvelopeRate !== undefined
+    && h1.metrics.proposalRejectionRate !== undefined
+    && h1.metrics.updateMagnitudeMean !== undefined);
 }
 
 finish("brain-experiments.test");

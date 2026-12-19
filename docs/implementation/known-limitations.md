@@ -19,12 +19,18 @@
 - The frozen Python-parity learning stack (`src/learning/**`) is preserved
   untouched and is not the plan's tensor architecture; the Astra prototype is
   additive in `src/brain/**`.
-- WebGPU is used for rendering only; `GpuTensorService` remains unbuilt — all
-  tensor compute is CPU (deterministic reference implementation).
-- Learned weights (H1/H2/H3) are computed and logged/checkpointed but are not
-  yet consumed by ServoTensor, so their control metrics match B1 in v0.1 —
-  retained as a negative result.
+- WebGPU is used for rendering only; tensor compute stays CPU (ADR-007:
+  deterministic reference; GPU tensor service deferred pending a profiling
+  case and CPU/GPU parity harness).
+- Learned weights (H1/H2/H3) are wired into the guarded `LearnedServoMap`
+  in `sim_experiment` mode only (bounded power-demand bias, still clamped
+  and rate-limited). Results are reported honestly; H1 differs from B1 on
+  some metrics and parity/negative results are retained in the reports.
 - Simulator does not support mass/CG/environment variations; held-out
   mass/CG generalisation is untested.
 - Out-of-distribution detection is a simple envelope/missing-core check, not
   a calibrated OOD model.
+- Pretraining is a small deterministic MLP demo on two flight classes
+  (PitchClass/BankClass), not a full multi-tensor pretraining campaign.
+- Wall-clock profiling is reported separately and never enters neural
+  simulation time or deterministic hashes.
