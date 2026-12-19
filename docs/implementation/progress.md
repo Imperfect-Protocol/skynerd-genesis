@@ -151,6 +151,23 @@ with the existing commands:
 Final suite: **655 checks passed, 0 failed**; original 236 frozen-stack
 checks unchanged.
 
+## UX update — all tensors in the live AI State table
+
+- `src/app/astra-monitor.ts`: read-only `AstraMonitor` observing any live
+  `Aircraft` at the 5 Hz decision cadence (perception → Mission/Intuition →
+  ActionArbiter → Servo demands → ActuatorFeedback/Error, plus shadow
+  learning proposals). Never writes to the aircraft or controls.
+- `src/app/main.ts`: AI State table now shows every Astra tensor —
+  Mission, Intuition, Location, Flight, Energy, Controls, Maneuver, Servo,
+  ActuatorFeedback, Error — plus an arbiter/learning column (source, mode,
+  reason, agreement, hazard, shadow-learning proposals). Works in the
+  flight school (learning) and the drone-attack game (in flight) for the
+  selected aircraft; horizontal scroll styling added in `web/style.css`.
+- `test/brain-ux-monitor.test.ts` verifies all ten tensors populate live,
+  honest unknowns (force channels), decision cadence and zero control writes.
+- Final suite: **669 checks passed, 0 failed**; `tsc -p tsconfig.web.json`
+  also compiles the browser app cleanly.
+
 ## Known gaps / next allowed work
 - WebGPU tensor compute (`GpuTensorService`) is deferred per ADR-007; CPU
   is the deterministic reference implementation.

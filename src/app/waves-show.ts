@@ -43,6 +43,7 @@ import { SYLLABUS } from "../learning/school.js";
 import { ServoPolicy, type BrainSnapshot, type TensorStateView } from "../learning/servo-tensor.js";
 import type { AiPilot } from "../learning/pilot.js";
 import { Scene, type SceneAircraft } from "./scene.js";
+import type { Aircraft } from "../physics/aircraft.js";
 import {
   hudDelta, readoutOf, meanReadoutOf, type HudDelta,
 } from "./hud-delta.js";
@@ -172,6 +173,18 @@ export class WavesShow {
     const drone = this.drones.find((d) => d.entry === current
                                     && d.flight.episodeOutcome === null);
     return drone === undefined ? null : drone.flight.stateView();
+  }
+
+  /** The Astra monitor's read-only subject for the selected flying drone. */
+  get selectedMonitorSubject(): { aircraft: Aircraft; tick: number } | null {
+    const current = this.scene.current;
+    if (current === null) {
+      return null;
+    }
+    const drone = this.drones.find((d) => d.entry === current
+                                    && d.flight.episodeOutcome === null);
+    return drone === undefined ? null
+      : { aircraft: drone.entry.aircraft, tick: drone.flight.tick };
   }
 
   /** THE CONTROLS DROPDOWN — whose hands fly the SELECTED drone. The

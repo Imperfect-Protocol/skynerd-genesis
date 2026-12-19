@@ -23,3 +23,4 @@ import "./brain-robustness.test.js";
 import "./brain-gap-closure.test.js";
 import "./brain-pretraining.test.js";
 import "./brain-gap-experiments.test.js";
+import "./brain-ux-monitor.test.js";

@@ -39,6 +39,10 @@ import {
 } from "./cockpit.js";
 import { FlightSchoolShow } from "./school-show.js";
 import { WavesShow } from "./waves-show.js";
+import {
+  AstraMonitor, type AstraSnapshot, type AstraTensorView,
+} from "./astra-monitor.js";
+import type { Aircraft } from "../physics/aircraft.js";
 import { BootTrainer } from "./boot-train.js";
 import { FlightSchool, elementNameOf } from "../learning/school.js";
 import type { TensorStateView } from "../learning/servo-tensor.js";
@@ -736,6 +740,7 @@ for (const button of tabButtons) {
  *  the drone the aircraft dropdown holds. */
 function aiSubject(): {
   view: TensorStateView | null;
+  subject: { aircraft: Aircraft; tick: number } | null;
   goalName: string;
   delta: HudDelta | null;
   key: string;
@@ -746,6 +751,7 @@ function aiSubject(): {
     const label = waves.scene.current?.label ?? "";
     return {
       view: waves.selectedStateView,
+      subject: waves.selectedMonitorSubject,
       goalName: "free flight",
       delta: waves.carpetDelta,
       key: `waves|${label}`,
@@ -754,11 +760,13 @@ function aiSubject(): {
   }
   const school = state.school;
   if (school === null) {
-    return { view: null, goalName: "", delta: null, key: "", note: "" };
+    return { view: null, subject: null, goalName: "", delta: null,
+      key: "", note: "" };
   }
   const moment = school.moment;
   return {
     view: school.aircraftStateView,
+    subject: school.monitorSubject,
     goalName: moment.goalName,
     delta: school.instructorDelta,
     key: `school|${moment.lessonName}|${moment.attempt}`,
@@ -766,6 +774,28 @@ function aiSubject(): {
       ? `the result holds \u2014 the next attempt begins in a moment`
       : "the aircraft is waiting to fly",
   };
+}
+
+/** Read-only Astra monitors, one per observed aircraft (kept small). */
+const astraMonitors = new Map<object, AstraMonitor>();
+function astraSnapshotFor(
+  subject: { aircraft: Aircraft; tick: number } | null,
+): AstraSnapshot | null {
+  if (subject === null) {
+    return null;
+  }
+  let monitor = astraMonitors.get(subject.aircraft);
+  if (monitor === undefined) {
+    monitor = new AstraMonitor();
+    astraMonitors.set(subject.aircraft, monitor);
+    if (astraMonitors.size > 64) {
+      const oldest = astraMonitors.keys().next().value;
+      if (oldest !== undefined) {
+        astraMonitors.delete(oldest);
+      }
+    }
+  }
+  return monitor.update(subject.aircraft, subject.tick);
 }
 
 /** A class label split for display: the text, and the parenthetical
@@ -784,64 +814,68 @@ function detailLine(detail: string): string {
   return detail === "" ? "" : `<div class="dom">${detail}</div>`;
 }
 
-/** One tensor cell: the fired classification, then the 5 dominant ones
- *  with their % belonging. */
-function tensorCell(className: string, share: number,
-                    dominant: readonly { label: string; share: number }[]): string {
-  const fired = splitLabel(className);
-  const firedShare = share > 0.0
-    ? ` <span class="dom">${Math.round(share * 100)}%</span>` : "";
-  const domLines = dominant.slice(1).map((d) => {
-    const entry = splitLabel(d.label);
-    return `<div>${entry.main} ${Math.round(d.share * 100)}%</div>` +
-           detailLine(entry.detail);
-  }).join("");
-  return `<td><div class="cls">${fired.main}${firedShare}</div>` +
-         detailLine(fired.detail) +
-         `<div class="dom">${domLines}</div></td>`;
+/** Minimal HTML escaping for label text rendered into table cells. */
+function esc(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
-/** The log's header (the requested columns, one per tensor). */
+/** One Astra tensor cell: tensor name, then each output axis's live
+ *  dominant class / value (or explicit unknown). */
+function astraTensorCell(tensor: AstraTensorView): string {
+  const lines = tensor.lines.map((line) =>
+    `<div>${esc(line)}</div>`).join("");
+  return `<td title="${esc(tensor.shape)}">` +
+    `<div class="cls">${esc(tensor.id)}</div>` +
+    `<div class="dom">${lines}</div></td>`;
+}
+
+/** The arbitration + learning cell: selected source, reason, agreement,
+ *  hazard proposal and shadow-learning progress. */
+function astraArbiterCell(snapshot: AstraSnapshot): string {
+  const decision = snapshot.decision;
+  const hazard = `hazard: ${snapshot.intuition.hazardClass}`
+    + ` (${snapshot.intuition.severity})`
+    + (snapshot.intuition.recoveryProfile !== null
+      ? ` \u00b7 profile: ${snapshot.intuition.recoveryProfile}` : "");
+  const learning = `learning: ${snapshot.learning.mode}`
+    + ` \u00b7 proposed ${snapshot.learning.proposed}`
+    + ` \u00b7 weights ${snapshot.learning.weights}`
+    + (snapshot.learning.lastModulator !== null
+      ? ` \u00b7 mod ${snapshot.learning.lastModulator.toFixed(2)}` : "");
+  const constraints = decision.constraints.length > 0
+    ? `<div class="dom">constraints: ${esc(decision.constraints.join(", "))}</div>`
+    : "";
+  return `<td><div class="cls">${esc(decision.source)} \u00b7 `
+    + `${esc(decision.mode)}</div>`
+    + `<div class="dom">${esc(decision.reason)} \u00b7 agreement `
+    + `${esc(decision.agreement)}</div>`
+    + `<div class="dom">${esc(hazard)}</div>`
+    + `<div class="dom">${esc(learning)}</div>` + constraints + `</td>`;
+}
+
+/** The log's header: tick, arbiter/learning, then EVERY Astra tensor. */
 const AI_TABLE_HEAD =
-  "<thead><tr><th>tick</th><th>goal</th><th>element</th><th>situation</th>" +
-  "<th>LocationTensor</th><th>FlightTensor</th><th>EnergyTensor</th>" +
-  "<th>ControlsTensor</th><th>&Delta;</th><th>ServoTensor</th></tr></thead>";
+  "<thead><tr><th>tick</th><th>arbiter / learning</th>" +
+  "<th>MissionTensor</th><th>IntuitionTensor</th><th>LocationTensor</th>" +
+  "<th>FlightTensor</th><th>EnergyTensor</th><th>ControlsTensor</th>" +
+  "<th>ManeuverTensor</th><th>ServoTensor</th>" +
+  "<th>ActuatorFeedbackTensor</th><th>ErrorTensor</th></tr></thead>";
 
-/** One log row for one decision window of the AI: every cell but the
- *  tick (the tick cell is rendered from the row's tick span). */
-function aiRowCells(view: TensorStateView, goalName: string,
-                    delta: HudDelta | null): string {
-  const sensors = view.sensors;
-  const servoDom = view.servo.dominant.slice(1).map((d) => {
-    const entry = splitLabel(d.label);
-    return `<div>${entry.main} ${Math.round(d.share * 100)}%</div>` +
-           detailLine(entry.detail);
-  }).join("");
-  return `<td>${goalName}</td>` +
-    `<td>${elementNameOf(view.elementId)}</td>` +
-    `<td>${view.situation}</td>` +
-    tensorCell(sensors[0].className, sensors[0].share, sensors[0].dominant) +
-    tensorCell(sensors[1].className, sensors[1].share, sensors[1].dominant) +
-    tensorCell(sensors[2].className, sensors[2].share, sensors[2].dominant) +
-    tensorCell(sensors[3].className, sensors[3].share, sensors[3].dominant) +
-    `<td>${delta === null ? "" :
-      `<div>${delta.currentLine}</div>` +
-      `<div class="dom">(${delta.deltaLine})</div>`}</td>` +
-    `<td><div class="cls">${view.servo.command}${view.acted ? "" :
-      " <span class=\"dom\">(stunned)</span>"}</div>` +
-    `<div class="dom">${servoDom}</div></td>`;
+/** One log row for one decision window of the Astra monitor. */
+function astraRowCells(snapshot: AstraSnapshot): string {
+  return astraArbiterCell(snapshot)
+    + snapshot.tensors.map(astraTensorCell).join("");
 }
 
-/** The row's identity: the qualitative state — goal, element, situation,
- *  the fired and dominant LABELS, the servo command. Shares and the
- *  live delta drift every window and never make a new row. */
-function rowKeyOf(view: TensorStateView, goalName: string): string {
-  const sensorKeys = view.sensors.map((s) =>
-    `${s.className}:${s.dominant.map((d) => d.label).join(",")}`).join("|");
-  const servoKey =
-    `${view.servo.command}:${view.servo.dominant.map((d) => d.label).join(",")}`;
-  return `${goalName}#${view.elementId}#${view.situation}` +
-         `#${view.acted}#${sensorKeys}#${servoKey}`;
+/** The row's identity: qualitative state only (labels, not drifting
+ *  shares), so a held state collapses into one row. */
+function astraRowKey(snapshot: AstraSnapshot): string {
+  const decision = snapshot.decision;
+  return `${decision.source}|${decision.mode}|${decision.reason}|`
+    + `${decision.agreement}|${decision.recoveryProfile ?? ""}|`
+    + snapshot.tensors.map((tensor) =>
+      `${tensor.id}:${tensor.lines.join(";")}`).join("|");
 }
 
 /** The tick cell: the current tick, and — once the row has spanned more
@@ -877,28 +911,29 @@ function renderTabs(): void {
         }).join("")}</ul>`;
     }
   }
-  // TAB 2 — the live AI state log.
+  // TAB 2 — the live AI state log (all Astra tensors, read-only monitor).
   const subject = aiSubject();
   if (subject.key !== tabs.aiKey) {
     tabs.aiKey = subject.key;
     tabs.rows.length = 0;
     tabs.aiLastDecision = -1;
   }
-  const view = subject.view;
-  if (view !== null && view.decisionCount !== tabs.aiLastDecision) {
-    tabs.aiLastDecision = view.decisionCount;
-    const key = rowKeyOf(view, subject.goalName);
+  const snapshot = astraSnapshotFor(subject.subject);
+  if (snapshot !== null && snapshot.decisionCount !== tabs.aiLastDecision) {
+    tabs.aiLastDecision = snapshot.decisionCount;
+    const key = astraRowKey(snapshot);
+    const cells = astraRowCells(snapshot);
     const head = tabs.rows[0];
     if (head !== undefined && head.key === key) {
       // the SAME state, held another window: no new row, the span grows
-      head.lastTick = view.decisionCount;
-      head.cells = aiRowCells(view, subject.goalName, subject.delta);
+      head.lastTick = snapshot.decisionCount;
+      head.cells = cells;
     } else {
       tabs.rows.unshift({
-        firstTick: view.decisionCount,
-        lastTick: view.decisionCount,
+        firstTick: snapshot.decisionCount,
+        lastTick: snapshot.decisionCount,
         key,
-        cells: aiRowCells(view, subject.goalName, subject.delta),
+        cells,
       });
       if (tabs.rows.length > AI_LOG_ROWS) {
         tabs.rows.length = AI_LOG_ROWS;

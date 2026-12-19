@@ -112,61 +112,73 @@ export class SimulatorPlant {
 
   /** The current observation without stepping. */
   observe(): SensorFrame {
-    const body = this.aircraft.body;
-    const diag: AeroDiag = {
-      airspeed: body.velocity.length(),
-      alpha: 0.0, beta: 0.0, qDyn: 0.0, liftCoefficient: 0.0,
-      lift: 0.0, drag: 0.0, thrust: 0.0, groundEffect: 0.0,
-    };
-    // Recompute truth from the same aero laws without stepping the body.
-    const [forward, right, up] = body.bodyAxes;
-    const speed = body.velocity.length();
-    if (speed >= 0.5) {
-      const vx = body.velocity.dot(forward);
-      const vy = body.velocity.dot(right);
-      const vz = body.velocity.dot(up);
-      diag.alpha = Math.atan2(-vz, Math.max(vx, 1e-6));
-      diag.beta = Math.atan2(vy, Math.hypot(vx, vz));
-      diag.qDyn = 0.5 * this.world.rho * speed * speed;
-      const tables = body.tables;
-      diag.liftCoefficient = Math.max(tables.clMin, Math.min(tables.clMax,
-        tables.cl0 + tables.clAlpha * diag.alpha));
-      diag.lift = diag.qDyn * tables.wingArea * diag.liftCoefficient;
-      diag.drag = diag.qDyn * tables.wingArea * (tables.cd0
-        + tables.kInduced * diag.liftCoefficient * diag.liftCoefficient
-        + tables.cdAlpha * Math.abs(diag.alpha));
-      const throttle = this.aircraft.surfacePositions[3];
-      diag.thrust = throttle * throttle * throttle * tables.thrustMax
-        * Math.max(tables.propFloor,
-          1.0 - (speed / tables.propFalloffSpeed) ** 2);
-    }
-    const truth: TruthFrame = {
-      alphaRad: diag.alpha, sideslipRad: diag.beta, qDyn: diag.qDyn,
-      liftCoefficient: diag.liftCoefficient, liftN: diag.lift,
-      dragN: diag.drag, thrustN: diag.thrust, groundEffect: diag.groundEffect,
-    };
-    const heading = Math.atan2(forward.y, forward.x);
-    const groundTrack = speed > 1e-6
-      ? Math.atan2(body.velocity.y, body.velocity.x) : heading;
-    const turnNumerator = body.rateQ * Math.sin(body.bank)
-      + body.rateR * Math.cos(body.bank);
-    const turnCoordinator = Math.max(-1.0, Math.min(1.0,
-      (turnNumerator / Math.max(0.2, Math.cos(body.deckPitch)))
-      / (3.0 * Math.PI / 60.0)));
-    return SensorFrame.fromPlant(this.episode,
-      frameId(`frame-${this.tick}`), this.tick, this.dt, {
-        position: { x: body.position.x, y: body.position.y, z: body.position.z },
-        velocity: { x: body.velocity.x, y: body.velocity.y, z: body.velocity.z },
-        headingRad: heading, groundTrackRad: groundTrack,
-        pitchRad: body.deckPitch, bankRad: body.bank,
-        rollRate: body.rateP, pitchRate: body.rateQ, yawRate: body.rateR,
-        turnCoordinator,
-        actuatorPositions: this.aircraft.surfacePositions,
-        truth,
-      }, this.frameOptions);
+    return observeAircraft(this.aircraft, this.world, this.episode,
+      frameId(`frame-${this.tick}`), this.tick, this.dt, this.frameOptions);
   }
 
   static episodeIdOf(text: string): EpisodeId {
     return episodeId(text);
   }
+}
+
+/**
+ * Build a SensorFrame from any live `Aircraft` + `World` (used by the
+ * simulator plant and by the read-only UI monitor). Truth is computed
+ * from the same aero laws without stepping the body.
+ */
+export function observeAircraft(aircraft: Aircraft, world: World,
+                                episode: EpisodeId, frame: FrameId,
+                                tick: number, dt: number,
+                                options: SensorFrameOptions = {}):
+  SensorFrame {
+  const body = aircraft.body;
+  const diag: AeroDiag = {
+    airspeed: body.velocity.length(),
+    alpha: 0.0, beta: 0.0, qDyn: 0.0, liftCoefficient: 0.0,
+    lift: 0.0, drag: 0.0, thrust: 0.0, groundEffect: 0.0,
+  };
+  const [forward, right, up] = body.bodyAxes;
+  const speed = body.velocity.length();
+  if (speed >= 0.5) {
+    const vx = body.velocity.dot(forward);
+    const vy = body.velocity.dot(right);
+    const vz = body.velocity.dot(up);
+    diag.alpha = Math.atan2(-vz, Math.max(vx, 1e-6));
+    diag.beta = Math.atan2(vy, Math.hypot(vx, vz));
+    diag.qDyn = 0.5 * world.rho * speed * speed;
+    const tables = body.tables;
+    diag.liftCoefficient = Math.max(tables.clMin, Math.min(tables.clMax,
+      tables.cl0 + tables.clAlpha * diag.alpha));
+    diag.lift = diag.qDyn * tables.wingArea * diag.liftCoefficient;
+    diag.drag = diag.qDyn * tables.wingArea * (tables.cd0
+      + tables.kInduced * diag.liftCoefficient * diag.liftCoefficient
+      + tables.cdAlpha * Math.abs(diag.alpha));
+    const throttle = aircraft.surfacePositions[3];
+    diag.thrust = throttle * throttle * throttle * tables.thrustMax
+      * Math.max(tables.propFloor,
+        1.0 - (speed / tables.propFalloffSpeed) ** 2);
+  }
+  const truth: TruthFrame = {
+    alphaRad: diag.alpha, sideslipRad: diag.beta, qDyn: diag.qDyn,
+    liftCoefficient: diag.liftCoefficient, liftN: diag.lift,
+    dragN: diag.drag, thrustN: diag.thrust, groundEffect: diag.groundEffect,
+  };
+  const heading = Math.atan2(forward.y, forward.x);
+  const groundTrack = speed > 1e-6
+    ? Math.atan2(body.velocity.y, body.velocity.x) : heading;
+  const turnNumerator = body.rateQ * Math.sin(body.bank)
+    + body.rateR * Math.cos(body.bank);
+  const turnCoordinator = Math.max(-1.0, Math.min(1.0,
+    (turnNumerator / Math.max(0.2, Math.cos(body.deckPitch)))
+    / (3.0 * Math.PI / 60.0)));
+  return SensorFrame.fromPlant(episode, frame, tick, dt, {
+    position: { x: body.position.x, y: body.position.y, z: body.position.z },
+    velocity: { x: body.velocity.x, y: body.velocity.y, z: body.velocity.z },
+    headingRad: heading, groundTrackRad: groundTrack,
+    pitchRad: body.deckPitch, bankRad: body.bank,
+    rollRate: body.rateP, pitchRate: body.rateQ, yawRate: body.rateR,
+    turnCoordinator,
+    actuatorPositions: aircraft.surfacePositions,
+    truth,
+  }, options);
 }
