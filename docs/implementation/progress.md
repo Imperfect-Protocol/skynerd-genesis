@@ -27,6 +27,10 @@
   control stack starts from its deterministic priors (no Hebbian
   pretraining) and adapts online; legacy `BootTrainer` remains only for
   the probe tools.
+- UX contract kept: Stage A is finite but the dialog still **waits for
+  the person** — DONE stops pretraining early (freezing as-is); once
+  complete the button becomes FLY and only that click enters the world
+  (the old endless classroom's contract, restored).
 - Tests: `test/brain-pretraining.test.ts` (new tasks + frozen tensor
   integration), `test/brain-boot-pretrain.test.ts` (chunked deterministic
   backprop pretraining, freezing, early stop, monitor wiring). Final

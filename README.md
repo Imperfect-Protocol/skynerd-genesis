@@ -153,12 +153,15 @@ Determinism proof: two captures of the same commit match exactly
    the corner-ray shadow field, water reflections, and the Engineer's
    `GpuTensorService` on the same device. Design: `WEBGPU-PLAN.md`; build
    log: `GraphicDesigner.md` §7–9; tests: `test/pipeline.test.ts`.
-   **Migration note (Dec 2025):** the app consumes the library through
-   this repo's `imperfect-graphics` symlink; `src/graphics.ts` is the
-   single import door, `tsc` compiles the library alongside the app, and
-   `tools/fix-graphics-imports.mjs` gives the emitted library files
-   their `.js` import extensions so the unbundled dev server and Vite
-   both load it.
+   **Migration note (Dec 2025):** the app imports the
+   `imperfect-graphics` package directly (`import ... from
+   "imperfect-graphics"`). tsc resolves it through this repo's
+   `imperfect-graphics` symlink (`paths` + `preserveSymlinks`) and
+   compiles the library alongside the app; the browser resolves the
+   bare specifier via an import map in `index.html` (or Vite's alias
+   in `vite.config.js`), Node tests via `tools/graphics-loader.mjs`,
+   and `tools/fix-graphics-imports.mjs` gives the emitted library files
+   their `.js` import extensions.
 3. **One drone in browser — Milestone 3 done.** `src/physics/` (rigid body,
    aero tables/forces/moments, servo slew), `src/learning/` (instruments,
    dense reward, outcome classification, sparse Hebbian tensor reward/score,
