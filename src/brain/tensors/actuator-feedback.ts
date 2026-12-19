@@ -82,8 +82,8 @@ export class ActuatorFeedbackTensor {
     const commanded = observation.commanded;
     const measured = observation.measured;
     const present = commanded.length >= 4 && measured.length >= 4
-      && [...commanded].every(Number.isFinite)
-      && [...measured].every(Number.isFinite);
+      && Array.from(commanded).every(Number.isFinite)
+      && Array.from(measured).every(Number.isFinite);
 
     if (!present) {
       for (const axis of [this.commandTracking, this.saturation,

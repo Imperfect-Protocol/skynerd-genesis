@@ -15,3 +15,4 @@ import "./brain-energy-maneuver.test.js";
 import "./brain-mission-intuition.test.js";
 import "./brain-arbiter.test.js";
 import "./brain-servo.test.js";
+import "./brain-outcome.test.js";
