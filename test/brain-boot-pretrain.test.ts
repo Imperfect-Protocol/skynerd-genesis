@@ -14,7 +14,9 @@ import { BootGroupRunner } from "../src/app/boot-group-runner.js";
 import { PRETRAIN_GROUPS } from "../src/app/boot-groups.js";
 import { initialGroupRows as groupRows }
   from "../src/app/boot-curriculum.js";
-import { SERVO_LABELS } from "../src/app/lesson-samples.js";
+import {
+  PERCEPTION_LABELS, SECONDARY_PERCEPTION_COUNT,
+} from "../src/app/lesson-samples.js";
 import { SharedBrainWeights }
   from "../src/brain/learning/shared-weights.js";
 import {
@@ -136,10 +138,12 @@ section("headless group loops race without an active group");
     })());
 }
 
-section("lesson scoring stays at the servo output");
+section("lesson error is continuous control plus secondary perception");
 {
   const trainer = new BootPretrainer(SMALL);
-  trainer.runLessonPasses(2);
+  trainer.runLessonPasses(1);
+  const firstReport = trainer.lessonEvaluation("level_cruise");
+  trainer.runLessonPasses(1);
   const progress = trainer.snapshot();
   const lessonRows = progress.rows.filter((row) => row.kind === "lesson");
   check("every lesson group advances; tensor rows have no active group",
@@ -148,13 +152,24 @@ section("lesson scoring stays at the servo output");
     && progress.lessonIterations
       === PRETRAIN_GROUPS.slice(1).length * 2);
   const report = trainer.lessonEvaluation("level_cruise");
-  check("lesson accuracy is measured at the servo output",
-    report !== null
-    && report.classes.length === SERVO_LABELS.length
-    && SERVO_LABELS.every((label, index) =>
-      report.classes[index].label === label)
+  check("lesson accuracy is driven by control and perception errors",
+    report !== null && report.samples > 0
+    && Number.isFinite(report.controlError)
+    && Number.isFinite(report.perceptionError)
+    && Number.isFinite(report.totalError)
+    && report.totalError === report.controlError
+      + 0.25 * report.perceptionError
     && report.accuracy === lessonRows.find((row) =>
       row.label === "Level cruise")!.accuracy);
+  check("repeated hybrid passes reduce the combined lesson error",
+    firstReport !== null && report !== null
+    && report.totalError < firstReport.totalError);
+  check("the secondary constraint is exactly the seven instrument axes",
+    SECONDARY_PERCEPTION_COUNT === 7
+    && PERCEPTION_LABELS.slice(0, 7).join("|")
+      === "ASI|VSI|ALT|HEAD|PITCH|BANK|RPM"
+    && PERCEPTION_LABELS.slice(7).join("|")
+      === "Tactile Feedback Steering X|Tactile Feedback Steering Y|Tactile Feedback Rudder");
 
   const specs = [TASK_LABELS.PitchClass, TASK_LABELS.BankClass,
     TASK_LABELS.AltitudeBand, TASK_LABELS.StallMargin].map((labels) => ({

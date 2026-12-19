@@ -35,9 +35,11 @@
   Energy StallMargin); all ten tensor rows and the full lesson set are
   shown, but Controls force, Maneuver sequence, Intuition and Mission
   remain deterministic/rule-based encoders in v0.1. Lesson supervision
-  uses the instructor's commanded servo stops (or hold) as the known
-  output; graded flight performance is not itself a differentiable
-  target. The boot bar averages every scenario row and counts uncomputed
+  uses continuous instructor-versus-AI control error plus a secondary
+  seven-instrument constraint through the learned dynamics model; tactile
+  outputs use the explicitly labelled offline synthetic force fixture.
+  Graded flight performance is still not itself a differentiable target.
+  The boot bar averages every scenario row and counts uncomputed
   accuracies as 0; the seven rule-based tensor rows without Stage A
   classifiers therefore keep the bar below 100% until they are trained.
   The seven group workers race on the shared weight buffer without

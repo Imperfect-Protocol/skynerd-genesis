@@ -13,5 +13,8 @@
 - [ADR-006](../adr/ADR-006-eligibility-semantics.md) — sim-time exponential
   eligibility traces in a new module; legacy path preserved.
 - [ADR-007](../adr/ADR-007-cpu-tensor-compute.md) — CPU-first tensor compute
+- [ADR-008](../adr/ADR-008-hybrid-control-perception-pretraining.md) — continuous
+  control/perception lesson errors with an explicit backprop +
+  gradient-modulated Hebbian rule for the Stage A lesson regressors
   as the deterministic reference; WebGPU tensor service deferred until a
   profiling case and CPU/GPU parity harness exist.

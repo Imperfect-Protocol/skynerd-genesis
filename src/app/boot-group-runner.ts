@@ -6,13 +6,11 @@
  */
 import { PRETRAIN_GROUPS } from "./boot-groups.js";
 import { SharedBrainWeights } from "../brain/learning/shared-weights.js";
-import { type ClassificationReport }
-  from "../brain/evaluation/metrics.js";
 import {
   ALL_TENSORS, buildLessonHead, buildTensorRunners, defaultOptions,
   lessonTitle, makeSchool, runLessonExamples, trainOneEpoch,
   type BootGroupSnapshot, type BootPretrainOptions, type BootRowStatus,
-  type LessonHead, type RunningTask,
+  type LessonEvaluation, type LessonHead, type RunningTask,
 } from "./boot-curriculum.js";
 
 export class BootGroupRunner {
@@ -102,7 +100,7 @@ export class BootGroupRunner {
       accuracy: this.heads.get(name)?.evaluation?.accuracy ?? null,
       status,
     }));
-    const evaluations: Record<string, ClassificationReport | null> = {};
+    const evaluations: Record<string, LessonEvaluation | null> = {};
     for (const [name, head] of this.heads) {
       evaluations[name] = head.evaluation;
     }

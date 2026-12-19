@@ -285,6 +285,26 @@ checks unchanged.
   cadence, bounded history, per-frame vertices, band closure/opacity, and
   live instructor/AI sampling.
 
+## Stage A continuous control/perception objective
+
+- Lesson datasets now record every 20 ms instructor transition with four
+  continuous controls and ten perception outputs: ASI, VSI, ALT, HEAD,
+  PITCH, BANK, RPM, and tactile Steering X/Y/Rudder
+  (`src/app/lesson-samples.ts`). The old discrete servo-stop classifier is
+  no longer the lesson objective.
+- `src/app/boot-curriculum.ts` trains a policy regressor with primary
+  instructor-versus-AI error on Steering X, Steering Y, Rudder and Throttle.
+  A dynamics regressor learns `(perception, controls) -> next perception`;
+  its ASI/VSI/ALT/HEAD/PITCH/BANK/RPM error is a secondary constraint whose
+  gradient flows back into the policy's four control outputs.
+- `src/brain/learning/hybrid-regressor.ts` implements the explicit hybrid
+  update from ADR-008: ordinary backprop plus a bounded, local Hebbian term
+  modulated by the backprop descent gradient. The four frozen perception
+  classifier checkpoints and Stage B online learning remain separate.
+- `test/brain-hybrid-pretrain.test.ts` verifies the channel contract, every
+  tick transition recording, finite gradients, error reduction and a
+  measurable hybrid-versus-pure-backprop difference.
+
 ## Known gaps / next allowed work
 - WebGPU tensor compute (`GpuTensorService`) is deferred per ADR-007; CPU
   is the deterministic reference implementation.

@@ -26,3 +26,4 @@ import "./brain-boot-pretrain.test.js";
 import "./brain-gap-experiments.test.js";
 import "./brain-ux-monitor.test.js";
 import "./brain-control-chart.test.js";
+import "./brain-hybrid-pretrain.test.js";

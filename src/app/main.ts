@@ -1476,7 +1476,8 @@ function renderBootTable(rows: readonly BootPretrainRow[]): void {
     printedGroup = row.group;
     const accuracy = row.accuracy === null ? "\u2013"
       : `${(row.accuracy * 100.0).toFixed(1)}%`;
-    const output = row.kind === "tensor" ? "perception tensor" : "servo";
+    const output = row.kind === "tensor" ? "perception tensor"
+      : "control + perception";
     return separator + `<tr class="${row.status} ${row.kind}">` +
       `<td>${row.label}</td>` +
       `<td>${row.iteration} / ${row.target}</td>` +
@@ -1511,7 +1512,10 @@ let frameRunning = false;
  * deterministic tensors, basic lessons, takeoff, steep turns, stall and
  * spin recovery, comprehensive flight. One lesson iteration costs 100
  * tensor backprop iterations; trusted tensor outputs feed each lesson
- * head, and the lesson outcome error flows back into the tensors.
+ * policy. The primary error is instructor-vs-AI on Steering X/Y, Rudder
+ * and Throttle; a secondary ASI/VSI/ALT/HEAD/PITCH/BANK/RPM constraint
+ * flows through a learned control-to-perception dynamics model. Both
+ * lesson regressors use backprop plus gradient-modulated Hebbian updates.
  * Every group runs in its OWN Web Worker against the SAME shared tensor
  * weights; the threads race with no locks or Atomics. DONE (the only
  * exit) freezes the checkpoints. `?pretrain_iterations=N` is the

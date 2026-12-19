@@ -7,9 +7,11 @@
  * views to ONE SharedArrayBuffer and race: no active group, no barriers,
  * no Atomics, no locks. The four perception tensors are therefore shared
  * state that every group's backprop writes into concurrently. Group 0's
- * thread trains deterministic classifications; the lesson threads replay
- * trusted tensor outputs into servo heads and push their servo error back
- * into those same shared tensors.
+ * thread trains deterministic classifications; the lesson threads train
+ * continuous control policies and causal control-to-perception dynamics,
+ * then push their combined control/perception error back into those same
+ * shared tensors. Lesson regressors use the explicit hybrid rule in
+ * ADR-008: backprop plus gradient-modulated local Hebbian plasticity.
  *
  * Only the person's DONE press freezes the checkpoints into the
  * `PretrainedBrain` transplanted into the live Astra stack.
@@ -27,10 +29,9 @@ import {
   ALL_TENSORS, TASKS, buildTensorRunners, defaultOptions,
   initialGroupRows, makeSchool, totalAccuracyOf,
   type BootGroupSnapshot, type BootPretrainOptions,
-  type BootPretrainRow, type BootPretrainTaskReport, type RunningTask,
+  type BootPretrainRow, type BootPretrainTaskReport, type LessonEvaluation,
+  type RunningTask,
 } from "./boot-curriculum.js";
-import { type ClassificationReport }
-  from "../brain/evaluation/metrics.js";
 
 export {
   totalAccuracyOf,
@@ -282,7 +283,7 @@ export class BootPretrainer {
     return [...this.reports.values()];
   }
 
-  lessonEvaluation(name: string): ClassificationReport | null {
+  lessonEvaluation(name: string): LessonEvaluation | null {
     for (const snapshot of this.snapshots.values()) {
       const evaluation = snapshot.evaluations[name];
       if (evaluation !== null && evaluation !== undefined) {
