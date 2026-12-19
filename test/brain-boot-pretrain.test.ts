@@ -1,15 +1,25 @@
 /**
- * Boot dialog Stage A pretraining tests: the endless grouped Flight
- * School curriculum — deterministic tensor classifications, then lesson
- * groups whose SERVO OUTPUTS backprop through trusted tensor outputs
- * and into the tensors themselves — freezes at DONE. The bar reports
- * the total accuracy measured at each scenario's own output.
+ * Boot dialog Stage A pretraining tests: seven independent group
+ * threads, SHARED tensor weights, racing without locks or Atomics;
+ * lesson servo outputs backprop through trusted tensor outputs and the
+ * bar is the mean of all row accuracies (uncomputed rows count 0).
  */
 import { check, section, finish } from "./harness.js";
-import { BootPretrainer, totalAccuracyOf }
-  from "../src/app/boot-pretrain.js";
-import { SERVO_LABELS } from "../src/app/lesson-samples.js";
+import {
+  BootPretrainer, totalAccuracyOf,
+  type BootWorkerFactory, type BootWorkerHandle, type BootWorkerInit,
+  type BootWorkerProgress,
+} from "../src/app/boot-pretrain.js";
+import { BootGroupRunner } from "../src/app/boot-group-runner.js";
 import { PRETRAIN_GROUPS } from "../src/app/boot-groups.js";
+import { initialGroupRows as groupRows }
+  from "../src/app/boot-curriculum.js";
+import { SERVO_LABELS } from "../src/app/lesson-samples.js";
+import { SharedBrainWeights }
+  from "../src/brain/learning/shared-weights.js";
+import {
+  FEATURE_CHANNELS, TASK_LABELS, MlpClassifier,
+} from "../src/brain/learning/pretraining.js";
 import { AstraMonitor } from "../src/app/astra-monitor.js";
 import { FlightSchool } from "../src/learning/school.js";
 import { FlightInstruments } from "../src/learning/instruments.js";
@@ -43,18 +53,41 @@ section("the curriculum groups cover every Flight School lesson");
     < PRETRAIN_GROUPS.findIndex((group) => group.id === "spin"));
 }
 
-section("boot dialog backtrains endlessly until DONE");
+section("all group threads write the same tensor weights");
+{
+  const spec = {
+    inputSize: FEATURE_CHANNELS.length, hiddenSize: SMALL.hiddenSize,
+    outputSize: TASK_LABELS.PitchClass.length,
+  };
+  const shared = new SharedBrainWeights([spec]);
+  const metadata = {
+    datasetVersion: "test/1", labelVersion: "test/1",
+    profileVersion: "test/1", modelVersion: "test-mlp/1",
+  };
+  const first = new MlpClassifier(spec.inputSize, spec.hiddenSize,
+    TASK_LABELS.PitchClass, metadata, 1, shared.view(0, spec), true);
+  const second = new MlpClassifier(spec.inputSize, spec.hiddenSize,
+    TASK_LABELS.PitchClass, metadata, 1, shared.view(0, spec), false);
+  const before = JSON.stringify(second.snapshot());
+  first.train([{ episode: "race", features: [0.2, -0.1, 0.3, 0.1,
+    -0.2, 0.4, -0.3, 0.5], label: 3 }], {
+    hiddenSize: spec.hiddenSize, epochs: 1, learningRate: 0.05, seed: 0,
+  });
+  check("a backprop step in one thread is visible to another",
+    JSON.stringify(second.snapshot()) !== before);
+}
+
+section("headless group loops race without an active group");
 {
   const trainer = new BootPretrainer(SMALL);
-  const first = trainer.runChunk(0);
-  check("chunked work paints progress without ending the classroom",
-    !first.done && first.fraction >= 0 && first.fraction <= 1
-    && first.fraction === first.totalAccuracy
+  const first = await trainer.runChunk(0);
+  check("every group trains from the first paint",
+    !first.done && first.rows.length === 10 + PRETRAIN_GROUPS
+      .reduce((sum, group) => sum + group.lessons.length, 0)
+    && first.rows.every((row) => row.status === "training")
     && Object.keys(first.activity).length === 10);
   check("the briefing sheet shows every tensor then every lesson",
-    first.rows.length === 10 + PRETRAIN_GROUPS
-      .reduce((sum, group) => sum + group.lessons.length, 0)
-    && first.rows.slice(0, 10).every((row) => row.kind === "tensor")
+    first.rows.slice(0, 10).every((row) => row.kind === "tensor")
     && first.rows.slice(10).every((row) => row.kind === "lesson")
     && new Set(first.rows.map((row) => row.group)).size
       === PRETRAIN_GROUPS.length);
@@ -103,82 +136,77 @@ section("boot dialog backtrains endlessly until DONE");
     })());
 }
 
-section("the lesson groups train through trusted tensor outputs");
+section("lesson scoring stays at the servo output");
 {
   const trainer = new BootPretrainer(SMALL);
-  trainer.runEpochs(12);
-  check("the curriculum starts on the deterministic tensors",
-    trainer.activeGroupIndex === 0);
-  trainer.nextGroup();
-  check("NEXT GROUP selects the basic lessons",
-    trainer.activeGroupIndex === 1);
-  trainer.setGroup(4);
-  trainer.nextGroup();
-  check("a group TRAIN button can switch groups directly",
-    trainer.activeGroupIndex === 5);
-  trainer.setGroup(PRETRAIN_GROUPS.length - 1);
-  trainer.nextGroup();
-  check("NEXT GROUP on the last group cycles back to the first",
-    trainer.activeGroupIndex === 0);
-
-  trainer.setGroup(1);
   trainer.runLessonPasses(2);
   const progress = trainer.snapshot();
   const lessonRows = progress.rows.filter((row) => row.kind === "lesson");
-  check("lesson iterations advance only in the active group",
-    lessonRows.filter((row) => row.group === 1)
-      .every((row) => row.iteration === 2 && row.accuracy !== null)
-    && lessonRows.filter((row) => row.group !== 1)
-      .every((row) => row.iteration === 0 && row.accuracy === null)
-    && progress.lessonIterations === 2);
+  check("every lesson group advances; tensor rows have no active group",
+    lessonRows.every((row) => row.iteration === 2
+      && row.accuracy !== null)
+    && progress.lessonIterations
+      === PRETRAIN_GROUPS.slice(1).length * 2);
   const report = trainer.lessonEvaluation("level_cruise");
   check("lesson accuracy is measured at the servo output",
     report !== null
     && report.classes.length === SERVO_LABELS.length
     && SERVO_LABELS.every((label, index) =>
       report.classes[index].label === label)
-    && report.accuracy === progress.rows.find((row) =>
-      row.kind === "lesson" && row.group === 1)!.accuracy);
-  const trainedRow = (): number => trainer.snapshot().rows
-    .find((row) => row.kind === "tensor" && row.accuracy !== null)!.iteration;
-  const before = trainedRow();
-  trainer.runEpochs(SMALL.tensorIterations * 4);
-  check("a lesson cycle costs `tensorIterations` tensor backprop steps",
-    trainedRow() === before + SMALL.tensorIterations);
+    && report.accuracy === lessonRows.find((row) =>
+      row.label === "Level cruise")!.accuracy);
+
+  const specs = [TASK_LABELS.PitchClass, TASK_LABELS.BankClass,
+    TASK_LABELS.AltitudeBand, TASK_LABELS.StallMargin].map((labels) => ({
+    inputSize: FEATURE_CHANNELS.length, hiddenSize: SMALL.hiddenSize,
+    outputSize: labels.length,
+  }));
+  const group = new BootGroupRunner(1, new SharedBrainWeights(specs), SMALL,
+    false);
+  group.runTensorIterations(SMALL.tensorIterations);
+  group.runLessonPass();
+  check("one lesson cycle costs `tensorIterations` tensor backprop steps",
+    group.tensorSteps === SMALL.tensorIterations);
 }
 
-section("boot pretraining is deterministic and stoppable");
+section("the browser gives one worker per group and one shared buffer");
 {
-  const runAll = (): string => {
-    const trainer = new BootPretrainer(SMALL);
-    trainer.runEpochs(24);
-    trainer.setGroup(1);
-    trainer.runLessonPasses(1);
-    trainer.finishNow();
-    return JSON.stringify(trainer.graduate().toJSON());
+  const inits: BootWorkerInit[] = [];
+  const handles: (BootWorkerHandle & { terminated: boolean })[] = [];
+  const factory: BootWorkerFactory = (url) => {
+    check("worker script is the compiled group worker",
+      url.endsWith("/boot-group-worker.js"));
+    const handle: BootWorkerHandle & { terminated: boolean } = {
+      onmessage: null,
+      terminated: false,
+      postMessage(message) {
+        if (message.type === "init") {
+          inits.push(message);
+        }
+      },
+      terminate() { this.terminated = true; },
+    };
+    handles.push(handle);
+    return handle;
   };
-  check("same seeds and schedule yield byte-identical checkpoints",
-    runAll() === runAll());
-
-  const early = new BootPretrainer(SMALL);
-  early.runEpochs(2);
-  early.finishNow();
-  check("DONE stops early, freezing whatever trained so far",
-    early.done
-    && early.snapshot().fraction === early.snapshot().totalAccuracy
-    && early.graduate().tasks().length === 4
-    && early.snapshot().rows.find((row) => row.kind === "tensor"
-      && row.accuracy !== null)!.iteration === 1);
-  check("DONE is idempotent (training does not advance afterwards)",
-    (() => {
-      const epochOf = (): number => early.snapshot().rows.find((row) =>
-        row.kind === "tensor" && row.accuracy !== null)!.iteration;
-      const before = epochOf();
-      early.runChunk(1000);
-      early.runEpochs(100);
-      early.runLessonPasses(100);
-      return epochOf() === before;
-    })());
+  const trainer = new BootPretrainer(SMALL, factory);
+  check("seven group workers share the same SharedArrayBuffer",
+    inits.length === PRETRAIN_GROUPS.length
+    && inits.every((message) => message.buffer === inits[0].buffer)
+    && inits.every((message, index) => message.group === index));
+  const progressMessage: BootWorkerProgress = {
+    type: "progress",
+    snapshot: {
+      group: 1, rows: groupRows(1, 1, "training"),
+      lessonIterations: 3, evaluations: {},
+    },
+  };
+  handles[1].onmessage!({ data: progressMessage });
+  check("worker progress messages feed the broadcast briefing table",
+    trainer.snapshot().lessonIterations === 3);
+  trainer.finishNow();
+  check("DONE stops every worker thread",
+    handles.every((handle) => handle.terminated));
 }
 
 section("the progress bar is the total of all scenario accuracies");
@@ -198,6 +226,37 @@ section("the progress bar is the total of all scenario accuracies");
     progress.rows.some((row) => row.accuracy === null)
     && progress.totalAccuracy === expected
     && progress.fraction === expected);
+}
+
+section("boot pretraining is deterministic in the headless harness");
+{
+  const runAll = (): string => {
+    const trainer = new BootPretrainer(SMALL);
+    trainer.runEpochs(24);
+    trainer.runLessonPasses(1);
+    trainer.finishNow();
+    return JSON.stringify(trainer.graduate().toJSON());
+  };
+  check("same seeds and schedule yield byte-identical checkpoints",
+    runAll() === runAll());
+
+  const early = new BootPretrainer(SMALL);
+  early.runEpochs(2);
+  early.finishNow();
+  check("DONE stops early, freezing whatever trained so far",
+    early.done
+    && early.snapshot().fraction === early.snapshot().totalAccuracy
+    && early.graduate().tasks().length === 4
+    && early.snapshot().rows.find((row) => row.kind === "tensor"
+      && row.accuracy !== null)!.iteration === 1);
+  const epochOf = (): number => early.snapshot().rows.find((row) =>
+    row.kind === "tensor" && row.accuracy !== null)!.iteration;
+  const before = epochOf();
+  await early.runChunk(1000);
+  early.runEpochs(100);
+  early.runLessonPasses(100);
+  check("DONE is idempotent (training does not advance afterwards)",
+    epochOf() === before);
 }
 
 section("frozen pretrained brain feeds the live Astra monitor");

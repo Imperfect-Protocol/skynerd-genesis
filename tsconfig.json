@@ -23,6 +23,7 @@
     "types-node.d.ts"
   ],
   "exclude": [
-    "src/app/main.ts"
+    "src/app/main.ts",
+    "src/app/boot-group-worker.ts"
   ]
 }

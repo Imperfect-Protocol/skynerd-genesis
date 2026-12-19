@@ -2,8 +2,8 @@
  * The Flight School curriculum's pretraining groups (the boot dialog's
  * briefing sheet). Group 0 is the bare deterministic tensor
  * classifications; the rest are the flight lessons in progression order.
- * The dialog trains the ACTIVE group only, and `nextGroup()` cycles back
- * to the first group after the last one.
+ * Each group now has its own racing worker thread; the list only names
+ * the groups and owns their lesson membership.
  */
 export interface PretrainGroup {
   readonly id: string;

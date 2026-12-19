@@ -20,6 +20,13 @@ const roots = {
   "/reference/": path.join(here, "reference"),
 };
 
+// SharedArrayBuffer needs a cross-origin-isolated page. Every response,
+// including 404s, carries the pair so Web Workers can share tensor memory.
+const ISOLATION_HEADERS = {
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-embedder-policy": "require-corp",
+};
+
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -51,7 +58,10 @@ function serve(urlPath, res) {
     }
   }
   if (!resolved) {
-    res.writeHead(404, { "content-type": "text/plain" });
+    res.writeHead(404, {
+      "content-type": "text/plain",
+      ...ISOLATION_HEADERS,
+    });
     res.end("404 not found");
     return;
   }
@@ -59,6 +69,7 @@ function serve(urlPath, res) {
   res.writeHead(200, {
     "content-type": MIME[ext] ?? "application/octet-stream",
     "cache-control": "no-store",
+    ...ISOLATION_HEADERS,
   });
   fs.createReadStream(resolved).pipe(res);
 }

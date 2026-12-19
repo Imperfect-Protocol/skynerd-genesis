@@ -19,6 +19,20 @@ export default defineConfig({
       },
     }),
   ],
+  // The boot threads share tensor weights through SharedArrayBuffer, so
+  // every dev/preview page must be cross-origin isolated.
+  server: {
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp",
+    },
+  },
+  preview: {
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp",
+    },
+  },
   resolve: {
     alias: {
       'imperfect-graphics': fileURLToPath(

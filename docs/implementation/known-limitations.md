@@ -40,7 +40,10 @@
   target. The boot bar averages every scenario row and counts uncomputed
   accuracies as 0; the seven rule-based tensor rows without Stage A
   classifiers therefore keep the bar below 100% until they are trained.
-  The dialog never ends on its own; `?pretrain_iterations=N` auto-presses
-  DONE after N chunks for tests.
+  The seven group workers race on the shared weight buffer without
+  synchronisation, so browser checkpoints are nondeterministic; only the
+  headless harness is deterministic for tests. The dialog never ends on
+  its own; `?pretrain_iterations=N` auto-presses DONE after N chunks for
+  tests.
 - Wall-clock profiling is reported separately and never enters neural
   simulation time or deterministic hashes.

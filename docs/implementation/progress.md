@@ -12,13 +12,17 @@
   groups with a visual separator per group
   (`src/app/boot-groups.ts`): deterministic tensors → basic flight
   (including basic climbs/descents/turns) → takeoff → steep turns →
-  stall recovery → spin recovery → comprehensive flight. Each group
-  header has its own **TRAIN** button that switches directly to it;
-  **NEXT GROUP** walks the groups and cycles back to the first.
-- The engine is Stage A supervised **backpropagation** (`BootPretrainer`).
+  stall recovery → spin recovery → comprehensive flight. The TRAIN and
+  NEXT GROUP buttons are gone: every group header is marked `TRAINING`
+  and all groups run simultaneously.
+- Each group owns a **Web Worker** (`boot-group-worker.ts`). The host
+  seeds one `SharedArrayBuffer` of tensor weights (`SharedBrainWeights`);
+  every worker attaches `MlpClassifier` views to those same cells and
+  backprops into them on its own schedule. There is no active group, no
+  barrier, no lock and no `Atomics` — the threads deliberately race.
   One lesson iteration costs **`tensorIterations` (100 by default)**
-  tensor backprop iterations, then one pass over the active group's
-  lessons. The four perception classifiers (`FlightTensor · PitchClass`,
+  tensor backprop iterations, then one pass over that group's lessons.
+  The four perception classifiers (`FlightTensor · PitchClass`,
   `FlightTensor · BankClass`, `LocationTensor · AltitudeBand`,
   `EnergyTensor · StallMargin`) are trained on labelled episodes split
   by complete episode, with no truth leakage into inference features.
@@ -41,10 +45,17 @@
   flight stack starts from its priors and adapts online (Stage B
   Hebbian). `?pretrain_iterations=N` auto-presses DONE after N chunks
   for tests.
+- Cross-origin isolation headers (`Cross-Origin-Opener-Policy: same-origin`,
+  `Cross-Origin-Embedder-Policy: require-corp`) are set by the dev server,
+  the standalone/Wasmer server and Vite dev/preview so `SharedArrayBuffer`
+  is available. When isolation is unavailable the host falls back to the
+  headless interleaved loops.
 - Tests (`test/brain-boot-pretrain.test.ts`, `test/brain-pretraining.test.ts`):
-  full curriculum coverage, grouped rows, group switching/wrap, 100-step
-  cadence, trusted-backprop gradient, DONE freezing, determinism,
-  idempotent stop, monitor wiring.
+  full curriculum coverage, shared-buffer writes visible across classifiers,
+  one worker per group with one shared buffer, worker progress messages,
+  100-step cadence, trusted-backprop gradient, DONE freezing,
+  deterministic headless checkpointing, idempotent stop, monitor wiring.
+  The real worker race is intentionally nondeterministic.
 
 ## Graphics pipeline migration to `imperfect-graphics`
 

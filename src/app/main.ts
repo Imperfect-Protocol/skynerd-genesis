@@ -43,7 +43,9 @@ import {
   AstraMonitor, type AstraSnapshot, type AstraTensorView,
 } from "./astra-monitor.js";
 import type { Aircraft } from "../physics/aircraft.js";
-import { BootPretrainer, type BootPretrainRow } from "./boot-pretrain.js";
+import {
+  BootPretrainer, type BootPretrainRow, type BootWorkerHandle,
+} from "./boot-pretrain.js";
 import { FlightSchool, elementNameOf, RNG0_STATE, RNG0_INC }
   from "../learning/school.js";
 import { NumpyPcg64 } from "../core/rng.js";
@@ -127,7 +129,6 @@ const els = {
   bootLog: document.getElementById("bootLog") as HTMLElement,
   bootBrain: document.getElementById("bootBrain") as HTMLCanvasElement,
   bootExpand: document.getElementById("bootExpand") as HTMLButtonElement,
-  bootNextGroup: document.getElementById("bootNextGroup") as HTMLButtonElement,
   bootDone: document.getElementById("bootDone") as HTMLButtonElement,
   splash: document.getElementById("splash") as HTMLElement,
 };
@@ -1453,16 +1454,13 @@ async function fetchJson(url: string): Promise<any> {
 /** The boot details' Stage A table — one row per backprop task: the
  *  tensor/task, the live epoch count and validation accuracy. Rendered
  *  as a real table (the dialog's own briefing sheet). */
-function renderBootTable(rows: readonly BootPretrainRow[],
-                         onTrainGroup: (index: number) => void): void {
+function renderBootTable(rows: readonly BootPretrainRow[]): void {
   let printedGroup = -1;
   const body = rows.map((row) => {
     const separator = row.group === printedGroup ? ""
       : `<tr class="group-head"><td colspan="3">` +
         `<span>${String(row.group + 1).padStart(2, "0")} · ` +
-        `${row.groupLabel}</span>` +
-        `<button class="group-train" data-group="${row.group}" ` +
-        `title="train this group">TRAIN</button></td></tr>`;
+        `${row.groupLabel} · TRAINING</span></td></tr>`;
     printedGroup = row.group;
     const accuracy = row.accuracy === null ? "\u2013"
       : `${(row.accuracy * 100.0).toFixed(1)}%`;
@@ -1479,10 +1477,6 @@ function renderBootTable(rows: readonly BootPretrainRow[],
     `<th>accuracy @ output</th></tr></thead>` +
     `<tbody>${body}</tbody>` +
     `</table>`;
-  els.bootLog.querySelectorAll<HTMLButtonElement>("button.group-train")
-    .forEach((button) => {
-      button.onclick = () => { onTrainGroup(Number(button.dataset.group)); };
-    });
   // shrunk mode: keep the LAST row in view — the classroom is there
   if (!els.bootExpand.closest(".boot-dialog")?.classList.contains("expanded")) {
     els.bootLog.scrollTop = els.bootLog.scrollHeight;
@@ -1506,15 +1500,20 @@ let frameRunning = false;
  * spin recovery, comprehensive flight. One lesson iteration costs 100
  * tensor backprop iterations; trusted tensor outputs feed each lesson
  * head, and the lesson outcome error flows back into the tensors.
- * NEXT GROUP / group TRAIN buttons switch the active group; DONE (the
- * only exit) freezes the checkpoints. `?pretrain_iterations=N` is the
+ * Every group runs in its OWN Web Worker against the SAME shared tensor
+ * weights; the threads race with no locks or Atomics. DONE (the only
+ * exit) freezes the checkpoints. `?pretrain_iterations=N` is the
  * test-only escape hatch: after N chunks it presses DONE automatically.
  */
 async function bootTraining(): Promise<void> {
   els.bootLog.textContent =
     "skynerd genesis \u2014 Stage A supervised pretraining (backprop)\n";
   els.bootFill.style.width = "0%";
-  const trainer = new BootPretrainer();
+  const workerFactory = typeof SharedArrayBuffer === "undefined"
+    ? undefined
+    : (url: string): BootWorkerHandle =>
+      new Worker(url, { type: "module" }) as unknown as BootWorkerHandle;
+  const trainer = new BootPretrainer(undefined, workerFactory);
   const iterationsParam =
     new URLSearchParams(location.search).get("pretrain_iterations");
   const parsedIterations = iterationsParam === null
@@ -1526,8 +1525,6 @@ async function bootTraining(): Promise<void> {
   // fly — the only way out of the endless classroom.
   els.bootDone.disabled = false;
   els.bootDone.onclick = () => { trainer.finishNow(); };
-  els.bootNextGroup.disabled = false;
-  els.bootNextGroup.onclick = () => { trainer.nextGroup(); };
   let done = false;
   let iterations = 0;
   const t0 = performance.now();
@@ -1536,8 +1533,8 @@ async function bootTraining(): Promise<void> {
     // Chunked: the browser keeps painting the dialog between chunks —
     // the cubes rotate and the synapses pulse while the tensors fill.
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const progress = trainer.runChunk(14.0);
-    renderBootTable(progress.rows, (index) => { trainer.setGroup(index); });
+    const progress = await trainer.runChunk(14.0);
+    renderBootTable(progress.rows);
     els.bootFill.style.width = `${(progress.fraction * 100.0).toFixed(1)}%`;
     const accuracyLabel = `TOTAL ACCURACY `
       + `${(progress.totalAccuracy * 100.0).toFixed(1)}%`;

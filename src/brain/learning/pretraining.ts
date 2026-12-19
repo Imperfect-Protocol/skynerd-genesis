@@ -186,6 +186,16 @@ export function splitByEpisode(dataset: Dataset,
   };
 }
 
+/** Raw matrix storage. When all four views point into one
+ *  SharedArrayBuffer, several workers train the SAME weights with no
+ *  locks and no Atomics — the deliberate data race of the boot threads. */
+export interface MlpWeightViews {
+  readonly w1: Float64Array;
+  readonly b1: Float64Array;
+  readonly w2: Float64Array;
+  readonly b2: Float64Array;
+}
+
 export interface MlpSnapshot {
   readonly version: string;
   readonly inputSize: number;
@@ -213,10 +223,10 @@ export interface TrainConfig {
 }
 
 export class MlpClassifier {
-  private w1: number[][];
-  private b1: number[];
-  private w2: number[][];
-  private b2: number[];
+  private readonly w1: Float64Array;
+  private readonly b1: Float64Array;
+  private readonly w2: Float64Array;
+  private readonly b2: Float64Array;
   private frozen = false;
   readonly inputSize: number;
   readonly hiddenSize: number;
@@ -224,30 +234,52 @@ export class MlpClassifier {
   readonly labels: readonly string[];
   readonly metadata: MlpSnapshot["metadata"];
 
+  /** `views` may be backed by a SharedArrayBuffer; pass `initialize=false`
+   *  in every worker after the host has seeded the one shared buffer. */
   constructor(inputSize: number, hiddenSize: number, labels: readonly string[],
-              metadata: MlpSnapshot["metadata"], seed: number = 1) {
+              metadata: MlpSnapshot["metadata"], seed: number = 1,
+              views?: MlpWeightViews, initialize: boolean = true) {
     this.inputSize = inputSize;
     this.hiddenSize = hiddenSize;
     this.outputSize = labels.length;
     this.labels = labels;
     this.metadata = metadata;
+    this.w1 = views?.w1 ?? new Float64Array(hiddenSize * inputSize);
+    this.b1 = views?.b1 ?? new Float64Array(hiddenSize);
+    this.w2 = views?.w2 ?? new Float64Array(labels.length * hiddenSize);
+    this.b2 = views?.b2 ?? new Float64Array(labels.length);
+    if (!initialize) {
+      return;
+    }
     const rng = rngFromSeed(seed);
     const scale = (size: number): number => Math.sqrt(2.0 / size);
-    this.w1 = Array.from({ length: hiddenSize }, () =>
-      Array.from({ length: inputSize },
-        () => (rng.uniform() * 2 - 1) * scale(inputSize)));
-    this.b1 = new Array<number>(hiddenSize).fill(0.0);
-    this.w2 = Array.from({ length: labels.length }, () =>
-      Array.from({ length: hiddenSize },
-        () => (rng.uniform() * 2 - 1) * scale(hiddenSize)));
-    this.b2 = new Array<number>(labels.length).fill(0.0);
+    for (let h = 0; h < hiddenSize; h++) {
+      for (let i = 0; i < inputSize; i++) {
+        this.w1[h * inputSize + i] = (rng.uniform() * 2 - 1)
+          * scale(inputSize);
+      }
+      this.b1[h] = 0.0;
+    }
+    for (let c = 0; c < labels.length; c++) {
+      for (let h = 0; h < hiddenSize; h++) {
+        this.w2[c * hiddenSize + h] = (rng.uniform() * 2 - 1)
+          * scale(hiddenSize);
+      }
+      this.b2[c] = 0.0;
+    }
   }
 
   /** Forward pass; returns softmax probabilities. */
   predictProbabilities(features: readonly number[]): number[] {
     const hidden = this.hiddenActivations(features);
-    const logits = this.w2.map((row, c) => row.reduce(
-      (sum, weight, h) => sum + weight * hidden[h], this.b2[c]));
+    const logits = new Array<number>(this.outputSize);
+    for (let c = 0; c < this.outputSize; c++) {
+      let sum = this.b2[c];
+      for (let h = 0; h < this.hiddenSize; h++) {
+        sum += this.w2[c * this.hiddenSize + h] * hidden[h];
+      }
+      logits[c] = sum;
+    }
     const max = Math.max(...logits);
     const exps = logits.map((value) => Math.exp(value - max));
     const total = exps.reduce((sum, value) => sum + value, 0);
@@ -260,11 +292,15 @@ export class MlpClassifier {
   }
 
   private hiddenActivations(features: readonly number[]): number[] {
-    return this.w1.map((row, h) => {
-      const sum = row.reduce((acc, weight, i) =>
-        acc + weight * features[i], this.b1[h]);
-      return Math.tanh(sum);
-    });
+    const hidden = new Array<number>(this.hiddenSize);
+    for (let h = 0; h < this.hiddenSize; h++) {
+      let sum = this.b1[h];
+      for (let i = 0; i < this.inputSize; i++) {
+        sum += this.w1[h * this.inputSize + i] * features[i];
+      }
+      hidden[h] = Math.tanh(sum);
+    }
+    return hidden;
   }
 
   train(samples: readonly LabelledSample[], config: TrainConfig): void {
@@ -274,8 +310,14 @@ export class MlpClassifier {
     for (let epoch = 0; epoch < config.epochs; epoch++) {
       for (const sample of samples) {
         const hidden = this.hiddenActivations(sample.features);
-        const logits = this.w2.map((row, c) => row.reduce(
-          (sum, weight, h) => sum + weight * hidden[h], this.b2[c]));
+        const logits = new Array<number>(this.outputSize);
+        for (let c = 0; c < this.outputSize; c++) {
+          let sum = this.b2[c];
+          for (let h = 0; h < this.hiddenSize; h++) {
+            sum += this.w2[c * this.hiddenSize + h] * hidden[h];
+          }
+          logits[c] = sum;
+        }
         const max = Math.max(...logits);
         const exps = logits.map((value) => Math.exp(value - max));
         const total = exps.reduce((sum, value) => sum + value, 0);
@@ -285,15 +327,17 @@ export class MlpClassifier {
         const dHidden = new Array<number>(this.hiddenSize).fill(0);
         for (let c = 0; c < this.outputSize; c++) {
           for (let h = 0; h < this.hiddenSize; h++) {
-            dHidden[h] += dLogits[c] * this.w2[c][h];
-            this.w2[c][h] -= config.learningRate * dLogits[c] * hidden[h];
+            dHidden[h] += dLogits[c] * this.w2[c * this.hiddenSize + h];
+            this.w2[c * this.hiddenSize + h] -= config.learningRate
+              * dLogits[c] * hidden[h];
           }
           this.b2[c] -= config.learningRate * dLogits[c];
         }
         for (let h = 0; h < this.hiddenSize; h++) {
           const dPre = dHidden[h] * (1.0 - hidden[h] * hidden[h]);
           for (let i = 0; i < this.inputSize; i++) {
-            this.w1[h][i] -= config.learningRate * dPre * sample.features[i];
+            this.w1[h * this.inputSize + i] -= config.learningRate
+              * dPre * sample.features[i];
           }
           this.b1[h] -= config.learningRate * dPre;
         }
@@ -319,11 +363,11 @@ export class MlpClassifier {
     for (let h = 0; h < this.hiddenSize; h++) {
       let dHidden = 0.0;
       for (let c = 0; c < this.outputSize; c++) {
-        dHidden += dLogits[c] * this.w2[c][h];
+        dHidden += dLogits[c] * this.w2[c * this.hiddenSize + h];
       }
       dHidden *= 1.0 - hidden[h] * hidden[h];
       for (let i = 0; i < this.inputSize; i++) {
-        dInput[i] += dHidden * this.w1[h][i];
+        dInput[i] += dHidden * this.w1[h * this.inputSize + i];
       }
     }
     return dInput;
@@ -341,15 +385,16 @@ export class MlpClassifier {
     const dHidden = new Array<number>(this.hiddenSize).fill(0.0);
     for (let c = 0; c < this.outputSize; c++) {
       for (let h = 0; h < this.hiddenSize; h++) {
-        dHidden[h] += dLogits[c] * this.w2[c][h];
-        this.w2[c][h] -= learningRate * dLogits[c] * hidden[h];
+        dHidden[h] += dLogits[c] * this.w2[c * this.hiddenSize + h];
+        this.w2[c * this.hiddenSize + h] -= learningRate
+          * dLogits[c] * hidden[h];
       }
       this.b2[c] -= learningRate * dLogits[c];
     }
     for (let h = 0; h < this.hiddenSize; h++) {
       const dPre = dHidden[h] * (1.0 - hidden[h] * hidden[h]);
       for (let i = 0; i < this.inputSize; i++) {
-        this.w1[h][i] -= learningRate * dPre * features[i];
+        this.w1[h * this.inputSize + i] -= learningRate * dPre * features[i];
       }
       this.b1[h] -= learningRate * dPre;
     }
@@ -378,27 +423,35 @@ export class MlpClassifier {
   }
 
   snapshot(): MlpSnapshot {
+    const rows = (flat: Float64Array, width: number, height: number): number[][] =>
+      Array.from({ length: height }, (_, index) =>
+        Array.from(flat.subarray(index * width, (index + 1) * width)));
     return {
       version: this.metadata.modelVersion,
       inputSize: this.inputSize,
       hiddenSize: this.hiddenSize,
       outputSize: this.outputSize,
       labels: [...this.labels],
-      w1: this.w1.map((row) => [...row]),
-      b1: [...this.b1],
-      w2: this.w2.map((row) => [...row]),
-      b2: [...this.b2],
+      w1: rows(this.w1, this.inputSize, this.hiddenSize),
+      b1: Array.from(this.b1),
+      w2: rows(this.w2, this.hiddenSize, this.outputSize),
+      b2: Array.from(this.b2),
       metadata: { ...this.metadata },
     };
   }
 
   static restore(snapshot: MlpSnapshot): MlpClassifier {
     const model = new MlpClassifier(snapshot.inputSize,
-      snapshot.hiddenSize, snapshot.labels, snapshot.metadata, 1);
-    model.w1 = snapshot.w1.map((row) => [...row]);
-    model.b1 = [...snapshot.b1];
-    model.w2 = snapshot.w2.map((row) => [...row]);
-    model.b2 = [...snapshot.b2];
+      snapshot.hiddenSize, snapshot.labels, snapshot.metadata, 1,
+      undefined, false);
+    snapshot.w1.forEach((row, h) => row.forEach((value, i) => {
+      model.w1[h * snapshot.inputSize + i] = value;
+    }));
+    snapshot.b1.forEach((value, h) => { model.b1[h] = value; });
+    snapshot.w2.forEach((row, c) => row.forEach((value, h) => {
+      model.w2[c * snapshot.hiddenSize + h] = value;
+    }));
+    snapshot.b2.forEach((value, c) => { model.b2[c] = value; });
     model.freeze();
     return model;
   }
