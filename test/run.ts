@@ -14,3 +14,4 @@ import "./brain-perception.test.js";
 import "./brain-energy-maneuver.test.js";
 import "./brain-mission-intuition.test.js";
 import "./brain-arbiter.test.js";
+import "./brain-servo.test.js";
