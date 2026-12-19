@@ -13,7 +13,8 @@
  * treats absent force channels as unknown rather than inventing them.
  */
 import {
-  ELEMENT_VOCABULARY, FlightSchool, InstructorTwin,
+  FlightSchool, InstructorTwin,
+  type ElementPattern,
 } from "../learning/school.js";
 import { ACTION_HOLD } from "../learning/servo-tensor.js";
 import { stopCount } from "../learning/instruments.js";
@@ -77,6 +78,8 @@ export interface LessonSample {
   readonly perception: readonly number[];
   /** Normalized perception after one 20 ms application of the command. */
   readonly nextPerception: readonly number[];
+  /** The element's relational pattern vector (mission + readings + errors). */
+  readonly pattern: readonly number[];
   /** The discrete observation is retained for diagnostics only. */
   readonly actions: readonly number[];
 }
@@ -98,21 +101,6 @@ export function normalizedControls(controls: ArrayLike<number>): number[] {
   return Array.from({ length: SERVO_CHANNELS }, (_, channel) =>
     normalizedControl(channel, controls[channel]));
 }
-
-/** Recurrent lever state + element/phase context for the policy. */
-export function policyContext(sample: LessonSample,
-                              previousControls = sample.previousControls): number[] {
-  const element = Array.from({ length: ELEMENT_VOCABULARY.length },
-    (_, index) => index === sample.elementId ? 1.0 : 0.0);
-  return [
-    ...normalizedControls(previousControls),
-    ...element,
-    sample.phaseIndex / 64.0,
-    Math.min(1.0, sample.phaseTicks / 1000.0),
-  ];
-}
-
-export const POLICY_CONTEXT_SIZE = SERVO_CHANNELS + ELEMENT_VOCABULARY.length + 2;
 
 /** Read the requested perception inputs in a stable normalized order. */
 export function perceptionFromFrame(frame: SensorFrame): number[] {
@@ -146,6 +134,49 @@ function withLessonTactile(frame: SensorFrame): SensorFrame {
   });
 }
 
+function bounded(value: number, scale: number): number {
+  return Math.max(-1.0, Math.min(1.0, value / scale));
+}
+
+/** Flatten one pattern sample into the policy input vector:
+ *  Readings (ALT/HEAD) + Perception (ASI/VSI/PITCH/BANK/RPM/yoke/rudder)
+ *  + relational reference errors. Mission is the lesson-conditioned model;
+ *  maneuver is the element gate on that model. */
+function patternVector(
+  perception: readonly number[], previousControls: ArrayLike<number>,
+  pattern: ElementPattern,
+): number[] {
+  const controls = normalizedControls(previousControls);
+  const error = (value: number | null, scale: number): number =>
+    value === null ? 0.0 : bounded(value, scale);
+  const flag = (value: boolean): number => value ? 1.0 : 0.0;
+  return [
+    perception[2], perception[3],             // ALT, HEAD readings
+    perception[0], perception[1],             // ASI, VSI
+    perception[4], perception[5], perception[6], // PITCH, BANK, RPM
+    controls[0], controls[1], controls[2], controls[3], // yoke/rudder state
+    error(pattern.bankError, 0.7),
+    error(pattern.pitchError, 0.35),
+    error(pattern.speedError, 40.0),
+    error(pattern.vsError, 8.0),
+    error(pattern.headingError, Math.PI),
+    error(pattern.turnRemaining, Math.PI),
+    bounded(pattern.pitchIntegral, 0.15),
+    bounded(pattern.turned, Math.PI),
+    pattern.turnDirection,
+    bounded(pattern.rateP, 2.0),
+    bounded(pattern.rateQ, 2.0),
+    bounded(pattern.rateR, 2.0),
+    bounded(pattern.alpha, 0.35),
+    pattern.throttleBase,
+    flag(pattern.hasBankTarget),
+    flag(pattern.hasPitchTarget),
+    flag(pattern.hasSpeedTarget),
+    flag(pattern.hasVsTarget),
+    flag(pattern.hasHeadingTarget),
+  ];
+}
+
 function observeLessonFrame(twin: InstructorTwin, school: FlightSchool,
                             lessonName: string, tick: number): SensorFrame {
   return withLessonTactile(observeAircraft(twin.aircraft, school.world,
@@ -168,6 +199,8 @@ export function buildLessonDataset(school: FlightSchool, lessonName: string,
     const previousControls = Array.from(twin.hand.commands);
     const phaseIndex = twin.cursor.index;
     const phaseTicks = twin.cursor.ticks;
+    const pattern = twin.cursor.current.pattern(
+      twin.cursor.readings(twin.aircraft.body), twin.cursor);
     twin.step(school);
     const after = observeLessonFrame(twin, school, lessonName, tick + 1);
     samples.push({
@@ -179,6 +212,8 @@ export function buildLessonDataset(school: FlightSchool, lessonName: string,
       phaseTicks,
       perception: perceptionFromFrame(before),
       nextPerception: perceptionFromFrame(after),
+      pattern: patternVector(perceptionFromFrame(before), previousControls,
+        pattern),
       actions: Array.from(decision.actions),
     });
   }

@@ -294,16 +294,18 @@ checks unchanged.
   no longer the lesson objective. By default each lesson records the whole
   instructor flight from spawn to landing; `lessonTicks` remains an
   explicit test-only cap.
-- `src/app/boot-curriculum.ts` trains a policy regressor with primary
-  instructor-versus-AI error on Steering X, Steering Y, Rudder and Throttle
-  (weight 4.0). A dynamics regressor learns `(perception, controls) ->
-  next perception`; its ASI/VSI/ALT/HEAD/PITCH/BANK/RPM error is a strong
-  secondary constraint (weight 2.0) whose gradient flows back into the
-  policy's four control outputs. Phase/element and previous-control context
-  disambiguate the comprehensive maneuver chain; zero-initialized residual
-  corrections and batch Adam fit the 20 ms transitions without destroying
-  the persistence baseline.
-- `src/brain/learning/hybrid-regressor.ts` implements the explicit hybrid
+- `src/app/boot-curriculum.ts` trains an element-gated `PatternPolicy`
+  (`src/brain/learning/pattern-policy.ts`) from relational pattern vectors:
+  ALT/HEAD readings, ASI/VSI/PITCH/BANK/RPM, current yoke/rudder, and the
+  instructor's bank/pitch/speed/VS/heading reference errors. Each lesson is
+  mission-conditioned; each maneuver element owns a proportional control
+  bank. No sample index or previous-lever residual is used, so training
+  engraves control relationships rather than replaying the trajectory.
+  Primary control weight is 4.0. A dynamics regressor learns
+  `(perception, controls) -> next perception`; its seven-instrument error is
+  a strong secondary constraint (weight 2.0).
+- `src/brain/learning/hybrid-regressor.ts` and
+  `src/brain/learning/pattern-policy.ts` implement the explicit hybrid
   update from ADR-008: ordinary backprop plus a bounded, local Hebbian term
   modulated by the backprop descent gradient. The four frozen perception
   classifier checkpoints and Stage B online learning remain separate.

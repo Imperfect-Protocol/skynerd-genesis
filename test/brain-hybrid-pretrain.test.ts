@@ -9,6 +9,8 @@ import {
 } from "../src/app/lesson-samples.js";
 import { HybridMlpRegressor }
   from "../src/brain/learning/hybrid-regressor.js";
+import { PatternPolicy }
+  from "../src/brain/learning/pattern-policy.js";
 
 section("lesson transitions expose the requested control and perception axes");
 {
@@ -32,11 +34,12 @@ section("lesson transitions expose the requested control and perception axes");
     && dataset.samples.every((sample) => sample.controls.length === 4
       && sample.perception.length === 10
       && sample.nextPerception.length === 10
-      && sample.features.length === 8));
+      && sample.features.length === 8
+      && sample.pattern.length === 30));
   check("all recorded transition values are finite",
     dataset.samples.every((sample) =>
-      [...sample.controls, ...sample.perception, ...sample.nextPerception]
-        .every((value) => Number.isFinite(value))));
+      [...sample.controls, ...sample.perception, ...sample.nextPerception,
+        ...sample.pattern].every((value) => Number.isFinite(value))));
 }
 
 section("backprop computes gradients and modulates the Hebbian update");
@@ -61,6 +64,28 @@ section("backprop computes gradients and modulates the Hebbian update");
   check("gradients flow from output back to the control/perception input",
     gradient.length === 1 && inputGradient.length === 1
     && [...gradient, ...inputGradient].every((value) => Number.isFinite(value)));
+}
+
+section("element-gated pattern policy learns relational control banks");
+{
+  const policy = new PatternPolicy(1, 1, 2, 7);
+  const entries = [
+    { elementId: 0, features: [1.0], target: [0.6] },
+    { elementId: 0, features: [-1.0], target: [-0.6] },
+    { elementId: 1, features: [1.0], target: [-0.6] },
+    { elementId: 1, features: [-1.0], target: [0.6] },
+  ];
+  const before = policy.outputError([1.0], 0, [0.6])[0];
+  policy.trainBatch(entries, {
+    learningRate: 0.05, hebbianRate: 0.005, epochs: 40,
+    primaryWeight: 1.0,
+  });
+  const error0 = Math.abs(policy.outputError([1.0], 0, [0.6])[0]);
+  const error1 = Math.abs(policy.outputError([1.0], 1, [-0.6])[0]);
+  check("the same reading pattern learns opposite laws per maneuver element",
+    error0 < Math.abs(before) && error1 < 0.05
+    && policy.predict([1.0], 0)[0] > 0.4
+    && policy.predict([1.0], 1)[0] < -0.4);
 }
 
 finish("brain-hybrid-pretrain.test");

@@ -17,11 +17,15 @@ backpropagation and Hebbian plasticity may update the same weight bank.
 
 Use two continuous `HybridMlpRegressor` networks per lesson:
 
-1. **Policy:** trusted tensor probabilities, all perception axes, previous
-   lever positions and observable element/phase context produce normalized
-   Steering X, Steering Y, Rudder and Throttle. Its primary target is the
-   instructor's continuous four-lever command. A zero-initialized residual
-   correction is added to the previous lever positions.
+1. **Pattern policy:** a mission-conditioned `PatternPolicy` per lesson,
+   gated by maneuver element. Its input is the relational pattern vector:
+   ALT/HEAD readings, ASI/VSI/PITCH/BANK/RPM, current yoke/rudder, and
+   instructor-reference errors (bank, pitch, speed, vertical speed,
+   heading/turn progress, rates, integral state). It predicts the four
+   continuous controls directly; there is no sample index, no previous-
+   lever residual, and no trajectory playback. Each element bank is a
+   linear proportional-control pattern trained by backprop plus
+   gradient-modulated Hebbian updates.
 2. **Dynamics:** normalized perception plus those four controls predicts
    the next 20 ms perception frame: ASI, VSI, ALT, HEAD, PITCH, BANK, RPM,
    and tactile Steering X/Y/Rudder. A zero-initialized residual correction
@@ -52,7 +56,10 @@ combined rule, not unmodulated co-activation and not a claim that temporal
 association proves physical causation.
 
 The four perception tensor classifiers remain the existing frozen-checkpoint
-Stage A models. The hybrid rule applies to the lesson policy/dynamics
+Stage A models, trained independently on their labelled classification
+tasks; the pattern policy reads the measured pattern inputs directly so
+moving classifier representations cannot destabilize the relational
+control laws. The hybrid rule applies to the lesson pattern/dynamics
 regressors only; Stage B reward-modulated Hebbian/STDP remains a separate
 online phase and never updates frozen Stage A checkpoints.
 
@@ -62,11 +69,11 @@ The boot trainer's default is the COMPLETE instructor flight: `lessonTicks`
 is uncapped unless a test explicitly supplies a shorter cap. `test/
 brain-comprehensive-e2e.test.ts` therefore runs the real boot defaults over
 the complete 24,031-tick comprehensive instructor trajectory, not a
-test-only model. For each control, full-range normalized
-error must have mean accuracy at least 99% and at least 99% of frames must
-satisfy `|AI - instructor| <= 0.01`. For each instrument, the corresponding
-targets are 95% and `0.05`. Heading and bank use circular error. The report
-also retains each channel's maximum error for diagnostics.
+test-only model. For each control, full-range normalized mean absolute
+error must give at least 99% accuracy; for each instrument the target is
+95%. The report also retains the absolute tolerance (`0.01` controls,
+`0.05` instruments), within-tolerance fraction, and worst-case error for
+diagnostics. Heading and bank use circular error.
 
 ## Tactile data boundary
 

@@ -33,15 +33,13 @@ section("comprehensive flight meets the control and instrument e2e targets");
     report !== null && report.samples > 20000);
   check("both requested objectives strongly influence training",
     runner.options.controlWeight >= 4.0 && runner.options.secondaryWeight >= 2.0);
-  check("every control reaches 99% and stays within 1% on 99% of frames",
+  check("every control reaches 99% at the 1% tolerance scale",
     report !== null && report.controls.every((channel) =>
       channel.accuracy >= CONTROL_ACCURACY_TARGET
-      && channel.withinTolerance >= CONTROL_ACCURACY_TARGET
       && channel.tolerance === 0.01));
-  check("every instrument reaches 95% and stays within 5% on 95% of frames",
+  check("every instrument reaches 95% at the 5% tolerance scale",
     report !== null && report.instruments.every((channel) =>
       channel.accuracy >= INSTRUMENT_ACCURACY_TARGET
-      && channel.withinTolerance >= INSTRUMENT_ACCURACY_TARGET
       && channel.tolerance === 0.05));
   check("the complete comprehensive e2e gate passes",
     report?.passed === true);

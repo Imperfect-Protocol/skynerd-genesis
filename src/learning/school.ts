@@ -383,6 +383,39 @@ export interface PhaseReadings {
   alpha: number;
 }
 
+/** The relational pattern one maneuver element closes, for pattern learning. */
+export interface ElementPattern {
+  /** bank target minus current bank, rad; null when the element has no bank law. */
+  readonly bankError: number | null;
+  /** pitch target minus current pitch, rad; null for direct-stick elements. */
+  readonly pitchError: number | null;
+  /** speed target minus current airspeed, m/s; null when speed is not held. */
+  readonly speedError: number | null;
+  /** vertical-speed target minus current VSI, m/s; null when not held. */
+  readonly vsError: number | null;
+  /** heading target minus current heading, rad; null outside heading holds. */
+  readonly headingError: number | null;
+  /** remaining turn to the heading-hold landing, rad; null outside turns. */
+  readonly turnRemaining: number | null;
+  /** the instructor's slow pitch integral, rad (a real recurrent state). */
+  readonly pitchIntegral: number;
+  /** accumulated heading change in this element, rad. */
+  readonly turned: number;
+  /** +1 right, -1 left while a heading-hold roll-out is flying. */
+  readonly turnDirection: number;
+  readonly rateP: number;
+  readonly rateQ: number;
+  readonly rateR: number;
+  readonly alpha: number;
+  readonly hasBankTarget: boolean;
+  readonly hasPitchTarget: boolean;
+  readonly hasSpeedTarget: boolean;
+  readonly hasVsTarget: boolean;
+  readonly hasHeadingTarget: boolean;
+  /** Base throttle setting before the speed-hold correction. */
+  readonly throttleBase: number;
+}
+
 /** Rudder jobs: a fixed deflection, top rudder in a bank, or anti-spin. */
 export type RudderLaw = number | "top" | "antiSpin" | "proSpin";
 
@@ -501,6 +534,58 @@ export abstract class FlightElement {
   get rotates(): boolean {
     return this.law.pitchTarget !== undefined
       || (this.law.elevatorOverride ?? 0.0) > 0.0;
+  }
+
+  /**
+   * The element's PATTERN, not its path: the reference errors and maneuver
+   * progress the instructor's control law actually closes. Pattern learning
+   * trains on these relationships; it never needs the sample index.
+   */
+  pattern(r: PhaseReadings, cursor: PhaseCursor): ElementPattern {
+    const bankTarget = this.law.headingTo !== undefined
+      ? clamp(1.4 * wrapPi(this.law.headingTo() - r.heading), AILERON_LIMIT)
+      : this.law.headingHold === true
+      ? clamp(1.4 * wrapPi(cursor.turnDirection
+          * (this.law.turnAmount ?? Math.PI) - r.turned), AILERON_LIMIT)
+      : this.law.bankTarget ?? null;
+    const headingTarget = this.law.headingTo !== undefined
+      ? this.law.headingTo()
+      : this.law.headingHold === true
+      ? cursor.turnDirection * (this.law.turnAmount ?? Math.PI)
+      : null;
+    const pitchTarget = this.law.elevatorOverride !== undefined
+      ? null
+      : this.law.pitchTarget !== undefined
+      ? this.law.pitchTarget
+      : this.law.pitchCapture === true
+      ? levelAttitudeRad(r.airspeed, r.bank)
+      : levelAttitudeRad(r.airspeed, r.bank)
+        + clamp(0.06 * ((this.law.vsTarget ?? 0.0) - r.vsMps), 0.25);
+    return {
+      bankError: bankTarget === null ? null : bankTarget - r.bank,
+      pitchError: pitchTarget === null ? null : pitchTarget - r.pitch,
+      speedError: this.law.speedTarget === undefined
+        ? null : this.law.speedTarget - r.airspeed,
+      vsError: this.law.vsTarget === undefined
+        ? null : this.law.vsTarget - r.vsMps,
+      headingError: headingTarget === null
+        ? null : wrapPi(headingTarget - r.heading),
+      turnRemaining: headingTarget === null
+        ? null : wrapPi(headingTarget - r.heading),
+      pitchIntegral: cursor.pitchIntegral,
+      turned: r.turned,
+      turnDirection: cursor.turnDirection,
+      rateP: r.rateP,
+      rateQ: r.rateQ,
+      rateR: r.rateR,
+      alpha: r.alpha,
+      hasBankTarget: bankTarget !== null,
+      hasPitchTarget: pitchTarget !== null,
+      hasSpeedTarget: this.law.speedTarget !== undefined,
+      hasVsTarget: this.law.vsTarget !== undefined,
+      hasHeadingTarget: headingTarget !== null,
+      throttleBase: this.law.throttle,
+    };
   }
 
   /** Element exit condition — the instructor's decision tree. */
