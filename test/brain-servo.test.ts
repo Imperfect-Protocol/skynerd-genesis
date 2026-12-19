@@ -58,7 +58,7 @@ let flightResult: ReturnType<BrainFlight["run"]> | null = null;
   check("recorder holds every frame, decision and outcome",
     replay.frames.length === 500
     && replay.decisions.length === 50
-    && replay.outcomes.length === 1);
+    && replay.outcomes.length === 50);
   check("action/response log pairs command and measured response",
     replay.frames.every((frame) =>
       frame.get("aileron_position") !== undefined

@@ -28,10 +28,24 @@ import {
   ActionArbiter, type AcceptedReference, type SafetyState,
 } from "../arbitration/action-arbiter.js";
 import { ServoTensor, type ServoRequest } from "../tensors/servo.js";
+import { ActuatorFeedbackTensor } from "../tensors/actuator-feedback.js";
+import { ErrorTensor } from "../tensors/error.js";
+import { OutcomeEvaluator, type OutcomeEvent }
+  from "../evaluation/outcome-evaluator.js";
+import {
+  RewardModulatedHebbian, type HebbianMode,
+} from "../learning/reward-modulated-hebbian.js";
 import { SURFACE_LIMITS } from "../../physics/surfaces.js";
 import { type TensorFrame } from "../core/tensor.js";
 
 export type LearningMode = "off" | "shadow" | "sim_experiment";
+
+export interface BrainAblations {
+  readonly intuition?: boolean;   // A1: Intuition disabled
+  readonly energy?: boolean;      // A2: Energy replaced by Flight-only features
+  readonly controls?: boolean;    // A3: Controls force feedback removed
+  readonly maneuver?: boolean;    // A4: Maneuver temporal context removed
+}
 
 export interface BrainFlightOptions {
   readonly episodeId: EpisodeId;
@@ -42,6 +56,10 @@ export interface BrainFlightOptions {
   readonly perturb?: boolean;
   readonly syntheticAerodynamicChannels?: boolean;
   readonly learningMode?: LearningMode;
+  readonly record?: boolean;
+  readonly ablations?: BrainAblations;
+  readonly antiHebbian?: boolean;
+  readonly contextAssociations?: boolean;
 }
 
 export interface FlightMetrics {
@@ -62,6 +80,9 @@ export interface BrainFlightResult {
   readonly servos: readonly ServoRequest[];
   readonly missionProposals: readonly MissionProposal[];
   readonly intuitionProposals: readonly IntuitionProposal[];
+  readonly outcomes: readonly OutcomeEvent[];
+  readonly learningMode: LearningMode;
+  readonly hebbian: RewardModulatedHebbian | null;
   readonly metrics: FlightMetrics;
 }
 
@@ -100,9 +121,28 @@ export class BrainFlight {
   private readonly intuition: IntuitionTensor;
   private readonly arbiter: ActionArbiter;
   private readonly servo: ServoTensor;
+  private readonly actuatorFeedback: ActuatorFeedbackTensor;
+  private readonly errorTensor: ErrorTensor;
+  private readonly evaluator: OutcomeEvaluator;
+  private readonly hebbian: RewardModulatedHebbian | null;
+  private readonly learningMode: LearningMode;
+  private readonly ablations: BrainAblations;
+  private readonly antiHebbian: boolean;
+  private readonly contextAssociations: boolean;
+  private readonly recording: boolean;
+  readonly outcomes: OutcomeEvent[] = [];
   private readonly request: MissionRequest;
   private readonly decisionEvery = 10;
   private readonly totalTicks: number;
+  private pendingOutcome: {
+    readonly decisionId: string;
+    readonly before: SensorFrame;
+    readonly reference: AcceptedReference;
+    readonly startTick: number;
+    readonly previousActuators: Float64Array;
+    readonly command: Float64Array;
+    readonly coactivatedKeys: readonly string[];
+  } | null = null;
   private command = Float64Array.from(TRIM_COMMAND);
   private tick: SimTick = 0;
   private outcome = "alive";
@@ -133,10 +173,26 @@ export class BrainFlight {
     this.intuition = new IntuitionTensor(this.profile);
     this.arbiter = new ActionArbiter(this.profile);
     this.servo = new ServoTensor(this.profile);
+    this.actuatorFeedback = new ActuatorFeedbackTensor(this.profile);
+    this.errorTensor = new ErrorTensor(this.profile);
+    this.evaluator = new OutcomeEvaluator(this.profile);
+    this.learningMode = options.learningMode ?? "off";
+    this.ablations = options.ablations ?? {};
+    this.antiHebbian = options.antiHebbian === true;
+    this.contextAssociations = options.contextAssociations === true;
+    this.recording = options.record !== false;
+    this.hebbian = this.learningMode === "off" ? null
+      : new RewardModulatedHebbian({
+        learningRate: 0.1,
+        eligibility: { shortTauS: 0.5, longTauS: 2.0 },
+        bounds: { minWeight: -5.0, maxWeight: 5.0, initialWeight: 0.0 },
+        dt: this.plant.dt,
+        tauSelect: "long",
+      }, this.learningMode as HebbianMode);
     this.recorder.recordMeta({
       episodeId: options.episodeId, seed: options.seed,
       ticks: options.ticks, profile: this.profile.version,
-      learningMode: options.learningMode ?? "off",
+      learningMode: this.learningMode,
     });
   }
 
@@ -186,21 +242,44 @@ export class BrainFlight {
 
   private decide(): void {
     const frame = this.plant.observe();
+    if (this.pendingOutcome !== null) {
+      this.closeOutcome(frame);
+    }
     const loc = this.location.observe(frame, frameId(`${this.tick}:loc`));
     const flt = this.flight.observe(frame, frameId(`${this.tick}:flight`));
-    const en = this.energy.observe(frame, frameId(`${this.tick}:energy`));
-    const ctrl = this.controls.observe(frame,
+    let en = this.energy.observe(frame, frameId(`${this.tick}:energy`));
+    let ctrl = this.controls.observe(frame,
       frameId(`${this.tick}:controls`));
-    const man = this.maneuver.observe(frame,
+    let man = this.maneuver.observe(frame,
       frameId(`${this.tick}:maneuver`));
+    if (this.ablations.energy === true) {
+      // A2: Energy removed / Flight-only features (AoA/sideslip/rates gone).
+      const stripped = new SensorFrame(frame.episodeId, frame.frameId,
+        frame.tick, frame.dt,
+        new Map([...frame.readings].filter(([name]) =>
+          !["aoa", "sideslip", "roll_rate", "yaw_rate", "load_factor"]
+            .includes(name))),
+        frame.truth);
+      en = this.energy.observe(stripped, frameId(`${this.tick}:energy`));
+    }
+    if (this.ablations.controls === true) {
+      ctrl = this.blankFrame(this.controls.spec, frame.tick,
+        frameId(`${this.tick}:controls`));
+    }
+    if (this.ablations.maneuver === true) {
+      man = this.blankFrame(this.maneuver.spec, frame.tick,
+        frameId(`${this.tick}:maneuver`));
+    }
     const missionProposal = this.mission.propose(
       this.request, this.tick, loc, flt,
       { currentAltitudeM: frame.value("altitude") });
-    const intuitionProposal = this.intuition.propose({
-      tick: this.tick,
-      location: loc, flight: flt, energy: en, controls: ctrl,
-      maneuver: man,
-    }, frameId(`${this.tick}:intuition`));
+    const intuitionProposal = this.ablations.intuition === true
+      ? this.nominalIntuition(this.tick)
+      : this.intuition.propose({
+        tick: this.tick,
+        location: loc, flight: flt, energy: en, controls: ctrl,
+        maneuver: man,
+      }, frameId(`${this.tick}:intuition`));
     const safety = this.safetyFrom(flt, en);
     const reference = this.arbiter.decide({
       simTick: this.tick,
@@ -231,7 +310,81 @@ export class BrainFlight {
         fallbackApplied: servo.fallbackApplied,
       },
     });
+    // Learning path (off / shadow / sim_experiment): co-activity creates
+    // eligibility only; the outcome modulator arrives later.
+    let coactivatedKeys: string[] = [];
+    if (this.hebbian !== null) {
+      const stallClass = en.activation(axisId("StallMargin")).dominant;
+      const pitchClass = flt.activation(axisId("PitchClass")).dominant;
+      const powerClass = servo.frame.activation(axisId("PowerDemand")).dominant;
+      coactivatedKeys = [
+        this.hebbian.coactivate(`EnergyTensor.StallMargin.${stallClass}`,
+          `ServoTensor.PowerDemand.${powerClass}`, this.tick),
+        this.hebbian.coactivate(`FlightTensor.PitchClass.${pitchClass}`,
+          `ServoTensor.PowerDemand.${powerClass}`, this.tick),
+      ];
+    }
+    this.pendingOutcome = {
+      decisionId: reference.decisionId,
+      before: frame,
+      reference,
+      startTick: this.tick,
+      previousActuators: Float64Array.from(this.plant.measuredActuators),
+      command: Float64Array.from(servo.leverTargets),
+      coactivatedKeys,
+    };
     this.decisionCount += 1;
+  }
+
+  private closeOutcome(frame: SensorFrame): void {
+    const pending = this.pendingOutcome!;
+    this.pendingOutcome = null;
+    const errorFrame = this.errorTensor.observe({
+      tick: this.tick, reference: pending.reference,
+      before: pending.before, after: frame,
+    }, frameId(`${this.tick}:error`));
+    const feedbackFrame = this.actuatorFeedback.observe({
+      tick: this.tick, dt: this.tick - pending.startTick,
+      commanded: pending.command,
+      measured: frame.readings.has("aileron_position")
+        ? [frame.value("aileron_position"), frame.value("elevator_position"),
+           frame.value("rudder_position"), frame.value("throttle_position")]
+        : [],
+      previousMeasured: pending.previousActuators,
+    }, frameId(`${this.tick}:af`));
+    const outcome = this.evaluator.evaluate({
+      episodeId: this.plant.episode,
+      decisionId: pending.reference.decisionId,
+      windowStartTick: pending.startTick,
+      windowEndTick: this.tick,
+      before: pending.before,
+      after: frame,
+      reference: pending.reference,
+      errorFrame,
+      actuatorFeedbackFrame: feedbackFrame,
+      learningMode: this.learningMode,
+      eligibilityWindowComplete: true,
+    });
+    this.outcomes.push(outcome);
+    this.recorder.recordOutcome({
+      decisionId: outcome.decisionId,
+      outcomeId: outcome.outcomeId,
+      outcomeVector: outcome.outcomeVector,
+      plasticityModulator: outcome.plasticityModulator,
+      gateReason: outcome.gateReason,
+      modulatorReason: outcome.modulatorReason,
+    });
+    if (this.hebbian !== null && outcome.plasticityGateResult) {
+      const applied = this.hebbian.applyModulator(
+        outcome.plasticityModulator, this.tick, pending.coactivatedKeys);
+      if (applied.length > 0) {
+        this.recorder.recordMeta({
+          kind: "weight-proposal",
+          mode: this.learningMode,
+          updates: applied,
+        });
+      }
+    }
   }
 
   private safetyFrom(flight: TensorFrame, energy: TensorFrame): SafetyState {
@@ -303,6 +456,9 @@ export class BrainFlight {
       servos: this.servos,
       missionProposals: this.missionProposals,
       intuitionProposals: this.intuitionProposals,
+      outcomes: this.outcomes,
+      learningMode: this.learningMode,
+      hebbian: this.hebbian,
       metrics: this.metrics(),
     };
   }

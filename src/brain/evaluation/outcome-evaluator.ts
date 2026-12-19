@@ -174,7 +174,7 @@ export class OutcomeEvaluator {
           + 0.2 * missionProgressDelta - 0.1 * controlEffortCost;
         modulatorReason = "objectives-combined";
       }
-      modulator = Math.abs(score) < 0.05 ? 0.0 : clamp1(score);
+      modulator = Math.abs(score) < 0.02 ? 0.0 : clamp1(score);
       if (modulator === 0.0) {
         modulatorReason = "neutral";
       }
