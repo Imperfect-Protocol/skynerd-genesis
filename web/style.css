@@ -333,6 +333,11 @@ label.cb input {
   font-weight: 400;
   letter-spacing: 0.04em;
 }
+#aiControlScroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
 #aiControlsChart {
   display: block;
   width: 100%;

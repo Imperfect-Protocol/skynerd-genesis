@@ -14,6 +14,8 @@ import {
 
 /** The area between the two hands is filled at 25% opacity. */
 export const BAND_ALPHA = 0.25;
+/** Horizontal distance between adjacent 20 ms vertices, in CSS pixels. */
+export const CHART_SAMPLE_SPACING = 5.0;
 export const INSTRUCTOR_COLOR = "#35c8ff";
 export const AI_COLOR = "#ff9f45";
 export const BAND_COLOR = "#7fc8ff";
@@ -35,6 +37,12 @@ export interface ControlChartFace {
  * Map the trace's 20 ms frames into one chart face. Every frame is a
  * vertex — no decimation, no decision-tick resampling.
  */
+export function controlChartContentWidth(trace: ControlTrace,
+                                         viewportWidth: number): number {
+  return Math.max(viewportWidth,
+    Math.max(0, trace.frames.length - 1) * CHART_SAMPLE_SPACING + 1.0);
+}
+
 export function controlChartFace(
   trace: ControlTrace, channel: number, width: number, height: number,
   label: string,
@@ -42,8 +50,7 @@ export function controlChartFace(
   const frames = trace.frames;
   const points = (hand: "instructor" | "ai"): ChartPoint[] =>
     frames.map((frame, index) => ({
-      x: frames.length <= 1 ? 0.0
-        : (index / (frames.length - 1)) * width,
+      x: index * CHART_SAMPLE_SPACING,
       y: (1.0 - channelFraction(channel, frame[hand][channel] ?? 0.0))
         * height,
     }));
@@ -92,13 +99,18 @@ function strokeFace(ctx: CanvasRenderingContext2D, face: ControlChartFace,
 /** Paint all four faces into the AI State tab's control canvas. */
 export function drawControlCharts(canvas: HTMLCanvasElement,
                                   trace: ControlTrace): void {
-  const cssWidth = canvas.clientWidth;
+  const scroller = canvas.parentElement;
+  const viewportWidth = scroller?.clientWidth ?? canvas.clientWidth;
   const cssHeight = canvas.clientHeight;
-  if (cssWidth <= 0 || cssHeight <= 0) {
+  if (viewportWidth <= 0 || cssHeight <= 0) {
     return;
   }
+  const wasAtRight = scroller === null || scroller === undefined
+    || scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 8.0;
+  const contentWidth = controlChartContentWidth(trace, viewportWidth);
+  canvas.style.width = `${contentWidth}px`;
   const dpr = window.devicePixelRatio || 1;
-  const pixelWidth = Math.max(1, Math.round(cssWidth * dpr));
+  const pixelWidth = Math.max(1, Math.round(contentWidth * dpr));
   const pixelHeight = Math.max(1, Math.round(cssHeight * dpr));
   if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
     canvas.width = pixelWidth;
@@ -109,28 +121,33 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
     return;
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, cssWidth, cssHeight);
+  ctx.clearRect(0, 0, contentWidth, cssHeight);
   const faceHeight = cssHeight / CONTROL_CHANNELS.length;
-  const faces = allControlChartFaces(trace, cssWidth, faceHeight);
+  const faces = allControlChartFaces(trace, contentWidth, faceHeight);
   ctx.font = "10px monospace";
   ctx.textBaseline = "top";
   faces.forEach((face, index) => {
     const y = index * faceHeight;
     ctx.fillStyle = index % 2 === 0 ? "#071320" : "#0a1725";
-    ctx.fillRect(0, y, cssWidth, faceHeight);
+    ctx.fillRect(0, y, contentWidth, faceHeight);
     ctx.strokeStyle = "rgba(53, 200, 255, 0.12)";
     ctx.beginPath();
     ctx.moveTo(0, y + faceHeight / 2);
-    ctx.lineTo(cssWidth, y + faceHeight / 2);
+    ctx.lineTo(contentWidth, y + faceHeight / 2);
     ctx.stroke();
     strokeFace(ctx, face, 0, y);
     ctx.fillStyle = INSTRUCTOR_COLOR;
     ctx.fillText(face.label, 6, y + 3);
     if (index === 0) {
       ctx.fillStyle = INSTRUCTOR_COLOR;
-      ctx.fillText("instructor", cssWidth - 104, y + 3);
+      ctx.fillText("instructor", Math.max(6.0, contentWidth - 104), y + 3);
       ctx.fillStyle = AI_COLOR;
-      ctx.fillText("AI", cssWidth - 36, y + 3);
+      ctx.fillText("AI", Math.max(6.0, contentWidth - 36), y + 3);
     }
   });
+  // Follow the newest 20 ms vertex unless the person has deliberately
+  // scrolled left to inspect earlier history.
+  if (scroller !== null && scroller !== undefined && wasAtRight) {
+    scroller.scrollLeft = scroller.scrollWidth;
+  }
 }
