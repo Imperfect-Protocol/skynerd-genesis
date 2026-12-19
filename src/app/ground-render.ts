@@ -4,7 +4,7 @@
  * reference path's twin). One small record, set from the toolbar,
  * read by every sample: the relief's sun and the ambient scale.
  */
-import type { SkyMood } from "../pipeline/index.js";
+import type { SkyMood } from "../graphics.js";
 
 export const groundRender = {
   /** The biome checkerboard (the GPU uniform's extras.x). */

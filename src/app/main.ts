@@ -57,8 +57,15 @@ import type { Scene, SceneAircraft } from "./scene.js";
 import { LandUse } from "./land.js";
 import {
   DEFAULT_FEATURES, GpuWorldRenderer,
-  type RenderFeatures, type TimeOfDay,
-} from "../pipeline/index.js";
+  type RenderFeatures, type TimeOfDay, type WgpuCanvasElement,
+} from "../graphics.js";
+
+/** The library's minimal WebGPU canvas shape (HTMLCanvasElement at
+ *  runtime; the DOM lib has no "webgpu" overload). */
+function gpuCanvas(canvas: HTMLCanvasElement | null):
+  WgpuCanvasElement | null {
+  return canvas as unknown as WgpuCanvasElement | null;
+}
 import {
   RENDER_STATE, setTimeOfDay,
   type LensFlare,
@@ -137,7 +144,7 @@ const sideWorlds: GpuWorldRenderer[] = [];
     heights: world.heightsOf(),
     biomes: world.biomesOf(),
   };
-  void GpuWorldRenderer.create(els.worldCanvas, textures)
+  void GpuWorldRenderer.create(gpuCanvas(els.worldCanvas), textures)
     .then(async (renderer) => {
       gpuWorld = renderer;
       if (gpuWorld === null) {
@@ -148,9 +155,9 @@ const sideWorlds: GpuWorldRenderer[] = [];
       // the side panes: the same world on the same device, one
       // renderer per strip canvas
       const sides = await Promise.all([
-        GpuWorldRenderer.create(els.worldCanvasL, textures,
+        GpuWorldRenderer.create(gpuCanvas(els.worldCanvasL), textures,
                                 gpuWorld.gpuDevice),
-        GpuWorldRenderer.create(els.worldCanvasR, textures,
+        GpuWorldRenderer.create(gpuCanvas(els.worldCanvasR), textures,
                                 gpuWorld.gpuDevice),
       ]);
       for (const side of sides) {

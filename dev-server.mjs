@@ -63,13 +63,31 @@ function serve(urlPath, res) {
   fs.createReadStream(resolved).pipe(res);
 }
 
-// tsc --watch keeps build-web fresh during development.
+// tsc --watch keeps build-web fresh during development. Each rebuild
+// re-emits the imperfect-graphics sources with their extensionless
+// internal specifiers, so the import fixer follows every compilation
+// (debounced on watcher output; the fixer itself is idempotent).
 const watcher = spawn("tsc", ["-p", "tsconfig.web.json", "--watch", "--preserveWatchOutput"], {
-  stdio: "inherit",
+  stdio: ["inherit", "pipe", "inherit"],
 });
 watcher.on("error", () => {
   console.error("(tsc --watch failed to start; run `npx tsc -p tsconfig.web.json` manually)");
 });
+{
+  const { fixGraphicsImports } = await import("./tools/fix-graphics-imports.mjs");
+  let fixTimer = null;
+  const runFixer = () => {
+    clearTimeout(fixTimer);
+    fixTimer = setTimeout(() => {
+      const { fixed } = fixGraphicsImports();
+      if (fixed > 0) {
+        console.log(`(fix-graphics-imports: ${fixed} files updated after rebuild)`);
+      }
+    }, 300);
+  };
+  watcher.stdout.on("data", () => runFixer());
+  runFixer();
+}
 
 const server = http.createServer((req, res) => {
   serve(decodeURIComponent(req.url.split("?")[0]), res);

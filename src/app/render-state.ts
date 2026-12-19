@@ -5,7 +5,7 @@
  * the headless harness (no toolbar) renders exactly as before.
  */
 import { SKY_MOODS, DEFAULT_TIME_OF_DAY,
-         type SkyMood, type TimeOfDay } from "../pipeline/index.js";
+         type SkyMood, type TimeOfDay } from "../graphics.js";
 
 /** The lens flare families (the dropdown's choices). */
 export type LensFlare = "none" | "panavision" | "michaelbay";

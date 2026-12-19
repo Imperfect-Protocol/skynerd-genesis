@@ -5,13 +5,13 @@
   "description": "Browser-native TypeScript + WebGPU port of the Skynerd Hebbian drone swarm",
   "type": "module",
   "scripts": {
-    "dev": "tsc -p tsconfig.web.json && node dev-server.mjs",
-    "build": "tsc -p tsconfig.web.json && vite build && vite build --ssr server/standalone-entry.js --outDir dist/server --emptyOutDir false",
-    "build:web": "tsc -p tsconfig.web.json",
-    "build:node": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.web.json && node tools/fix-graphics-imports.mjs && node dev-server.mjs",
+    "build": "tsc -p tsconfig.web.json && node tools/fix-graphics-imports.mjs && vite build && vite build --ssr server/standalone-entry.js --outDir dist/server --emptyOutDir false",
+    "build:web": "tsc -p tsconfig.web.json && node tools/fix-graphics-imports.mjs",
+    "build:node": "tsc -p tsconfig.json && node tools/fix-graphics-imports.mjs",
     "build:wasmer": "npm run build && cp -R reference wasmer.toml app.yaml ./dist",
     "deploy:wasmer": "cd dist && wasmer deploy",
-    "test": "tsc -p tsconfig.json && node build/test/run.js",
+    "test": "tsc -p tsconfig.json && node tools/fix-graphics-imports.mjs && node build/test/run.js",
     "clean": "rm -rf build build-web dist"
   },
   "devDependencies": {
