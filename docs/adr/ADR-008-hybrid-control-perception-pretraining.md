@@ -58,8 +58,11 @@ online phase and never updates frozen Stage A checkpoints.
 
 ## Comprehensive-flight acceptance
 
-`test/brain-comprehensive-e2e.test.ts` runs the complete 24,031-tick
-comprehensive instructor trajectory. For each control, full-range normalized
+The boot trainer's default is the COMPLETE instructor flight: `lessonTicks`
+is uncapped unless a test explicitly supplies a shorter cap. `test/
+brain-comprehensive-e2e.test.ts` therefore runs the real boot defaults over
+the complete 24,031-tick comprehensive instructor trajectory, not a
+test-only model. For each control, full-range normalized
 error must have mean accuracy at least 99% and at least 99% of frames must
 satisfy `|AI - instructor| <= 0.01`. For each instrument, the corresponding
 targets are 95% and `0.05`. Heading and bank use circular error. The report

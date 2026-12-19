@@ -291,7 +291,9 @@ checks unchanged.
   continuous controls and ten perception outputs: ASI, VSI, ALT, HEAD,
   PITCH, BANK, RPM, and tactile Steering X/Y/Rudder
   (`src/app/lesson-samples.ts`). The old discrete servo-stop classifier is
-  no longer the lesson objective.
+  no longer the lesson objective. By default each lesson records the whole
+  instructor flight from spawn to landing; `lessonTicks` remains an
+  explicit test-only cap.
 - `src/app/boot-curriculum.ts` trains a policy regressor with primary
   instructor-versus-AI error on Steering X, Steering Y, Rudder and Throttle
   (weight 4.0). A dynamics regressor learns `(perception, controls) ->
@@ -308,10 +310,10 @@ checks unchanged.
 - `test/brain-hybrid-pretrain.test.ts` verifies the channel contract, every
   tick transition recording, finite gradients, error reduction and a
   measurable hybrid-versus-pure-backprop difference.
-- `test/brain-comprehensive-e2e.test.ts` runs the full 24,031-frame
-  comprehensive flight and requires every control to reach 99% / 1% tolerance
-  and every instrument to reach 95% / 5% tolerance, with per-channel mean,
-  worst-case and within-tolerance diagnostics.
+- `test/brain-comprehensive-e2e.test.ts` uses the REAL boot defaults to run
+  the full 24,031-frame comprehensive flight and requires every control to
+  reach 99% / 1% tolerance and every instrument to reach 95% / 5% tolerance,
+  with per-channel mean, worst-case and within-tolerance diagnostics.
 
 ## Known gaps / next allowed work
 - WebGPU tensor compute (`GpuTensorService`) is deferred per ADR-007; CPU

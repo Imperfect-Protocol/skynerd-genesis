@@ -8,24 +8,24 @@ import { SharedBrainWeights }
   from "../src/brain/learning/shared-weights.js";
 import { TASK_LABELS } from "../src/brain/learning/pretraining.js";
 import {
-  CONTROL_ACCURACY_TARGET, INSTRUMENT_ACCURACY_TARGET,
+  CONTROL_ACCURACY_TARGET, defaultOptions, FULL_LESSON_TICKS,
+  INSTRUMENT_ACCURACY_TARGET,
 } from "../src/app/boot-curriculum.js";
 
 section("comprehensive flight meets the control and instrument e2e targets");
 {
-  const options = {
-    episodes: 4, ticksPerEpisode: 40, epochs: 3, hiddenSize: 32,
-    learningRate: 0.05, tensorIterations: 5, lessonTicks: 100000,
-    seedBase: 7100, lessonLearningRate: 0.0003,
-    controlWeight: 4.0, secondaryWeight: 2.0, hebbianRate: 0.00001,
-  };
+  // Exercise the REAL boot defaults: no shortened lesson prefix and no
+  // stronger test-only learning rate or hidden width.
+  const options = defaultOptions({});
   const specs = Object.values(TASK_LABELS).map((labels) => ({
     inputSize: 8, hiddenSize: options.hiddenSize, outputSize: labels.length,
   }));
   const runner = new BootGroupRunner(6, new SharedBrainWeights(specs),
     options, true);
-  // Six full-flight batch passes are deterministic in the headless harness.
-  for (let pass = 0; pass < 6; pass++) {
+  check("boot training defaults to the complete instructor flight",
+    options.lessonTicks === FULL_LESSON_TICKS);
+  // Twelve full-flight batch passes are deterministic in the headless harness.
+  for (let pass = 0; pass < 12; pass++) {
     runner.runLessonPass();
   }
   const report = runner.evaluateE2E();

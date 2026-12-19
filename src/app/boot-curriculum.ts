@@ -31,6 +31,9 @@ import {
   SERVO_CHANNELS, type LessonDataset, type LessonSample,
 } from "./lesson-samples.js";
 
+/** No cap: record from spawn until the instructor's flight ends. */
+export const FULL_LESSON_TICKS = Number.MAX_SAFE_INTEGER;
+
 export interface BootPretrainOptions {
   readonly episodes?: number;
   readonly ticksPerEpisode?: number;
@@ -38,6 +41,7 @@ export interface BootPretrainOptions {
   readonly epochs?: number;
   /** Tensor backprop iterations per lesson iteration (default 100). */
   readonly tensorIterations?: number;
+  /** Optional test cap; the default is the complete instructor flight. */
   readonly lessonTicks?: number;
   readonly hiddenSize?: number;
   readonly learningRate?: number;
@@ -182,7 +186,7 @@ export function defaultOptions(
     ticksPerEpisode: options.ticksPerEpisode ?? 180,
     epochs: options.epochs ?? 20,
     tensorIterations: options.tensorIterations ?? 100,
-    lessonTicks: options.lessonTicks ?? 200,
+    lessonTicks: options.lessonTicks ?? FULL_LESSON_TICKS,
     hiddenSize: options.hiddenSize ?? 10,
     learningRate: options.learningRate ?? 0.05,
     lessonLearningRate: options.lessonLearningRate ?? 0.01,
