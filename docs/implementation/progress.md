@@ -21,12 +21,44 @@
   parity/compression, delta-rule sigmoid parity, WGSL checks, resident
   weights/buffer reuse, 2-slot pipeline backpressure, weighted fairness
   vs FIFO and 3:1 client weights, map-failure fallback,
-  `PretrainedBrain` async parity. Full suite: **789 checks passed,
+  `PretrainedBrain` async parity. Full suite: **806 checks passed,
   0 failed**.
 - Design white paper: `docs/papers/gpu-tensor-inference.md`; ADR:
   `docs/adr/ADR-010-queued-pipelined-gpu-tensor-inference.md`.
 
+## Configurable tensor map (ADR-011)
+
+- Added `config/learning/tensor-map-default.json` declaring inputs
+  (instruments 7, tactile 3, goal 6, phase 21), outputs (Steering X/Y,
+  Rudder, Throttle), internal/goal delta banks, tensor ranks/axes/
+  dimensions and typed connections (`what` = goal deltas, `how` =
+  internal deltas).
+- Added `src/brain/tensors/tensor-map.ts`: fail-closed `loadTensorMap`,
+  `defineTensorMap` (configuration as code) and `DEFAULT_TENSOR_MAP`
+  imported from the JSON file (`resolveJsonModule` enabled in both
+  tsconfigs). Lesson sample channels, scales, labels, delta banks and
+  goal extraction now derive from the map.
+- Tests: `test/brain-tensor-map.test.ts` — JSON/default parity, output
+  contract, rank/axis sizes, internal/goal separation, what/how
+  connections, fail-closed invalid rank/channel, custom code map.
+- Fuzzing: `src/app/tensor-map-fuzz.ts` + `tools/fuzz-tensor-map.mjs`
+  mutate the tensor map (channel subsets, temporal/cross-time pairs,
+  goal pairs, what/how bank wiring), validate each variant, train the
+  deltified policy on a headless lesson, and rank by worst-channel then
+  mean AI-vs-instructor servo-line alignment. Test:
+  `test/brain-tensor-map-fuzz.test.ts`. `lesson-samples.ts` now accepts
+  a `TensorMap` argument so custom variants drive feature construction.
+
 ## Deltifying tensor architecture (ADR-009)
+
+- **Goal deltas / what-vs-how split:** `goalDeltaTerms` and
+  `temporalGoalTerms` in `delta.ts` add actual-minus-desired and
+  desired-change terms with `group: "goal"`. Lesson snapshots now carry
+  desired channels (`goal_asi`, `goal_vsi`, `goal_head`, `goal_pitch`,
+  `goal_bank`, `goal_throttle`) derived from reference errors, and both
+  pattern and dynamics banks are split into `INTERNAL_*` (how) and
+  `GOAL_*` (what) term lists. Pattern delta terms: 69 internal + 12 goal
+  = 81 (+12 context = 93); dynamics: 145 internal + 12 goal = 157.
 
 - New `src/brain/tensors/delta.ts`: `DeltaTermSpec` (`left(t) -
   right(t-lag)`), `Deltifier` with explicit-unknown history, `DeltaRuleSpec`

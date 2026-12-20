@@ -4,7 +4,9 @@ import { FlightSchool } from "../src/learning/school.js";
 import { FlightInstruments } from "../src/learning/instruments.js";
 import { TRIM_SPEED } from "../src/learning/flight.js";
 import {
-  buildLessonDataset, CONTROL_LABELS, DYNAMICS_DELTA_TERMS,
+  buildLessonDataset, CONTROL_LABELS, DELTA_GOAL_KEYS,
+  DYNAMICS_DELTA_TERMS, GOAL_DELTA_TERMS,
+  INTERNAL_DYNAMICS_DELTA_TERMS, INTERNAL_PATTERN_DELTA_TERMS,
   normalizedControls, PATTERN_CONTEXT_LENGTH, PATTERN_DELTA_TERMS,
   PERCEPTION_LABELS,
 } from "../src/app/lesson-samples.js";
@@ -51,6 +53,18 @@ section("lesson transitions expose the requested control and perception axes");
       && term.left !== term.right)
     && PATTERN_DELTA_TERMS.some((term) => term.lagTicks === 1
       && term.left !== term.right));
+  check("internal deltas and goal deltas are both present and separate",
+    PATTERN_DELTA_TERMS.length
+      === INTERNAL_PATTERN_DELTA_TERMS.length + GOAL_DELTA_TERMS.length
+    && DYNAMICS_DELTA_TERMS.length
+      === INTERNAL_DYNAMICS_DELTA_TERMS.length + GOAL_DELTA_TERMS.length
+    && GOAL_DELTA_TERMS.every((term) => term.group === "goal")
+    && INTERNAL_PATTERN_DELTA_TERMS.every((term) =>
+      term.group === undefined)
+    && dataset.samples.every((sample) =>
+      sample.goals.length === DELTA_GOAL_KEYS.length
+      && sample.goals.every((value) =>
+        value === null || Number.isFinite(value))));
 }
 
 section("backprop computes gradients and modulates the Hebbian update");

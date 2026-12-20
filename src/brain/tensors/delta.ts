@@ -15,6 +15,10 @@
  * output K`. `DeltaRuleTensor` evaluates a bank of such rules into a
  * regular `TensorFrame`, so the rest of the brain consumes differences
  * through the same named-axis contract as every other tensor.
+ *
+ * Delta groups separate the two jobs: `goal` deltas (actual - desired)
+ * say WHAT still needs to happen; `internal` deltas (system-vs-system
+ * and temporal) say HOW the system is moving.
  */
 import { AxisSpec, AxisActivation } from "../core/axis.js";
 import { TensorSpec, AxisRef, TensorFrame } from "../core/tensor.js";
@@ -25,6 +29,8 @@ import { type SimTick, assertTick } from "../core/sim-time.js";
 import { type SensorFrame } from "../adapters/sensor-frame.js";
 import { assembleFrame, confidenceSpec } from "./common.js";
 
+export type DeltaTermGroup = "internal" | "goal";
+
 export interface DeltaTermSpec {
   /** Stable feature name, e.g. `pitch-bank` or `altitude-altitude@1`. */
   readonly id: string;
@@ -32,6 +38,8 @@ export interface DeltaTermSpec {
   readonly right: string;
   /** Right-hand channel is read from this many ticks earlier (0 = now). */
   readonly lagTicks: number;
+  /** Internal system difference vs difference from a desired/goal channel. */
+  readonly group?: DeltaTermGroup;
 }
 
 export interface DeltaRuleSpec {
@@ -104,6 +112,31 @@ export function temporalPairTerms(
   return pairs.map(([left, right]) => ({
     id: termIdOf(left, right, lagTicks),
     left, right, lagTicks,
+  }));
+}
+
+/** Deltas from desired parameters: actual(t) - goal(t). */
+export function goalDeltaTerms(
+  actual: readonly string[],
+  goal: readonly string[],
+): DeltaTermSpec[] {
+  if (actual.length !== goal.length) {
+    throw new Error("delta-terms: actual and goal lists must match");
+  }
+  return actual.map((left, index) => ({
+    id: termIdOf(left, goal[index], 0),
+    left, right: goal[index], lagTicks: 0, group: "goal" as const,
+  }));
+}
+
+/** Temporal changes of the desired parameters themselves. */
+export function temporalGoalTerms(
+  goalChannels: readonly string[],
+  lagTicks: number = 1,
+): DeltaTermSpec[] {
+  return goalChannels.map((channel) => ({
+    id: termIdOf(channel, channel, lagTicks),
+    left: channel, right: channel, lagTicks, group: "goal" as const,
   }));
 }
 

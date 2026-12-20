@@ -24,7 +24,10 @@ and learns thresholds/relationships rather than memorising operating points.
 
 Add `src/brain/tensors/delta.ts` as the deltifying layer:
 
-- `DeltaTermSpec` defines `left(t) - right(t - lagTicks)`.
+- `DeltaTermSpec` defines `left(t) - right(t - lagTicks)` and carries an
+  optional `group` (`"goal"` for actual-minus-desired terms, internal
+  otherwise). Goal deltas drive the "what next" decision; internal
+  system deltas drive the "how" execution.
 - Helpers construct same-time cross-channel terms (`A(t)-B(t)`),
   temporal same-channel terms (`A(t)-A(t-lag)`), cross-time different-reading
   terms (`A(t)-B(t-lag)`), and explicit pair lists.

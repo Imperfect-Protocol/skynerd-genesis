@@ -5,7 +5,8 @@
 import { check, section, finish } from "./harness.js";
 import {
   DeltaRuleTensor, Deltifier, crossChannelTerms, temporalTerms,
-  temporalCrossTerms, temporalPairTerms,
+  temporalCrossTerms, temporalPairTerms, goalDeltaTerms,
+  temporalGoalTerms,
 } from "../src/brain/tensors/delta.js";
 import { frameId } from "../src/brain/core/ids.js";
 
@@ -71,6 +72,44 @@ section("deltifier computes differences and keeps unknown honest");
   const invalid = deltifier.observe(14, { a: null, b: 0.5 });
   check("a missing side produces an unknown delta, not zero",
     invalid.value("a-b") === null && invalid.has("a-b") === false);
+}
+
+section("goal deltas are distinct from internal system deltas");
+{
+  const goal = goalDeltaTerms(
+    ["pitch", "control_throttle"], ["goal_pitch", "goal_throttle"]);
+  const goalTemporal = temporalGoalTerms(["goal_pitch"], 1);
+  const internal = crossChannelTerms(["pitch", "bank"]);
+  check("goal delta terms compare actual with desired parameters",
+    goal.length === 2
+    && goal.every((term) => term.group === "goal")
+    && goal[0].id === "pitch-goal_pitch"
+    && goal[0].left === "pitch" && goal[0].right === "goal_pitch"
+    && goal[1].id === "control_throttle-goal_throttle");
+  check("goal temporal terms track changes of the desired parameters",
+    goalTemporal.length === 1
+    && goalTemporal[0].id === "goal_pitch-goal_pitch@1"
+    && goalTemporal[0].group === "goal");
+  check("internal deltas remain separate from goal deltas",
+    internal.every((term) => term.group === undefined));
+  const terms = [...goal, ...goalTemporal, ...internal];
+  const deltifier = new Deltifier(terms);
+  deltifier.observe(0, {
+    pitch: 0.2, bank: 0.1, control_throttle: 0.3,
+    goal_pitch: 0.5, goal_throttle: 0.6,
+  });
+  const second = deltifier.observe(1, {
+    pitch: 0.25, bank: 0.1, control_throttle: 0.4,
+    goal_pitch: 0.4, goal_throttle: 0.6,
+  });
+  check("deltifier evaluates actual-goal and goal-change deltas",
+    Math.abs((second.value("pitch-goal_pitch") ?? NaN) - (0.25 - 0.4))
+      < 1e-12
+    && Math.abs((second.value("control_throttle-goal_throttle") ?? NaN)
+      - (0.4 - 0.6)) < 1e-12
+    && Math.abs((second.value("goal_pitch-goal_pitch@1") ?? NaN)
+      - (0.4 - 0.5)) < 1e-12
+    && Math.abs((second.value("pitch-bank") ?? NaN) - 0.15) < 1e-12);
 }
 
 section("delta rules implement `when A - B > C then output K`");

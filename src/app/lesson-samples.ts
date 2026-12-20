@@ -30,84 +30,92 @@ import { type SensorFrame } from "../brain/adapters/sensor-frame.js";
 import { episodeId, frameId } from "../brain/core/ids.js";
 import { featuresFromFrame } from "../brain/learning/pretraining.js";
 import {
-  crossChannelTerms, temporalTerms, temporalCrossTerms, temporalPairTerms,
   Deltifier, type ChannelSnapshot, type DeltaTermSpec,
 } from "../brain/tensors/delta.js";
+import { DEFAULT_TENSOR_MAP, type TensorMap }
+  from "../brain/tensors/tensor-map.js";
 import { SURFACE_LIMITS } from "../physics/surfaces.js";
 
-export const SERVO_CHANNELS = 4;
-export const CONTROL_LABELS = [
-  "Steering X", "Steering Y", "Rudder", "Throttle",
-] as const;
+/** The active tensor map (JSON-configurable, configuration-as-code). */
+export const TENSOR_MAP = DEFAULT_TENSOR_MAP;
+const MAP = TENSOR_MAP;
+
+export const SERVO_CHANNELS = MAP.outputs.length;
+export const CONTROL_LABELS: readonly string[] =
+  MAP.outputs.map((output) => output.label);
 
 /** The perception vector learned as the effect of the four controls. */
-export const PERCEPTION_LABELS = [
-  "ASI", "VSI", "ALT", "HEAD", "PITCH", "BANK", "RPM",
-  "Tactile Feedback Steering X", "Tactile Feedback Steering Y",
-  "Tactile Feedback Rudder",
-] as const;
+export const PERCEPTION_LABELS: readonly string[] = [
+  ...MAP.inputs.instruments, ...MAP.inputs.tactile,
+].map((channel) => channel.label);
 
 /** Only these seven instrument channels constrain the policy's secondary
  *  loss. Tactile outputs are still learned by the dynamics model. */
-export const SECONDARY_PERCEPTION_COUNT = 7;
+export const SECONDARY_PERCEPTION_COUNT = MAP.inputs.instruments.length;
 
-const PERCEPTION_SCALES = [
-  40.0, 8.0, 2000.0, Math.PI, 0.35, 0.7, 2700.0,
-  100.0, 100.0, 100.0,
-] as const;
+const PERCEPTION_SCALES: readonly number[] = [
+  ...MAP.inputs.instruments, ...MAP.inputs.tactile,
+].map((channel) => channel.scale);
 
-const PERCEPTION_SENSORS = [
-  "airspeed", "vertical_speed", "altitude", "heading", "pitch", "bank",
-  "rpm", "roll_force", "pitch_force", "rudder_force",
-] as const;
+const PERCEPTION_SENSORS: readonly string[] = [
+  ...MAP.inputs.instruments, ...MAP.inputs.tactile,
+].map((channel) => channel.sensor);
 
 /** Channel names used by the deltifier (stable, ASCII, no units). */
-export const DELTA_PERCEPTION_KEYS = [
-  "asi", "vsi", "alt", "head", "pitch", "bank", "rpm",
-  "tactile_x", "tactile_y", "tactile_r",
-] as const;
+export const DELTA_PERCEPTION_KEYS: readonly string[] = [
+  ...MAP.inputs.instruments, ...MAP.inputs.tactile,
+].map((channel) => channel.id);
 
-export const DELTA_CONTROL_KEYS = [
-  "control_x", "control_y", "control_rudder", "control_throttle",
-] as const;
+export const DELTA_CONTROL_KEYS: readonly string[] =
+  MAP.outputs.map((output) => output.id);
 
-export const DELTA_CHANNELS = [
+export const DELTA_CHANNELS: readonly string[] = [
   ...DELTA_PERCEPTION_KEYS, ...DELTA_CONTROL_KEYS,
-] as const;
+];
+
+/** Desired/goal channels (normalised to the same units as their actual
+ *  counterparts) so the tensor bank contains goal deltas as well as
+ *  internal system deltas. */
+export const DELTA_GOAL_KEYS: readonly string[] =
+  MAP.inputs.goal.map((goal) => goal.id);
+
+export const GOAL_DELTA_ACTUALS: readonly string[] =
+  MAP.inputs.goal.map((goal) => goal.actual);
 
 /** The simulator's fixed physics tick (20 ms = 50 Hz). Sampling is
  *  bounded by this clock; a finer 2 ms cadence would require re-freezing
  *  the golden physics clock. */
 export const SAMPLE_INTERVAL_MS = 20;
 
-/**
- * Pattern features: same-time cross-channel differences among the ten
- * perception channels, temporal differences of each perception and
- * control channel, and a few cross-time different-reading pairs. No
- * absolute reading or constant flag is ever an input.
- */
-export const PATTERN_CROSS_TIME_PAIRS: readonly (readonly [string, string])[] = [
-  ["pitch", "bank"], ["bank", "pitch"],
-  ["alt", "vsi"], ["vsi", "alt"],
-  ["asi", "pitch"], ["pitch", "asi"],
-  ["head", "bank"], ["bank", "head"],
-  ["rpm", "asi"], ["asi", "rpm"],
-];
+export const PATTERN_CROSS_TIME_PAIRS: readonly (readonly [string, string])[] =
+  MAP.bank("pattern_internal").config.crossTimePairs ?? [];
+
+/** Internal system deltas: differences between readings/tactile/controls
+ *  and differences across time. These describe HOW the system is moving. */
+export const INTERNAL_PATTERN_DELTA_TERMS: readonly DeltaTermSpec[] =
+  MAP.bank("pattern_internal").terms;
+
+/** Goal deltas: actual reading/lever minus desired parameter, plus
+ *  temporal changes of the desired parameters themselves. These describe
+ *  WHAT the system still needs to do. */
+export const GOAL_DELTA_TERMS: readonly DeltaTermSpec[] =
+  MAP.bank("goal").terms;
 
 export const PATTERN_DELTA_TERMS: readonly DeltaTermSpec[] = [
-  ...crossChannelTerms(DELTA_PERCEPTION_KEYS),
-  ...temporalTerms(DELTA_PERCEPTION_KEYS, 1),
-  ...temporalTerms(DELTA_CONTROL_KEYS, 1),
-  ...temporalPairTerms(PATTERN_CROSS_TIME_PAIRS, 1),
+  ...INTERNAL_PATTERN_DELTA_TERMS,
+  ...GOAL_DELTA_TERMS,
 ];
 
-/** Dynamics features: cross-channel deltas among perception + controls,
- *  temporal deltas of every channel, and cross-time perception(t) minus
- *  control(t-1) differences. */
+/** Internal dynamics deltas: cross-channel deltas among perception +
+ *  controls, temporal deltas of every channel, and cross-time
+ *  perception(t) minus control(t-1) differences. */
+export const INTERNAL_DYNAMICS_DELTA_TERMS: readonly DeltaTermSpec[] =
+  MAP.bank("dynamics_internal").terms;
+
+/** Dynamics features: internal deltas plus the same goal deltas. */
 export const DYNAMICS_DELTA_TERMS: readonly DeltaTermSpec[] = [
-  ...crossChannelTerms(DELTA_CHANNELS),
-  ...temporalTerms(DELTA_CHANNELS, 1),
-  ...temporalCrossTerms(DELTA_PERCEPTION_KEYS, DELTA_CONTROL_KEYS, 1),
+  ...INTERNAL_DYNAMICS_DELTA_TERMS,
+  ...GOAL_DELTA_TERMS,
 ];
 
 export const PATTERN_CONTEXT_LENGTH = 12;
@@ -145,6 +153,10 @@ export interface LessonSample {
   readonly previousPerception: readonly number[] | null;
   /** Normalized perception after one 20 ms application of the command. */
   readonly nextPerception: readonly number[];
+  /** Desired/goal channel values at this tick (DELTA_GOAL_KEYS order). */
+  readonly goals: readonly (number | null)[];
+  /** Desired/goal values at the previous tick, for goal temporal deltas. */
+  readonly previousGoals: readonly (number | null)[] | null;
   /** Delta-only policy input: cross/temporal differences + reference errors. */
   readonly pattern: readonly number[];
   /** Delta-only dynamics input: perception + control differences at t. */
@@ -160,26 +172,30 @@ export interface LessonDataset {
 }
 
 /** Normalize a physical lever command to the regressor's [-1, 1] range. */
-export function normalizedControl(channel: number, value: number): number {
-  const [low, high] = SURFACE_LIMITS[channel];
+export function normalizedControl(channel: number, value: number,
+                                  map: TensorMap = TENSOR_MAP): number {
+  const [low, high] = map.outputs[channel]?.limit
+    ?? SURFACE_LIMITS[channel];
   return Math.max(-1.0, Math.min(1.0,
     2.0 * (value - low) / (high - low) - 1.0));
 }
 
-export function normalizedControls(controls: ArrayLike<number>): number[] {
-  return Array.from({ length: SERVO_CHANNELS }, (_, channel) =>
-    normalizedControl(channel, controls[channel]));
+export function normalizedControls(controls: ArrayLike<number>,
+                                   map: TensorMap = TENSOR_MAP): number[] {
+  return Array.from({ length: map.outputs.length }, (_, channel) =>
+    normalizedControl(channel, controls[channel], map));
 }
 
 /** Read the requested perception inputs in a stable normalized order. */
-export function perceptionFromFrame(frame: SensorFrame): number[] {
-  return PERCEPTION_SENSORS.map((name, index) => {
-    const reading = frame.get(name);
+export function perceptionFromFrame(frame: SensorFrame,
+                                    map: TensorMap = TENSOR_MAP): number[] {
+  const channels = [...map.inputs.instruments, ...map.inputs.tactile];
+  return channels.map((channel) => {
+    const reading = frame.get(channel.sensor);
     // Missing tactile sensors are an honest neutral fixture value here;
     // the live ControlsTensor continues to report them as unknown.
     return reading === undefined || !reading.valid ? 0.0
-      : Math.max(-1.0, Math.min(1.0, reading.value
-        / PERCEPTION_SCALES[index]));
+      : Math.max(-1.0, Math.min(1.0, reading.value / channel.scale));
   });
 }
 
@@ -208,16 +224,81 @@ function bounded(value: number, scale: number): number {
 }
 
 function channelSnapshot(perception: readonly number[],
-                        controls: readonly number[]):
-  Record<string, number | null> {
+                        controls: readonly number[],
+                        goals: readonly (number | null)[] | null,
+                        map: TensorMap): Record<string, number | null> {
   const snapshot: Record<string, number | null> = {};
-  DELTA_PERCEPTION_KEYS.forEach((key, index) => {
+  const perceptionKeys = [
+    ...map.inputs.instruments, ...map.inputs.tactile,
+  ].map((channel) => channel.id);
+  perceptionKeys.forEach((key, index) => {
     snapshot[key] = perception[index] ?? null;
   });
-  DELTA_CONTROL_KEYS.forEach((key, index) => {
-    snapshot[key] = controls[index] ?? null;
+  map.outputs.forEach((output, index) => {
+    snapshot[output.id] = controls[index] ?? null;
   });
+  if (goals !== null) {
+    map.inputs.goal.forEach((goal, index) => {
+      snapshot[goal.id] = goals[index] ?? null;
+    });
+  }
   return snapshot;
+}
+
+function patternField(pattern: ElementPattern, field: string): number | null {
+  const value = (pattern as unknown as Record<string, unknown>)[field];
+  return typeof value === "number" ? value : null;
+}
+
+function patternFlag(pattern: ElementPattern, field: string | undefined): boolean {
+  if (field === undefined) {
+    return true;
+  }
+  return (pattern as unknown as Record<string, unknown>)[field] === true;
+}
+
+/** Desired parameters expressed in the same normalised units as the
+ *  actual perception/control channels. A goal channel is null when the
+ *  current element does not command that parameter. */
+function goalValuesFrom(perception: readonly number[], pattern: ElementPattern,
+                        map: TensorMap): (number | null)[] {
+  const perceptionKeys = [
+    ...map.inputs.instruments, ...map.inputs.tactile,
+  ].map((channel) => channel.id);
+  const throttleIndex = map.outputs.findIndex(
+    (output) => output.channel === "throttle");
+  return map.inputs.goal.map((goal) => {
+    if (goal.source === "throttleBase") {
+      return normalizedControl(throttleIndex >= 0 ? throttleIndex : 3,
+        pattern.throttleBase, map);
+    }
+    const actualIndex = perceptionKeys.indexOf(goal.actual);
+    const error = goal.error === undefined
+      ? null : patternField(pattern, goal.error);
+    if (actualIndex < 0 || !patternFlag(pattern, goal.has)
+        || error === null || goal.scale === undefined) {
+      return null;
+    }
+    return (perception[actualIndex] ?? 0) + error / goal.scale;
+  });
+}
+
+function mapTerms(map: TensorMap): {
+  pattern: readonly DeltaTermSpec[];
+  dynamics: readonly DeltaTermSpec[];
+} {
+  const policy = map.tensors.ServoPolicyTensor;
+  const inputAxis = policy?.spec.axes.find((axis) =>
+    axis.kind === "delta_bank");
+  const patternBankIds = inputAxis?.bank === undefined
+    ? ["pattern_internal", "goal"]
+    : typeof inputAxis.bank === "string"
+      ? [inputAxis.bank] : inputAxis.bank;
+  const goal = map.bank("goal").terms;
+  return {
+    pattern: patternBankIds.flatMap((id) => [...map.bank(id).terms]),
+    dynamics: [...map.bank("dynamics_internal").terms, ...goal],
+  };
 }
 
 /** Flatten one pattern sample into the delta-only policy input:
@@ -281,25 +362,30 @@ export function dynamicsFeaturesFor(
   controls: readonly number[],
   previousPerception: readonly number[] | null,
   previousControls: readonly number[],
+  goals: readonly (number | null)[] | null = null,
+  previousGoals: readonly (number | null)[] | null = null,
+  map: TensorMap = TENSOR_MAP,
 ): number[] {
-  const current = channelSnapshot(perception, controls);
+  const current = channelSnapshot(perception, controls, goals, map);
   const previous = previousPerception === null ? null
-    : channelSnapshot(previousPerception, previousControls);
-  return evaluateDeltaTerms(DYNAMICS_DELTA_TERMS, current, previous)
+    : channelSnapshot(previousPerception, previousControls, previousGoals, map);
+  return evaluateDeltaTerms(mapTerms(map).dynamics, current, previous)
     .map((value) => (value ?? 0.0) * DELTA_FEATURE_SCALE);
 }
 
-/** Chain rule from a dynamics feature gradient to the four current
- *  control channels: each delta term contributes +g to its left channel
- *  and -g to its lag-0 right channel. */
+/** Chain rule from a dynamics feature gradient to the current control
+ *  channels: each delta term contributes +g to its left channel and -g
+ *  to its lag-0 right channel. */
 export function dynamicsControlGradient(
   dFeatures: readonly number[],
+  map: TensorMap = TENSOR_MAP,
 ): number[] {
-  const dControls = new Array<number>(SERVO_CHANNELS).fill(0.0);
-  for (let index = 0; index < DYNAMICS_DELTA_TERMS.length; index++) {
-    const term = DYNAMICS_DELTA_TERMS[index];
+  const controlKeys = map.outputs.map((output) => output.id);
+  const dControls = new Array<number>(map.outputs.length).fill(0.0);
+  const terms = mapTerms(map).dynamics;
+  for (let index = 0; index < terms.length; index++) {
+    const term = terms[index];
     const gradient = dFeatures[index] ?? 0.0;
-    const controlKeys: readonly string[] = DELTA_CONTROL_KEYS;
     const scaled = gradient * DELTA_FEATURE_SCALE;
     const leftControl = controlKeys.indexOf(term.left);
     if (leftControl >= 0) {
@@ -317,32 +403,41 @@ export function dynamicsControlGradient(
 
 /** Fly the instructor once, recording EVERY 20 ms transition. */
 export function buildLessonDataset(school: FlightSchool, lessonName: string,
-                                   ticks = 200): LessonDataset {
+                                   ticks = 200,
+                                   map: TensorMap = TENSOR_MAP): LessonDataset {
   const lesson = school.lessons.get(lessonName);
   if (lesson === undefined) {
     throw new Error(`lesson-samples: unknown lesson ${lessonName}`);
   }
   const twin = new InstructorTwin(lesson);
   const samples: LessonSample[] = [];
-  const patternDeltifier = new Deltifier(PATTERN_DELTA_TERMS);
+  const terms = mapTerms(map);
+  const patternDeltifier = new Deltifier(terms.pattern);
+  const perceptionKeys = [
+    ...map.inputs.instruments, ...map.inputs.tactile,
+  ].map((channel) => channel.id);
+  const pitchIndex = perceptionKeys.indexOf("pitch");
+  const labels = map.outputs.map((output) => output.label);
   let previousPerception: readonly number[] | null = null;
   let previousControls: readonly number[] = normalizedControls(
-    twin.hand.commands);
+    twin.hand.commands, map);
+  let previousGoals: readonly (number | null)[] | null = null;
   for (let tick = 0; tick < ticks && twin.flying; tick++) {
     const decision = twin.observe();
     const before = observeLessonFrame(twin, school, lessonName, tick);
     const leverBefore = Array.from(twin.hand.commands);
     const phaseIndex = twin.cursor.index;
     const phaseTicks = twin.cursor.ticks;
-    const perception = perceptionFromFrame(before);
-    const previousControlsNormalized = normalizedControls(leverBefore);
+    const perception = perceptionFromFrame(before, map);
+    const previousControlsNormalized = normalizedControls(leverBefore, map);
     const pattern = twin.cursor.current.pattern(
       twin.cursor.readings(twin.aircraft.body), twin.cursor);
+    const goals = goalValuesFrom(perception, pattern, map);
     const patternObservation = patternDeltifier.observe(tick,
-      channelSnapshot(perception, previousControlsNormalized));
+      channelSnapshot(perception, previousControlsNormalized, goals, map));
     twin.step(school);
     const appliedControls = Array.from(twin.hand.commands);
-    const appliedNormalized = normalizedControls(appliedControls);
+    const appliedNormalized = normalizedControls(appliedControls, map);
     const after = observeLessonFrame(twin, school, lessonName, tick + 1);
     samples.push({
       features: featuresFromFrame(before),
@@ -353,18 +448,21 @@ export function buildLessonDataset(school: FlightSchool, lessonName: string,
       phaseTicks,
       perception,
       previousPerception,
-      nextPerception: perceptionFromFrame(after),
+      nextPerception: perceptionFromFrame(after, map),
+      goals,
+      previousGoals,
       pattern: patternVector(
-        patternObservation.vector(PATTERN_DELTA_TERMS)
+        patternObservation.vector(terms.pattern)
           .map((value) => value * DELTA_FEATURE_SCALE),
-        pattern, perception[4]),
+        pattern, perception[pitchIndex >= 0 ? pitchIndex : 4] ?? 0),
       dynamicsFeatures: dynamicsFeaturesFor(
         perception, appliedNormalized, previousPerception,
-        previousControls),
+        previousControls, goals, previousGoals, map),
       actions: Array.from(decision.actions),
     });
     previousPerception = perception;
     previousControls = appliedNormalized;
+    previousGoals = goals;
   }
-  return { lesson: lessonName, labels: CONTROL_LABELS, samples };
+  return { lesson: lessonName, labels, samples };
 }

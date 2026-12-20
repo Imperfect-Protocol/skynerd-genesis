@@ -27,6 +27,8 @@ import "./brain-gap-experiments.test.js";
 import "./brain-ux-monitor.test.js";
 import "./brain-control-chart.test.js";
 import "./brain-delta.test.js";
+import "./brain-tensor-map.test.js";
+import "./brain-tensor-map-fuzz.test.js";
 import "./brain-gpu.test.js";
 import "./brain-hybrid-pretrain.test.js";
 import "./brain-comprehensive-e2e.test.js";

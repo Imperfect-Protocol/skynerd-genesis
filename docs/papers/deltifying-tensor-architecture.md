@@ -126,7 +126,115 @@ bias. The network never receives an absolute reading as a feature; the
 only place an absolute value re-enters is as the physical base of the
 residual skip connection in the dynamics model (Section 5).
 
-### 2.4 Delta rule tensors
+### 2.4 What exactly are the differences?
+
+Let the normalised channel universe be:
+
+- instruments $\mathcal{I} = \{\mathrm{asi},\mathrm{vsi},\mathrm{alt},
+  \mathrm{head},\mathrm{pitch},\mathrm{bank},\mathrm{rpm}\}$;
+- tactile feedback $\mathcal{T} = \{\mathrm{tactile\_x},
+  \mathrm{tactile\_y},\mathrm{tactile\_r}\}$;
+- control feedback $\mathcal{U} = \{\mathrm{control\_x},
+  \mathrm{control\_y},\mathrm{control\_rudder},\mathrm{control\_throttle}\}$;
+- desired parameters $\mathcal{G} = \{\mathrm{goal\_asi},
+  \mathrm{goal\_vsi},\mathrm{goal\_head},\mathrm{goal\_pitch},
+  \mathrm{goal\_bank},\mathrm{goal\_throttle}\}$;
+- phase/step context $\mathcal{P}$: a categorical element/phase id
+  (possibly several parallel phases/steps), used as a gate/context, not
+  as an absolute numeric reading.
+
+The brain acts only on these difference families:
+
+1. **Internal cross-channel** — same moment, two system channels:
+   $$
+   \Delta^{\mathrm{int}}_{ij}(t) = x_i(t) - x_j(t),
+   \qquad i < j \in \mathcal{I}\cup\mathcal{T}\cup\mathcal{U}.
+   $$
+   Examples: `pitch - bank`, `asi - vsi`, `tactile_y - control_y`.
+
+2. **Internal temporal** — same channel, two moments:
+   $$
+   \Delta^{\mathrm{int}}_{i,\ell}(t) = x_i(t) - x_i(t-\ell),
+   \qquad i \in \mathcal{I}\cup\mathcal{T}\cup\mathcal{U}.
+   $$
+   Examples: `pitch(t)-pitch(t-1)`, `control_throttle(t)-control_throttle(t-1)`.
+
+3. **Internal cross-time cross-channel** — two channels, two moments:
+   $$
+   \Delta^{\mathrm{int}}_{i,j,\ell}(t) = x_i(t) - x_j(t-\ell).
+   $$
+   Example: current perception minus previous control.
+
+4. **Goal delta** — actual minus desired parameter:
+   $$
+   \Delta^{\mathrm{goal}}_{A}(t) = x_A(t) - g_A(t),
+   \qquad (x_A,g_A) \in \{(\mathrm{asi},\mathrm{goal\_asi}),
+   (\mathrm{vsi},\mathrm{goal\_vsi}),(\mathrm{head},\mathrm{goal\_head}),
+   (\mathrm{pitch},\mathrm{goal\_pitch}),(\mathrm{bank},\mathrm{goal\_bank}),
+   (\mathrm{control\_throttle},\mathrm{goal\_throttle})\}.
+   $$
+
+5. **Goal temporal** — change of the desired parameter itself:
+   $$
+   \Delta^{\mathrm{goal}}_{g,\ell}(t) = g(t) - g(t-\ell).
+   $$
+
+No absolute instrument value is ever a feature. The only non-difference
+input is the categorical phase/step context, which selects the active
+policy bank and gates the "what next" rules; phase transitions themselves
+are driven by goal deltas crossing thresholds (for example, airspeed
+goal delta crossing zero ends the takeoff roll and enters rotate).
+
+The configurable tensor map (`config/learning/tensor-map-default.json`)
+declares this channel universe, the delta banks, each tensor's rank and
+axes, and the connections: `GoalDeltaTensor` ("what") and
+`InternalDeltaTensor` ("how") both feed `ServoPolicyTensor`
+(rank 2, `outputs x input_deltas`), whose outputs are Steering X,
+Steering Y, Rudder and Throttle. Because the map is data
+(`loadTensorMap` / `defineTensorMap`), configurations can be fuzzed:
+`src/app/tensor-map-fuzz.ts` mutates channel subsets, delta families,
+goal pairs and what/how wiring, validates each map, trains on a headless
+lesson simulation, and ranks variants by final AI-vs-instructor servo
+line alignment.
+
+### 2.5 Goal deltas: what vs how
+
+Internal system deltas are not the only differences that matter. The
+brain also needs differences from **desired parameters** (the goal):
+
+$$
+\Delta^{\mathrm{goal}}_{A,g}(t) = x_A(t) - g_A(t),
+$$
+
+and temporal changes of the desired parameters themselves:
+
+$$
+\Delta^{\mathrm{goal\text{-}temp}}_{g,\ell}(t)
+= g(t) - g(t-\ell).
+$$
+
+The two delta groups have distinct jobs:
+
+- **Internal deltas** — cross-channel and temporal differences among
+  measured readings, tactile feedback and control positions — describe
+  **how** the system is moving.
+- **Goal deltas** — actual minus desired pitch, bank, airspeed, vertical
+  speed, heading and throttle — describe **what** still needs to happen
+  next. Thresholded goal deltas are the natural inputs to the
+  intention/element rules (`when desired - actual > C then choose K`),
+  while internal deltas shape the execution/servo response.
+
+In the lesson feature bank the desired channels are normalised to the
+same units as their actual counterparts and derived from the instructor's
+reference errors (`desired = current + error`): `goal_asi`, `goal_vsi`,
+`goal_head`, `goal_pitch`, `goal_bank`, `goal_throttle`. Each delta term
+carries a `group` tag (`"goal"` or internal/undefined) so consumers can
+route goal deltas to the "what" path and internal deltas to the "how"
+path. Goal deltas are appended to both the pattern and dynamics delta
+banks, giving $69 + 12 = 81$ delta terms (plus 12 context terms) for the
+policy and $145 + 12 = 157$ delta terms for dynamics.
+
+### 2.6 Delta rule tensors
 
 A rule is specified by
 

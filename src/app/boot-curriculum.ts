@@ -329,7 +329,8 @@ export function evaluateLesson(
     }
     const predictedNext = entry.dynamics.predict(
       dynamicsFeaturesFor(sample.perception, predictedControls,
-        sample.previousPerception, normalizedControls(sample.previousControls)),
+        sample.previousPerception, normalizedControls(sample.previousControls),
+        sample.goals, sample.previousGoals),
       sample.perception);
     for (let index = 0; index < SECONDARY_PERCEPTION_COUNT; index++) {
       const error = predictedNext[index] - sample.nextPerception[index];
@@ -399,7 +400,8 @@ export function evaluateLessonE2E(
     }
     const predictedNext = entry.dynamics.predict(
       dynamicsFeaturesFor(sample.perception, predictedControls,
-        sample.previousPerception, normalizedControls(sample.previousControls)),
+        sample.previousPerception, normalizedControls(sample.previousControls),
+        sample.goals, sample.previousGoals),
       sample.perception);
     for (let index = 0; index < SECONDARY_PERCEPTION_COUNT; index++) {
       const scale = index === 3 ? Math.PI : index === 5 ? 0.7 : 1.0;
@@ -457,7 +459,7 @@ export function runLessonExamples(
     const previousControls = normalizedControls(sample.previousControls);
     const predictedDynamicsInput = dynamicsFeaturesFor(
       sample.perception, predictedControls, sample.previousPerception,
-      previousControls);
+      previousControls, sample.goals, sample.previousGoals);
     const secondaryError = entry.dynamics.outputError(predictedDynamicsInput,
       sample.perception, sample.nextPerception);
     // ASI/VSI/ALT/HEAD/PITCH/BANK/RPM constrain the policy. Tactile axes
@@ -480,7 +482,7 @@ export function runLessonExamples(
     // the student's possibly wrong controls.
     const actualDynamicsInput = dynamicsFeaturesFor(
       sample.perception, targetControls, sample.previousPerception,
-      previousControls);
+      previousControls, sample.goals, sample.previousGoals);
     dynamicsEntries.push({ features: actualDynamicsInput,
       dOutput: entry.dynamics.outputError(actualDynamicsInput,
         sample.perception, sample.nextPerception) });
