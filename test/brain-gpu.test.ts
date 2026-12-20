@@ -84,7 +84,9 @@ class FakeBuffer implements WgpuBufferLike {
 
 class FakeDevice implements WgpuDeviceLike {
   readonly buffers: FakeBuffer[] = [];
-  readonly writeBuffers: Array<{ buffer: WgpuBufferLike; bytes: number }> = [];
+  readonly writeBuffers: Array<{
+    buffer: WgpuBufferLike; bytes: number; data: ArrayBufferView;
+  }> = [];
   readonly dispatches: Array<{ x: number; y: number; z: number }> = [];
   readonly shaderModules: string[] = [];
   readonly pendingMaps: Array<{ resolve: () => void; reject: (e: unknown) => void }> = [];
@@ -104,7 +106,7 @@ class FakeDevice implements WgpuDeviceLike {
     this.queue = {
       writeBuffer: (buffer: WgpuBufferLike, _offset: number,
                    data: ArrayBufferView) => {
-        this.writeBuffers.push({ buffer, bytes: data.byteLength });
+        this.writeBuffers.push({ buffer, bytes: data.byteLength, data });
       },
       submit: (_commandBuffers: readonly WgpuCommandBufferLike[]) => {
         this.submits += 1;
@@ -340,6 +342,69 @@ section("pipeline ring overlaps submissions and applies backpressure");
   check("all pipelined jobs resolve after their readbacks complete",
     results.length === 3 && results.every((entry) => entry.length === 1)
     && stats.jobsCompleted === 3 && stats.fallbacks === 0);
+}
+
+section("weighted fair scheduling keeps fast loops from starving slow ones");
+{
+  const { snapshot } = testModel();
+  const run = async (fairness: "fifo" | "weighted-fair"):
+    Promise<number[]> => {
+    const fake = new FakeDevice();
+    const engine = new GpuTensorEngine({
+      device: fake, pipelineDepth: 1, maxSamplesPerFlush: 1, fairness,
+    });
+    engine.registerMlp(mlpModelFromSnapshot("classifier", snapshot));
+    const start = fake.writeBuffers.length;
+    const jobs = [];
+    for (let i = 0; i < 20; i++) {
+      const input = new Array<number>(8).fill(1.0);
+      jobs.push(engine.inferMlp("classifier", [input], { client: "fast" }));
+    }
+    const slowInput = new Array<number>(8).fill(-1.0);
+    jobs.push(engine.inferMlp("classifier", [slowInput], { client: "slow" }));
+    await Promise.all(jobs);
+    const inputs = fake.writeBuffers.slice(start)
+      .map((write) => write.data)
+      .filter((data): data is Float32Array => data instanceof Float32Array)
+      .map((data) => data[0]);
+    return inputs;
+  };
+  const fairOrder = await run("weighted-fair");
+  const fifoOrder = await run("fifo");
+  check("fair scheduler serves the slow client within the first two flushes",
+    fairOrder.length === 21
+    && fairOrder.slice(0, 2).includes(-1.0));
+  check("FIFO lets the fast client run ahead of the slow one",
+    fifoOrder.length === 21
+    && fifoOrder.slice(0, 2).every((value) => value === 1.0)
+    && fifoOrder[20] === -1.0);
+
+  const fake = new FakeDevice();
+  const engine = new GpuTensorEngine({
+    device: fake, pipelineDepth: 1, maxSamplesPerFlush: 4,
+  });
+  engine.registerMlp(mlpModelFromSnapshot("classifier", snapshot));
+  const start = fake.writeBuffers.length;
+  const jobs = [];
+  for (let i = 0; i < 4; i++) {
+    jobs.push(engine.inferMlp("classifier",
+      [new Array<number>(8).fill(1.0)], { client: "heavy", weight: 3 }));
+  }
+  for (let i = 0; i < 4; i++) {
+    jobs.push(engine.inferMlp("classifier",
+      [new Array<number>(8).fill(-1.0)], { client: "light", weight: 1 }));
+  }
+  await Promise.all(jobs);
+  const firstInput = fake.writeBuffers.slice(start)
+    .map((write) => write.data)
+    .find((data): data is Float32Array => data instanceof Float32Array);
+  const batch = firstInput === undefined ? 0 : firstInput.length / 8;
+  const firstFeatureRow = firstInput === undefined ? []
+    : Array.from({ length: batch }, (_, sample) => firstInput[sample]);
+  const heavyCount = firstFeatureRow.filter((value) => value === 1.0).length;
+  const lightCount = firstFeatureRow.filter((value) => value === -1.0).length;
+  check("client weights allocate a 3:1 share of the first flush",
+    batch === 4 && heavyCount === 3 && lightCount === 1);
 }
 
 section("device map failure falls back to CPU deterministically");

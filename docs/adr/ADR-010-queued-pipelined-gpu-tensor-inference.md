@@ -19,6 +19,11 @@ Implement `src/brain/gpu/` as a queued GPU inference engine:
 - **Queue + scheduler:** callers enqueue MLP, sparse CSR SpMV and
   delta-rule jobs; the engine groups compatible jobs into small batches
   and schedules them in flushes.
+- **Fairness:** per-client queues with weighted fair allocation
+  (`allocated / weight` ratio), rotating round-robin ties, and a
+  starvation guard (`maxStarvationFlushes`, default 4); `fairness: "fifo"`
+  remains available for comparison. Callers pass `{ client, weight }` per
+  job so fast loops cannot starve slow ones.
 - **Pipelining:** a ring of 2–3 pipeline slots overlaps upload/compute
   with asynchronous staging readback; backpressure waits for a free slot
   instead of growing GPU memory without bound.

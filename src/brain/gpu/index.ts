@@ -4,7 +4,8 @@
  */
 export {
   GpuTensorEngine, mlpModelFromSnapshot,
-  type GpuDeltaRule, type GpuDeltaRuleBank, type GpuMlpModel,
+  type GpuDeltaRule, type GpuDeltaRuleBank, type GpuFairnessPolicy,
+  type GpuJobOptions, type GpuMlpModel,
   type GpuTensorEngineOptions, type GpuTensorStats, type MlpSnapshotLike,
 } from "./engine.js";
 export {

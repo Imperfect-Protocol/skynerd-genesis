@@ -10,14 +10,19 @@
 - Kernels: MLP uses `@workgroup_size(64)`, one sample per invocation,
   workgroup-shared weights for models <= 8 KiB; sparse CSR SpMV uses
   row-tiled 2D dispatch; delta rules use flat `(sample, rule)` tiling.
+- **Fairness:** per-client queues with weighted fair allocation
+  (`{ client, weight }` per job), rotating round-robin ties and a
+  `maxStarvationFlushes` guard (default 4); `fairness: "fifo"` remains
+  available. Fast producer loops cannot starve slower ones.
 - `PretrainedBrain.attachGpu(engine)` registers frozen classifiers once;
   `probabilitiesAsync(task, frame)` queues inference. The browser app
   attaches the engine to the renderer's existing `GpuDevice` device.
 - Tests: `test/brain-gpu.test.ts` — CPU-fallback MLP parity, CSR sparse
   parity/compression, delta-rule sigmoid parity, WGSL checks, resident
-  weights/buffer reuse, 2-slot pipeline backpressure, map-failure
-  fallback, `PretrainedBrain` async parity. Full suite: **786 checks
-  passed, 0 failed**.
+  weights/buffer reuse, 2-slot pipeline backpressure, weighted fairness
+  vs FIFO and 3:1 client weights, map-failure fallback,
+  `PretrainedBrain` async parity. Full suite: **789 checks passed,
+  0 failed**.
 - Design white paper: `docs/papers/gpu-tensor-inference.md`; ADR:
   `docs/adr/ADR-010-queued-pipelined-gpu-tensor-inference.md`.
 

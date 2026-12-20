@@ -5,8 +5,10 @@
  * bank). The scheduler groups compatible jobs into small batches, keeps
  * model weights resident on the GPU, records all dispatches of a flush in
  * ONE command encoder, and rotates a ring of pipeline slots so upload,
- * GPU compute and staging readback overlap. When WebGPU is absent or the
- * device is lost, the same queue runs the deterministic CPU reference.
+ * GPU compute and staging readback overlap. Per-client weighted fair
+ * scheduling (plus a starvation guard) keeps fast producer loops from
+ * monopolising the queue. When WebGPU is absent or the device is lost,
+ * the same queue runs the deterministic CPU reference.
  */
 import {
   BUF, MAP_READ, STAGE_COMPUTE,
@@ -80,12 +82,28 @@ export interface GpuDeltaRuleBank {
   readonly rules: readonly GpuDeltaRule[];
 }
 
+export type GpuFairnessPolicy = "fifo" | "weighted-fair";
+
 export interface GpuTensorEngineOptions {
   readonly device?: WgpuDeviceLike | null;
   /** Number of pipeline slots (in-flight flushes). Default 2, max 3 useful. */
   readonly pipelineDepth?: number;
   /** Maximum samples packed into one flush. Default 256. */
   readonly maxSamplesPerFlush?: number;
+  /** Queue scheduling policy. Default "weighted-fair": every active client
+   *  gets a weighted share of each flush (and a starvation guard), so a
+   *  fast producer loop cannot monopolise the queue. */
+  readonly fairness?: GpuFairnessPolicy;
+  /** A waiting client is boosted to at least one sample per flush after
+   *  this many skipped flushes. Default 4. */
+  readonly maxStarvationFlushes?: number;
+}
+
+export interface GpuJobOptions {
+  /** Fair-queue client/source id. Default "default". */
+  readonly client?: string;
+  /** Positive relative weight for the client (default 1). */
+  readonly weight?: number;
 }
 
 export interface GpuTensorStats {
@@ -107,6 +125,9 @@ type JobKind = "mlp" | "sparse" | "deltaRules";
 interface Job {
   readonly kind: JobKind;
   readonly modelId: string;
+  readonly client: string;
+  readonly sequence: number;
+  readonly enqueuedFlush: number;
   readonly totalSamples: number;
   readonly inputs?: readonly (readonly number[])[];
   readonly observations?: readonly (readonly (number | null)[])[];
@@ -306,6 +327,8 @@ export class GpuTensorEngine {
   private gpuAvailable: boolean;
   private readonly pipelineDepth: number;
   private readonly maxSamplesPerFlush: number;
+  private readonly fairness: GpuFairnessPolicy;
+  private readonly maxStarvationFlushes: number;
   private readonly mlps = new Map<string, RegisteredMlp>();
   private readonly sparse = new Map<string, RegisteredSparse>();
   private readonly deltas = new Map<string, RegisteredDelta>();
@@ -314,13 +337,19 @@ export class GpuTensorEngine {
   private deltaPipeline: WgpuComputePipelineLike | null = null;
   private deltaLayout: WgpuBindGroupLayoutLike | null = null;
   private readonly slots: PipelineSlot[] = [];
-  private readonly queue: Job[] = [];
+  private readonly clientQueues = new Map<string, Job[]>();
+  private readonly clientOrder: string[] = [];
+  private readonly clientWeights = new Map<string, number>();
   private readonly pumpWaiters: Array<() => void> = [];
   private readonly idleWaiters: Array<() => void> = [];
   private readonly slotWaiters: Array<(slot: PipelineSlot) => void> = [];
   private pumping = false;
   private pumpScheduled = false;
   private inFlight = 0;
+  private queuedJobs = 0;
+  private sequence = 0;
+  private flushCounter = 0;
+  private fairCursor = 0;
   private readonly counters = {
     jobsEnqueued: 0, jobsCompleted: 0, flushes: 0, dispatches: 0,
     samples: 0, bytesUploaded: 0, bytesReadback: 0, maxInFlight: 0,
@@ -334,6 +363,9 @@ export class GpuTensorEngine {
       Math.floor(options.pipelineDepth ?? 2)));
     this.maxSamplesPerFlush = Math.max(1,
       Math.floor(options.maxSamplesPerFlush ?? 256));
+    this.fairness = options.fairness ?? "weighted-fair";
+    this.maxStarvationFlushes = Math.max(0,
+      Math.floor(options.maxStarvationFlushes ?? 4));
     if (this.device !== null) {
       for (let index = 0; index < this.pipelineDepth; index++) {
         this.slots.push({ index, busy: false, resources: new Map() });
@@ -461,7 +493,8 @@ export class GpuTensorEngine {
   }
 
   inferMlp(modelId: string,
-           inputs: readonly (readonly number[])[]): Promise<Float32Array[]> {
+           inputs: readonly (readonly number[])[],
+           options: GpuJobOptions = {}): Promise<Float32Array[]> {
     const registered = this.mlps.get(modelId);
     if (registered === undefined) {
       return Promise.reject(new Error(`gpu-tensor: unknown MLP ${modelId}`));
@@ -473,11 +506,12 @@ export class GpuTensorEngine {
           + `inputs, got ${input.length}`));
       }
     }
-    return this.enqueue("mlp", modelId, inputs, undefined);
+    return this.enqueue("mlp", modelId, inputs, undefined, options);
   }
 
   inferSparse(id: string,
-              vectors: readonly (readonly number[])[]): Promise<Float32Array[]> {
+              vectors: readonly (readonly number[])[],
+              options: GpuJobOptions = {}): Promise<Float32Array[]> {
     const registered = this.sparse.get(id);
     if (registered === undefined) {
       return Promise.reject(new Error(`gpu-tensor: unknown sparse ${id}`));
@@ -489,11 +523,12 @@ export class GpuTensorEngine {
           + `columns, got ${vector.length}`));
       }
     }
-    return this.enqueue("sparse", id, vectors, undefined);
+    return this.enqueue("sparse", id, vectors, undefined, options);
   }
 
   inferDeltaRules(id: string,
-                  observations: readonly (readonly (number | null)[])[]):
+                  observations: readonly (readonly (number | null)[])[],
+                  options: GpuJobOptions = {}):
     Promise<Float32Array[]> {
     const registered = this.deltas.get(id);
     if (registered === undefined) {
@@ -506,14 +541,14 @@ export class GpuTensorEngine {
           + `terms, got ${observation.length}`));
       }
     }
-    return this.enqueue("deltaRules", id, undefined, observations);
+    return this.enqueue("deltaRules", id, undefined, observations, options);
   }
 
   /** Wait until every queued job has been submitted and every in-flight
    *  flush has completed its readback. */
   async drain(): Promise<void> {
     this.schedulePump();
-    while (this.queue.length > 0 || this.pumping) {
+    while (this.hasQueued() || this.pumping) {
       await new Promise<void>((resolve) => {
         this.pumpWaiters.push(resolve);
       });
@@ -527,23 +562,53 @@ export class GpuTensorEngine {
 
   private enqueue(kind: JobKind, modelId: string,
                   inputs: readonly (readonly number[])[] | undefined,
-                  observations: readonly (readonly (number | null)[])[] | undefined):
-    Promise<Float32Array[]> {
+                  observations: readonly (readonly (number | null)[])[] | undefined,
+                  options: GpuJobOptions = {}): Promise<Float32Array[]> {
     const total = inputs?.length ?? observations?.length ?? 0;
     return new Promise<Float32Array[]>((resolve, reject) => {
       if (total === 0) {
         resolve([]);
         return;
       }
+      const client = options.client ?? "default";
+      if (client.length === 0) {
+        reject(new Error("gpu-tensor: client id must be non-empty"));
+        return;
+      }
+      if (options.weight !== undefined
+          && (!Number.isFinite(options.weight) || options.weight <= 0)) {
+        reject(new Error("gpu-tensor: client weight must be positive"));
+        return;
+      }
+      if (options.weight !== undefined) {
+        this.clientWeights.set(client, options.weight);
+      }
+      let queue = this.clientQueues.get(client);
+      if (queue === undefined) {
+        queue = [];
+        this.clientQueues.set(client, queue);
+        this.clientOrder.push(client);
+      }
+      if (!this.clientWeights.has(client)) {
+        this.clientWeights.set(client, 1.0);
+      }
       const job: Job = {
-        kind, modelId, totalSamples: total, inputs, observations,
+        kind, modelId, client, sequence: this.sequence,
+        enqueuedFlush: this.flushCounter,
+        totalSamples: total, inputs, observations,
         results: new Array<Float32Array | undefined>(total),
         resolve, reject, cursor: 0, completedSamples: 0,
       };
+      this.sequence += 1;
+      queue.push(job);
+      this.queuedJobs += 1;
       this.counters.jobsEnqueued += 1;
-      this.queue.push(job);
       this.schedulePump();
     });
+  }
+
+  private hasQueued(): boolean {
+    return this.queuedJobs > 0;
   }
 
   private schedulePump(): void {
@@ -563,10 +628,10 @@ export class GpuTensorEngine {
     }
     this.pumping = true;
     try {
-      while (this.queue.length > 0) {
+      while (this.hasQueued()) {
         if (this.backend === "webgpu") {
           const slot = await this.acquireSlot();
-          if (this.queue.length === 0) {
+          if (!this.hasQueued()) {
             this.releaseSlot(slot);
             break;
           }
@@ -593,56 +658,214 @@ export class GpuTensorEngine {
         }
       }
     } catch (error) {
-      for (const job of this.queue.splice(0)) {
-        job.reject(error);
+      for (const queue of this.clientQueues.values()) {
+        for (const job of queue.splice(0)) {
+          job.reject(error);
+        }
       }
+      this.queuedJobs = 0;
     } finally {
       this.pumping = false;
       const waiters = this.pumpWaiters.splice(0);
       for (const resolve of waiters) {
         resolve();
       }
-      if (this.queue.length > 0) {
+      if (this.hasQueued()) {
         this.schedulePump();
       }
-      if (this.queue.length === 0 && this.inFlight === 0) {
+      if (!this.hasQueued() && this.inFlight === 0) {
         this.notifyIdle();
       }
     }
   }
 
   private takeBatch(): BatchGroup[] {
+    if (this.fairness === "fifo") {
+      return this.takeBatchFifo();
+    }
     const groups = new Map<string, BatchGroup>();
+    const active = this.rotatedActiveClients();
+    if (active.length === 0) {
+      this.flushCounter += 1;
+      return [];
+    }
+    const available = new Map<string, number>();
+    for (const client of active) {
+      available.set(client, this.availableSamples(client));
+    }
+    const alloc = new Map<string, number>();
+    for (const client of active) {
+      alloc.set(client, 0);
+    }
     let budget = this.maxSamplesPerFlush;
-    let index = 0;
-    while (budget > 0 && index < this.queue.length) {
-      const job = this.queue[index];
-      const remaining = job.totalSamples - job.cursor;
-      if (remaining <= 0) {
-        this.queue.splice(index, 1);
-        continue;
+
+    // Starvation guard: a client whose oldest job has waited at least
+    // maxStarvationFlushes flushes gets one sample before weighted shares.
+    const starved = active.filter((client) => {
+      const oldest = this.clientQueues.get(client)?.[0];
+      return oldest !== undefined
+        && this.flushCounter - oldest.enqueuedFlush
+          >= this.maxStarvationFlushes;
+    });
+    for (const client of starved) {
+      if (budget <= 0) {
+        break;
       }
-      const take = Math.min(remaining, budget);
-      const key = `${job.kind}:${job.modelId}`;
-      let group = groups.get(key);
-      if (group === undefined) {
-        group = { kind: job.kind, modelId: job.modelId,
-          samples: 0, chunks: [] };
-        groups.set(key, group);
-      }
-      group.chunks.push({
-        job, start: job.cursor, count: take, groupOffset: group.samples,
-      });
-      group.samples += take;
-      job.cursor += take;
-      budget -= take;
-      if (job.cursor >= job.totalSamples) {
-        this.queue.splice(index, 1);
-      } else {
-        index += 1;
+      if ((available.get(client) ?? 0) > 0) {
+        alloc.set(client, 1);
+        budget -= 1;
       }
     }
+
+    // Weighted fair allocation: one sample at a time to the client with
+    // the smallest allocated/weight ratio (tie-break rotated order).
+    const orderIndex = new Map<string, number>();
+    active.forEach((client, index) => orderIndex.set(client, index));
+    while (budget > 0) {
+      let best: string | null = null;
+      let bestRatio = Infinity;
+      let bestIndex = Infinity;
+      for (const client of active) {
+        const used = alloc.get(client) ?? 0;
+        if (used >= (available.get(client) ?? 0)) {
+          continue;
+        }
+        const weight = this.clientWeights.get(client) ?? 1.0;
+        const ratio = used / weight;
+        const index = orderIndex.get(client) ?? 0;
+        if (ratio < bestRatio - 1e-12
+            || (Math.abs(ratio - bestRatio) <= 1e-12
+              && index < bestIndex)) {
+          best = client;
+          bestRatio = ratio;
+          bestIndex = index;
+        }
+      }
+      if (best === null) {
+        break;
+      }
+      alloc.set(best, (alloc.get(best) ?? 0) + 1);
+      budget -= 1;
+    }
+
+    for (const client of active) {
+      const take = alloc.get(client) ?? 0;
+      if (take > 0) {
+        this.takeFromClient(client, take, groups);
+      }
+    }
+    if (active.length > 0) {
+      const firstIndex = this.clientOrder.indexOf(active[0]);
+      if (firstIndex >= 0) {
+        this.fairCursor = (firstIndex + 1)
+          % Math.max(1, this.clientOrder.length);
+      }
+    }
+    this.flushCounter += 1;
     return [...groups.values()];
+  }
+
+  private takeBatchFifo(): BatchGroup[] {
+    const groups = new Map<string, BatchGroup>();
+    const jobs: Job[] = [];
+    for (const queue of this.clientQueues.values()) {
+      for (const job of queue) {
+        jobs.push(job);
+      }
+    }
+    jobs.sort((a, b) => a.sequence - b.sequence);
+    let budget = this.maxSamplesPerFlush;
+    for (const job of jobs) {
+      if (budget <= 0) {
+        break;
+      }
+      const available = job.totalSamples - job.cursor;
+      if (available <= 0) {
+        continue;
+      }
+      const take = Math.min(available, budget);
+      this.appendChunk(groups, job, job.cursor, take);
+      budget -= take;
+    }
+    this.flushCounter += 1;
+    return [...groups.values()];
+  }
+
+  private rotatedActiveClients(): string[] {
+    if (this.clientOrder.length === 0) {
+      return [];
+    }
+    const start = ((this.fairCursor % this.clientOrder.length)
+      + this.clientOrder.length) % this.clientOrder.length;
+    const rotated: string[] = [];
+    for (let offset = 0; offset < this.clientOrder.length; offset++) {
+      const client = this.clientOrder[
+        (start + offset) % this.clientOrder.length];
+      const queue = this.clientQueues.get(client);
+      if (queue !== undefined && queue.length > 0) {
+        rotated.push(client);
+      }
+    }
+    return rotated;
+  }
+
+  private availableSamples(client: string): number {
+    const queue = this.clientQueues.get(client);
+    if (queue === undefined) {
+      return 0;
+    }
+    let total = 0;
+    for (const job of queue) {
+      total += Math.max(0, job.totalSamples - job.cursor);
+    }
+    return total;
+  }
+
+  private appendChunk(groups: Map<string, BatchGroup>, job: Job,
+                      start: number, count: number): void {
+    const key = `${job.kind}:${job.modelId}`;
+    let group = groups.get(key);
+    if (group === undefined) {
+      group = { kind: job.kind, modelId: job.modelId,
+        samples: 0, chunks: [] };
+      groups.set(key, group);
+    }
+    group.chunks.push({
+      job, start, count, groupOffset: group.samples,
+    });
+    group.samples += count;
+    job.cursor += count;
+    if (job.cursor >= job.totalSamples) {
+      const queue = this.clientQueues.get(job.client);
+      if (queue !== undefined) {
+        const index = queue.indexOf(job);
+        if (index >= 0) {
+          queue.splice(index, 1);
+        }
+      }
+      this.queuedJobs -= 1;
+    }
+  }
+
+  private takeFromClient(client: string, count: number,
+                         groups: Map<string, BatchGroup>): void {
+    const queue = this.clientQueues.get(client);
+    if (queue === undefined) {
+      return;
+    }
+    let remaining = count;
+    while (remaining > 0 && queue.length > 0) {
+      const job = queue[0];
+      const available = job.totalSamples - job.cursor;
+      if (available <= 0) {
+        queue.shift();
+        this.queuedJobs -= 1;
+        continue;
+      }
+      const take = Math.min(available, remaining);
+      this.appendChunk(groups, job, job.cursor, take);
+      remaining -= take;
+    }
   }
 
   private submitCpuBatch(groups: readonly BatchGroup[]): void {
@@ -723,13 +946,13 @@ export class GpuTensorEngine {
       waiter(slot);
       return;
     }
-    if (this.inFlight === 0 && this.queue.length === 0) {
+    if (this.inFlight === 0 && !this.hasQueued()) {
       this.notifyIdle();
     }
   }
 
   private notifyIdle(): void {
-    if (this.inFlight !== 0 || this.queue.length !== 0) {
+    if (this.inFlight !== 0 || this.hasQueued()) {
       return;
     }
     const waiters = this.idleWaiters.splice(0);

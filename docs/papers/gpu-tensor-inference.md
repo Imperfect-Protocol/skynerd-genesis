@@ -378,6 +378,33 @@ rather than their sum. While the GPU executes slot $k$'s compute pass,
 the CPU can prepare and submit slot $k+1$'s commands and resolve slot
 $k-1$'s mapped results.
 
+### 5.2a Fairness policy
+
+A single FIFO queue lets a fast producer loop (for example, a high-rate
+tensor emitter) run ahead of a slower one. The scheduler therefore uses
+per-client queues with **weighted fair allocation**:
+
+- Each job may carry `{ client, weight }`; jobs without a client share the
+  `"default"` client, and weights are positive relative shares.
+- For each flush, active clients are visited in a rotating round-robin
+  order. Samples are allocated one at a time to the client with the
+  smallest `allocated / weight` ratio, capped by its available queued
+  samples; unused capacity is automatically redistributed to other
+  clients.
+- A starvation guard boosts any client whose oldest job has waited at
+  least `maxStarvationFlushes` flushes (default 4) to at least one sample
+  before weighted allocation.
+- The rotating cursor guarantees that when the flush budget is smaller
+  than the number of active clients, every client gets a turn on
+  successive flushes.
+- `fairness: "fifo"` retains the old global-arrival-order policy for
+  comparison or callers that explicitly want it.
+
+For equal weights, a fast and a slow client each receive a share of every
+flush rather than the slow client waiting behind the fast client's whole
+backlog. Grouping still merges chunks of the same `(kind, modelId)` into
+one dispatch, so fairness does not sacrifice GPU batching.
+
 ### 5.3 Readback and backpressure
 
 Only the requested output values are copied to staging buffers. The
