@@ -7,6 +7,12 @@
  * a control error and gives its dynamics model a causal target:
  *   (perception, controls) -> next perception.
  *
+ * DELTIFYING ARCHITECTURE: every learned input is a difference, never an
+ * absolute reading. `pattern` and `dynamicsFeatures` are built from
+ * `DeltaTerm`s (A(t)-B(t), A(t)-A(t-1), A(t)-B(t-1)) plus relational
+ * reference errors (target - reading). The dynamics target is likewise
+ * the perception delta `next - current`, not the next absolute frame.
+ *
  * The simulator has no tactile force sensors. For this offline fixture
  * only, clearly-labelled synthetic force channels are derived from the
  * measured actuator positions and dynamic pressure; live inference still
@@ -23,6 +29,10 @@ import { withSyntheticForces } from "../brain/adapters/synthetic-force.js";
 import { type SensorFrame } from "../brain/adapters/sensor-frame.js";
 import { episodeId, frameId } from "../brain/core/ids.js";
 import { featuresFromFrame } from "../brain/learning/pretraining.js";
+import {
+  crossChannelTerms, temporalTerms, temporalCrossTerms, temporalPairTerms,
+  Deltifier, type ChannelSnapshot, type DeltaTermSpec,
+} from "../brain/tensors/delta.js";
 import { SURFACE_LIMITS } from "../physics/surfaces.js";
 
 export const SERVO_CHANNELS = 4;
@@ -51,6 +61,61 @@ const PERCEPTION_SENSORS = [
   "rpm", "roll_force", "pitch_force", "rudder_force",
 ] as const;
 
+/** Channel names used by the deltifier (stable, ASCII, no units). */
+export const DELTA_PERCEPTION_KEYS = [
+  "asi", "vsi", "alt", "head", "pitch", "bank", "rpm",
+  "tactile_x", "tactile_y", "tactile_r",
+] as const;
+
+export const DELTA_CONTROL_KEYS = [
+  "control_x", "control_y", "control_rudder", "control_throttle",
+] as const;
+
+export const DELTA_CHANNELS = [
+  ...DELTA_PERCEPTION_KEYS, ...DELTA_CONTROL_KEYS,
+] as const;
+
+/** The simulator's fixed physics tick (20 ms = 50 Hz). Sampling is
+ *  bounded by this clock; a finer 2 ms cadence would require re-freezing
+ *  the golden physics clock. */
+export const SAMPLE_INTERVAL_MS = 20;
+
+/**
+ * Pattern features: same-time cross-channel differences among the ten
+ * perception channels, temporal differences of each perception and
+ * control channel, and a few cross-time different-reading pairs. No
+ * absolute reading or constant flag is ever an input.
+ */
+export const PATTERN_CROSS_TIME_PAIRS: readonly (readonly [string, string])[] = [
+  ["pitch", "bank"], ["bank", "pitch"],
+  ["alt", "vsi"], ["vsi", "alt"],
+  ["asi", "pitch"], ["pitch", "asi"],
+  ["head", "bank"], ["bank", "head"],
+  ["rpm", "asi"], ["asi", "rpm"],
+];
+
+export const PATTERN_DELTA_TERMS: readonly DeltaTermSpec[] = [
+  ...crossChannelTerms(DELTA_PERCEPTION_KEYS),
+  ...temporalTerms(DELTA_PERCEPTION_KEYS, 1),
+  ...temporalTerms(DELTA_CONTROL_KEYS, 1),
+  ...temporalPairTerms(PATTERN_CROSS_TIME_PAIRS, 1),
+];
+
+/** Dynamics features: cross-channel deltas among perception + controls,
+ *  temporal deltas of every channel, and cross-time perception(t) minus
+ *  control(t-1) differences. */
+export const DYNAMICS_DELTA_TERMS: readonly DeltaTermSpec[] = [
+  ...crossChannelTerms(DELTA_CHANNELS),
+  ...temporalTerms(DELTA_CHANNELS, 1),
+  ...temporalCrossTerms(DELTA_PERCEPTION_KEYS, DELTA_CONTROL_KEYS, 1),
+];
+
+export const PATTERN_CONTEXT_LENGTH = 12;
+
+/** Deltas of normalized channels live in [-2, 2]; scale by 1/2 so every
+ *  learned input stays in the same [-1, 1] range as the old readings. */
+export const DELTA_FEATURE_SCALE = 0.5;
+
 /** Vocabulary retained for consumers of the old discrete servo fixture. */
 export const SERVO_LABELS: readonly string[] = [
   "hold",
@@ -76,10 +141,14 @@ export interface LessonSample {
   readonly phaseTicks: number;
   /** Normalized perception at the command's start, in PERCEPTION_LABELS. */
   readonly perception: readonly number[];
+  /** Normalized perception at the previous tick, for temporal deltas. */
+  readonly previousPerception: readonly number[] | null;
   /** Normalized perception after one 20 ms application of the command. */
   readonly nextPerception: readonly number[];
-  /** The element's relational pattern vector (mission + readings + errors). */
+  /** Delta-only policy input: cross/temporal differences + reference errors. */
   readonly pattern: readonly number[];
+  /** Delta-only dynamics input: perception + control differences at t. */
+  readonly dynamicsFeatures: readonly number[];
   /** The discrete observation is retained for diagnostics only. */
   readonly actions: readonly number[];
 }
@@ -138,23 +207,31 @@ function bounded(value: number, scale: number): number {
   return Math.max(-1.0, Math.min(1.0, value / scale));
 }
 
-/** Flatten one pattern sample into the policy input vector:
- *  Readings (ALT/HEAD) + Perception (ASI/VSI/PITCH/BANK/RPM/yoke/rudder)
- *  + relational reference errors. Mission is the lesson-conditioned model;
- *  maneuver is the element gate on that model. */
+function channelSnapshot(perception: readonly number[],
+                        controls: readonly number[]):
+  Record<string, number | null> {
+  const snapshot: Record<string, number | null> = {};
+  DELTA_PERCEPTION_KEYS.forEach((key, index) => {
+    snapshot[key] = perception[index] ?? null;
+  });
+  DELTA_CONTROL_KEYS.forEach((key, index) => {
+    snapshot[key] = controls[index] ?? null;
+  });
+  return snapshot;
+}
+
+/** Flatten one pattern sample into the delta-only policy input:
+ *  cross/temporal deltas of perception + controls + relational reference
+ *  errors. No absolute reading or constant flag is included. */
 function patternVector(
-  perception: readonly number[], previousControls: ArrayLike<number>,
+  deltas: readonly number[],
   pattern: ElementPattern,
+  pitch: number,
 ): number[] {
-  const controls = normalizedControls(previousControls);
   const error = (value: number | null, scale: number): number =>
     value === null ? 0.0 : bounded(value, scale);
-  const flag = (value: boolean): number => value ? 1.0 : 0.0;
   return [
-    perception[2], perception[3],             // ALT, HEAD readings
-    perception[0], perception[1],             // ASI, VSI
-    perception[4], perception[5], perception[6], // PITCH, BANK, RPM
-    controls[0], controls[1], controls[2], controls[3], // yoke/rudder state
+    ...deltas,
     error(pattern.bankError, 0.7),
     error(pattern.pitchError, 0.35),
     error(pattern.speedError, 40.0),
@@ -163,17 +240,10 @@ function patternVector(
     error(pattern.turnRemaining, Math.PI),
     bounded(pattern.pitchIntegral, 0.15),
     bounded(pattern.turned, Math.PI),
-    pattern.turnDirection,
     bounded(pattern.rateP, 2.0),
     bounded(pattern.rateQ, 2.0),
     bounded(pattern.rateR, 2.0),
-    bounded(pattern.alpha, 0.35),
-    pattern.throttleBase,
-    flag(pattern.hasBankTarget),
-    flag(pattern.hasPitchTarget),
-    flag(pattern.hasSpeedTarget),
-    flag(pattern.hasVsTarget),
-    flag(pattern.hasHeadingTarget),
+    bounded(pattern.alpha - pitch, 0.35),
   ];
 }
 
@@ -182,6 +252,67 @@ function observeLessonFrame(twin: InstructorTwin, school: FlightSchool,
   return withLessonTactile(observeAircraft(twin.aircraft, school.world,
     episodeId(`boot-${lessonName}`), frameId(`${lessonName}-${tick}`),
     tick, school.dt));
+}
+
+/** Evaluate the configured lag-0/lag-1 delta terms for one snapshot pair.
+ *  Unknown sides produce null, which the vector maps to 0. */
+export function evaluateDeltaTerms(
+  terms: readonly DeltaTermSpec[],
+  current: ChannelSnapshot,
+  previous: ChannelSnapshot | null,
+): Array<number | null> {
+  return terms.map((term) => {
+    const left = current[term.left];
+    const source = term.lagTicks === 0 ? current : previous;
+    const right = source === null || source === undefined
+      ? undefined : source[term.right];
+    if (left === undefined || left === null || !Number.isFinite(left)
+        || right === undefined || right === null || !Number.isFinite(right)) {
+      return null;
+    }
+    return left - right;
+  });
+}
+
+/** Delta-only dynamics input for arbitrary controls (used during policy
+ *  backprop so the secondary gradient flows through the deltas). */
+export function dynamicsFeaturesFor(
+  perception: readonly number[],
+  controls: readonly number[],
+  previousPerception: readonly number[] | null,
+  previousControls: readonly number[],
+): number[] {
+  const current = channelSnapshot(perception, controls);
+  const previous = previousPerception === null ? null
+    : channelSnapshot(previousPerception, previousControls);
+  return evaluateDeltaTerms(DYNAMICS_DELTA_TERMS, current, previous)
+    .map((value) => (value ?? 0.0) * DELTA_FEATURE_SCALE);
+}
+
+/** Chain rule from a dynamics feature gradient to the four current
+ *  control channels: each delta term contributes +g to its left channel
+ *  and -g to its lag-0 right channel. */
+export function dynamicsControlGradient(
+  dFeatures: readonly number[],
+): number[] {
+  const dControls = new Array<number>(SERVO_CHANNELS).fill(0.0);
+  for (let index = 0; index < DYNAMICS_DELTA_TERMS.length; index++) {
+    const term = DYNAMICS_DELTA_TERMS[index];
+    const gradient = dFeatures[index] ?? 0.0;
+    const controlKeys: readonly string[] = DELTA_CONTROL_KEYS;
+    const scaled = gradient * DELTA_FEATURE_SCALE;
+    const leftControl = controlKeys.indexOf(term.left);
+    if (leftControl >= 0) {
+      dControls[leftControl] += scaled;
+    }
+    if (term.lagTicks === 0) {
+      const rightControl = controlKeys.indexOf(term.right);
+      if (rightControl >= 0) {
+        dControls[rightControl] -= scaled;
+      }
+    }
+  }
+  return dControls;
 }
 
 /** Fly the instructor once, recording EVERY 20 ms transition. */
@@ -193,29 +324,47 @@ export function buildLessonDataset(school: FlightSchool, lessonName: string,
   }
   const twin = new InstructorTwin(lesson);
   const samples: LessonSample[] = [];
+  const patternDeltifier = new Deltifier(PATTERN_DELTA_TERMS);
+  let previousPerception: readonly number[] | null = null;
+  let previousControls: readonly number[] = normalizedControls(
+    twin.hand.commands);
   for (let tick = 0; tick < ticks && twin.flying; tick++) {
     const decision = twin.observe();
     const before = observeLessonFrame(twin, school, lessonName, tick);
-    const previousControls = Array.from(twin.hand.commands);
+    const leverBefore = Array.from(twin.hand.commands);
     const phaseIndex = twin.cursor.index;
     const phaseTicks = twin.cursor.ticks;
+    const perception = perceptionFromFrame(before);
+    const previousControlsNormalized = normalizedControls(leverBefore);
     const pattern = twin.cursor.current.pattern(
       twin.cursor.readings(twin.aircraft.body), twin.cursor);
+    const patternObservation = patternDeltifier.observe(tick,
+      channelSnapshot(perception, previousControlsNormalized));
     twin.step(school);
+    const appliedControls = Array.from(twin.hand.commands);
+    const appliedNormalized = normalizedControls(appliedControls);
     const after = observeLessonFrame(twin, school, lessonName, tick + 1);
     samples.push({
       features: featuresFromFrame(before),
-      controls: Array.from(twin.hand.commands),
-      previousControls,
+      controls: appliedControls,
+      previousControls: leverBefore,
       elementId: decision.elementId,
       phaseIndex,
       phaseTicks,
-      perception: perceptionFromFrame(before),
+      perception,
+      previousPerception,
       nextPerception: perceptionFromFrame(after),
-      pattern: patternVector(perceptionFromFrame(before), previousControls,
-        pattern),
+      pattern: patternVector(
+        patternObservation.vector(PATTERN_DELTA_TERMS)
+          .map((value) => value * DELTA_FEATURE_SCALE),
+        pattern, perception[4]),
+      dynamicsFeatures: dynamicsFeaturesFor(
+        perception, appliedNormalized, previousPerception,
+        previousControls),
       actions: Array.from(decision.actions),
     });
+    previousPerception = perception;
+    previousControls = appliedNormalized;
   }
   return { lesson: lessonName, labels: CONTROL_LABELS, samples };
 }

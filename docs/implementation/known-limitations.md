@@ -49,3 +49,8 @@
   tests.
 - Wall-clock profiling is reported separately and never enters neural
   simulation time or deterministic hashes.
+- Stage A lesson policy/dynamics inputs are deltified (ADR-009), but the
+  ten live Astra perception tensors still expose absolute classification
+  axes (PitchClass, AltitudeBand, etc.). Simulator physics is the
+  golden-frozen 50 Hz (20 ms) clock, so delta sampling is 20 ms; a true
+  2 ms cadence requires changing and re-freezing the physics clock.

@@ -28,9 +28,10 @@ import { type ClassificationReport }
 import { SharedBrainWeights } from "../brain/learning/shared-weights.js";
 import { PRETRAIN_GROUPS } from "./boot-groups.js";
 import {
-  buildLessonDataset, CONTROL_LABELS, normalizedControls, PERCEPTION_LABELS,
-  SECONDARY_PERCEPTION_COUNT, SERVO_CHANNELS, type LessonDataset,
-  type LessonSample,
+  buildLessonDataset, CONTROL_LABELS, DYNAMICS_DELTA_TERMS,
+  dynamicsControlGradient, dynamicsFeaturesFor, normalizedControls,
+  PERCEPTION_LABELS, SECONDARY_PERCEPTION_COUNT, SERVO_CHANNELS,
+  type LessonDataset, type LessonSample,
 } from "./lesson-samples.js";
 
 /** No cap: record from spawn until the instructor's flight ends. */
@@ -285,7 +286,7 @@ export function buildLessonHead(
   const policy = new PatternPolicy(patternSize,
     SERVO_CHANNELS, ELEMENT_VOCABULARY.length, options.seedBase + 31);
   const dynamics = new ResidualMlpRegressor(new HybridMlpRegressor(
-    PERCEPTION_LABELS.length + SERVO_CHANNELS, options.hiddenSize,
+    DYNAMICS_DELTA_TERMS.length, options.hiddenSize,
     PERCEPTION_LABELS.length, options.seedBase + 37, undefined, true, false, true));
   return {
     dataset, policy, dynamics, evaluation: null,
@@ -326,9 +327,10 @@ export function evaluateLesson(
       const error = predictedControls[channel] - targetControls[channel];
       controlSquared += error * error;
     }
-    const predictedNext = entry.dynamics.predict([
-      ...sample.perception, ...predictedControls,
-    ], sample.perception);
+    const predictedNext = entry.dynamics.predict(
+      dynamicsFeaturesFor(sample.perception, predictedControls,
+        sample.previousPerception, normalizedControls(sample.previousControls)),
+      sample.perception);
     for (let index = 0; index < SECONDARY_PERCEPTION_COUNT; index++) {
       const error = predictedNext[index] - sample.nextPerception[index];
       perceptionSquared += error * error;
@@ -395,9 +397,10 @@ export function evaluateLessonE2E(
       controlErrors[channel].push(Math.abs(predictedControls[channel]
         - targetControls[channel]) / 2.0);
     }
-    const predictedNext = entry.dynamics.predict([
-      ...sample.perception, ...predictedControls,
-    ], sample.perception);
+    const predictedNext = entry.dynamics.predict(
+      dynamicsFeaturesFor(sample.perception, predictedControls,
+        sample.previousPerception, normalizedControls(sample.previousControls)),
+      sample.perception);
     for (let index = 0; index < SECONDARY_PERCEPTION_COUNT; index++) {
       const scale = index === 3 ? Math.PI : index === 5 ? 0.7 : 1.0;
       const error = index === 3 || index === 5
@@ -451,7 +454,10 @@ export function runLessonExamples(
     const primaryError = entry.policy.outputError(policyFeatures,
       sample.elementId, targetControls);
 
-    const predictedDynamicsInput = [...sample.perception, ...predictedControls];
+    const previousControls = normalizedControls(sample.previousControls);
+    const predictedDynamicsInput = dynamicsFeaturesFor(
+      sample.perception, predictedControls, sample.previousPerception,
+      previousControls);
     const secondaryError = entry.dynamics.outputError(predictedDynamicsInput,
       sample.perception, sample.nextPerception);
     // ASI/VSI/ALT/HEAD/PITCH/BANK/RPM constrain the policy. Tactile axes
@@ -462,16 +468,19 @@ export function runLessonExamples(
     }
     const dynamicsInputError = entry.dynamics.inputError(
       predictedDynamicsInput, secondaryError);
+    const dControls = dynamicsControlGradient(dynamicsInputError);
     const secondaryGradient = primaryError.map((_, channel) =>
       options.secondaryWeight / SECONDARY_PERCEPTION_COUNT
-        * (dynamicsInputError[PERCEPTION_LABELS.length + channel] ?? 0.0));
+        * (dControls[channel] ?? 0.0));
     policyEntries.push({ features: policyFeatures,
       elementId: sample.elementId, target: targetControls,
       extraGradient: secondaryGradient });
 
     // Learn the causal model from the instructor's real controls, not from
     // the student's possibly wrong controls.
-    const actualDynamicsInput = [...sample.perception, ...targetControls];
+    const actualDynamicsInput = dynamicsFeaturesFor(
+      sample.perception, targetControls, sample.previousPerception,
+      previousControls);
     dynamicsEntries.push({ features: actualDynamicsInput,
       dOutput: entry.dynamics.outputError(actualDynamicsInput,
         sample.perception, sample.nextPerception) });

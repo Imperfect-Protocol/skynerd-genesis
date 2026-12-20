@@ -4,7 +4,8 @@ import { FlightSchool } from "../src/learning/school.js";
 import { FlightInstruments } from "../src/learning/instruments.js";
 import { TRIM_SPEED } from "../src/learning/flight.js";
 import {
-  buildLessonDataset, CONTROL_LABELS, normalizedControls,
+  buildLessonDataset, CONTROL_LABELS, DYNAMICS_DELTA_TERMS,
+  normalizedControls, PATTERN_CONTEXT_LENGTH, PATTERN_DELTA_TERMS,
   PERCEPTION_LABELS,
 } from "../src/app/lesson-samples.js";
 import { HybridMlpRegressor }
@@ -35,11 +36,21 @@ section("lesson transitions expose the requested control and perception axes");
       && sample.perception.length === 10
       && sample.nextPerception.length === 10
       && sample.features.length === 8
-      && sample.pattern.length === 30));
+      && sample.pattern.length
+        === PATTERN_DELTA_TERMS.length + PATTERN_CONTEXT_LENGTH
+      && sample.dynamicsFeatures.length === DYNAMICS_DELTA_TERMS.length));
   check("all recorded transition values are finite",
     dataset.samples.every((sample) =>
       [...sample.controls, ...sample.perception, ...sample.nextPerception,
-        ...sample.pattern].every((value) => Number.isFinite(value))));
+        ...sample.pattern, ...sample.dynamicsFeatures]
+        .every((value) => Number.isFinite(value))));
+  check("policy and dynamics inputs are deltas, not absolute readings",
+    PATTERN_DELTA_TERMS.every((term) => term.lagTicks === 0
+      || term.left === term.right || term.lagTicks === 1)
+    && DYNAMICS_DELTA_TERMS.some((term) => term.lagTicks === 1
+      && term.left !== term.right)
+    && PATTERN_DELTA_TERMS.some((term) => term.lagTicks === 1
+      && term.left !== term.right));
 }
 
 section("backprop computes gradients and modulates the Hebbian update");

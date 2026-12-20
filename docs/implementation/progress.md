@@ -1,5 +1,31 @@
 # Implementation progress
 
+## Deltifying tensor architecture (ADR-009)
+
+- New `src/brain/tensors/delta.ts`: `DeltaTermSpec` (`left(t) -
+  right(t-lag)`), `Deltifier` with explicit-unknown history, `DeltaRuleSpec`
+  (`A - B > C -> K`) and `DeltaRuleTensor` emitting a named-axis
+  `TensorFrame` (`DeltaRules` multi-label + confidence). Helpers build
+  same-time cross-channel, temporal same-channel, cross-time
+  different-reading and explicit-pair terms.
+- `src/app/lesson-samples.ts`: pattern and dynamics inputs are now delta-only
+  (no absolute readings or constant flags): same-time perception deltas,
+  temporal perception/control deltas, curated cross-time pairs, and
+  `perception(t) - control(t-1)` dynamics deltas, plus relational reference
+  errors (`target - reading`), accumulated error/heading deltas, rates and
+  `alpha - pitch`. Deltas are scaled by 1/2 to stay in `[-1,1]`.
+- `src/app/boot-curriculum.ts`: dynamics and policy secondary-loss gradients
+  flow through the delta features back to the four control channels.
+- `src/app/control-chart.ts`: control-trace vertices are drawn every 2 px.
+- Tests: `test/brain-delta.test.ts` (term construction, translation
+  invariance, unknown gaps, rule/tensor outputs), updated hybrid-pretrain
+  and control-chart expectations. Full suite: **763 checks passed, 0
+  failed**; comprehensive e2e controls 99.72/99.70/99.81/99.38%, instruments
+  99.26–99.81%.
+- Sampling note: simulator physics remains the golden-frozen 50 Hz (20 ms)
+  clock; the delta architecture accepts lag ticks and can run at 2 ms once
+  the physics clock contract is changed and re-frozen.
+
 ## Boot dialog: the endless grouped Flight School, now with backprop
 
 - The initial Flight School dialog is the original **endless** classroom

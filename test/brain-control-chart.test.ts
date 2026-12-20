@@ -43,12 +43,12 @@ section("each chart face uses every frame and a 25% inter-line band");
   trace.sample(1, [-0.35, -0.35, -0.35, 0.0], [0.35, 0.35, 0.35, 1.0]);
   trace.sample(2, [0.35, 0.35, 0.35, 1.0], [-0.35, -0.35, -0.35, 0.0]);
   const face = controlChartFace(trace, 0, 200, 40, "Steering X");
-  check("both lines have one vertex per 20 ms sample, exactly 5 px apart",
+  check("both lines have one vertex per 20 ms sample, exactly 2 px apart",
     face.instructor.length === 2 && face.ai.length === 2
-    && CHART_SAMPLE_SPACING === 5.0
-    && face.instructor[0].x === 0 && face.instructor[1].x === 5.0
-    && face.ai[0].x === 0 && face.ai[1].x === 5.0
-    && controlChartContentWidth(trace, 1.0) === 6.0);
+    && CHART_SAMPLE_SPACING === 2.0
+    && face.instructor[0].x === 0 && face.instructor[1].x === 2.0
+    && face.ai[0].x === 0 && face.ai[1].x === 2.0
+    && controlChartContentWidth(trace, 1.0) === 3.0);
   check("the band closes instructor-forward and AI-backward",
     face.band.length === 4
     && face.band[0] === face.instructor[0]

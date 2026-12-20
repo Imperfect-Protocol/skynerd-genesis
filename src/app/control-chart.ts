@@ -2,8 +2,8 @@
  * THE AI STATE CONTROL CHARTS — four stacked faces above the log table:
  * Steering X, Steering Y, Rudder, Throttle. Each face carries the
  * instructor's line, the AI's line, and a translucent 25% band between
- * them. Vertices are the ControlTrace's 20 ms frames, newest at the
- * right edge.
+ * them. Vertices are the ControlTrace's 20 ms frames drawn every 2 px,
+ * newest at the right edge.
  *
  * This module is pure drawing: the geometry is exported so tests can
  * check the vertices without a browser canvas.
@@ -15,7 +15,7 @@ import {
 /** The area between the two hands is filled at 25% opacity. */
 export const BAND_ALPHA = 0.25;
 /** Horizontal distance between adjacent 20 ms vertices, in CSS pixels. */
-export const CHART_SAMPLE_SPACING = 5.0;
+export const CHART_SAMPLE_SPACING = 2.0;
 export const INSTRUCTOR_COLOR = "#35c8ff";
 export const AI_COLOR = "#ff9f45";
 export const BAND_COLOR = "#7fc8ff";
