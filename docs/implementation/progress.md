@@ -1,5 +1,26 @@
 # Implementation progress
 
+## Queued, pipelined GPU tensor inference (ADR-010)
+
+- New `src/brain/gpu/`: `types.ts` (structural WebGPU surface),
+  `sparse.ts` (CSR index map + COO construction + CPU SpMV), `wgsl.ts`
+  (MLP/CSR/delta-rule kernels), `engine.ts` (job queue, batcher,
+  pipeline slot ring, resident weights, staging readback ring,
+  backpressure, CPU fallback, stats), `index.ts` exports.
+- Kernels: MLP uses `@workgroup_size(64)`, one sample per invocation,
+  workgroup-shared weights for models <= 8 KiB; sparse CSR SpMV uses
+  row-tiled 2D dispatch; delta rules use flat `(sample, rule)` tiling.
+- `PretrainedBrain.attachGpu(engine)` registers frozen classifiers once;
+  `probabilitiesAsync(task, frame)` queues inference. The browser app
+  attaches the engine to the renderer's existing `GpuDevice` device.
+- Tests: `test/brain-gpu.test.ts` — CPU-fallback MLP parity, CSR sparse
+  parity/compression, delta-rule sigmoid parity, WGSL checks, resident
+  weights/buffer reuse, 2-slot pipeline backpressure, map-failure
+  fallback, `PretrainedBrain` async parity. Full suite: **786 checks
+  passed, 0 failed**.
+- Design white paper: `docs/papers/gpu-tensor-inference.md`; ADR:
+  `docs/adr/ADR-010-queued-pipelined-gpu-tensor-inference.md`.
+
 ## Deltifying tensor architecture (ADR-009)
 
 - New `src/brain/tensors/delta.ts`: `DeltaTermSpec` (`left(t) -

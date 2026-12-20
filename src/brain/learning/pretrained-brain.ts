@@ -8,6 +8,9 @@ import { type SensorFrame } from "../adapters/sensor-frame.js";
 import {
   MlpClassifier, featuresFromFrame, type MlpSnapshot,
 } from "./pretraining.js";
+import {
+  mlpModelFromSnapshot, type GpuTensorEngine,
+} from "../gpu/engine.js";
 
 export interface PretrainedModelEntry {
   readonly task: string;
@@ -19,6 +22,7 @@ export interface PretrainedModelEntry {
 export class PretrainedBrain {
   private readonly models = new Map<string, MlpClassifier>();
   private readonly entries: PretrainedModelEntry[] = [];
+  private gpu: GpuTensorEngine | null = null;
 
   constructor(entries: readonly PretrainedModelEntry[]) {
     for (const entry of entries) {
@@ -26,6 +30,38 @@ export class PretrainedBrain {
       this.models.set(entry.task, model);
       this.entries.push(entry);
     }
+  }
+
+  /** Attach a GPU inference engine and upload the frozen models once.
+   *  Synchronous `probabilities` stays the deterministic CPU path;
+   *  `probabilitiesAsync` uses the queued GPU path when attached. */
+  attachGpu(engine: GpuTensorEngine | null): void {
+    this.gpu = engine;
+    if (engine === null) {
+      return;
+    }
+    for (const entry of this.entries) {
+      engine.registerMlp(mlpModelFromSnapshot(entry.task, entry.snapshot));
+    }
+  }
+
+  get gpuAttached(): boolean {
+    return this.gpu !== null;
+  }
+
+  /** Queued GPU/CPU-fallback classifier inference for one frame. */
+  async probabilitiesAsync(task: string,
+                           frame: SensorFrame): Promise<Float64Array | null> {
+    const model = this.models.get(task);
+    if (model === undefined) {
+      return null;
+    }
+    if (this.gpu === null) {
+      return this.probabilities(task, frame);
+    }
+    const results = await this.gpu.inferMlp(task,
+      [featuresFromFrame(frame)]);
+    return Float64Array.from(results[0] ?? []);
   }
 
   has(task: string): boolean {

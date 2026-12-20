@@ -1,6 +1,6 @@
 # ADR-007: CPU-first tensor compute (WebGPU tensor service deferred)
 
-**Status:** Accepted (gap-closure pass)  
+**Status:** Accepted (gap-closure pass); opt-in inference path added by ADR-010 (CPU remains the deterministic reference/fallback)  
 **Context:** Appendices A/B say "Use WebGPU for batched numeric work where
 profiling supports it" and describe SoA GPU buffers/compute stages. The
 repository's WebGPU pipeline (`src/pipeline/**`) is rendering-only;

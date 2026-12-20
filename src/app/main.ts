@@ -67,6 +67,9 @@ import {
   DEFAULT_FEATURES, GpuWorldRenderer,
   type RenderFeatures, type TimeOfDay, type WgpuCanvasElement,
 } from "imperfect-graphics";
+import {
+  GpuTensorEngine, type WgpuDeviceLike,
+} from "../brain/gpu/index.js";
 
 /** The library's minimal WebGPU canvas shape (HTMLCanvasElement at
  *  runtime; the DOM lib has no "webgpu" overload). */
@@ -144,6 +147,8 @@ const WAVES_SCENARIO = "drone-attack-waves";
 // (the cockpit falls back to its CPU path per frame otherwise) --------
 const renderFeatures: RenderFeatures = { ...DEFAULT_FEATURES };
 let gpuWorld: GpuWorldRenderer | null = null;
+/** Queued GPU tensor inference on the same device as the renderer. */
+let gpuTensorEngine: GpuTensorEngine | null = null;
 /** The side viewport panes' own renderers — created on the MAIN
  *  renderer's device once it exists (one device, three canvases);
  *  empty until then (and forever on the CPU-path machines — the
@@ -161,6 +166,10 @@ const sideWorlds: GpuWorldRenderer[] = [];
       if (gpuWorld === null) {
         return;
       }
+      gpuTensorEngine = new GpuTensorEngine({
+        device: gpuWorld.gpuDevice.device as unknown as WgpuDeviceLike,
+      });
+      syncGpuPretrained();
       gpuWorld.setFeatures(renderFeatures);
       gpuWorld.setTimeOfDay(RENDER_STATE.tod);
       // the side panes: the same world on the same device, one
@@ -293,6 +302,14 @@ const state = {
   /** The school top-view zoom: metres spanned across the canvas. */
   span: 260.0,
 };
+
+/** Attach the queued GPU engine to the pretrained brain whenever both
+ *  exist (the renderer device and the graduated Stage A brain). */
+function syncGpuPretrained(): void {
+  if (gpuTensorEngine !== null && state.pretrained !== null) {
+    state.pretrained.attachGpu(gpuTensorEngine);
+  }
+}
 
 // --- the active world ------------------------------------------------------------
 
@@ -1585,6 +1602,7 @@ async function bootTraining(): Promise<void> {
   // legacy flight stack starts from its deterministic priors and
   // adapts online during flight (Stage B Hebbian).
   state.pretrained = trainer.graduate();
+  syncGpuPretrained();
   const brain = new ServoPolicy();
   brain.installPriors(0, new NumpyPcg64(RNG0_STATE, RNG0_INC));
   state.brain = brain;
