@@ -120,6 +120,7 @@ const els = {
   badge: document.getElementById("badge")!,
   tabWiki: document.getElementById("tabWiki")!,
   tabAi: document.getElementById("tabAi")!,
+  stage: document.getElementById("stage") as HTMLElement,
   leftPanel: document.getElementById("leftPanel") as HTMLElement,
   aiControlPanel: document.getElementById("aiControlPanel") as HTMLElement,
   aiControlsChart: document.getElementById("aiControlsChart") as HTMLCanvasElement,
@@ -445,8 +446,8 @@ function autoSelect(): void {
  *  wide as the panels need and no space is left under the controls. */
 /** The sidebar's explicit width once the grip has dragged it (null: the
  *  column sizes itself to its panels). */
-let sideWidth: number | null = null;
 let leftWidth: number | null = null;
+let mapWidth: number | null = null;
 
 function layoutSidebar(): void {
   const aside = els.cockpit;
@@ -476,24 +477,14 @@ function layoutSidebar(): void {
   // column, the pinned width wins and the panes fill it exactly.
   let viewH = Math.max(120.0, avail - used - gaps);
   let viewW = Math.round(viewH * 16 / 9);
-  if (sideWidth !== null) {
-    const pinned = Math.max(120.0, Math.round(sideWidth - padX));
-    if (pinned < viewW) {
-      viewW = pinned;
+  // the grid gives the cockpit the middle flexible track; fill it
+  const colW = Math.round(aside.clientWidth - padX);
+  if (colW > 0) {
+    if (colW < viewW) {
+      viewW = colW;
       viewH = Math.round(viewW * 9 / 16);
     } else {
-      viewW = pinned;                    // wide: the panes fill the void
-    }
-  } else {
-    // the grid gives the cockpit the middle 60vw track; fill it
-    const colW = Math.round(aside.clientWidth - padX);
-    if (colW > 0) {
-      if (colW < viewW) {
-        viewW = colW;
-        viewH = Math.round(viewW * 9 / 16);
-      } else {
-        viewW = colW;
-      }
+      viewW = colW;
     }
   }
   const thirds = gpuWorld !== null && gpuWorld.ready
@@ -1503,15 +1494,11 @@ els.zoomIn.addEventListener("click", () => {
 //     than 10% reopens it, tracking the pointer from its own floor.
 const BOTTOM_HIDE = 0.10;
 const BOTTOM_MAX = 0.85;
-const SIDE_HIDE = 0.10;
 const REOPEN = 0.10;
 const GRIP_PX = 7.0;          // the grip's own track, px
 
 let bottomFrac = 0.30;       // the bottom panel's height, of the stage
 let bottomHidden = false;
-let sideHidden = false;
-let sideLastW = 0;           // the last width the sidebar showed
-let mapHidden = false;
 
 /** The stage's height: the app below the toolbar (the grips' tracks
  *  themselves are excluded — they sit between the regions). */
@@ -1531,20 +1518,24 @@ function layoutBottom(): void {
   }
 }
 
-/** Apply the sidebar's width law to the DOM. */
-function applySide(): void {
-  els.app.classList.toggle("map-hidden", mapHidden);
-  els.cockpit.classList.toggle("collapsed", sideHidden);
-  if (sideWidth !== null) {
-    const px = sideHidden ? 0 : Math.max(0, Math.round(sideWidth));
-    els.cockpit.style.width = `${px}px`;
+/** Apply the two outer panel widths to the grid tracks. */
+function applyPanelWidths(): void {
+  if (mapWidth !== null) {
+    els.app.style.setProperty("--map-w", `${Math.round(mapWidth)}px`);
+  } else {
+    els.app.style.removeProperty("--map-w");
+  }
+  if (leftWidth !== null) {
+    els.app.style.setProperty("--plots-w", `${Math.round(leftWidth)}px`);
+  } else {
+    els.app.style.removeProperty("--plots-w");
   }
   layoutSidebar();
 }
 
 /** Wire one grip: pointer-captured drags call back with (delta, start),
  *  where delta is the drag distance in the grip's GROW direction
- *  (up for the bottom panel, left for the sidebar). */
+ *  (up for the bottom panel). */
 function gripDrag<T>(grip: HTMLElement, axis: "x" | "y",
                      startState: () => T,
                      onMove: (delta: number, start: T) => void): void {
@@ -1580,69 +1571,29 @@ gripDrag(els.bottomGrip, "y",
     layoutBottom();
   });
 
+// gripDrag's x delta is positive for a LEFTWARD drag.
+// The map panel lives on the LEFT of its grip: dragging right (dx < 0)
+// grows it.
 gripDrag(els.sideGrip, "x",
-  () => ({
-    hidden: sideHidden,
-    mapHidden,
-    w: sideWidth ?? els.cockpit.offsetWidth,
-    last: sideLastW > 0 ? sideLastW : els.cockpit.offsetWidth,
-  }),
+  () => ({ w: mapWidth ?? els.stage.offsetWidth }),
   (dx, start): void => {
     const sw = window.innerWidth;
-    if (start.mapHidden) {
-      // the map is hidden: a rightward pull of more than REOPEN
-      // reopens it, tracking the pointer — the map opens exactly as
-      // wide as the pull past the threshold, but never past the
-      // sidebar's own 10% floor (the mirror of the sidebar's law)
-      const pull = -dx;
-      if (pull > sw * REOPEN) {
-        const mapW = Math.min(
-          Math.max(pull - sw * REOPEN, sw * SIDE_HIDE),
-          (sw - GRIP_PX) - sw * SIDE_HIDE);
-        mapHidden = false;
-        sideHidden = false;
-        sideWidth = (sw - GRIP_PX) - mapW;
-        sideLastW = sideWidth;
-      }
-      applySide();
-      return;
-    }
-    // from hidden the pull must cross REOPEN first; from visible the
-    // width just follows the pointer
-    const cand = start.hidden
-      ? dx <= sw * REOPEN ? 0.0 : start.last + (dx - sw * REOPEN)
-      : start.w + dx;
-    if (cand >= sw * SIDE_HIDE) {
-      sideHidden = false;
-      // THE MAP'S LAW: the sidebar may grow until the map itself
-      // would fall under 10% of the screen — there the map SNAPS
-      // away (like the bottom panel at its own floor) and the
-      // sidebar takes the whole width
-      const mapFloor = (sw - GRIP_PX) - sw * SIDE_HIDE;
-      if (cand > mapFloor) {
-        mapHidden = true;
-        sideWidth = sw - GRIP_PX;
-      } else {
-        mapHidden = false;
-        sideWidth = Math.min(cand, mapFloor);
-      }
-      sideLastW = sideWidth;
-    } else {
-      sideHidden = true;                        // under 10%: it hides
-      mapHidden = false;
-    }
-    applySide();
+    const plotsW = leftWidth ?? els.leftPanel.offsetWidth;
+    const maxW = Math.max(120, sw - plotsW - 2 * GRIP_PX - 180);
+    mapWidth = Math.max(120, Math.min(maxW, start.w - dx));
+    applyPanelWidths();
   });
 
+// The plots panel lives on the RIGHT of its grip: dragging left (dx > 0)
+// grows it.
 gripDrag(els.leftGrip, "x",
   () => ({ w: leftWidth ?? els.leftPanel.offsetWidth }),
   (dx, start): void => {
     const sw = window.innerWidth;
-    const maxW = Math.max(120, Math.min(sw * 0.55,
-      sw - els.cockpit.offsetWidth - 2 * GRIP_PX - 120));
-    // the plots panel now lives on the right edge: dragging right grows it
-    leftWidth = Math.max(100, Math.min(maxW, start.w + dx));
-    els.leftPanel.style.width = `${Math.round(leftWidth)}px`;
+    const mapW = mapWidth ?? els.stage.offsetWidth;
+    const maxW = Math.max(120, sw - mapW - 2 * GRIP_PX - 180);
+    leftWidth = Math.max(120, Math.min(maxW, start.w + dx));
+    applyPanelWidths();
   });
 
 layoutBottom();   // the initial 30%
@@ -1652,23 +1603,19 @@ els.zoomReset.addEventListener("click", () => {
 });
 window.addEventListener("resize", () => {
   // the window changed: the panels re-fit, the grips' fractions re-apply
-  layoutSidebar();
-  layoutBottom();
+  const sw = window.innerWidth;
   if (leftWidth !== null) {
-    const sw = window.innerWidth;
-    const maxW = Math.max(120, Math.min(sw * 0.55,
-      sw - els.cockpit.offsetWidth - 2 * GRIP_PX - 120));
-    leftWidth = Math.max(100, Math.min(maxW, leftWidth));
-    els.leftPanel.style.width = `${Math.round(leftWidth)}px`;
+    const mapW = mapWidth ?? els.stage.offsetWidth;
+    const maxW = Math.max(120, sw - mapW - 2 * GRIP_PX - 180);
+    leftWidth = Math.max(120, Math.min(maxW, leftWidth));
   }
-  if (sideWidth !== null) {
-    // the map law re-derives: the sidebar may own the whole width
-    const sw = window.innerWidth;
-    const mapFloor = (sw - GRIP_PX) - sw * SIDE_HIDE;
-    sideWidth = Math.min(sideWidth, sw - GRIP_PX);
-    mapHidden = sideWidth > mapFloor;
-    applySide();
+  if (mapWidth !== null) {
+    const plotsW = leftWidth ?? els.leftPanel.offsetWidth;
+    const maxW = Math.max(120, sw - plotsW - 2 * GRIP_PX - 180);
+    mapWidth = Math.max(120, Math.min(maxW, mapWidth));
   }
+  applyPanelWidths();
+  layoutBottom();
 });
 window.addEventListener("keydown", (event) => {
   if (event.code === "Space") {

@@ -40,8 +40,9 @@ body {
   /* the two grips are their own thin tracks, so they stay grabbable
    * even when the panel they resize is hidden (its track collapses) */
   /* default widths: left map panel 20vw, right plots panel 20vw,
-   * the cockpit owns the remaining middle 60vw */
-  grid-template-columns: 20vw 7px minmax(0, 1fr) 7px 20vw;
+   * the cockpit owns the remaining middle 60vw; the grips override
+   * these two outer tracks */
+  grid-template-columns: var(--map-w, 20vw) 7px minmax(0, 1fr) 7px var(--plots-w, 20vw);
   grid-template-rows: auto minmax(0, 1fr) 7px auto;
   grid-template-areas:
     "toolbar toolbar toolbar toolbar toolbar"
@@ -100,7 +101,7 @@ label select { text-transform: none; }
   grid-area: leftpanel;
   display: flex;
   flex-direction: column;
-  width: 20vw;
+  width: auto;
   min-height: 0;
   padding: 10px 8px;
   background: #08131d;
@@ -147,18 +148,7 @@ label select { text-transform: none; }
   gap: 8px;
   padding: 10px 12px 8px;
 }
-#narration {
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--ink);
-  min-height: 24px;
-}
-#narration.stage-demo { color: var(--accent); }
-#narration.stage-repeat { color: #7fdcff; }
-#narration.stage-waves { color: var(--amber); }
-#narration.stage-flight { color: #7fdcff; }
-#narration.stage-hold { color: var(--dim); }#sky {
+#sky {
   flex: 1;
   min-height: 0;
   width: 100%;
@@ -169,9 +159,13 @@ label select { text-transform: none; }
 }
 #status {
   color: var(--dim);
-  font-size: 11px;
+  font-size: 10px;
   letter-spacing: 0.05em;
-  min-height: 16px;
+  min-height: 13px;
+  background: #000;
+  margin: 0 -10px -10px;
+  padding: 0 10px 9px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
 /* --- instrument sidebar (right edge, below the toolbar) ---------------------
@@ -286,9 +280,24 @@ label.cb input {
 #cockpit-foot {
   color: var(--dim); font-size: 10px; letter-spacing: 0.05em; min-height: 13px;
   background: #000;
-  margin: -9px -10px -10px;
-  padding: 5px 10px 9px;
+  margin: -9px -10px 0;
+  padding: 5px 10px 2px;
 }
+/* the classroom narration now rides under the cockpit in the same
+ * tiny readout type as the altitude / VSI / speed foot line */
+#narration {
+  color: var(--dim); font-size: 10px; font-weight: 500;
+  letter-spacing: 0.05em; min-height: 13px;
+  background: #000;
+  margin: 0 -10px 0;
+  padding: 0 10px 2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#narration.stage-demo { color: var(--accent); }
+#narration.stage-repeat { color: #7fdcff; }
+#narration.stage-waves { color: var(--amber); }
+#narration.stage-flight { color: #7fdcff; }
+#narration.stage-hold { color: var(--dim); }
 
 /* --- results panel (bottom edge, ending at the sidebar's left edge) -------- */
 #results {

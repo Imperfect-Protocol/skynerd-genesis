@@ -257,6 +257,7 @@ type GpuState = {
   context: any;
   pipelineCube: any;
   pipelineLine: any;
+  pipelineParticle: any;
   uniformBuffer: any;
   uniformBindGroup: any;
   vertexBuffer: any;
@@ -266,6 +267,8 @@ type GpuState = {
   depthView: any;
   instanceBuffer: any;
   lineVertexBuffer: any;
+  particleBuffer: any;
+  particleCount: number;
   labelsDiv: HTMLDivElement | null;
 };
 
@@ -351,13 +354,16 @@ async function ensureBrainGpu(canvas: HTMLCanvasElement): Promise<any | null> {
   const format = gpuDevice.canvasFormat as unknown as GPUTextureFormat;
   context.configure({ device: device as unknown as GPUDevice, format: format as GPUTextureFormat, alphaMode: "opaque" as GPUCanvasAlphaMode });
   const wgsl = `
-@group(0) @binding(0) var<uniform> viewProj: mat4x4<f32>;
+struct Uniforms { viewProj: mat4x4<f32>, viewport: vec4f };
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var glyphTex : texture_2d<f32>;
+@group(0) @binding(2) var glyphSamp : sampler;
 struct CubeIn { @location(0) position: vec3f, @location(1) model0: vec4f, @location(2) model1: vec4f, @location(3) model2: vec4f, @location(4) model3: vec4f, @location(5) color: vec4f, };
 struct CubeOut { @builtin(position) position: vec4f, @location(0) color: vec4f, @location(1) normal: vec3f, };
 @vertex fn vsCube(i: CubeIn) -> CubeOut {
   let m = mat4x4<f32>(i.model0, i.model1, i.model2, i.model3);
   var o: CubeOut;
-  o.position = viewProj * m * vec4f(i.position, 1.0);
+  o.position = u.viewProj * m * vec4f(i.position, 1.0);
   o.color = i.color;
   o.normal = normalize((m * vec4f(0.0, 0.0, 1.0, 0.0)).xyz);
   return o;
@@ -372,17 +378,83 @@ struct LineIn { @location(0) position: vec3f, @location(1) color: vec4f, };
 struct LineOut { @builtin(position) position: vec4f, @location(0) color: vec4f, };
 @vertex fn vsLine(i: LineIn) -> LineOut {
   var o: LineOut;
-  o.position = viewProj * vec4f(i.position, 1.0);
+  o.position = u.viewProj * vec4f(i.position, 1.0);
   o.color = i.color;
   return o;
 }
 @fragment fn fsLine(i: LineOut) -> @location(0) vec4f { return i.color; }
+struct ParticleIn { @location(0) center: vec3f, @location(1) size: f32, @location(2) color: vec4f, @location(3) glyph: f32 };
+struct ParticleOut { @builtin(position) position: vec4f, @location(0) color: vec4f, @location(1) uv: vec2f, @location(2) glyph: f32 };
+@vertex fn vsParticle(@builtin(vertex_index) vi: u32, i: ParticleIn) -> ParticleOut {
+  var corners = array<vec2f, 6>(
+    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
+    vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0));
+  let c = corners[vi];
+  var clip = u.viewProj * vec4f(i.center, 1.0);
+  let px = vec2f(c.x * i.size * 2.0 / max(u.viewport.x, 1.0),
+                 c.y * i.size * 2.0 / max(u.viewport.y, 1.0));
+  clip = vec4f(clip.xy + px * clip.w, clip.z, clip.w);
+  var o: ParticleOut;
+  o.position = clip;
+  o.color = i.color;
+  o.uv = c;
+  o.glyph = i.glyph;
+  return o;
+}
+@fragment fn fsParticle(i: ParticleOut) -> @location(0) vec4f {
+  // Matrix-style glowing digit: 4x4 glyph atlas cell 0..9.
+  let col = i.glyph - floor(i.glyph / 4.0) * 4.0;
+  let row = floor(i.glyph / 4.0);
+  let luv = vec2f(i.uv.x * 0.5 + 0.5, 0.5 - i.uv.y * 0.5);
+  let atlasUV = vec2f(col, row) * 0.25 + luv * 0.25;
+  let glyph = textureSample(glyphTex, glyphSamp, atlasUV).a;
+  let r = length(i.uv);
+  let halo = pow(max(0.0, 1.0 - r), 2.8);
+  let dust = pow(max(0.0, 1.0 - r), 1.5);
+  let core = glyph * glyph;
+  let v = glyph * 1.15 + core * 0.85 + halo * 0.85 + dust * 0.35;
+  let tint = mix(i.color.rgb, vec3f(1.0), core * 0.22);
+  return vec4f(tint * v * i.color.a, 0.0);
+}
 `;
   const module = device.createShaderModule({ code: wgsl });
-  const uniformBuffer = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }) as unknown as GPUBuffer;
-  const bgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } }] });
+  const uniformBuffer = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }) as unknown as GPUBuffer;
+  // Glyph atlas: 4x4 cells, digits 0..9 (white alpha mask).
+  const ATLAS = 128;
+  const atlasCanvas = document.createElement("canvas");
+  atlasCanvas.width = ATLAS; atlasCanvas.height = ATLAS;
+  const actx = atlasCanvas.getContext("2d")!;
+  actx.clearRect(0, 0, ATLAS, ATLAS);
+  actx.fillStyle = "#ffffff";
+  actx.textAlign = "center";
+  actx.textBaseline = "middle";
+  actx.font = "bold 26px monospace";
+  for (let g = 0; g < 10; g++) {
+    actx.fillText(String(g), (g % 4) * 32 + 16, Math.floor(g / 4) * 32 + 16);
+  }
+  const atlasImage = actx.getImageData(0, 0, ATLAS, ATLAS);
+  const glyphTexture = device.createTexture({
+    size: [ATLAS, ATLAS], format: "rgba8unorm",
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  device.queue.writeTexture({ texture: glyphTexture }, atlasImage.data,
+    { bytesPerRow: ATLAS * 4, rowsPerImage: ATLAS },
+    { width: ATLAS, height: ATLAS });
+  const glyphSampler = device.createSampler({
+    magFilter: "linear", minFilter: "linear",
+    addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge",
+  });
+  const bgl = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+    { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+    { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+  ] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
-  const uniformBG = device.createBindGroup({ layout: bgl, entries: [{ binding: 0, resource: { buffer: uniformBuffer } }] });
+  const uniformBG = device.createBindGroup({ layout: bgl, entries: [
+    { binding: 0, resource: { buffer: uniformBuffer } },
+    { binding: 1, resource: glyphTexture.createView() },
+    { binding: 2, resource: glyphSampler },
+  ] });
   const box = new BoxGeometry();
   const cubeVerts = box.vertexData();
   const cubeIndices = new Uint16Array(box.indicesOf() ?? []);
@@ -415,8 +487,30 @@ struct LineOut { @builtin(position) position: vec4f, @location(0) color: vec4f, 
     primitive: { topology: "line-list" },
     depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "always" },
   }) as unknown as GPURenderPipeline;
+  const pipelineParticle = device.createRenderPipeline({
+    layout,
+    vertex: {
+      module, entryPoint: "vsParticle",
+      buffers: [{ arrayStride: 36, stepMode: "instance", attributes: [
+        { shaderLocation: 0, offset: 0, format: "float32x3" },
+        { shaderLocation: 1, offset: 12, format: "float32" },
+        { shaderLocation: 2, offset: 16, format: "float32x4" },
+        { shaderLocation: 3, offset: 32, format: "float32" },
+      ] }],
+    },
+    fragment: {
+      module, entryPoint: "fsParticle",
+      targets: [{ format, blend: {
+        color: { srcFactor: "one", dstFactor: "one" },
+        alpha: { srcFactor: "one", dstFactor: "one" },
+      } }],
+    },
+    primitive: { topology: "triangle-list", cullMode: "none" },
+    depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "less" },
+  }) as unknown as GPURenderPipeline;
   const instanceBuffer = device.createBuffer({ size: 9 * 80, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) as unknown as GPUBuffer;
   const lineBuffer = device.createBuffer({ size: 4096 * 28, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) as unknown as GPUBuffer;
+  const particleBuffer = device.createBuffer({ size: 1100 * 36, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) as unknown as GPUBuffer;
   const labelsDiv = (() => {
     const host = canvas.parentElement;
     if (host === null) return null;
@@ -435,10 +529,12 @@ struct LineOut { @builtin(position) position: vec4f, @location(0) color: vec4f, 
   })();
   const state: GpuState = {
     device: device as unknown as GPUDevice, format: format as GPUTextureFormat, context: context as unknown as GPUCanvasContext,
-    pipelineCube, pipelineLine, uniformBuffer: uniformBuffer as unknown as GPUBuffer, uniformBindGroup: uniformBG as unknown as GPUBindGroup,
+    pipelineCube, pipelineLine, pipelineParticle,
+    uniformBuffer: uniformBuffer as unknown as GPUBuffer, uniformBindGroup: uniformBG as unknown as GPUBindGroup,
     vertexBuffer: vb as unknown as GPUBuffer, indexBuffer: ib as unknown as GPUBuffer, indexCount: cubeIndices.length,
     depthTexture: depthTex as unknown as GPUTexture, depthView: (depthTex as unknown as GPUTexture).createView() as unknown as GPUTextureView,
-    instanceBuffer: instanceBuffer as unknown as GPUBuffer, lineVertexBuffer: lineBuffer as unknown as GPUBuffer, labelsDiv,
+    instanceBuffer: instanceBuffer as unknown as GPUBuffer, lineVertexBuffer: lineBuffer as unknown as GPUBuffer,
+    particleBuffer: particleBuffer as unknown as GPUBuffer, particleCount: 0, labelsDiv,
   } as unknown as GpuState;
   // augment width/height for resize handling
   (state as unknown as { canvasW: number; canvasH: number }).canvasW = canvas.clientWidth;
@@ -564,8 +660,14 @@ function renderBrainWebGpu(state: any, time: number, activity: AstraBrainActivit
     f: focal, cx: W * 0.5, cy: H * 0.5, W, H,
   }, focal);
   const viewProj = camera.viewProj as Float32Array;
-  (state.device as unknown as { queue: { writeBuffer(b: GPUBuffer, o: number, d: ArrayBufferView): void } }).queue.writeBuffer(state.uniformBuffer, 0, viewProj);
+  const uniforms = new Float32Array(20);
+  uniforms.set(viewProj, 0);
+  uniforms[16] = W; uniforms[17] = H; uniforms[18] = time; uniforms[19] = 0;
+  (state.device as unknown as { queue: { writeBuffer(b: GPUBuffer, o: number, d: ArrayBufferView): void } }).queue.writeBuffer(state.uniformBuffer, 0, uniforms);
   const lineData: number[] = [];
+  const MAX_PARTICLES = 1100;
+  const particleData = new Float32Array(MAX_PARTICLES * 9);
+  let particleCount = 0;
   const instanceData = new Float32Array(spots.length * 20);
   for (let i = 0; i < spots.length; i++) {
     const [wx, wy, wz] = spotsWorld[i];
@@ -615,6 +717,62 @@ function renderBrainWebGpu(state: any, time: number, activity: AstraBrainActivit
     }
   }
   (state.device as unknown as { queue: { writeBuffer(b: GPUBuffer, o: number, d: ArrayBufferView): void } }).queue.writeBuffer(state.instanceBuffer, 0, instanceData);
+  // Glowing motes orbiting each tensor cube; brightness follows activity.
+  for (let i = 0; i < spots.length; i++) {
+    const [wx, , wz] = spotsWorld[i];
+    const spot = ASTRA_CUBE_SPOTS[i];
+    const fill = Math.max(0, Math.min(1, activity[spot.id] ?? 0));
+    const cr = spot.rgb[0] / 255, cg = spot.rgb[1] / 255, cb = spot.rgb[2] / 255;
+    for (let j = 0; j < 72 && particleCount < MAX_PARTICLES; j++) {
+      const base = particleCount * 9;
+      const h1 = ((j * 13 + i * 7) % 17) / 17;
+      const h2 = ((j * 5 + i * 3) % 11) / 11;
+      const life = (time * (0.34 + 0.14 * (j % 4)) + h1) % 1;
+      const fade = Math.pow(Math.sin(Math.PI * life), 0.8);
+      const ang = j * 2.399963 + i * 1.37 + (h2 - 0.5) * 0.6 + life * 0.55;
+      const radius = 0.40 + 0.30 * life + 0.08 * h2;
+      const y = (h1 - 0.5) * 0.75 + (life - 0.5) * 0.18;
+      const twinkle = 0.5 + 0.5 * Math.sin(time * 3.1 + j * 1.31 + i);
+      const glyph = (j * 7 + i * 3
+        + Math.floor(time * (1.4 + (j % 4) * 0.35))) % 10;
+      particleData[base + 0] = wx + Math.cos(ang) * radius;
+      particleData[base + 1] = y;
+      particleData[base + 2] = wz + Math.sin(ang) * radius;
+      particleData[base + 3] = (2.4 + 1.4 * fill + 0.8 * twinkle)
+        * (0.8 + 0.3 * life);
+      particleData[base + 4] = cr;
+      particleData[base + 5] = cg;
+      particleData[base + 6] = cb;
+      particleData[base + 7] = (0.55 + 0.45 * fill) * fade
+        * (0.6 + 0.4 * twinkle);
+      particleData[base + 8] = glyph;
+      particleCount += 1;
+    }
+    // soft glowing dust motes hugging the cube and fading out (blank glyph)
+    for (let j = 0; j < 40 && particleCount < MAX_PARTICLES; j++) {
+      const base = particleCount * 9;
+      const h1 = ((j * 11 + i * 5) % 19) / 19;
+      const h2 = ((j * 7 + i * 2) % 13) / 13;
+      const life = (time * (0.26 + 0.12 * (j % 3)) + h1) % 1;
+      const fade = Math.pow(Math.sin(Math.PI * life), 0.85);
+      const ang = j * 2.399963 + i * 2.11 + (h2 - 0.5) * 0.5 + life * 0.45;
+      const radius = 0.38 + 0.28 * life + 0.08 * h2;
+      const y = (h1 - 0.5) * 0.8 + (life - 0.5) * 0.14;
+      const twinkle = 0.5 + 0.5 * Math.sin(time * 2.2 + j * 1.61 + i);
+      particleData[base + 0] = wx + Math.cos(ang) * radius;
+      particleData[base + 1] = y;
+      particleData[base + 2] = wz + Math.sin(ang) * radius;
+      particleData[base + 3] = (4.0 + 2.2 * h2 + 1.2 * fill)
+        * (0.8 + 0.25 * life);
+      particleData[base + 4] = cr;
+      particleData[base + 5] = cg;
+      particleData[base + 6] = cb;
+      particleData[base + 7] = (0.10 + 0.16 * fill) * fade
+        * (0.5 + 0.5 * twinkle);
+      particleData[base + 8] = 15;
+      particleCount += 1;
+    }
+  }
   function pushLine(ax: number, ay: number, az: number, bx: number, by: number, bz: number, color: readonly [number, number, number]) {
     const mx = (ax + bx) * 0.5, mz = (az + bz) * 0.5, my = Math.max(ay, by) + 1.2;
     const steps = 24;
@@ -659,6 +817,8 @@ function renderBrainWebGpu(state: any, time: number, activity: AstraBrainActivit
   }
   const lineVerts = new Float32Array(lineData);
   (state.device as unknown as { queue: { writeBuffer(b: GPUBuffer, o: number, d: ArrayBufferView): void } }).queue.writeBuffer(state.lineVertexBuffer, 0, lineVerts);
+  (state.device as unknown as { queue: { writeBuffer(b: GPUBuffer, o: number, d: ArrayBufferView): void } }).queue.writeBuffer(state.particleBuffer, 0, particleData.subarray(0, particleCount * 9));
+  state.particleCount = particleCount;
   const encoder = (state.device as unknown as GPUDevice).createCommandEncoder();
   const tex = state.context.getCurrentTexture();
   const pass = encoder.beginRenderPass({
@@ -669,6 +829,9 @@ function renderBrainWebGpu(state: any, time: number, activity: AstraBrainActivit
   pass.setPipeline(state.pipelineLine);
   pass.setVertexBuffer(0, state.lineVertexBuffer);
   pass.draw(lineVerts.length / 7);
+  pass.setPipeline(state.pipelineParticle);
+  pass.setVertexBuffer(0, state.particleBuffer);
+  pass.draw(6, state.particleCount);
   pass.end();
   state.device.queue.submit([encoder.finish()]);
   const hover = ensureBrainHover(canvas);

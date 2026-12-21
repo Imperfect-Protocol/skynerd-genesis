@@ -182,12 +182,6 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
   ctx.font = "600 10px monospace";
   ctx.textBaseline = "middle";
   ctx.fillText("CONTROL TRACE", 4, CHART_GROUP_HEADER_HEIGHT / 2);
-  ctx.fillStyle = "#45606e";
-  ctx.font = "9px monospace";
-  ctx.textAlign = "right";
-  ctx.fillText("instructor / AI", contentWidth - 4,
-    CHART_GROUP_HEADER_HEIGHT / 2);
-  ctx.textAlign = "left";
   ctx.strokeStyle = "rgba(53, 200, 255, 0.22)";
   ctx.beginPath();
   ctx.moveTo(4, CHART_GROUP_HEADER_HEIGHT - 2);
@@ -209,12 +203,6 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
     strokeFace(ctx, face, 0, y);
     ctx.fillStyle = INSTRUCTOR_COLOR;
     ctx.fillText(face.label, 6, y + 3);
-    if (index === 0) {
-      ctx.fillStyle = INSTRUCTOR_COLOR;
-      ctx.fillText("instructor", Math.max(6.0, contentWidth - 104), y + 3);
-      ctx.fillStyle = AI_COLOR;
-      ctx.fillText("AI", Math.max(6.0, contentWidth - 36), y + 3);
-    }
   });
   let y = CHART_GROUP_HEADER_HEIGHT + faceHeight * CONTROL_CHANNELS.length
     + gap * (CONTROL_CHANNELS.length - 1);
