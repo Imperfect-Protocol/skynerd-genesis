@@ -32,7 +32,8 @@ function load() {
 function energyAccuracy(snapshot) {
   const samples = energyTrainingSamples(DEFAULT_PROFILE);
   const correct = new Array(snapshot.energyOutputCount).fill(0);
-  let maxError = 0;
+  const errorSum = new Array(snapshot.energyOutputCount).fill(0);
+  const maxError = new Array(snapshot.energyOutputCount).fill(0);
   for (const sample of samples) {
     for (let output = 0; output < snapshot.energyOutputCount; output++) {
       const row = snapshot.energyWeights[output] ?? [];
@@ -42,7 +43,9 @@ function energyAccuracy(snapshot) {
       }
       const predicted = Math.max(0, Math.min(1, raw));
       const target = sample.target[output] ?? 0;
-      maxError = Math.max(maxError, Math.abs(predicted - target));
+      const error = Math.abs(predicted - target);
+      errorSum[output] += error;
+      maxError[output] = Math.max(maxError[output], error);
       if ((predicted >= 0.5 ? 1 : 0) === (target >= 0.5 ? 1 : 0)) {
         correct[output] += 1;
       }
@@ -51,7 +54,9 @@ function energyAccuracy(snapshot) {
   return {
     samples: samples.length,
     accuracy: correct.map((count) => +(count / samples.length).toFixed(4)),
-    maxAbsError: +maxError.toFixed(4),
+    meanAbsError: errorSum.map((sum) =>
+      +(sum / samples.length).toFixed(5)),
+    maxAbsError: maxError.map((error) => +error.toFixed(5)),
   };
 }
 
@@ -108,8 +113,11 @@ if (command === "inspect") {
     errors.push("mission weight row count mismatch");
   }
   const fit = energyAccuracy(snapshot);
-  if (fit.accuracy.some((value) => value < 0.95)) {
-    errors.push(`energy fit below 0.95: ${fit.accuracy.join(",")}`);
+  if (fit.accuracy.slice(2).some((value) => value < 0.95)) {
+    errors.push(`energy binary fit below 0.95: ${fit.accuracy.join(",")}`);
+  }
+  if (fit.meanAbsError.slice(0, 2).some((value) => value > 0.02)) {
+    errors.push(`energy climb/descend fit error: ${fit.meanAbsError.join(",")}`);
   }
   if (errors.length > 0) {
     console.error("weights verify FAILED:\n - " + errors.join("\n - "));

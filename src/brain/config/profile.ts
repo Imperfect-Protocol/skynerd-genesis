@@ -75,6 +75,9 @@ export interface ProfileInput {
   readonly fuzzyStallSpeedRiskMargin?: number;
   readonly fuzzyStallMinCosBank?: number;
   readonly fuzzyVerticalSignScaleMps?: number;
+  // C172 VSI full-scale indications: +2000 / -2000 ft/min.
+  readonly maxVsiMps?: number;
+  readonly minVsiMps?: number;
   // Synthetic-model envelope (deterministic guard; never trainable).
   readonly envelope?: {
     readonly maxBankRad: number;
@@ -152,6 +155,8 @@ export class AircraftProfile {
   readonly fuzzyStallSpeedRiskMargin: number;
   readonly fuzzyStallMinCosBank: number;
   readonly fuzzyVerticalSignScaleMps: number;
+  readonly maxVsiMps: number;
+  readonly minVsiMps: number;
   readonly envelope: {
     readonly maxBankRad: number;
     readonly minPitchRad: number;
@@ -229,10 +234,14 @@ export class AircraftProfile {
     this.invertedBankRad = input.invertedBankRad ?? 120 * deg;
     this.missionAltitudeDeltaCentresM = input.missionAltitudeDeltaCentresM
       ?? [-500, -250, -100, 0, 100, 250, 500];
+    // C172 VSI full-scale: +2000 / -2000 ft/min = +/-10.16 m/s.
+    const c172VsiFullScaleMps = 2000 * 0.3048 / 60;
+    this.maxVsiMps = input.maxVsiMps ?? c172VsiFullScaleMps;
+    this.minVsiMps = input.minVsiMps ?? -c172VsiFullScaleMps;
     this.fuzzySpeedCentresMps = input.fuzzySpeedCentresMps
       ?? [18, 22, 26, 30, 34, 38, 42, 46, 50, 58, 66];
     this.fuzzyVerticalSpeedCentresMps = input.fuzzyVerticalSpeedCentresMps
-      ?? [-8, -6, -4, -2, -1, 0, 1, 2, 4, 6, 8];
+      ?? [this.minVsiMps, -8, -6, -4, -2, -1, 0, 1, 2, 4, 6, 8, this.maxVsiMps];
     this.fuzzyPitchCentresRad = input.fuzzyPitchCentresRad
       ?? Array.from({ length: 13 }, (_, i) => -1.5 + i * 0.25);
     this.fuzzyBankCentresRad = input.fuzzyBankCentresRad
@@ -350,6 +359,10 @@ export class AircraftProfile {
     }
     if (!(this.fuzzyVerticalSignScaleMps > 0)) {
       throw new ProfileError("fuzzyVerticalSignScaleMps must be positive");
+    }
+    if (!(this.maxVsiMps > 0) || !(this.minVsiMps < 0)
+        || !(this.minVsiMps < this.maxVsiMps)) {
+      throw new ProfileError("VSI full-scale bounds must straddle zero");
     }
     if (!(this.maneuverHysteresisS >= 0)) {
       throw new ProfileError("maneuverHysteresisS must be non-negative");

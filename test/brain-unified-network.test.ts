@@ -88,7 +88,8 @@ section("ReLU fuzzy input tensors");
     energy.vector.length === 5
     && energy.vector.every((value) => value >= 0 && value <= 1)
     && energy.channels["energy.stall"]![0]! > 0.5
-    && energy.channels["energy.climb"]![0]! > 0.5
+    && energy.channels["energy.climb"]![0]! > 0.15
+    && energy.channels["energy.climb"]![0]! < 0.5
     && energy.channels["energy.spin_left"]![0]! <= 0.5
     && energy.channels["energy.spin_right"]![0]! <= 0.5);
   const stallLow = energyTensor.encode(
@@ -112,19 +113,27 @@ section("ReLU fuzzy input tensors");
   check("EnergyTensor STALL does not depend on AoA",
     stallNoAoa.channels["energy.stall"]![0]!
       === stallWithAoa.channels["energy.stall"]![0]!);
-  const climb = energyTensor.encode(
-    frameWith({ airspeed: 50, bank: 0, vertical_speed: 0.1 }));
-  const descend = energyTensor.encode(
-    frameWith({ airspeed: 50, bank: 0, vertical_speed: -0.1 }));
+  const climbLow = energyTensor.encode(
+    frameWith({ airspeed: 50, bank: 0, vertical_speed: 2 }));
+  const climbHigh = energyTensor.encode(
+    frameWith({ airspeed: 50, bank: 0, vertical_speed: 8 }));
+  const descendLow = energyTensor.encode(
+    frameWith({ airspeed: 50, bank: 0, vertical_speed: -2 }));
+  const descendHigh = energyTensor.encode(
+    frameWith({ airspeed: 50, bank: 0, vertical_speed: -8 }));
   const level = energyTensor.encode(
     frameWith({ airspeed: 50, bank: 0, vertical_speed: 0 }));
-  check("EnergyTensor CLIMB is VSI > 0 and DESCEND is VSI < 0",
-    climb.channels["energy.climb"]![0]! > 0.5
-    && climb.channels["energy.descend"]![0]! <= 0.5
-    && descend.channels["energy.descend"]![0]! > 0.5
-    && descend.channels["energy.climb"]![0]! <= 0.5
-    && level.channels["energy.climb"]![0]! <= 0.5
-    && level.channels["energy.descend"]![0]! <= 0.5);
+  check("EnergyTensor CLIMB/DESCEND scale with VSI toward C172 full-scale",
+    climbHigh.channels["energy.climb"]![0]! >
+      climbLow.channels["energy.climb"]![0]!
+    && climbLow.channels["energy.climb"]![0]! > 0.05
+    && climbHigh.channels["energy.descend"]![0]! < 0.05
+    && descendHigh.channels["energy.descend"]![0]! >
+      descendLow.channels["energy.descend"]![0]!
+    && descendLow.channels["energy.descend"]![0]! > 0.05
+    && descendHigh.channels["energy.climb"]![0]! < 0.05
+    && level.channels["energy.climb"]![0]! < 0.05
+    && level.channels["energy.descend"]![0]! < 0.05);
   const spinLeft = energyTensor.encode(frameWith({
     airspeed: 20, bank: 0, vertical_speed: 0,
     turn_coordinator: -0.8, sideslip: -0.15,

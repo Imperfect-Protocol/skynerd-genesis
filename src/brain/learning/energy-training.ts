@@ -26,7 +26,9 @@ export interface EnergyTeacherSample {
   readonly target: readonly number[];
 }
 
-/** Teacher targets for one frame: CLIMB, DESCEND, STALL, SPINLEFT, SPINRIGHT. */
+/** Teacher targets for one frame: CLIMB, DESCEND, STALL, SPINLEFT, SPINRIGHT.
+ *  CLIMB scales linearly from 0 at VSI 0 to 1 at +MAX_VSI; DESCEND
+ *  scales from 0 at VSI 0 to 1 at MIN_VSI (the C172 VSI full-scale). */
 export function energyTeacherTargets(
   profile: AircraftProfile,
   asi: number,
@@ -39,9 +41,11 @@ export function energyTeacherTargets(
     profile.fuzzyStallMinCosBank, Math.cos(Math.abs(bank)));
   const vStallBank = profile.fuzzyStallSpeed1gMps * Math.sqrt(loadFactor);
   const stall = asi < vStallBank;
+  const climb = Math.max(0.0, Math.min(1.0, vsi / profile.maxVsiMps));
+  const descend = Math.max(0.0, Math.min(1.0, vsi / profile.minVsiMps));
   return [
-    vsi > 0 ? 1.0 : 0.0,
-    vsi < 0 ? 1.0 : 0.0,
+    climb,
+    descend,
     stall ? 1.0 : 0.0,
     stall && turnCoord < 0 ? 1.0 : 0.0,
     stall && turnCoord > 0 ? 1.0 : 0.0,
@@ -57,7 +61,8 @@ export function energyTrainingSamples(
     0, 12, 18, 20, 22, 24, 26, 28, 30, 34, 42, 52, 66,
   ];
   const banks = [...profile.fuzzyBankCentresRad];
-  const vsis = [-4, -1, -0.1, 0, 0.1, 1, 4];
+  const vsis = [...profile.fuzzyVerticalSpeedCentresMps,
+    -profile.maxVsiMps * 0.5, profile.maxVsiMps * 0.5];
   const turns = [-0.8, 0, 0.8];
   const slips = [-0.15, 0, 0.15];
   const entries: EnergyTeacherSample[] = [];
