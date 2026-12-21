@@ -8,10 +8,20 @@ import { DEFAULT_TENSOR_MAP }
   from "../brain/tensors/tensor-map.js";
 import { LiveLessonPatternBrain } from "./lesson-samples.js";
 import { getLessonWeights } from "./weights-store.js";
-import type { PatternBrain } from "../learning/school.js";
+import { makeTurn180MissionBrain } from "./turn-180-mission.js";
+import type { Lesson, PatternBrain } from "../learning/school.js";
 
-export function makeLessonPatternBrain(lessonName: string):
+export function makeLessonPatternBrain(lessonName: string,
+                                       lesson?: Lesson):
   PatternBrain | null {
+  if (lesson !== undefined
+      && (lessonName === "turn_left_180"
+        || lessonName === "turn_right_180")) {
+    const missionBrain = makeTurn180MissionBrain(lesson);
+    if (missionBrain !== null) {
+      return missionBrain;
+    }
+  }
   const checkpoint = getLessonWeights(lessonName);
   if (checkpoint === null
       || (checkpoint.mapHash !== undefined

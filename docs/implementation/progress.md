@@ -138,6 +138,21 @@
   servo-applied deltified policy output, and when the AI holds the
   controls those outputs drive the machine.
 
+## Mission → waypoint → execution prototype (turn 180)
+
+- Added `src/app/turn-180-mission.ts`:
+  - `MissionTensor.turn180(direction)` outputs signed heading goal delta
+    (`±180°`) and bank target, not a lesson selector.
+  - `WaypointTensor` selects one-hot over 8 execution slices
+    (`left/right × start/maintain/stop/settle`) from remaining heading
+    delta and bank.
+  - `stackTurn180ExecutionTensor()` stacks the trained left/right turn
+    banks into one 8-slice `PatternPolicy` execution tensor.
+- `FlightSchoolShow` routes `turn_left_180` / `turn_right_180` through
+  the mission-stacked brain; both directions match instructor and fly
+  solo with 0 error samples (max ~0.000004 rad).
+- Test: `test/brain-mission-tensors.test.ts`.
+
 ## Tensor-map training sets for tactile / goal / phase
 
 - Added `src/app/tensor-map-training.ts` (`buildTensorMapTrainingSet`)

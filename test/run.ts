@@ -34,3 +34,4 @@ import "./brain-impulse-servo.test.js";
 import "./brain-gpu.test.js";
 import "./brain-hybrid-pretrain.test.js";
 import "./brain-comprehensive-e2e.test.js";
+import "./brain-mission-tensors.test.js";

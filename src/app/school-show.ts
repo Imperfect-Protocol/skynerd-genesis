@@ -183,7 +183,7 @@ export class FlightSchoolShow {
   private startFlight(): void {
     this.controlTrace.clear();
     const twin = new InstructorTwin(this.lesson);
-    const patternBrain = makeLessonPatternBrain(this.lesson.name);
+    const patternBrain = makeLessonPatternBrain(this.lesson.name, this.lesson);
     this.flight = new SoloFlight(this.school, this.lesson, this.student,
                                  this.rng, this.demoEpoch++,
                                  this.controlsMode, twin, patternBrain ?? undefined);

@@ -497,10 +497,21 @@ export class LiveLessonPatternBrain {
   observe(tick: number, frame: SensorFrame, cursor: PhaseCursor,
           body: RigidBody, controlsBefore: ArrayLike<number>):
     { pattern: number[]; elementId: number } {
-    const perception = perceptionFromFrame(frame, this.map);
-    const previousControls = normalizedControls(controlsBefore, this.map);
     const pattern = cursor.current.pattern(
       cursor.readings(body), cursor);
+    return this.observeWithPattern(tick, frame, cursor, body,
+      controlsBefore, pattern, cursor.current.elementId);
+  }
+
+  /** Build the same delta feature vector for an explicitly selected
+   *  element/execution slice (used by the mission -> waypoint ->
+   *  execution stack). */
+  observeWithPattern(tick: number, frame: SensorFrame, cursor: PhaseCursor,
+                     body: RigidBody, controlsBefore: ArrayLike<number>,
+                     pattern: ElementPattern, elementId: number):
+    { pattern: number[]; elementId: number } {
+    const perception = perceptionFromFrame(frame, this.map);
+    const previousControls = normalizedControls(controlsBefore, this.map);
     const goals = goalValuesFrom(perception, pattern, this.map);
     const observation = this.deltifier.observe(tick,
       channelSnapshot(perception, previousControls, goals, this.map));
@@ -508,7 +519,7 @@ export class LiveLessonPatternBrain {
       observation.vector(this.terms.pattern)
         .map((value) => value * DELTA_FEATURE_SCALE),
       pattern, perception[this.pitchIndex >= 0 ? this.pitchIndex : 4] ?? 0);
-    return { pattern: vector, elementId: cursor.current.elementId };
+    return { pattern: vector, elementId };
   }
 
   predictObserved(observation: { pattern: number[]; elementId: number },
