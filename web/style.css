@@ -750,3 +750,59 @@ td .na { color: var(--dim); }
   font-weight: 600;
   text-shadow: none;
 }
+
+/* Toolbar brightness slider */
+input[type="range"] {
+  width: 110px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+/* Balloon help over the brightness slider: follows the thumb and shows
+ * the exact dB gain while hovered, focused or dragged. */
+.brightness-wrap {
+  position: relative;
+}
+.brightness-balloon {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: calc(8px + (100% - 16px) * var(--pos, 0.5));
+  transform: translate(-50%, -4px);
+  z-index: 60;
+  padding: 3px 7px;
+  white-space: nowrap;
+  background: rgba(2, 7, 12, 0.96);
+  border: 1px solid rgba(120, 220, 255, 0.55);
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  color: #e8fbff;
+  font: 600 10px var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 110ms ease, transform 110ms ease;
+}
+.brightness-balloon::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-bottom-color: rgba(120, 220, 255, 0.55);
+}
+.brightness-wrap:hover .brightness-balloon,
+.brightness-wrap:focus-within .brightness-balloon,
+.brightness-wrap.dragging .brightness-balloon {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* THE GLARE LAYER: the sun's additive glare veil lives on its own
+ * canvas ABOVE everything — world, HUD, and console — so glare always
+ * renders separately on top rather than mixed into the light ink. */
+#glareCanvas, #glareCanvasL, #glareCanvasR {
+  mix-blend-mode: plus-lighter;
+  pointer-events: none;
+  z-index: 10;
+}

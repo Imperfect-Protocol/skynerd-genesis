@@ -155,6 +155,9 @@ const PYRAMIDS: Readonly<Record<Biome, readonly MipLevel[]>> = {
 export class Ground {
   /** The land-use plan this texture paints (shared with the flora). */
   readonly land = new LandUse();
+  private readonly shadowCache = new Map<number, {
+    sunKey: string; size: number; values: Float32Array;
+  }>();
   /** Render distance K: cells beyond this are not drawn (haze takes over). */
   readonly drawDistance = 24000.0;
 
@@ -511,6 +514,65 @@ export class Ground {
     ];
   }
 
+  /** Bilinear corner-ray shadow field for one displayed checker level,
+   *  matching the GPU compute pass: ray-trace every grid vertex to the
+   *  sun once, cache per level/sun, and sample bilinearly. */
+  private shadowVisibility(x: number, y: number,
+                           sun: readonly [number, number, number],
+                           level: number): number {
+    const sunKey = `${sun[0].toFixed(4)},${sun[1].toFixed(4)},${sun[2].toFixed(4)}`;
+    let field = this.shadowCache.get(level);
+    if (field === undefined || field.sunKey !== sunKey) {
+      const cell = 12.0 * 2 ** level;
+      const size = Math.max(2, Math.ceil(this.land.period / cell));
+      const stepCell = this.land.period / size;
+      const values = new Float32Array(size * size);
+      const dl = Math.hypot(sun[0], sun[1], sun[2]) || 1;
+      const dx = sun[0] / dl, dy = sun[1] / dl, dz = sun[2] / dl;
+      if (dz > 0) {
+        for (let iy = 0; iy < size; iy++) {
+          for (let ix = 0; ix < size; ix++) {
+            const px = ix * stepCell;
+            const py = iy * stepCell;
+            const h = this.land.heightAt(px, py);
+            let visibility = 1.0;
+            let t = 8.0;
+            while (t < 1000.0) {
+              const qz = h + 0.25 + dz * t;
+              if (qz > TERRAIN_MAX) break;
+              if (qz < this.land.heightAt(px + dx * t, py + dy * t)) {
+                visibility = 0.0;
+                break;
+              }
+              t += 16.0;
+            }
+            values[iy * size + ix] = visibility;
+          }
+        }
+      }
+      field = { sunKey, size, values };
+      this.shadowCache.set(level, field);
+    }
+    const size = field.size;
+    const cell = this.land.period / size;
+    const u = x / cell;
+    const v = y / cell;
+    const iu = Math.floor(u);
+    const iv = Math.floor(v);
+    const fu = u - iu;
+    const fv = v - iv;
+    const wrap = (i: number): number => ((i % size) + size) % size;
+    const x0 = wrap(iu), y0 = wrap(iv);
+    const x1 = wrap(iu + 1), y1 = wrap(iv + 1);
+    const s00 = field.values[y0 * size + x0]!;
+    const s10 = field.values[y0 * size + x1]!;
+    const s01 = field.values[y1 * size + x0]!;
+    const s11 = field.values[y1 * size + x1]!;
+    const a = s00 + (s10 - s00) * fu;
+    const b = s01 + (s11 - s01) * fu;
+    return a + (b - a) * fv;
+  }
+
   /** The ground colour for one pixel: (u, v) is the ground point, the
    *  steps are the footprint's per-pixel ground extents (right, down),
    *  eyeHeight picks the mip map, and distance drives the haze, the
@@ -537,6 +599,12 @@ export class Ground {
     colour = [Math.min(255.0, colour[0] * f),
               Math.min(255.0, colour[1] * f),
               Math.min(255.0, colour[2] * f)];
+    if (groundRender.sunShadows) {
+      const shadowLevel = Math.max(0, Math.min(5, Math.round(level)));
+      const sh = this.shadowVisibility(u, v, sun, shadowLevel);
+      const sf = 0.38 + 0.62 * sh;
+      colour = [colour[0] * sf, colour[1] * sf, colour[2] * sf];
+    }
     // the mood's ambient: the whole composed ground dims with the hour
     colour = [colour[0] * ambientScale,
               colour[1] * ambientScale,

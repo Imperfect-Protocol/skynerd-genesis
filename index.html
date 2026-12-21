@@ -33,8 +33,8 @@
         <label>controls
           <select id="controls">
             <option value="instructor">Solo: Instructor</option>
-            <option value="ai">Solo: AI</option>
-            <option value="both-suggest" selected>Pair: Instructor</option>
+            <option value="ai" selected>Solo: AI</option>
+            <option value="both-suggest">Pair: Instructor</option>
             <option value="both-guarded">Pair: AI</option>
           </select>
         </label>
@@ -62,15 +62,15 @@
         <label class="cb" title="hill shading from the surface normal"><input type="checkbox" id="cbRelief" checked>relief</label>
         <label class="cb" title="the sun's glare veil"><input type="checkbox" id="cbGlare" checked>glare</label>
         <label class="cb" title="the horizon's fog dissolve"><input type="checkbox" id="cbHaze" checked>haze</label>
-        <label class="cb" title="hill shadows (the corner-ray field)"><input type="checkbox" id="cbSunShadows">shadows</label>
-        <label class="cb" title="water reflections (reserved)"><input type="checkbox" id="cbWaterRefl">refl</label>
-        <label class="cb" title="the biome checkerboard ground"><input type="checkbox" id="cbChecker" checked>checker</label>
+        <label class="cb" title="hill shadows (the corner-ray field)"><input type="checkbox" id="cbSunShadows" checked>shadows</label>
+        <label class="brightness-wrap" title="HDR brightness gain (dB, +20 dB max)"><input type="range" id="brightness" min="-40" max="20" step="0.5" value="0"><span id="brightnessOut" class="brightness-balloon" role="tooltip">+0.0 dB</span></label>
+        <label class="cb" title="the biome checkerboard ground"><input type="checkbox" id="cbChecker">checker</label>
         <label>time
           <select id="timeOfDay">
             <option value="dawn">Dawn</option>
             <option value="sunrise">Sunrise</option>
-            <option value="noon" selected>Noon</option>
-            <option value="sunset">Sunset</option>
+            <option value="noon">Noon</option>
+            <option value="sunset" selected>Sunset</option>
             <option value="dusk">Dusk</option>
             <option value="night">Night</option>
           </select>
@@ -78,8 +78,8 @@
         <label>flare
           <select id="lensFlare">
             <option value="none">None</option>
-            <option value="panavision" selected>NerdVision</option>
-            <option value="michaelbay">MichaelNerd</option>
+            <option value="panavision">NerdVision</option>
+            <option value="michaelbay" selected>MichaelNerd</option>
           </select>
         </label>
       </div>
@@ -116,6 +116,9 @@
         <canvas id="worldCanvasR"></canvas>
         <canvas id="lightCanvasR"></canvas>
         <canvas id="controlsCanvas"></canvas>
+        <canvas id="glareCanvasL"></canvas>
+        <canvas id="glareCanvas"></canvas>
+        <canvas id="glareCanvasR"></canvas>
       </div>
       <div id="cockpit-foot"></div>
     </aside>

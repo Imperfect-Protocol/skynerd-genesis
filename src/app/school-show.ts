@@ -144,12 +144,10 @@ export class FlightSchoolShow {
   /** The classroom's dice, shared by the attempts. */
   private readonly rng = new NumpyPcg64(RNG0_STATE, RNG0_INC);
   /** THE CONTROLS DROPDOWN's sticky choice — one aircraft, one mode,
-   *  carried across attempts. The classroom's default is PAIR:
-   *  INSTRUCTOR (both-suggest): the instructor's hands fly the
-   *  machine while the AI suggests and learns from them every window;
-   *  the person gives the aircraft wholly to the AI with the dropdown
-   *  when they want the student's solo attempt. */
-  controlsMode: ControlMode = "both-suggest";
+   *  carried across attempts. The classroom's default is SOLO: AI —
+   *  the student flies alone while the instructor's ideal path stays
+   *  invisible beside it for grading and the delta. */
+  controlsMode: ControlMode = "ai";
 
   /** THE CLASSROOM'S STUDENT — the ONE encapsulated tensor brain, its
    *  memory transplanted from the boot graduate and carried attempt to

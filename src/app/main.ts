@@ -116,6 +116,7 @@ const els = {
   zoomReset: document.getElementById("zoomReset") as HTMLButtonElement,
   timeOfDay: document.getElementById("timeOfDay") as HTMLSelectElement | null,
   lensFlare: document.getElementById("lensFlare") as HTMLSelectElement | null,
+  brightness: document.getElementById("brightness") as HTMLInputElement | null,
   badge: document.getElementById("badge")!,
   tabWiki: document.getElementById("tabWiki")!,
   tabAi: document.getElementById("tabAi")!,
@@ -134,6 +135,9 @@ const els = {
   worldCanvasR: document.getElementById("worldCanvasR") as HTMLCanvasElement | null,
   lightCanvasL: document.getElementById("lightCanvasL") as HTMLCanvasElement | null,
   lightCanvasR: document.getElementById("lightCanvasR") as HTMLCanvasElement | null,
+  glareCanvas: document.getElementById("glareCanvas") as HTMLCanvasElement | null,
+  glareCanvasL: document.getElementById("glareCanvasL") as HTMLCanvasElement | null,
+  glareCanvasR: document.getElementById("glareCanvasR") as HTMLCanvasElement | null,
   cockpitCanvas: document.getElementById("cockpitCanvas") as HTMLCanvasElement,
   controlsCanvas: document.getElementById("controlsCanvas") as HTMLCanvasElement,
   boot: document.getElementById("boot") as HTMLElement,
@@ -147,6 +151,8 @@ const els = {
 
 /** The scenario ids: every lesson name, then the drone attack waves. */
 const WAVES_SCENARIO = "drone-attack-waves";
+/** The opening classroom scenario: Lesson 11 — Steep Turn Left 180. */
+const DEFAULT_SCENARIO = "steep_turn_left_180";
 
 // --- the world renderer: the GPU pipeline when the browser grants one
 // (the cockpit falls back to its CPU path per frame otherwise) --------
@@ -178,6 +184,8 @@ const sideWorlds: GpuWorldRenderer[] = [];
       syncGpuPretrained();
       gpuWorld.setFeatures(renderFeatures);
       gpuWorld.setTimeOfDay(RENDER_STATE.tod);
+      gpuWorld.setBrightness(RENDER_STATE.brightness);
+      gpuWorld.setFlare(flareModeOf(RENDER_STATE.flare));
       // the side panes: the same world on the same device, one
       // renderer per strip canvas
       const sides = await Promise.all([
@@ -190,6 +198,8 @@ const sideWorlds: GpuWorldRenderer[] = [];
         if (side !== null) {
           side.setFeatures(renderFeatures);
           side.setTimeOfDay(RENDER_STATE.tod);
+          side.setBrightness(RENDER_STATE.brightness);
+          side.setFlare(flareModeOf(RENDER_STATE.flare));
           sideWorlds.push(side);
         }
       }
@@ -204,7 +214,6 @@ const FEATURE_CHECKS: readonly (readonly [string,
   ["cbGlare", "glare"],
   ["cbHaze", "haze"],
   ["cbSunShadows", "sunShadows"],
-  ["cbWaterRefl", "waterReflections"],
 ];
 /** The toolbar's choices reach EVERY pane: the windshield and the two
  *  side strips — one features object, fanned out. */
@@ -218,6 +227,31 @@ function applyFeatures(): void {
 }
 
 /** The hour reaches every pane too. */
+/** Brightness reaches every pane's HDR tone-map pass. */
+function applyBrightness(): void {
+  if (gpuWorld !== null) {
+    gpuWorld.setBrightness(RENDER_STATE.brightness);
+  }
+  for (const side of sideWorlds) {
+    side.setBrightness(RENDER_STATE.brightness);
+  }
+}
+
+/** The lens flare family reaches every pane's polar flare shader. */
+function flareModeOf(flare: LensFlare): number {
+  return flare === "panavision" ? 1 : flare === "michaelbay" ? 2 : 0;
+}
+
+function applyFlare(): void {
+  const mode = flareModeOf(RENDER_STATE.flare);
+  if (gpuWorld !== null) {
+    gpuWorld.setFlare(mode);
+  }
+  for (const side of sideWorlds) {
+    side.setFlare(mode);
+  }
+}
+
 function applyTimeOfDay(tod: TimeOfDay): void {
   if (gpuWorld !== null) {
     gpuWorld.setTimeOfDay(tod);
@@ -233,8 +267,20 @@ for (const [id, key] of FEATURE_CHECKS) {
     continue;
   }
   renderFeatures[key] = el.checked;
+  if (key === "sunShadows") {
+    groundRender.sunShadows = el.checked;
+  }
+  if (key === "glare") {
+    groundRender.glare = el.checked;
+  }
   el.addEventListener("change", () => {
     renderFeatures[key] = el.checked;
+    if (key === "sunShadows") {
+      groundRender.sunShadows = el.checked;
+    }
+    if (key === "glare") {
+      groundRender.glare = el.checked;
+    }
     applyFeatures();
   });
 }
@@ -274,6 +320,34 @@ for (const [id, key] of FEATURE_CHECKS) {
   if (el !== null) {
     el.addEventListener("change", () => {
       RENDER_STATE.flare = el.value as LensFlare;
+      applyFlare();
+    });
+  }
+}
+{
+  const el = els.brightness;
+  const out = document.getElementById("brightnessOut");
+  const wrap = el?.closest(".brightness-wrap") ?? null;
+  const sync = (): void => {
+    const db = Number(el?.value ?? 0.0);
+    RENDER_STATE.brightness = 10 ** (db / 20);
+    if (out !== null) {
+      out.textContent = `${db >= 0 ? "+" : ""}${db.toFixed(1)} dB`;
+      out.style.setProperty(
+        "--pos", String((db + 40) / 60));
+    }
+    el?.setAttribute("aria-valuetext", `${db.toFixed(1)} dB`);
+  };
+  if (el !== null) {
+    sync();
+    const dragging = (on: boolean): void => {
+      wrap?.classList.toggle("dragging", on);
+    };
+    el.addEventListener("pointerdown", () => dragging(true));
+    window.addEventListener("pointerup", () => dragging(false));
+    el.addEventListener("input", () => {
+      sync();
+      applyBrightness();
     });
   }
 }
@@ -426,19 +500,25 @@ function layoutSidebar(): void {
     centreW = wC;
     placeCanvas(els.worldCanvasL, 0, wL, viewH);
     placeCanvas(els.lightCanvasL, 0, wL, viewH);
+    placeCanvas(els.glareCanvasL, 0, wL, viewH);
     placeCanvas(els.worldCanvas, wL, wC, viewH);
     placeCanvas(els.lightCanvas, wL, wC, viewH);
     placeCanvas(els.cockpitCanvas, wL, wC, viewH);
+    placeCanvas(els.glareCanvas, wL, wC, viewH);
     placeCanvas(els.worldCanvasR, wL + wC, wR, viewH);
     placeCanvas(els.lightCanvasR, wL + wC, wR, viewH);
+    placeCanvas(els.glareCanvasR, wL + wC, wR, viewH);
   } else {
     hideCanvas(els.worldCanvasL);
     hideCanvas(els.worldCanvasR);
     hideCanvas(els.lightCanvasL);
     hideCanvas(els.lightCanvasR);
+    hideCanvas(els.glareCanvasL);
+    hideCanvas(els.glareCanvasR);
     placeCanvas(els.worldCanvas, 0, viewW, viewH);
     placeCanvas(els.lightCanvas, 0, viewW, viewH);
     placeCanvas(els.cockpitCanvas, 0, viewW, viewH);
+    placeCanvas(els.glareCanvas, 0, viewW, viewH);
   }
   // THE FLOATING CONTROLS: the console slab over the view's bottom —
   // WIDER than the centre pane (it reaches half-way across each side
@@ -680,7 +760,7 @@ function drawPanel(): void {
   const focal = viewW / 2.0 / Math.tan(FOV_HALF);
   drawCockpitView(els.cockpitCanvas, title, view, [], foot,
                   els.cockpitTitle, els.cockpitFoot, gpuWorld,
-                  els.lightCanvas, focal);
+                  els.lightCanvas, focal, els.glareCanvas);
   drawControlsView(els.controlsCanvas, view);
   const centreW = els.cockpitCanvas.clientWidth;
   const sideW = els.worldCanvasL !== null
@@ -688,9 +768,11 @@ function drawPanel(): void {
   const yawDeg = (Math.atan(centreW / (2.0 * focal))
                   + Math.atan(sideW / (2.0 * focal))) * 180.0 / Math.PI;
   drawSideViewport(els.worldCanvasL, els.lightCanvasL, view,
-                   sideWorlds[0] ?? null, -yawDeg, focal);
+                   sideWorlds[0] ?? null, -yawDeg, focal,
+                   els.glareCanvasL);
   drawSideViewport(els.worldCanvasR, els.lightCanvasR, view,
-                   sideWorlds[1] ?? null, yawDeg, focal);
+                   sideWorlds[1] ?? null, yawDeg, focal,
+                   els.glareCanvasR);
 }
 
 // --- narration + status ------------------------------------------------------------
@@ -1236,7 +1318,7 @@ function startUntrainedWorld(): void {
   state.school = new FlightSchoolShow(curriculum, new ServoPolicy());
   populateScenarioDropdown([...curriculum.lessons.keys()]);
   els.boot.classList.add("hidden");
-  setScenario(els.scenario.value || "takeoff");
+  setScenario(els.scenario.value || DEFAULT_SCENARIO);
   if (!frameRunning) {
     frameRunning = true;
     requestAnimationFrame((ts) => {
@@ -1281,6 +1363,7 @@ function populateScenarioDropdown(lessons: readonly string[]): void {
     `<option value="${name}">Lesson ${i + 1}: ${lessonTitleOf(name)}</option>`);
   options.push(`<option value="${WAVES_SCENARIO}">Scenario 1: Drone Attack</option>`);
   els.scenario.innerHTML = options.join("");
+  els.scenario.value = DEFAULT_SCENARIO;
 }
 
 // --- controls -------------------------------------------------------------------------
@@ -1781,7 +1864,7 @@ async function bootTraining(): Promise<void> {
   state.school = new FlightSchoolShow(trainer.school, brain);
   populateScenarioDropdown([...trainer.school.lessons.keys()]);
   els.boot.classList.add("hidden");
-  setScenario(els.scenario.value || "takeoff");
+  setScenario(els.scenario.value || DEFAULT_SCENARIO);
   if (!frameRunning) {
     frameRunning = true;
     requestAnimationFrame((ts) => {

@@ -36,6 +36,7 @@ import { levelOf } from "../learning/instruments.js";
 import type { WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { RENDER_STATE } from "./render-state.js";
+import { groundRender } from "./ground-render.js";
 
 /** One aircraft's instantaneous reading, for the cockpit and controls. */
 export interface DroneView {
@@ -117,6 +118,8 @@ const SKY_FLOOR_SIN = 0.25881904510252074;   // sin(15°)
 const SUN_ANG = 0.035;             // the disc's angular radius, rad (~2°)
 const SUN_GLOW = 9.0;              // the glow's radius, in discs
 const GLARE_STRENGTH = 0.42;       // the veil's peak alpha, facing the sun
+const GLARE_DARKEN = 0.12;         // slight HDR exposure drop when glare is on
+const GLARE_BOOST = 10 ** (20 / 20); // glare is +20 dB over scene brightness
 const WORLD_SCALE = 1;               // the world renders at full resolution
 
 function fitCanvas(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
@@ -295,8 +298,10 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
   const zenith = mood.zenith;
   const fog = mood.fog;
   // THE PILOT'S IRIS: the whole composed world dims by the exposure
-  // (the GPU uniform's extras.y twin)
-  const ex = iris.exposure;
+  // (the GPU uniform's extras.y twin), and glare adds its HDR darkening.
+  const glare = glareAmount(cam, groundRender.glare);
+  const ex = iris.exposure * (1.0 - GLARE_DARKEN * glare)
+    * RENDER_STATE.brightness;
   // THE HOUR'S GRADE: the ground wears the mood's colour — a mean-1
   // filter (tint without darkening), noon-neutral (the GPU frame
   // uniform's ground row twin). Applied before the haze: the near
@@ -399,9 +404,10 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
         }
       }
       const o = i * 4;
-      data[o] = r * ex;
-      data[o + 1] = g * ex;
-      data[o + 2] = bl * ex;
+      const graded = hdrGlareCpu(r, g, bl, glare);
+      data[o] = graded[0] * ex;
+      data[o + 1] = graded[1] * ex;
+      data[o + 2] = graded[2] * ex;
       data[o + 3] = 255;
     }
   }
@@ -695,7 +701,6 @@ const iris = new IrisAdaptation();
  *  the flare strength, and the aperture the iris settled at. The side
  *  panes REUSE these numbers exactly (only their PROJECTION differs —
  *  where the sun lands on each pane); one environment, three windows. */
-const sharedLight = { align: 0.0, exposure: 1.0 };
 
 /** THE HOUR'S GRADE — the controls strip's filter: the instruments
  *  wear the mood's colour over their ink (noon's white grade tints
@@ -734,6 +739,39 @@ function sunAlign(cam: Camera): number {
                            + cam.fz * sunDir[2]);
 }
 
+/** HDR exposure multiplier for the glare feature: looking into the sun
+ *  with glare enabled darkens the rendered world rather than washing it
+ *  with an additive veil. */
+function glareAmount(cam: Camera, enabled: boolean): number {
+  if (!enabled) {
+    return 0.0;
+  }
+  return sunAlign(cam) ** 2;
+}
+
+function glareFactor(cam: Camera, enabled: boolean): number {
+  return 1.0 - GLARE_DARKEN * glareAmount(cam, enabled);
+}
+
+/** CPU twin of the WGSL hdrGlare tone curve: lift shadows and desaturate
+ *  when glare is active. Input/output are 0..255 RGB. */
+function hdrGlareCpu(r: number, g: number, b: number, amount: number):
+    [number, number, number] {
+  if (amount <= 0.001) {
+    return [r, g, b];
+  }
+  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const desat = 0.35 * amount;
+  let nr = r + (luma - r) * desat;
+  let ng = g + (luma - g) * desat;
+  let nb = b + (luma - b) * desat;
+  const lift = 0.12 * amount;
+  nr += lift * (255 - nr);
+  ng += lift * (255 - ng);
+  nb += lift * (255 - nb);
+  return [nr, ng, nb];
+}
+
 /** The sun: a blendy disc with a soft additive glare, at the mood's
  *  own direction, size and tint — behind the clouds and the objects.
  *  THE SETTING LAW (the GPU skyFs's exact twin): the bigger the disc
@@ -757,7 +795,7 @@ function drawSun(ctx: CanvasRenderingContext2D, cam: Camera): void {
   const squash = 1.0 + 0.35 * s;            // refraction's vertical squash
   // the pilot's iris this frame: the tightened eye dims the sun too —
   // the glare recedes first of all (the GPU extras.y twin)
-  const ex = iris.exposure;
+  const ex = iris.exposure * RENDER_STATE.brightness * GLARE_BOOST;
   ctx.globalCompositeOperation = "lighter";
   // the wobbled, squashed silhouette: two harmonics of atmospheric chew
   const N = 48;
@@ -780,55 +818,49 @@ function drawSun(ctx: CanvasRenderingContext2D, cam: Camera): void {
   // white — the sun is never darker than the sky around it; the rim
   // fades to nothing so the blendy edge melts INTO the sky's shade
   const core = [
-    Math.round(tint[0] + (255 - tint[0]) * 0.65),
-    Math.round(tint[1] + (255 - tint[1]) * 0.65),
-    Math.round(tint[2] + (255 - tint[2]) * 0.65),
+    Math.round(tint[0] + (255 - tint[0]) * 0.45),
+    Math.round(tint[1] + (255 - tint[1]) * 0.45),
+    Math.round(tint[2] + (255 - tint[2]) * 0.45),
   ];
   const coreCss = (a: number): string =>
     `rgba(${core[0]},${core[1]},${core[2]},${a.toFixed(3)})`;
   // the blendy fill: solid at the core, fully melted at the rim
-  const fill = ctx.createRadialGradient(sx, sy, disc * 0.55,
-                                        sx, sy, disc * 1.06);
-  fill.addColorStop(0.0, coreCss(0.97 * ex));
-  fill.addColorStop(0.62, coreCss(0.90 * ex));
+  const fill = ctx.createRadialGradient(sx, sy, disc * 0.45,
+                                        sx, sy, disc * 1.08);
+  fill.addColorStop(0.0, coreCss(0.72 * ex));
+  fill.addColorStop(0.4, coreCss(0.42 * ex));
+  fill.addColorStop(0.75, coreCss(0.12 * ex));
   fill.addColorStop(1.0, coreCss(0));
   ctx.fillStyle = fill;
   ctx.fill();
-  // the glare: wider and far stronger as the sun sinks (the GPU law)
-  const k = (0.28 + 1.1 * s) / 0.28;
+  // the glow: wide and soft, never a hard bright rim
   const glowR = disc * SUN_GLOW * (1.0 + 0.8 * s);
   const grad = ctx.createRadialGradient(sx, sy, disc * 0.9, sx, sy, glowR);
-  grad.addColorStop(0.0, tintCss(0.55 * k * ex));
-  grad.addColorStop(0.3, tintCss(0.24 * k * ex));
+  grad.addColorStop(0.0, tintCss((0.28 + 0.22 * s) * ex));
+  grad.addColorStop(0.35, tintCss((0.10 + 0.08 * s) * ex));
   grad.addColorStop(1.0, tintCss(0));
   ctx.fillStyle = grad;
   ctx.fillRect(sx - glowR, sy - glowR, glowR * 2.0, glowR * 2.0);
   ctx.globalCompositeOperation = "source-over";
 }
 
-/** The sun's glare: a wide soft veil over the whole scene, blooming as
- *  the camera swings toward the sun — the lens flare of the eye. It
- *  TINTS with the mood and nearly DOUBLES at the low sun (the setting
- *  law's veil half). */
+/** Additive sun glare veil: light adds over the HDR-world exposure;
+ *  the exposure itself still dims/desaturates for HDR adaptation. */
 function drawSunGlare(ctx: CanvasRenderingContext2D, cam: Camera): void {
   const mood = RENDER_STATE.mood;
   const at = sunScreen(cam);
-  if (at === null) {
+  if (at === null || mood.brightness <= 0.001) {
     return;
   }
-  // THE SHARED LIGHT: the veil's strength is the CENTRE pane's align
-  // (one environment, three windows) — the POSITION is this pane's own
-  // projection of the sun
-  const align = sharedLight.align;
+  const align = sunAlign(cam);
   if (align <= 0.05) {
-    return;                                // facing away: no glare
+    return;
   }
   const s = Math.min(1.0, Math.max(0.0, (mood.discSize - 0.035) / 0.055));
-  const a = GLARE_STRENGTH * (1.0 + 1.2 * s) * align ** 3
-            * iris.exposure;   // the iris recedes the veil first of all
+  const a = 0.035 * (1.0 + 0.6 * s) * align ** 3 * iris.exposure
+    * RENDER_STATE.brightness * GLARE_BOOST;
   const [sx, sy] = at;
   const R = Math.hypot(cam.W, cam.H);
-  // the veil's tint: the mood's disc colour, warmed toward white
   const tint = mood.disc;
   const vr = Math.round(tint[0] * 0.5 + 255 * 0.5);
   const vg = Math.round(tint[1] * 0.5 + 246 * 0.5);
@@ -837,10 +869,11 @@ function drawSunGlare(ctx: CanvasRenderingContext2D, cam: Camera): void {
   grad.addColorStop(0.0, `rgba(${vr},${vg},${vb},${a.toFixed(3)})`);
   grad.addColorStop(0.35, `rgba(${vr},${vg},${vb},${(a * 0.45).toFixed(3)})`);
   grad.addColorStop(1.0, `rgba(${vr},${vg},${vb},0)`);
+  const prev = ctx.globalCompositeOperation;
   ctx.globalCompositeOperation = "lighter";
   ctx.fillStyle = grad;
   ctx.fillRect(0.0, 0.0, cam.W, cam.H);
-  ctx.globalCompositeOperation = "source-over";
+  ctx.globalCompositeOperation = prev;
 }
 
 /** THE LENS FLARES (the toolbar's dropdown, over the world, under the
@@ -863,10 +896,11 @@ function drawLensFlare(ctx: CanvasRenderingContext2D, cam: Camera): void {
   if (at === null) {
     return;
   }
-  // THE SHARED LIGHT: the flare's strength is the CENTRE pane's align
-  // (one environment, three windows) — the POSITION is this pane's own
-  // projection of the sun
-  const align = sharedLight.align;
+  // Each pane's flare is aligned to ITS OWN view of the sun: the
+  // strength follows this camera's alignment and the position follows
+  // this camera's projection, so side panes never inherit the centre
+  // pane's glare angle.
+  const align = sunAlign(cam);
   if (align <= 0.05) {
     return;                                 // facing away
   }
@@ -892,7 +926,7 @@ function drawLensFlare(ctx: CanvasRenderingContext2D, cam: Camera): void {
   // the flare blooms with the hour: stronger at the low glaring sun
   const s = Math.min(1.0, Math.max(0.0, (mood.discSize - 0.035) / 0.055));
   const strength = align ** 2 * (0.75 + 0.6 * s)
-                    * iris.exposure;   // the tightened iris dims the flare
+                    * iris.exposure * RENDER_STATE.brightness * GLARE_BOOST;
   ctx.globalCompositeOperation = "lighter";
   if (RENDER_STATE.flare === "panavision") {
     // THE ANAMORPHIC STREAK: long, thin — the panavision stamp, worn
@@ -1303,7 +1337,8 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
                                 footEl?: HTMLElement,
                                 world?: WorldRenderer | null,
                                 lightCanvas?: HTMLCanvasElement | null,
-                                focal?: number): void {
+                                focal?: number,
+                                glareCanvas?: HTMLCanvasElement | null): void {
   const ctx = fitCanvas(canvas);
   const W = canvas.clientWidth;
   const H = canvas.clientHeight;
@@ -1326,8 +1361,6 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   // (the GPU uniform's extras.y; the CPU compose and the light ink
   // read the same number)
   iris.update(sunAlign(cam));
-  sharedLight.align = sunAlign(cam);
-  sharedLight.exposure = iris.exposure;
 
   // THE LIGHT LAYER: sun, flare and glare ink — drawn on the light
   // canvas (composited ADDITIVE/plus-lighter between the world and
@@ -1342,6 +1375,15 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
     lightCtx.clearRect(0, 0, lightCanvas!.clientWidth,
                        lightCanvas!.clientHeight);
   }
+  // THE GLARE LAYER: its own canvas above the world, HUD and console —
+  // glare is rendered separately on top of everything.
+  const glareCtx = glareCanvas !== null && glareCanvas !== undefined
+    ? fitCanvas(glareCanvas)
+    : null;
+  if (glareCtx !== null) {
+    glareCtx.clearRect(0, 0, glareCanvas!.clientWidth,
+                       glareCanvas!.clientHeight);
+  }
 
   // the windshield: the GPU pipeline renders the world layer when it
   // is handed in and ready; otherwise the CPU path — the per-pixel
@@ -1355,17 +1397,19 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   canvas.style.mixBlendMode = gpuWorld ? "plus-lighter" : "normal";
   if (gpuWorld) {
     const eyeHeight = cam.pz - ground.heightAt(cam.px, cam.py);
-    world!.setExposure(iris.exposure);
+    world!.setGlare(glareAmount(cam, world!.featuresOf.glare));
+    world!.setFlareAlign(sunAlign(cam));
+    world!.setExposure(iris.exposure * glareFactor(cam, world!.featuresOf.glare));
     world!.renderFrame(cam, eyeHeight);    // the sun, flare and glare veil: light ink on the additive layer
     // — the sky's own glow family, ADDED to the world's own glare
     const ink = lightCtx ?? ctx;
     if (ink === ctx) {
       ctx.globalCompositeOperation = "lighter";
     }
-    drawSun(ink, cam);
-    drawLensFlare(ink, cam);
+    // The GPU sky shader renders the polar sun disc/glow and the
+    // tone-map pass renders the polar lens flare across all panes.
     if (world!.featuresOf.glare) {
-      drawSunGlare(ink, cam);
+      drawSunGlare(glareCtx ?? ink, cam);
     }
     if (ink === ctx) {
       ctx.globalCompositeOperation = "source-over";
@@ -1376,7 +1420,9 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
     // world painted in THIS canvas (their own lighter composite)
     drawSun(ctx, cam);
     drawLensFlare(ctx, cam);
-    drawSunGlare(ctx, cam);
+    if (groundRender.glare) {
+      drawSunGlare(glareCtx ?? ctx, cam);
+    }
   }
 
   // world overlays, projected through the same camera
@@ -1608,10 +1654,15 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
                                  view: DroneView,
                                  world: WorldRenderer | null,
                                  deg: number,
-                                 focal: number): void {
+                                 focal: number,
+                                 glareCanvas?: HTMLCanvasElement | null):
+                                 void {
   if (canvas === null || world === null || !world.ready) {
     if (inkCanvas !== null) {
       hideInk(inkCanvas);
+    }
+    if (glareCanvas !== null && glareCanvas !== undefined) {
+      hideInk(glareCanvas);
     }
     return;
   }
@@ -1621,12 +1672,21 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
     if (inkCanvas !== null) {
       hideInk(inkCanvas);
     }
+    if (glareCanvas !== null && glareCanvas !== undefined) {
+      hideInk(glareCanvas);
+    }
     return;                          // the pane is hidden: nothing to do
   }
   const cam = yawedCameraOf(view, W, H, deg);
   cam.f = focal;                     // the shared windshield focal
   // the world, the iris, the eye height — the windshield's own laws
-  world.setExposure(iris.exposure);
+  // The flare is one optical field for the whole curved windshield:
+  // every pane uses the centre pane's sun alignment so the polar flare
+  // matches across the seams.
+  const centreCam = cameraOf(view, 1, 1);
+  world.setGlare(glareAmount(cam, world.featuresOf.glare));
+  world.setFlareAlign(sunAlign(centreCam));
+  world.setExposure(iris.exposure * glareFactor(cam, world.featuresOf.glare));
   const eyeHeight = cam.pz - ground.heightAt(cam.px, cam.py);
   world.renderFrame(cam, eyeHeight);
   // THE PANE'S INK: one additive layer above the pane's world canvas,
@@ -1636,14 +1696,17 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
   }
   const ink = fitCanvas(inkCanvas);
   ink.clearRect(0, 0, inkCanvas.clientWidth, inkCanvas.clientHeight);
-  ink.globalCompositeOperation = "lighter";
-  drawSun(ink, cam);
-  drawLensFlare(ink, cam);
-  if (world.featuresOf.glare) {
-    drawSunGlare(ink, cam);
-  }
-  ink.globalCompositeOperation = "source-over";
+  // The GPU world's tone-map pass renders the polar lens flare; the
+  // pane ink layer only carries the objects the GPU does not instance.
   drawWorldObjects(ink, cam, false);   // the tower, houses, clouds
+  // THE PANE'S GLARE: its own top layer, separate from the light ink.
+  if (glareCanvas !== null && glareCanvas !== undefined) {
+    const glare = fitCanvas(glareCanvas);
+    glare.clearRect(0, 0, glareCanvas.clientWidth, glareCanvas.clientHeight);
+    if (world.featuresOf.glare) {
+      drawSunGlare(glare, cam);
+    }
+  }
 }
 
 /** Rest one pane's ink canvas: clear it, nothing lingers. */

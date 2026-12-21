@@ -48,9 +48,9 @@ export enum Biome {
 
 /** The world's light direction — the one sun the whole landscape obeys
  *  (the terrain's relief shading, the objects' face shades, the
- *  shadows, the glare): azimuth ~200\u00b0, elevation ~20\u00b0, unit length. */
+ *  shadows, the glare): noon sun in the south, elevation ~20°, unit length. */
 export const SUN_DIR: readonly [number, number, number] = (() => {
-  const v = [-0.88, -0.32, 0.35];
+  const v = [-0.88, 0.0, 0.35];
   const l = Math.hypot(v[0], v[1], v[2]);
   return [v[0] / l, v[1] / l, v[2] / l];
 })();

@@ -8,7 +8,11 @@ import type { SkyMood } from "imperfect-graphics";
 
 export const groundRender = {
   /** The biome checkerboard (the GPU uniform's extras.x). */
-  checker: true,
+  checker: false,
+  /** Hill shadows via the cached corner-ray field (the GPU features.z). */
+  sunShadows: false,
+  /** The sun's glare veil (the GPU features.y toggle's CPU twin). */
+  glare: true,
   /** The mood the relief's sun and the ambient follow. */
   mood: null as SkyMood | null,
 
