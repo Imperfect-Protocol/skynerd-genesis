@@ -1,0 +1,113 @@
+/** Live mission brain backed by the one unified tensor network. */
+import { DEFAULT_PROFILE, type AircraftProfile }
+  from "../brain/config/profile.js";
+import {
+  FuzzyFeatureBuilder, UnifiedTensorNetwork,
+} from "../brain/learning/unified-network.js";
+import { ImpulseServo } from "../brain/learning/impulse-servo.js";
+import { observeAircraft } from "../brain/adapters/simulator-adapter.js";
+import { episodeId, frameId } from "../brain/core/ids.js";
+import { DEFAULT_TENSOR_MAP, type TensorMap }
+  from "../brain/tensors/tensor-map.js";
+import { SURFACE_LIMITS } from "../physics/surfaces.js";
+import { getUnifiedNetwork } from "./weights-store.js";
+import type { PatternBrain } from "../learning/school.js";
+
+export class UnifiedMissionBrain implements PatternBrain {
+  private readonly builder: FuzzyFeatureBuilder;
+  private readonly servo: ImpulseServo;
+  private readonly throttleChannel: number;
+
+  constructor(readonly network: UnifiedTensorNetwork,
+              readonly missionIndex: number,
+              readonly profile: AircraftProfile = DEFAULT_PROFILE,
+              readonly map: TensorMap = DEFAULT_TENSOR_MAP) {
+    this.builder = new FuzzyFeatureBuilder(profile);
+    this.throttleChannel = map.outputs.findIndex(
+      (output) => output.channel === "throttle");
+    this.servo = new ImpulseServo({
+      limits: map.outputs.map((output, channel) =>
+        output.limit ?? SURFACE_LIMITS[channel] ?? [-1, 1]),
+      maxSurfaceRateRadS: map.actuator.maxSurfaceRateRadS,
+      maxThrottleRatePerS: map.actuator.maxThrottleRatePerS,
+      throttleChannel: this.throttleChannel >= 0
+        ? this.throttleChannel : undefined,
+    });
+  }
+
+  reset(initial?: ArrayLike<number>): void {
+    this.builder.reset();
+    this.servo.reset(initial);
+  }
+
+  predict(tick: number, aircraft: Parameters<typeof observeAircraft>[0],
+          world: Parameters<typeof observeAircraft>[1],
+          cursor: Parameters<PatternBrain["predict"]>[3],
+          controlsBefore: ArrayLike<number>, dt: number):
+    { controls: Float64Array; elementId: number } {
+    const frame = observeAircraft(aircraft, world,
+      episodeId("unified-live"), frameId(`unified-live-${tick}`), tick, dt,
+      { syntheticAerodynamicChannels: true });
+    const readings = cursor.readings(aircraft.body);
+    const pattern = cursor.current.pattern(readings, cursor);
+    const features = this.builder.encode(frame, pattern);
+    const waypoint = this.network.waypoint(this.missionIndex, cursor.index);
+    const urgency = this.network.intuition(this.missionIndex,
+      this.builder.intuitionBase(features),
+      waypoint.elementWeights, waypoint.expectedAnomaly);
+    const elementWeights = new Float64Array(waypoint.elementWeights.length);
+    for (let index = 0; index < elementWeights.length; index++) {
+      elementWeights[index] = (waypoint.elementWeights[index] ?? 0.0)
+        * (1.0 - urgency)
+        + (waypoint.emergencyWeights[index] ?? 0.0) * urgency;
+    }
+    const normalized = this.network.execution(
+      this.missionIndex, features, elementWeights);
+    const raw = new Float64Array(normalized.length);
+    for (let channel = 0; channel < normalized.length; channel++) {
+      const [low, high] = this.map.outputs[channel]?.limit
+        ?? SURFACE_LIMITS[channel];
+      const target = Math.max(-1.0, Math.min(1.0,
+        normalized[channel] ?? 0.0));
+      raw[channel] = low + (target + 1.0) / 2.0 * (high - low);
+    }
+    const force = new Float64Array(raw.length);
+    for (let channel = 0; channel < raw.length; channel++) {
+      const rate = channel === this.throttleChannel
+        ? this.map.actuator.maxThrottleRatePerS
+        : this.map.actuator.maxSurfaceRateRadS;
+      const maxDelta = rate * dt;
+      force[channel] = maxDelta > 0
+        ? (raw[channel] - this.servo.position(channel)) / maxDelta : 0.0;
+    }
+    const controls = this.servo.step(force, dt);
+    let elementId = 0;
+    let best = -Infinity;
+    for (let index = 0; index < elementWeights.length; index++) {
+      if (elementWeights[index] > best) {
+        best = elementWeights[index];
+        elementId = index;
+      }
+    }
+    return { controls, elementId };
+  }
+}
+
+export function makeUnifiedLessonPatternBrain(lessonName: string):
+  PatternBrain | null {
+  const snapshot = getUnifiedNetwork();
+  if (snapshot === null) {
+    return null;
+  }
+  let network: UnifiedTensorNetwork;
+  try {
+    network = UnifiedTensorNetwork.fromSnapshot(snapshot);
+  } catch {
+    return null;
+  }
+  const missionIndex = network.missionIndex(lessonName);
+  if (missionIndex < 0) {
+    return null;
+  }
+  return new UnifiedMissionBrain(network, missionIndex);
+}

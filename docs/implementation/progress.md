@@ -153,6 +153,35 @@
   solo with 0 error samples (max ~0.000004 rad).
 - Test: `test/brain-mission-tensors.test.ts`.
 
+## Unified ReLU fuzzy tensor network
+
+- Added `src/brain/tensors/fuzzy.ts`: `FlightTensor` (ASI, VSI, HEAD,
+  PITCH, BANK, TURNCOORDINATOR), `LocationTensor` (ALT, HEAD),
+  `EnergyTensor` (STALL, CLIMB, DESCEND), and `ControlsTensor` (STEER X/Y,
+  RUDDER, THROTTLE). Every reading is encoded by ReLU fuzzy class
+  interpolation between adjacent profile centres (no exact values enter
+  the network).
+- Added `src/brain/learning/unified-network.ts`: `FuzzyFeatureBuilder`
+  builds current class activations, temporal class deltas, goal class
+  deltas, and fuzzy context deltas. `UnifiedTensorNetwork` stacks the
+  mission dimension, waypoint element weights, anomaly-expectation
+  dimension, execution weights, and the always-active Intuition gate in
+  one combined checkpoint.
+- `weights/unified-tensor-network.csv` is the one combined weight file
+  for all 20 lessons + the spin-left mission script. `weights-store.ts`
+  preloads it; `takeoff-pattern-brain.ts` routes every lesson through
+  `UnifiedMissionBrain` (no lesson-name routing switch).
+- `tools/unified-network-record.mjs` records instructor trajectories and
+  runs on-policy self-run rounds per mission, blending/keeping the best
+  execution banks, waypoint/anomaly/emergency weights, and calibrating
+  the ReLU Intuition gate so nominal states stay at zero and unexpected
+  stall/spin states activate emergency waypoints.
+- Anomaly expectation is a weight dimension: 1 for spin/stall entry
+  phases (and comprehensive entry phases), 0 for every other mission.
+- Test: `test/brain-unified-network.test.ts` covers ReLU fuzzy classes,
+  combined CSV loading, mission/waypoint one-hot selection, anomaly
+  expectation, Intuition zero gate, and live unified brain routing.
+
 ## Recovery IntuitionTensor (stall / spin)
 
 - Added `src/app/recovery-mission.ts`: mission goal deltas,

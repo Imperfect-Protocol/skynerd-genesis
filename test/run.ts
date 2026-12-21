@@ -35,3 +35,4 @@ import "./brain-gpu.test.js";
 import "./brain-hybrid-pretrain.test.js";
 import "./brain-comprehensive-e2e.test.js";
 import "./brain-mission-tensors.test.js";
+import "./brain-unified-network.test.js";

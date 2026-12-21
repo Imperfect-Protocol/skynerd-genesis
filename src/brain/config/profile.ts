@@ -55,6 +55,21 @@ export interface ProfileInput {
   readonly attitudeRegimePitchRad?: number;
   readonly invertedBankRad?: number;
   readonly missionAltitudeDeltaCentresM?: readonly number[];
+  // Unified ReLU fuzzy tensor class centres.
+  readonly fuzzySpeedCentresMps?: readonly number[];
+  readonly fuzzyVerticalSpeedCentresMps?: readonly number[];
+  readonly fuzzyPitchCentresRad?: readonly number[];
+  readonly fuzzyBankCentresRad?: readonly number[];
+  readonly fuzzyTurnCentresStdRate?: readonly number[];
+  readonly fuzzyAltitudeCentresFt?: readonly number[];
+  readonly fuzzyControlSurfaceCentres?: readonly number[];
+  readonly fuzzyThrottleCentres?: readonly number[];
+  readonly fuzzyHeadingSectors?: number;
+  readonly fuzzyRateCentresRadS?: readonly number[];
+  readonly fuzzyErrorCentresRad?: readonly number[];
+  readonly fuzzySpeedErrorCentresMps?: readonly number[];
+  readonly fuzzyVsErrorCentresMps?: readonly number[];
+  readonly fuzzyIntegralCentres?: readonly number[];
   // Synthetic-model envelope (deterministic guard; never trainable).
   readonly envelope?: {
     readonly maxBankRad: number;
@@ -114,6 +129,20 @@ export class AircraftProfile {
   readonly attitudeRegimePitchRad: number;
   readonly invertedBankRad: number;
   readonly missionAltitudeDeltaCentresM: readonly number[];
+  readonly fuzzySpeedCentresMps: readonly number[];
+  readonly fuzzyVerticalSpeedCentresMps: readonly number[];
+  readonly fuzzyPitchCentresRad: readonly number[];
+  readonly fuzzyBankCentresRad: readonly number[];
+  readonly fuzzyTurnCentresStdRate: readonly number[];
+  readonly fuzzyAltitudeCentresFt: readonly number[];
+  readonly fuzzyControlSurfaceCentres: readonly number[];
+  readonly fuzzyThrottleCentres: readonly number[];
+  readonly fuzzyHeadingSectors: number;
+  readonly fuzzyRateCentresRadS: readonly number[];
+  readonly fuzzyErrorCentresRad: readonly number[];
+  readonly fuzzySpeedErrorCentresMps: readonly number[];
+  readonly fuzzyVsErrorCentresMps: readonly number[];
+  readonly fuzzyIntegralCentres: readonly number[];
   readonly envelope: {
     readonly maxBankRad: number;
     readonly minPitchRad: number;
@@ -191,6 +220,34 @@ export class AircraftProfile {
     this.invertedBankRad = input.invertedBankRad ?? 120 * deg;
     this.missionAltitudeDeltaCentresM = input.missionAltitudeDeltaCentresM
       ?? [-500, -250, -100, 0, 100, 250, 500];
+    this.fuzzySpeedCentresMps = input.fuzzySpeedCentresMps
+      ?? [18, 22, 26, 30, 34, 38, 42, 46, 50, 58, 66];
+    this.fuzzyVerticalSpeedCentresMps = input.fuzzyVerticalSpeedCentresMps
+      ?? [-8, -6, -4, -2, -1, 0, 1, 2, 4, 6, 8];
+    this.fuzzyPitchCentresRad = input.fuzzyPitchCentresRad
+      ?? Array.from({ length: 13 }, (_, i) => -1.5 + i * 0.25);
+    this.fuzzyBankCentresRad = input.fuzzyBankCentresRad
+      ?? Array.from({ length: 17 }, (_, i) =>
+        -Math.PI + i * (Math.PI / 8));
+    this.fuzzyTurnCentresStdRate = input.fuzzyTurnCentresStdRate
+      ?? [-3, -2.25, -1.5, -0.75, 0, 0.75, 1.5, 2.25, 3];
+    this.fuzzyAltitudeCentresFt = input.fuzzyAltitudeCentresFt
+      ?? [0, 500, 1000, 2000, 3000, 4000, 5000, 6000];
+    this.fuzzyControlSurfaceCentres = input.fuzzyControlSurfaceCentres
+      ?? Array.from({ length: 11 }, (_, i) => -0.35 + i * 0.07);
+    this.fuzzyThrottleCentres = input.fuzzyThrottleCentres
+      ?? Array.from({ length: 9 }, (_, i) => i * 0.125);
+    this.fuzzyHeadingSectors = input.fuzzyHeadingSectors ?? 24;
+    this.fuzzyRateCentresRadS = input.fuzzyRateCentresRadS
+      ?? [-2, -1, -0.5, -0.25, 0, 0.25, 0.5, 1, 2];
+    this.fuzzyErrorCentresRad = input.fuzzyErrorCentresRad
+      ?? [-1.2, -0.6, -0.3, -0.1, 0, 0.1, 0.3, 0.6, 1.2];
+    this.fuzzySpeedErrorCentresMps = input.fuzzySpeedErrorCentresMps
+      ?? [-20, -10, -5, -2, 0, 2, 5, 10, 20];
+    this.fuzzyVsErrorCentresMps = input.fuzzyVsErrorCentresMps
+      ?? [-8, -4, -2, -0.5, 0, 0.5, 2, 4, 8];
+    this.fuzzyIntegralCentres = input.fuzzyIntegralCentres
+      ?? [-0.05, -0.02, -0.01, 0, 0.01, 0.02, 0.05, 0.1, 0.15];
     this.envelope = input.envelope ?? {
       maxBankRad: 50 * deg,       // guardian DANGER_BANK_RAD (synthetic)
       minPitchRad: -15 * deg,     // guardian DANGER_PITCH_RAD (synthetic)
@@ -244,6 +301,19 @@ export class AircraftProfile {
       ["turnSeverityStdRateEdges", this.turnSeverityStdRateEdges],
       ["verticalModeEdgesMps", this.verticalModeEdgesMps],
       ["missionAltitudeDeltaCentresM", this.missionAltitudeDeltaCentresM],
+      ["fuzzySpeedCentresMps", this.fuzzySpeedCentresMps],
+      ["fuzzyVerticalSpeedCentresMps", this.fuzzyVerticalSpeedCentresMps],
+      ["fuzzyPitchCentresRad", this.fuzzyPitchCentresRad],
+      ["fuzzyBankCentresRad", this.fuzzyBankCentresRad],
+      ["fuzzyTurnCentresStdRate", this.fuzzyTurnCentresStdRate],
+      ["fuzzyAltitudeCentresFt", this.fuzzyAltitudeCentresFt],
+      ["fuzzyControlSurfaceCentres", this.fuzzyControlSurfaceCentres],
+      ["fuzzyThrottleCentres", this.fuzzyThrottleCentres],
+      ["fuzzyRateCentresRadS", this.fuzzyRateCentresRadS],
+      ["fuzzyErrorCentresRad", this.fuzzyErrorCentresRad],
+      ["fuzzySpeedErrorCentresMps", this.fuzzySpeedErrorCentresMps],
+      ["fuzzyVsErrorCentresMps", this.fuzzyVsErrorCentresMps],
+      ["fuzzyIntegralCentres", this.fuzzyIntegralCentres],
     ];
     for (const [name, values] of tables) {
       if (values.length < 2 || !allFinite(values) || !strictlyAscending(values)) {
@@ -258,6 +328,10 @@ export class AircraftProfile {
     }
     if (this.maneuverWindowsS.length !== 3) {
       throw new ProfileError("maneuverWindowsS needs short/medium/long");
+    }
+    if (!Number.isSafeInteger(this.fuzzyHeadingSectors)
+        || this.fuzzyHeadingSectors < 2) {
+      throw new ProfileError("fuzzyHeadingSectors must be an integer >= 2");
     }
   }
 }
