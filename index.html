@@ -59,8 +59,8 @@
         <button id="zoomIn" title="zoom in">+</button>
         <button id="zoomOut" title="zoom out">&minus;</button>
         <button id="zoomReset" title="reset view">reset</button>
-        <label class="cb" title="hill shading from the surface normal"><input type="checkbox" id="cbRelief">relief</label>
-        <label class="cb" title="the sun's glare veil"><input type="checkbox" id="cbGlare">glare</label>
+        <label class="cb" title="hill shading from the surface normal"><input type="checkbox" id="cbRelief" checked>relief</label>
+        <label class="cb" title="the sun's glare veil"><input type="checkbox" id="cbGlare" checked>glare</label>
         <label class="cb" title="the horizon's fog dissolve"><input type="checkbox" id="cbHaze" checked>haze</label>
         <label class="cb" title="hill shadows (the corner-ray field)"><input type="checkbox" id="cbSunShadows">shadows</label>
         <label class="cb" title="water reflections (reserved)"><input type="checkbox" id="cbWaterRefl">refl</label>
@@ -77,8 +77,8 @@
         </label>
         <label>flare
           <select id="lensFlare">
-            <option value="none" selected>None</option>
-            <option value="panavision">NerdVision</option>
+            <option value="none">None</option>
+            <option value="panavision" selected>NerdVision</option>
             <option value="michaelbay">MichaelNerd</option>
           </select>
         </label>
@@ -87,11 +87,7 @@
 
     <aside id="leftPanel" aria-label="Instructor and AI controls">
       <section id="aiControlPanel">
-        <div class="control-chart-head">
-          <span>CONTROL TRACE</span>
-          <span class="control-chart-note">10 ms samples · instructor / AI</span>
-        </div>
-        <div id="aiControlScroll" title="1 px per 10 ms sample · latest samples that fit">
+        <div id="aiControlScroll">
           <canvas id="aiControlsChart"></canvas>
         </div>
       </section>
@@ -126,11 +122,11 @@
 
     <div id="results">
       <div class="tab-head">
-        <button class="tab active" data-tab="wiki">scenario</button>
-        <button class="tab" data-tab="ai">AI state</button>
+        <button class="tab" data-tab="wiki">scenario</button>
+        <button class="tab active" data-tab="ai">AI state</button>
       </div>
-      <div class="tab-body" id="tabWiki"></div>
-      <div class="tab-body" id="tabAi" hidden>
+      <div class="tab-body" id="tabWiki" hidden></div>
+      <div class="tab-body" id="tabAi">
         <div id="aiTable"></div>
       </div>
     </div>

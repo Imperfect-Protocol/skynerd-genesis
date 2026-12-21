@@ -750,7 +750,7 @@ const tabButtons =
 const AI_LOG_ROWS = 20;
 
 const tabs = {
-  active: "wiki" as "wiki" | "ai",
+  active: "ai" as "wiki" | "ai",
   wikiKey: "",
   /** Which AI the log belongs to (a new subject clears the log). */
   aiKey: "",

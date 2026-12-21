@@ -17,7 +17,7 @@ export const RENDER_STATE = {
    *  does a map lookup). */
   mood: SKY_MOODS[DEFAULT_TIME_OF_DAY] as SkyMood,
   /** The flare family drawn over the world, under the instruments. */
-  flare: "none" as LensFlare,
+  flare: "panavision" as LensFlare,
   /** The biome checkerboard (the GPU uniform's extras.x). */
   checker: true,
 };

@@ -25,6 +25,8 @@ import type { ControlMode } from "../learning/guardian.js";
 import { controlModeLabel } from "../learning/guardian.js";
 import { ControlTrace } from "./control-trace.js";
 import { makeLessonPatternBrain } from "./takeoff-pattern-brain.js";
+import { AstraMonitor } from "./astra-monitor.js";
+import { DEFAULT_PROFILE } from "../brain/config/profile.js";
 
 const TRAIL_CAP = 1200;
 
@@ -135,6 +137,7 @@ export class FlightSchoolShow {
   private lastScore: number | null = null;
   private lastScoreByInstructor = false;
   private readonly patternBrains = new Map<string, ReturnType<typeof makeLessonPatternBrain>>();
+  private readonly tensorMonitor = new AstraMonitor(DEFAULT_PROFILE);
   /** The school's monotonic epoch — each attempt's teach pulses land
    * in the next epoch, keeping the memory time-ordered. */
   private demoEpoch = 0;
@@ -354,8 +357,10 @@ export class FlightSchoolShow {
       const alive = flight.step();
       // One vertex per 10 ms simulation tick, for BOTH hands — even on
       // the attempt's final tick, so the chart ends where the flight did.
+      const outputs = this.tensorMonitor.sampleSeries(flight.aircraft,
+        flight.tick, this.lesson.name, flight.cursor.index);
       this.controlTrace.sample(flight.tick, flight.instructorControls,
-        flight.aiControls);
+        flight.aiControls, outputs);
       if (!alive) {
         this.entry.flying = false;
         this.entry.dead = this.school.grounded(flight.aircraft.body);

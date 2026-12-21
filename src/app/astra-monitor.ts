@@ -60,6 +60,11 @@ export interface AstraLearningView {
   readonly gateReason: string | null;
 }
 
+export interface AstraSeriesValue {
+  readonly label: string;
+  readonly value: number;
+}
+
 export interface AstraSnapshot {
   readonly decisionCount: number;
   readonly simTick: number;
@@ -146,6 +151,7 @@ export class AstraMonitor {
   private readonly world = new World({ halfExtent: 800.0 });
   private readonly episode = episodeId("ui-unified-monitor");
   private readonly featureBuilder: FuzzyFeatureBuilder;
+  private readonly chartBuilder: FuzzyFeatureBuilder;
   private readonly flight: FuzzyFlightTensor;
   private readonly location: FuzzyLocationTensor;
   private readonly energy: FuzzyEnergyTensor;
@@ -168,12 +174,147 @@ export class AstraMonitor {
       biases: snapshot.energyBiases,
     };
     this.featureBuilder = new FuzzyFeatureBuilder(profile, energyWeights);
+    this.chartBuilder = new FuzzyFeatureBuilder(profile, energyWeights);
     this.flight = new FuzzyFlightTensor(profile);
     this.location = new FuzzyLocationTensor(profile);
     this.energy = new FuzzyEnergyTensor(profile, energyWeights);
     this.controls = new FuzzyControlsTensor(profile);
     this.network = snapshot === null
       ? null : UnifiedTensorNetwork.fromSnapshot(snapshot);
+  }
+
+  /** Per-10 ms series for the left-side tensor plots. Uses a separate
+   *  feature builder so chart sampling never disturbs the decision-window
+   *  monitor state. */
+  sampleSeries(
+    aircraft: Aircraft, tick: number,
+    missionName: string = "level_cruise", phaseIndex: number = 0,
+  ): Readonly<Record<string, readonly AstraSeriesValue[]>> {
+    const frame = observeAircraft(aircraft, this.world, this.episode,
+      frameId(`chart-${tick}`), tick, 0.01,
+      { syntheticAerodynamicChannels: true });
+    const pattern: ElementPattern = {
+      bankError: null, pitchError: null, speedError: null, vsError: null,
+      headingError: null, turnRemaining: null, pitchIntegral: 0,
+      turned: 0, turnDirection: 1,
+      rateP: frameValue(frame, "roll_rate"),
+      rateQ: frameValue(frame, "pitch_rate"),
+      rateR: frameValue(frame, "yaw_rate"),
+      alpha: frameValue(frame, "aoa"),
+      hasBankTarget: false, hasPitchTarget: false,
+      hasSpeedTarget: false, hasVsTarget: false,
+      hasHeadingTarget: false, captureDone: false,
+      throttleBase: frameValue(frame, "throttle_position"),
+    };
+    const features = this.chartBuilder.encode(frame, pattern);
+    const flight = this.flight.encode(frame);
+    const location = this.location.encode(frame);
+    const energy = this.energy.encode(frame);
+    const controls = this.controls.encode(frame);
+    const currentSize = this.chartBuilder.currentSize;
+    const internalSize = this.chartBuilder.internalDeltaSize;
+    const goalSize = this.chartBuilder.goalDeltaSize;
+    const current = features.slice(0, currentSize);
+    const temporal = features.slice(currentSize, currentSize + internalSize);
+    const goal = features.slice(currentSize + internalSize,
+      currentSize + internalSize + goalSize);
+    const context = features.slice(currentSize + internalSize + goalSize);
+    const network = this.network;
+    const missionIndex = network?.missionIndex(missionName) ?? -1;
+    const resolvedMission = missionIndex >= 0
+      ? missionIndex : (network?.missionIndex("level_cruise") ?? 0);
+    const phase = network === null ? 0 : Math.max(0, Math.min(phaseIndex,
+      Math.max(0, (network.snapshot.phaseCounts[resolvedMission] ?? 1) - 1)));
+    const missionOneHot = network?.missionWeights(resolvedMission)
+      ?? new Float64Array(0);
+    const waypoint = network?.waypoint(resolvedMission, phase) ?? {
+      elementWeights: new Float64Array(0),
+      expectedAnomaly: 0,
+      emergencyWeights: new Float64Array(0),
+    };
+    const urgency = network === null ? 0 : network.intuition(resolvedMission,
+      this.chartBuilder.intuitionBase(features), waypoint.elementWeights,
+      waypoint.expectedAnomaly);
+    const blendedElements = new Float64Array(waypoint.elementWeights.length);
+    for (let index = 0; index < blendedElements.length; index++) {
+      blendedElements[index] = (waypoint.elementWeights[index] ?? 0)
+        * (1 - urgency) + (waypoint.emergencyWeights[index] ?? 0) * urgency;
+    }
+    const raw = network === null
+      ? new Float64Array(4)
+      : network.execution(resolvedMission, features, blendedElements);
+    const maxOf = (values: ArrayLike<number>): number => {
+      let max = 0;
+      for (let i = 0; i < values.length; i++) {
+        max = Math.max(max, Math.abs(values[i] ?? 0));
+      }
+      return Math.max(0, Math.min(1, max));
+    };
+    const maxAbsSlice = (values: readonly number[]): number => maxOf(values);
+    const maxWeight = (weights: ArrayLike<number>): number => {
+      let max = 0;
+      for (let i = 0; i < weights.length; i++) {
+        max = Math.max(max, weights[i] ?? 0);
+      }
+      return Math.max(0, Math.min(1, max));
+    };
+    const demand = (value: number): number =>
+      Math.max(0, Math.min(1, (value + 1) * 0.5));
+    const missionCount = network?.missionNames.length ?? 1;
+    return {
+      FlightTensor: [
+        { label: "ASI", value: maxOf(flight.channels["flight.asi"]!) },
+        { label: "VSI", value: maxOf(flight.channels["flight.vsi"]!) },
+        { label: "HEAD", value: maxOf(flight.channels["flight.head"]!) },
+        { label: "PITCH", value: maxOf(flight.channels["flight.pitch"]!) },
+        { label: "BANK", value: maxOf(flight.channels["flight.bank"]!) },
+        { label: "TURN", value: maxOf(flight.channels["flight.turn"]!) },
+      ],
+      LocationTensor: [
+        { label: "ALT", value: maxOf(location.channels["location.alt"]!) },
+        { label: "HEAD", value: maxOf(location.channels["location.head"]!) },
+      ],
+      EnergyTensor: [
+        { label: "CLIMB", value: energy.channels["energy.climb"]![0] ?? 0 },
+        { label: "DESCEND", value: energy.channels["energy.descend"]![0] ?? 0 },
+        { label: "STALL", value: energy.channels["energy.stall"]![0] ?? 0 },
+        { label: "SPINLEFT", value: energy.channels["energy.spin_left"]![0] ?? 0 },
+        { label: "SPINRIGHT", value: energy.channels["energy.spin_right"]![0] ?? 0 },
+      ],
+      ControlsTensor: [
+        { label: "STEER X", value: maxOf(controls.channels["controls.steer_x"]!) },
+        { label: "STEER Y", value: maxOf(controls.channels["controls.steer_y"]!) },
+        { label: "RUDDER", value: maxOf(controls.channels["controls.rudder"]!) },
+        { label: "THROTTLE", value: maxOf(controls.channels["controls.throttle"]!) },
+      ],
+      DeltaTensor: [
+        { label: "CURRENT", value: maxAbsSlice(current) },
+        { label: "TEMPORAL", value: maxAbsSlice(temporal) },
+        { label: "GOAL", value: maxAbsSlice(goal) },
+        { label: "CONTEXT", value: maxAbsSlice(context) },
+      ],
+      MissionTensor: [
+        { label: "MISSION", value: missionCount > 1
+          ? resolvedMission / (missionCount - 1) : 0 },
+        { label: "ONE-HOT", value: missionOneHot[resolvedMission] ?? 0 },
+      ],
+      WaypointTensor: [
+        { label: "NORMAL", value: maxWeight(waypoint.elementWeights) },
+        { label: "ANOMALY", value: waypoint.expectedAnomaly },
+        { label: "EMERGENCY", value: maxWeight(waypoint.emergencyWeights) },
+      ],
+      IntuitionTensor: [
+        { label: "URGENCY", value: urgency },
+        { label: "EXPECTED", value: waypoint.expectedAnomaly },
+        { label: "GATE", value: urgency > 0.5 ? 1 : waypoint.expectedAnomaly >= 0.5 ? 0.5 : 0 },
+      ],
+      ExecutionTensor: [
+        { label: "X", value: demand(raw[0] ?? 0) },
+        { label: "Y", value: demand(raw[1] ?? 0) },
+        { label: "R", value: demand(raw[2] ?? 0) },
+        { label: "T", value: demand(raw[3] ?? 0) },
+      ],
+    };
   }
 
   latest(): AstraSnapshot | null {

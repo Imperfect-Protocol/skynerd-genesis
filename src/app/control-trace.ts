@@ -6,6 +6,10 @@
  * observation of those frames; nothing here writes to a control.
  */
 import { SURFACE_LIMITS } from "../physics/surfaces.js";
+import type { AstraSeriesValue } from "./astra-monitor.js";
+
+export type TensorSeriesOutputs =
+  Readonly<Record<string, readonly AstraSeriesValue[]>>;
 
 /** The chart's four faces, in the machine's lever channel order. */
 export const CONTROL_CHANNELS = [
@@ -24,6 +28,8 @@ export interface ControlFrame {
   readonly tick: number;
   readonly instructor: readonly number[];
   readonly ai: readonly number[];
+  /** Unified tensor output classes sampled at this same 10 ms tick. */
+  readonly outputs: TensorSeriesOutputs;
 }
 
 export class ControlTrace {
@@ -33,11 +39,13 @@ export class ControlTrace {
 
   /** Record both hands' four levers for this 10 ms tick. */
   sample(tick: number, instructor: ArrayLike<number>,
-         ai: ArrayLike<number>): void {
+         ai: ArrayLike<number>,
+         outputs: TensorSeriesOutputs = {}): void {
     this.frames_.push({
       tick,
       instructor: Array.from(instructor),
       ai: Array.from(ai),
+      outputs,
     });
     if (this.frames_.length > this.capacity) {
       this.frames_.shift();
