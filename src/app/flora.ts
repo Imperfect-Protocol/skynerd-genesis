@@ -1,0 +1,125 @@
+/**
+ * Flora — the deterministic landscape's plants, hamlet houses, and
+ * clouds, placed from the shared land-use plan.
+ */
+import {
+  Biome, FIELD, HAMLET, hash01,
+  type CloudSpot, type HouseSpot, type LandUse, type TreeSpot,
+} from "./land.js";
+
+/** The landscape's plants, buildings and clouds, deterministic from
+ *  the world. */
+export class Flora {
+  constructor(readonly land: LandUse) {}
+
+  /** Tree density per biome: forest dense, grass and dry lone specimens,
+   *  rock and water bare. */
+  private static densityOf(biome: Biome): number {
+    switch (biome) {
+      case Biome.Forest: return 0.85;
+      case Biome.Grass: return 0.02;
+      case Biome.Dry: return 0.008;
+      default: return 0.0;
+    }
+  }
+
+  /** The trees whose trunk stands inside the query rectangle, appended
+   *  to `out`. Dense in the forest, lone specimens elsewhere. */
+  treesNear(x0: number, y0: number, x1: number, y1: number,
+            out: TreeSpot[]): void {
+    const SP = 20.0;                        // the planting grid, m
+    for (let iy = Math.floor(y0 / SP); iy <= Math.floor(y1 / SP); iy++) {
+      for (let ix = Math.floor(x0 / SP); ix <= Math.floor(x1 / SP); ix++) {
+        const biome = this.land.biomeAt((ix + 0.5) * SP, (iy + 0.5) * SP);
+        if (hash01(ix, iy, 1) >= Flora.densityOf(biome)) {
+          continue;
+        }
+        const x = (ix + 0.15 + 0.7 * hash01(ix, iy, 2)) * SP;
+        const y = (iy + 0.15 + 0.7 * hash01(ix, iy, 3)) * SP;
+        if (x < x0 || x > x1 || y < y0 || y > y1 || this.excluded(x, y)) {
+          continue;
+        }
+        if (this.land.biomeAt(x, y) === Biome.Water) {
+          continue;                        // never a tree in the water
+        }
+        out.push({
+          x, y,
+          h: 7.0 + 4.0 * hash01(ix, iy, 4),
+          r: 3.0 + 1.5 * hash01(ix, iy, 5),
+          conifer: hash01(ix, iy, 6) < 0.45,
+          shade: hash01(ix, iy, 7),
+        });
+      }
+    }
+  }
+
+  /** The hamlet houses whose centre stands inside the query rectangle,
+   *  appended to `out`. One hamlet per road crossing. */
+  housesNear(x0: number, y0: number, x1: number, y1: number,
+             out: HouseSpot[]): void {
+    const S = 4096.0;                      // the crossings' spacing, m
+    const L = 2560.0;                     // the crossings' phase
+    for (let j = Math.floor((y0 - L - 120) / S);
+         j <= Math.floor((y1 - L + 120) / S); j++) {
+      for (let i = Math.floor((x0 - L - 120) / S);
+           i <= Math.floor((x1 - L + 120) / S); i++) {
+        for (const [ox, oy, along] of HAMLET) {
+          const x = L + i * S + ox;
+          const y = L + j * S + oy;
+          if (x < x0 || x > x1 || y < y0 || y > y1) {
+            continue;
+          }
+          if (this.land.biomeAt(x, y) === Biome.Water) {
+            continue;                      // no houses in the lakes
+          }
+          const hx = Math.round(x);
+          const hy = Math.round(y);
+          out.push({
+            x, y, along,
+            w: 7.0 + 3.0 * hash01(hx, hy, 11),
+            d: 5.0 + 2.0 * hash01(hx, hy, 12),
+            wallH: 2.6 + 0.8 * hash01(hx, hy, 13),
+            roofH: 1.6 + 0.6 * hash01(hx, hy, 14),
+          });
+        }
+      }
+    }
+  }
+
+  /** The clouds whose cluster centre stands inside the query rectangle,
+   *  appended to `out`: big soft masses on a 1 km lattice, drifting at
+   *  1.5-2.6 km altitude — the same cloud over the same place, always. */
+  cloudsNear(x0: number, y0: number, x1: number, y1: number,
+             out: CloudSpot[]): void {
+    const SP = 1024.0;                      // the cloud lattice, m
+    for (let iy = Math.floor(y0 / SP); iy <= Math.floor(y1 / SP); iy++) {
+      for (let ix = Math.floor(x0 / SP); ix <= Math.floor(x1 / SP); ix++) {
+        if (hash01(ix, iy, 31) >= 0.30) {
+          continue;                         // most lattice cells stay clear
+        }
+        const x = (ix + 0.2 + 0.6 * hash01(ix, iy, 32)) * SP;
+        const y = (iy + 0.2 + 0.6 * hash01(ix, iy, 33)) * SP;
+        if (x < x0 || x > x1 || y < y0 || y > y1) {
+          continue;
+        }
+        out.push({
+          x, y,
+          alt: 1500.0 + 1100.0 * hash01(ix, iy, 34),
+          r: 270.0 + 480.0 * hash01(ix, iy, 35),
+          seedX: ix, seedY: iy,
+        });
+      }
+    }
+  }
+
+  /** Nothing plants on the airfield or the roads. */
+  private excluded(x: number, y: number): boolean {
+    const fx = (x - FIELD.cx) / FIELD.rx;
+    const fy = y / FIELD.ry;
+    if (fx * fx + fy * fy < FIELD.rim) {
+      return true;             // the whole carved apron stays clear
+    }
+    const [dx, dy] = this.land.roadDistances(x, y);
+    return Math.abs(dx) < 13.0 || Math.abs(dy) < 13.0;
+  }
+}

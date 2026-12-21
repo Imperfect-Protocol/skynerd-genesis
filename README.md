@@ -3,7 +3,7 @@
 <p align="center"><img width="640" src="/skynerd/splash/Skynerd.png" alt="Splash" /></p>
 
 The browser-native, GPU-accelerated next stage of the Skynerd drone swarm.
-The design brief lives beside this folder: [Design Brief](SKYNERD_Genesis_Design_Brief.docx)
+The design brief lives in this folder: [Design Brief](SKYNERD_Genesis_Design_Brief.docx)
 
 
 ## Building
@@ -227,7 +227,9 @@ Determinism proof: two captures of the same commit match exactly
   for the Node APIs tests use — delete it once `@types/node` is installed.
 - Determinism contract: same-time events dispatch in scheduling order
   (FIFO tie-break via insertion sequence), matching the Python heap.
-- Reference regeneration (run from `../skynerd/`):
-  `python golden/capture.py --out ../skynerd_genesis/reference/golden-baseline.json`,
-  `python golden/vector_ref.py`, `python golden/rng_ref.py`,
-  `python golden/flight_ref.py`.
+- Reference fixtures live under `reference/`; tests replay them against the
+  TypeScript implementation.
+
+---
+
+© 2026 Sadhbh Code, Imperfect Protocol, and contributors.
