@@ -405,9 +405,13 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
       }
       const o = i * 4;
       const graded = hdrGlareCpu(r, g, bl, glare);
-      data[o] = graded[0] * ex;
-      data[o + 1] = graded[1] * ex;
-      data[o + 2] = graded[2] * ex;
+      // the mood's saturation (the GPU tone pass's twin): luma-preserving
+      const sat = mood.saturation;
+      const luma = 0.2126 * graded[0] + 0.7152 * graded[1]
+        + 0.0722 * graded[2];
+      data[o] = (luma + (graded[0] - luma) * sat) * ex;
+      data[o + 1] = (luma + (graded[1] - luma) * sat) * ex;
+      data[o + 2] = (luma + (graded[2] - luma) * sat) * ex;
       data[o + 3] = 255;
     }
   }

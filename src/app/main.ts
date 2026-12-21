@@ -336,7 +336,7 @@ for (const [id, key] of FEATURE_CHECKS) {
     if (out !== null) {
       out.textContent = `${db >= 0 ? "+" : ""}${db.toFixed(1)} dB`;
       out.style.setProperty(
-        "--pos", String((db + 40) / 60));
+        "--pos", String((db + 12) / 18));
     }
     el?.setAttribute("aria-valuetext", `${db.toFixed(1)} dB`);
   };
