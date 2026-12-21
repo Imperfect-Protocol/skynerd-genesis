@@ -113,11 +113,12 @@ if (command === "inspect") {
     errors.push("mission weight row count mismatch");
   }
   const fit = energyAccuracy(snapshot);
-  if (fit.accuracy.slice(2).some((value) => value < 0.95)) {
-    errors.push(`energy binary fit below 0.95: ${fit.accuracy.join(",")}`);
+  if (fit.accuracy[2] < 0.95) {
+    errors.push(`energy stall fit below 0.95: ${fit.accuracy.join(",")}`);
   }
-  if (fit.meanAbsError.slice(0, 2).some((value) => value > 0.02)) {
-    errors.push(`energy climb/descend fit error: ${fit.meanAbsError.join(",")}`);
+  const continuous = [0, 1, 3, 4];
+  if (continuous.some((index) => fit.meanAbsError[index] > 0.02)) {
+    errors.push(`energy continuous fit error: ${fit.meanAbsError.join(",")}`);
   }
   if (errors.length > 0) {
     console.error("weights verify FAILED:\n - " + errors.join("\n - "));

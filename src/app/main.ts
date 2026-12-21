@@ -1183,7 +1183,8 @@ function renderTabs(): void {
   // The chart is a separate panel above the table, so the log's keyed
   // innerHTML update never destroys its canvas or its 10 ms history.
   const trace = state.scenario === WAVES_SCENARIO
-    ? null : state.school?.controlTrace ?? null;
+    ? state.waves?.controlTrace ?? null
+    : state.school?.controlTrace ?? null;
   els.leftPanel.hidden = trace === null;
   els.leftGrip.hidden = trace === null;
   els.aiControlPanel.hidden = trace === null;

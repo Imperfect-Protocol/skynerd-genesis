@@ -78,6 +78,9 @@ export interface ProfileInput {
   // C172 VSI full-scale indications: +2000 / -2000 ft/min.
   readonly maxVsiMps?: number;
   readonly minVsiMps?: number;
+  // C172 turn coordinator full-scale: +/-3 standard rates (normalized +/-1).
+  readonly maxTurnCoord?: number;
+  readonly minTurnCoord?: number;
   // Synthetic-model envelope (deterministic guard; never trainable).
   readonly envelope?: {
     readonly maxBankRad: number;
@@ -157,6 +160,8 @@ export class AircraftProfile {
   readonly fuzzyVerticalSignScaleMps: number;
   readonly maxVsiMps: number;
   readonly minVsiMps: number;
+  readonly maxTurnCoord: number;
+  readonly minTurnCoord: number;
   readonly envelope: {
     readonly maxBankRad: number;
     readonly minPitchRad: number;
@@ -238,6 +243,8 @@ export class AircraftProfile {
     const c172VsiFullScaleMps = 2000 * 0.3048 / 60;
     this.maxVsiMps = input.maxVsiMps ?? c172VsiFullScaleMps;
     this.minVsiMps = input.minVsiMps ?? -c172VsiFullScaleMps;
+    this.maxTurnCoord = input.maxTurnCoord ?? 1.0;
+    this.minTurnCoord = input.minTurnCoord ?? -1.0;
     this.fuzzySpeedCentresMps = input.fuzzySpeedCentresMps
       ?? [18, 22, 26, 30, 34, 38, 42, 46, 50, 58, 66];
     this.fuzzyVerticalSpeedCentresMps = input.fuzzyVerticalSpeedCentresMps
@@ -363,6 +370,10 @@ export class AircraftProfile {
     if (!(this.maxVsiMps > 0) || !(this.minVsiMps < 0)
         || !(this.minVsiMps < this.maxVsiMps)) {
       throw new ProfileError("VSI full-scale bounds must straddle zero");
+    }
+    if (!(this.maxTurnCoord > 0) || !(this.minTurnCoord < 0)
+        || !(this.minTurnCoord < this.maxTurnCoord)) {
+      throw new ProfileError("turn coordinator bounds must straddle zero");
     }
     if (!(this.maneuverHysteresisS >= 0)) {
       throw new ProfileError("maneuverHysteresisS must be non-negative");

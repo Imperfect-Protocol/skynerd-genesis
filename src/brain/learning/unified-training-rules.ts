@@ -11,7 +11,8 @@ import { SURFACE_LIMITS } from "../../physics/surfaces.js";
  *  comprehensive use 1, other scenarios use 2. */
 export function executionTargetCap(missionName: string): number {
   return missionName.includes("stall") || missionName.includes("spin")
-    || missionName === "comprehensive" ? 1 : 2;
+    || missionName === "comprehensive" || missionName === "drone_attack"
+    ? 1 : 2;
 }
 
 /** Normalize raw instructor lever targets to the unified execution

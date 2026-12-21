@@ -18,7 +18,8 @@ import { makeLessonPatternBrain } from "../src/app/takeoff-pattern-brain.js";
 import { UnifiedMissionBrain } from "../src/app/unified-brain.js";
 import { SensorFrame } from "../src/brain/adapters/sensor-frame.js";
 import { episodeId, frameId } from "../src/brain/core/ids.js";
-import { FlightSchool } from "../src/learning/school.js";
+import { FlightSchool, elementIdOf } from "../src/learning/school.js";
+import { DRONE_ATTACK_MISSION } from "../src/learning/mission.js";
 import { FlightInstruments } from "../src/learning/instruments.js";
 import { TRIM_SPEED } from "../src/learning/flight.js";
 
@@ -138,19 +139,22 @@ section("ReLU fuzzy input tensors");
     airspeed: 20, bank: 0, vertical_speed: 0,
     turn_coordinator: -0.8, sideslip: -0.15,
   }));
+  const spinLeftSoft = energyTensor.encode(frameWith({
+    airspeed: 20, bank: 0, vertical_speed: 0,
+    turn_coordinator: -0.4, sideslip: -0.15,
+  }));
   const spinRight = energyTensor.encode(frameWith({
     airspeed: 20, bank: 0, vertical_speed: 0,
     turn_coordinator: 0.8, sideslip: 0.15,
   }));
-  const noSpinFast = energyTensor.encode(frameWith({
-    airspeed: 50, bank: 0, vertical_speed: 0, turn_coordinator: -0.8,
-  }));
-  check("EnergyTensor SPINLEFT/SPINRIGHT learned from TURNCOORD when stalled",
+  check("EnergyTensor SPINLEFT/SPINRIGHT scale with TURNCOORD",
     spinLeft.channels["energy.spin_left"]![0]! > 0.5
-    && spinLeft.channels["energy.spin_right"]![0]! <= 0.5
+    && spinLeft.channels["energy.spin_right"]![0]! <= 0.05
+    && spinLeftSoft.channels["energy.spin_left"]![0]! > 0.1
+    && spinLeftSoft.channels["energy.spin_left"]![0]!
+      < spinLeft.channels["energy.spin_left"]![0]!
     && spinRight.channels["energy.spin_right"]![0]! > 0.5
-    && spinRight.channels["energy.spin_left"]![0]! <= 0.5
-    && noSpinFast.channels["energy.spin_left"]![0]! <= 0.5);
+    && spinRight.channels["energy.spin_left"]![0]! <= 0.05);
 
   const controls = new FuzzyControlsTensor(DEFAULT_PROFILE).encode(frameWith({
     aileron_position: -0.2, elevator_position: 0.05,
@@ -210,11 +214,19 @@ section("one combined unified network CSV and weight dimensions");
     && network.waypoint(spinLeft, spinEntryPhase).emergencyWeights
       .reduce((sum, weight) => sum + weight, 0) > 0.999);
 
+  const droneAttack = network.missionIndex(DRONE_ATTACK_MISSION);
+  check("Drone Attack is a trained mission with its waypoint chain",
+    droneAttack >= 0
+    && network.waypoint(droneAttack, 0).elementWeights[elementIdOf("roll")] === 1
+    && network.waypoint(droneAttack, 22).elementWeights[elementIdOf("spin")] === 1
+    && network.waypoint(droneAttack, 22).expectedAnomaly === 1);
+
   const takeoffBrain = makeLessonPatternBrain("takeoff");
   check("every lesson uses the same unified mission brain structure",
     takeoffBrain instanceof UnifiedMissionBrain
     && makeLessonPatternBrain("spin_recovery_left") instanceof UnifiedMissionBrain
-    && makeLessonPatternBrain("comprehensive") instanceof UnifiedMissionBrain);
+    && makeLessonPatternBrain("comprehensive") instanceof UnifiedMissionBrain
+    && makeLessonPatternBrain(DRONE_ATTACK_MISSION) instanceof UnifiedMissionBrain);
 
   const builder = new FuzzyFeatureBuilder(DEFAULT_PROFILE);
   const frame = frameWith({

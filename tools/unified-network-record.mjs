@@ -23,10 +23,18 @@ const { PatternPolicy } = await import("../build/src/brain/learning/pattern-poli
 const { ImpulseServo } = await import("../build/src/brain/learning/impulse-servo.js");
 const { makeSchool } = await import("../build/src/app/boot-curriculum.js");
 const {
-  ELEMENT_VOCABULARY, InstructorTwin, SCHOOL_DT, elementIdOf,
+  ELEMENT_VOCABULARY, InstructorTwin, SCHOOL_DT, SYLLABUS, elementIdOf,
   startCommandsFor, stepMachine,
 } = await import("../build/src/learning/school.js");
 const { PhaseCursor } = await import("../build/src/learning/school.js");
+const {
+  MissionFlight, missionPlan, HeadingMark, DRONE_ATTACK_MISSION,
+} = await import("../build/src/learning/mission.js");
+const { FlightInstruments } = await import("../build/src/learning/instruments.js");
+const { TRIM_SPEED } = await import("../build/src/learning/flight.js");
+const { RUNWAY } = await import("../build/src/app/land.js");
+const { Vec3 } = await import("../build/src/core/vec.js");
+const { NumpyPcg64 } = await import("../build/src/core/rng.js");
 const { Aircraft } = await import("../build/src/physics/aircraft.js");
 const { observeAircraft } = await import("../build/src/brain/adapters/simulator-adapter.js");
 const { episodeId, frameId, axisId } = await import("../build/src/brain/core/ids.js");
@@ -41,7 +49,8 @@ function roundsFor(lessonName) {
     return 3;
   }
   return lessonName.includes("stall") || lessonName.includes("spin")
-    || lessonName === "comprehensive" ? 3 : 2;
+    || lessonName === "comprehensive"
+    || lessonName === DRONE_ATTACK_MISSION ? 3 : 2;
 }
 
 function targetCapFor(lessonName) {
@@ -49,7 +58,8 @@ function targetCapFor(lessonName) {
     return Number(process.env.TARGET_CAP);
   }
   return lessonName.includes("stall") || lessonName.includes("spin")
-    || lessonName === "comprehensive" ? 1 : 2;
+    || lessonName === "comprehensive"
+    || lessonName === DRONE_ATTACK_MISSION ? 1 : 2;
 }
 function executionTarget(raw, lessonName) {
   return unifiedExecutionTarget(raw, lessonName, DEFAULT_TENSOR_MAP);
@@ -75,6 +85,7 @@ const RECOVERY_ELEMENTS = new Set([
   "push", "opposite rudder", "dive", "climb", "level off",
 ]);
 const SPIN_LEFT_MISSION = "spin_left_mission";
+const DRONE_ATTACK_PHASES = missionPlan(-1.0, new HeadingMark()).phases;
 const SPIN_LEFT_PHASES = [
   { name: "fly_north", element: "cruise", expectedAnomaly: 0 },
   { name: "cause_spin", element: "drop wing", expectedAnomaly: 1 },
@@ -85,13 +96,15 @@ const SPIN_LEFT_PHASES = [
 
 function anomalyExpectedFor(lessonName, phaseName) {
   const recoveryMission = lessonName.includes("spin")
-    || lessonName.includes("stall") || lessonName === "comprehensive";
+    || lessonName.includes("stall") || lessonName === "comprehensive"
+    || lessonName === DRONE_ATTACK_MISSION;
   return recoveryMission && ENTRY_PHASES.has(phaseName) ? 1 : 0;
 }
 
 function anomalyActiveFor(lessonName, phaseName, stallDominant, rateR) {
   const spinLesson = lessonName.includes("spin")
-    || lessonName === "comprehensive";
+    || lessonName === "comprehensive"
+    || lessonName === DRONE_ATTACK_MISSION;
   const stallAnomaly = stallDominant === 5 && phaseName === "push";
   const spinAnomaly = spinLesson && (phaseName === "spin"
     || (phaseName === "opposite rudder" && Math.abs(rateR) > 0.1)
@@ -101,7 +114,7 @@ function anomalyActiveFor(lessonName, phaseName, stallDominant, rateR) {
 
 const school = makeSchool();
 const lessonNames = [...school.lessons.keys()];
-const missionNames = [...lessonNames, SPIN_LEFT_MISSION];
+const missionNames = [...lessonNames, SPIN_LEFT_MISSION, DRONE_ATTACK_MISSION];
 const elementNames = [...ELEMENT_VOCABULARY];
 const elementCount = elementNames.length;
 const energyWeights = trainEnergyWeights(DEFAULT_PROFILE);
@@ -178,10 +191,85 @@ for (const lessonName of lessonNames) {
   console.log(lessonName, "samples", count, "phases", lesson.phases.length);
 }
 
+// --- Drone Attack: instructor demonstrations for both flank seats ------------
+if ((ONLY_LESSON === null || ONLY_LESSON === DRONE_ATTACK_MISSION)
+    && (SELF_RUN_LESSONS === null
+      || SELF_RUN_LESSONS.includes(DRONE_ATTACK_MISSION))) {
+  const mission = missionNames.indexOf(DRONE_ATTACK_MISSION);
+  const attackBuilder = new FuzzyFeatureBuilder(DEFAULT_PROFILE, energyWeights);
+  const instruments = new FlightInstruments(TRIM_SPEED);
+  let maxTicks = 0;
+  for (const flankSign of [-1.0, 1.0]) {
+    const pilot = MissionFlight.pilot(
+      new NumpyPcg64(1007n, 87136372517582989555478159403783844777n));
+    const flight = new MissionFlight(pilot, instruments, 0, {
+      flankSign,
+      startPosition: new Vec3(RUNWAY.near + 50.0,
+        flankSign * RUNWAY.half * 0.5, SYLLABUS.runwayM),
+      mode: "instructor",
+    });
+    attackBuilder.reset();
+    const energy = new EnergyTensor(DEFAULT_PROFILE);
+    let tick = 0;
+    let count = 0;
+    while (!flight.missionFinished && tick < 80000) {
+      const frame = observeAircraft(flight.aircraft, flight.world,
+        episodeId(`unified-${DRONE_ATTACK_MISSION}-${flankSign}`),
+        frameId(`unified-${DRONE_ATTACK_MISSION}-${flankSign}-${tick}`),
+        tick, SCHOOL_DT, { syntheticAerodynamicChannels: true });
+      const features = attackBuilder.encode(frame, flight.phasePattern);
+      const rawControls = Array.from(flight.rawTargets);
+      const energyFrame = energy.observe(frame,
+        frameId(`unified-${DRONE_ATTACK_MISSION}-${flankSign}-${tick}:energy`));
+      const stall = energyFrame.activation(axisId("StallMargin"));
+      const stallDominant = stall.valid && !stall.isUnknown()
+        ? stall.dominant : -1;
+      const phaseName = flight.phaseName;
+      const expectedAnomaly = anomalyExpectedFor(
+        DRONE_ATTACK_MISSION, phaseName);
+      const urgencyTarget = expectedAnomaly < 0.5
+        && anomalyActiveFor(DRONE_ATTACK_MISSION, phaseName,
+          stallDominant, flight.aircraft.body.rateR) ? 1.0 : 0.0;
+      const elementId = flight.phaseElementId;
+      samples.push({
+        mission,
+        phaseIndex: flight.phaseIndex,
+        elementId,
+        features: f32(features),
+        target: executionTarget(rawControls, DRONE_ATTACK_MISSION),
+        expectedAnomaly,
+        urgencyTarget,
+      });
+      baseIntuitionSamples.push({
+        mission,
+        elementId,
+        intuitionBase: f32(attackBuilder.intuitionBase(features)),
+        expectedAnomaly,
+        urgencyTarget,
+      });
+      if (RECOVERY_ELEMENTS.has(phaseName)) {
+        globalEmergencyCounts[elementId] += 1;
+      }
+      count += 1;
+      if (!flight.step()) {
+        break;
+      }
+      tick += 1;
+    }
+    maxTicks = Math.max(maxTicks, count);
+    console.log(DRONE_ATTACK_MISSION, flankSign < 0.0 ? "left" : "right",
+      "samples", count, "phases", DRONE_ATTACK_PHASES.length);
+  }
+  instructorTicks.set(DRONE_ATTACK_MISSION, maxTicks);
+}
+
 
 const phaseCounts = missionNames.map((name) => {
   if (name === SPIN_LEFT_MISSION) {
     return SPIN_LEFT_PHASES.length;
+  }
+  if (name === DRONE_ATTACK_MISSION) {
+    return DRONE_ATTACK_PHASES.length;
   }
   return school.lessons.get(name)?.phases.length ?? 0;
 });
@@ -193,6 +281,11 @@ const waypointElements = missionNames.map((name, mission) =>
     const row = new Array(elementCount).fill(0.0);
     if (name === SPIN_LEFT_MISSION) {
       row[elementIdOf(SPIN_LEFT_PHASES[phaseIndex].element)] = 1.0;
+    } else if (name === DRONE_ATTACK_MISSION) {
+      const phase = DRONE_ATTACK_PHASES[phaseIndex];
+      if (phase !== undefined) {
+        row[phase.elementId] = 1.0;
+      }
     } else {
       const lesson = school.lessons.get(name);
       const phase = lesson?.phases[phaseIndex];
@@ -206,6 +299,11 @@ const waypointExpectedAnomaly = missionNames.map((name, mission) =>
   Array.from({ length: phaseCounts[mission] }, (_, phaseIndex) => {
     if (name === SPIN_LEFT_MISSION) {
       return SPIN_LEFT_PHASES[phaseIndex].expectedAnomaly;
+    }
+    if (name === DRONE_ATTACK_MISSION) {
+      const phase = DRONE_ATTACK_PHASES[phaseIndex];
+      return phase === undefined ? 0.0
+        : anomalyExpectedFor(name, phase.name);
     }
     const lesson = school.lessons.get(name);
     const phase = lesson?.phases[phaseIndex];
@@ -221,12 +319,14 @@ const waypointEmergency = missionNames.map((name) => {
   if (name === SPIN_LEFT_MISSION) {
     return [...globalEmergency];
   }
-  const lesson = school.lessons.get(name);
-  if (lesson === undefined) {
+  const phases = name === DRONE_ATTACK_MISSION
+    ? DRONE_ATTACK_PHASES
+    : school.lessons.get(name)?.phases;
+  if (phases === undefined) {
     return [...globalEmergency];
   }
   const counts = new Array(elementCount).fill(0);
-  for (const phase of lesson.phases) {
+  for (const phase of phases) {
     if (RECOVERY_ELEMENTS.has(phase.name)
         && anomalyExpectedFor(name, phase.name) < 0.5) {
       counts[phase.elementId] += 1;
@@ -480,8 +580,9 @@ const execution = {
     new Array(elementCount).fill(null)),
 };
 if (ONLY_LESSON !== null) {
-  if (!lessonNames.includes(ONLY_LESSON)) {
-    throw new Error(`unknown scenario ${ONLY_LESSON}; known: ${lessonNames.join(", ")}`);
+  if (!lessonNames.includes(ONLY_LESSON)
+      && ONLY_LESSON !== DRONE_ATTACK_MISSION) {
+    throw new Error(`unknown scenario ${ONLY_LESSON}; known: ${[...lessonNames, DRONE_ATTACK_MISSION].join(", ")}`);
   }
   const existing = parseUnifiedNetworkCsv(
     readFileSync("weights/unified-tensor-network.csv", "utf8"));
@@ -545,6 +646,32 @@ for (const lessonName of lessonNames) {
     errorFraction: +best.metrics.errorFraction.toFixed(5),
   }));
 }
+// Drone Attack: fit the shared execution banks from the instructor's
+// flank-mirrored demonstrations (both seats of the pair).
+if ((ONLY_LESSON === null || ONLY_LESSON === DRONE_ATTACK_MISSION)
+    && (SELF_RUN_LESSONS === null
+      || SELF_RUN_LESSONS.includes(DRONE_ATTACK_MISSION))) {
+  const mission = missionNames.indexOf(DRONE_ATTACK_MISSION);
+  const baseEntries = samples.filter((sample) => sample.mission === mission)
+    .map((sample) => ({
+      mission,
+      features: sample.features,
+      elementId: sample.elementId,
+      target: sample.target,
+    }));
+  const usedElements = new Set(baseEntries.map((entry) => entry.elementId));
+  const policy = new PatternPolicy(featureCount, outputCount,
+    elementCount, 5031 + mission);
+  policy.fitLeastSquares(baseEntries, EXEC_RIDGE);
+  const data = shapeMissionPolicy(policy, mission, usedElements);
+  execution.weights[mission] = data.weights[mission];
+  execution.biases[mission] = data.biases[mission];
+  console.log(DRONE_ATTACK_MISSION, "best", JSON.stringify({
+    samples: baseEntries.length,
+    elements: usedElements.size,
+  }));
+}
+
 // Synthetic spin-left mission shares the spin-left execution banks.
 const spinLeftMission = missionNames.indexOf(SPIN_LEFT_MISSION);
 const spinLeftSource = missionNames.indexOf("spin_recovery_left");

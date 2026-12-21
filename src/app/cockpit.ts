@@ -291,6 +291,8 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
   const hazeFrom = K * 0.45;
   const hazeSpan = K * 0.5;
   const step = WORLD_SCALE;
+  const nowSeconds = (globalThis.performance?.now?.() ?? Date.now())
+    / 1000.0;
   const { hitU, hitV, hitT } = buf;
   // the mood's colours (the GPU uniform's twin): the classic look IS
   // the noon row, so the default renders exactly as before
@@ -375,7 +377,8 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
         }
         const c = ground.sample(hitU[i], hitV[i], stepXU, stepXV,
                                 stepYU, stepYV, hitT[i],
-                                cam.pz - ground.heightAt(cam.px, cam.py));
+                                cam.pz - ground.heightAt(cam.px, cam.py),
+                                [cam.px, cam.py, cam.pz], nowSeconds);
         const mix = Math.min(1.0, Math.max(0.0, (hitT[i] - hazeFrom) / hazeSpan));
         r = (c[0] * gradeR + (fog[0] - c[0] * gradeR) * mix);
         g = (c[1] * gradeG + (fog[1] - c[1] * gradeG) * mix);

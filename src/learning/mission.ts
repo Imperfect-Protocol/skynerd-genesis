@@ -78,6 +78,7 @@ import {
   SettleElement, RollInElement,
   StallEntryElement, StallWaitElement, DropWingElement, SpinElement,
   OppositeRudderElement, DiveElement,
+  type ElementPattern,
 } from "./school.js";
 
 /**
@@ -108,6 +109,9 @@ export const MISSION_TOKENS: readonly MissionToken[] = [
  * classroom's curriculum ends at 21; the attack mission owns 22.
  */
 export const GOAL_DRONE_ATTACK = 22;
+
+/** The unified-network mission name for the Drone Attack sortie. */
+export const DRONE_ATTACK_MISSION = "drone_attack";
 
 /** The mission's operating area: the swarm may fly this far from the
  *  origin before it has left the area (out of bounds ends a drone).
@@ -613,6 +617,48 @@ export class MissionFlight implements MachineHost {
   /** THE AI STATE LOG's subject: the drone's tensor network snapshot. */
   stateView(): TensorStateView {
     return this.ai.stateView;
+  }
+
+  /** The current mission phase index (0..27). */
+  get phaseIndex(): number {
+    return Math.min(this.cursor.index, this.phases.length - 1);
+  }
+
+  /** The current mission phase's element name. */
+  get phaseName(): string {
+    return this.cursor.current.name;
+  }
+
+  /** The current mission phase's element-axis bin. */
+  get phaseElementId(): number {
+    return this.cursor.current.elementId;
+  }
+
+  /** The current phase's relational pattern, for unified-network training. */
+  get phasePattern(): ElementPattern {
+    return this.cursor.current.pattern(
+      this.cursor.readings(this.aircraft.body), this.cursor);
+  }
+
+  /** The instructor's raw target demand for the current phase. */
+  get rawTargets(): Float64Array {
+    return this.cursor.phaseTargets(this.aircraft.body, false);
+  }
+
+  /** The instructor's eased levers at this tick (control trace). */
+  get instructorControls(): Float64Array {
+    return this.willPhase
+      ? this.freeInstructor.commands : this.instructor.commands;
+  }
+
+  /** The AI's proposed levers at this tick (control trace). */
+  get aiControls(): Float64Array {
+    return this.ai.commandedControls;
+  }
+
+  /** The mission chain is complete (will phase) or the sortie has ended. */
+  get missionFinished(): boolean {
+    return this.willPhase || this.outcome !== null;
   }
 
   /** How the sortie ended (null while it flies). */

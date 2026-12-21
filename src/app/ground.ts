@@ -598,6 +598,41 @@ export class Ground {
     return a + (b - a) * fv;
   }
 
+  /** Procedural wavy water normal: three travelling sine waves (the
+   *  GPU waterNormal's exact twin). */
+  private static waterNormal(u: number, v: number, t: number): RGB {
+    // prime wave numbers and prime speeds: low frequencies are long
+    // rolling swell, high frequencies are fine sparkles
+    const k1u = 2.0 * 0.006, k1v = 3.0 * 0.006;
+    const k2u = -5.0 * 0.006, k2v = 7.0 * 0.006;
+    const k3u = 11.0 * 0.006, k3v = -13.0 * 0.006;
+    const k4u = 17.0 * 0.006, k4v = 19.0 * 0.006;
+    const k5u = -23.0 * 0.006, k5v = 29.0 * 0.006;
+    const k6u = 31.0 * 0.006, k6v = -37.0 * 0.006;
+    const k7u = 41.0 * 0.006, k7v = 43.0 * 0.006;
+    const k8u = -53.0 * 0.006, k8v = 59.0 * 0.006;
+    const c1 = Math.cos(u * k1u + v * k1v + t * 2.0 * 0.2);
+    const c2 = Math.cos(u * k2u + v * k2v + t * 3.0 * 0.2);
+    const c3 = Math.cos(u * k3u + v * k3v + t * 5.0 * 0.2);
+    const c4 = Math.cos(u * k4u + v * k4v + t * 7.0 * 0.2);
+    const c5 = Math.cos(u * k5u + v * k5v + t * 11.0 * 0.2);
+    const c6 = Math.cos(u * k6u + v * k6v + t * 13.0 * 0.2);
+    const c7 = Math.cos(u * k7u + v * k7v + t * 17.0 * 0.2);
+    const c8 = Math.cos(u * k8u + v * k8v + t * 19.0 * 0.2);
+    const dx = k1u * c1 * 0.95 + k2u * c2 * 0.80
+      + k3u * c3 * 0.55 + k4u * c4 * 0.28
+      + k5u * c5 * 0.16 + k6u * c6 * 0.11
+      + k7u * c7 * 0.07 + k8u * c8 * 0.05;
+    const dy = k1v * c1 * 0.95 + k2v * c2 * 0.80
+      + k3v * c3 * 0.55 + k4v * c4 * 0.28
+      + k5v * c5 * 0.16 + k6v * c6 * 0.11
+      + k7v * c7 * 0.07 + k8v * c8 * 0.05;
+    const nx = -dx * 12.0;
+    const ny = -dy * 12.0;
+    const inv = 1.0 / Math.hypot(nx, ny, 1.0);
+    return [nx * inv, ny * inv, inv];
+  }
+
   /** The ground colour for one pixel: (u, v) is the ground point, the
    *  steps are the footprint's per-pixel ground extents (right, down),
    *  eyeHeight picks the mip map, and distance drives the haze, the
@@ -605,7 +640,8 @@ export class Ground {
    *  map (per tap); the runway is painted last, over everything. */
   sample(u: number, v: number, stepXU: number, stepXV: number,
          stepYU: number, stepYV: number, distance: number,
-         eyeHeight: number): RGB {
+         eyeHeight: number, camPos?: readonly [number, number, number],
+         timeSeconds?: number): RGB {
     const level = Ground.levelOf(eyeHeight);
     let colour = this.fieldTaps(u, v, stepXU, stepXV, stepYU, stepYV, level);
     colour = this.roadOverlay(u, v, Math.hypot(stepXU, stepXV),
@@ -629,6 +665,56 @@ export class Ground {
       const sh = this.shadowVisibility(u, v, sun, shadowLevel);
       const sf = 0.38 + 0.62 * sh;
       colour = [colour[0] * sf, colour[1] * sf, colour[2] * sf];
+    }
+    // WATER: procedural wavy normal shading + sun specular + sky sheen
+    const waterMix = Math.max(0, Math.min(1,
+      this.land.smoothWeightsAt(u, v)[0]));
+    if (waterMix > 0.001) {
+      const wn = Ground.waterNormal(u, v, timeSeconds ?? 0.0);
+      const ndl = Math.max(0,
+        wn[0] * sun[0] + wn[1] * sun[1] + wn[2] * sun[2]);
+      const waterShade = 0.72 + 0.38 * ndl;
+      const shade = 1.0 + (waterShade - 1.0) * waterMix;
+      colour = [colour[0] * shade, colour[1] * shade, colour[2] * shade];
+      if (camPos !== undefined) {
+        const gz = this.land.heightAt(u, v);
+        let vx = camPos[0] - u, vy = camPos[1] - v, vz = camPos[2] - gz;
+        const vl = Math.hypot(vx, vy, vz) || 1.0;
+        vx /= vl; vy /= vl; vz /= vl;
+        const dx = -sun[0], dy = -sun[1], dz = -sun[2];
+        const dn = dx * wn[0] + dy * wn[1] + dz * wn[2];
+        const rx = dx - 2.0 * dn * wn[0];
+        const ry = dy - 2.0 * dn * wn[1];
+        const rz = dz - 2.0 * dn * wn[2];
+        const rdotv = Math.max(0, rx * vx + ry * vy + rz * vz);
+        const spec = Math.pow(rdotv, 64) * 2.0
+          + Math.pow(rdotv, 8) * 0.25;
+        const sunGate = Math.max(0, Math.min(1, sun[2] * 3.0 + 0.35))
+          * Math.max(0, Math.min(1,
+            mood === null ? 1.0 : mood.brightness));
+        const disc = mood === null ? [255, 253, 242] : mood.disc;
+        const specColour: RGB = [
+          1.0 + (disc[0] / 255.0 - 1.0) * 0.35,
+          1.0 + (disc[1] / 255.0 - 1.0) * 0.35,
+          1.0 + (disc[2] / 255.0 - 1.0) * 0.35,
+        ];
+        const sk = spec * sunGate * waterMix * 255.0;
+        colour = [
+          colour[0] + specColour[0] * sk,
+          colour[1] + specColour[1] * sk,
+          colour[2] + specColour[2] * sk,
+        ];
+        const fresnel = Math.pow(
+          1.0 - Math.max(0, wn[0] * vx + wn[1] * vy + wn[2] * vz), 4);
+        const fog = mood === null ? [184, 200, 214] : mood.fog;
+        const zenith = mood === null ? [30, 46, 84] : mood.zenith;
+        const fk = fresnel * 0.18 * sunGate * waterMix * 255.0;
+        colour = [
+          colour[0] + ((fog[0] + (zenith[0] - fog[0]) * 0.35) / 255.0) * fk,
+          colour[1] + ((fog[1] + (zenith[1] - fog[1]) * 0.35) / 255.0) * fk,
+          colour[2] + ((fog[2] + (zenith[2] - fog[2]) * 0.35) / 255.0) * fk,
+        ];
+      }
     }
     // the mood's ambient: the whole composed ground dims with the hour
     colour = [colour[0] * ambientScale,
