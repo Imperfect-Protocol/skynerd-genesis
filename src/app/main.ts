@@ -381,7 +381,7 @@ const state = {
    *  pans it and turns tracking OFF until the view is reset. */
   camera: { x: 0.0, y: 0.0, tracking: true },
   /** The school top-view zoom: metres spanned across the canvas. */
-  span: 260.0,
+  span: 520.0,
 };
 
 /** Attach the queued GPU engine to the pretrained brain whenever both
@@ -483,6 +483,17 @@ function layoutSidebar(): void {
       viewH = Math.round(viewW * 9 / 16);
     } else {
       viewW = pinned;                    // wide: the panes fill the void
+    }
+  } else {
+    // the grid gives the cockpit the middle 60vw track; fill it
+    const colW = Math.round(aside.clientWidth - padX);
+    if (colW > 0) {
+      if (colW < viewW) {
+        viewW = colW;
+        viewH = Math.round(viewW * 9 / 16);
+      } else {
+        viewW = colW;
+      }
     }
   }
   const thirds = gpuWorld !== null && gpuWorld.ready
@@ -1629,13 +1640,14 @@ gripDrag(els.leftGrip, "x",
     const sw = window.innerWidth;
     const maxW = Math.max(120, Math.min(sw * 0.55,
       sw - els.cockpit.offsetWidth - 2 * GRIP_PX - 120));
-    leftWidth = Math.max(100, Math.min(maxW, start.w - dx));
+    // the plots panel now lives on the right edge: dragging right grows it
+    leftWidth = Math.max(100, Math.min(maxW, start.w + dx));
     els.leftPanel.style.width = `${Math.round(leftWidth)}px`;
   });
 
 layoutBottom();   // the initial 30%
 els.zoomReset.addEventListener("click", () => {
-  state.span = 260.0;
+  state.span = 520.0;
   state.camera.tracking = true;   // the view returns to the action
 });
 window.addEventListener("resize", () => {

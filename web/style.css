@@ -39,11 +39,13 @@ body {
   display: grid;
   /* the two grips are their own thin tracks, so they stay grabbable
    * even when the panel they resize is hidden (its track collapses) */
-  grid-template-columns: auto auto minmax(0, 1fr) 7px auto;
+  /* default widths: left map panel 20vw, right plots panel 20vw,
+   * the cockpit owns the remaining middle 60vw */
+  grid-template-columns: 20vw 7px minmax(0, 1fr) 7px 20vw;
   grid-template-rows: auto minmax(0, 1fr) 7px auto;
   grid-template-areas:
     "toolbar toolbar toolbar toolbar toolbar"
-    "leftpanel leftgrip main sidegrip sidebar"
+    "main sidegrip sidebar leftgrip leftpanel"
     "bottomgrip bottomgrip bottomgrip bottomgrip bottomgrip"
     "bottom bottom bottom bottom bottom";
 }
@@ -98,11 +100,11 @@ label select { text-transform: none; }
   grid-area: leftpanel;
   display: flex;
   flex-direction: column;
-  width: clamp(220px, 20vw, 320px);
+  width: 20vw;
   min-height: 0;
   padding: 10px 8px;
   background: #08131d;
-  border-right: 1px solid var(--line);
+  border-left: 1px solid var(--line);
   overflow: hidden;
 }
 #leftPanel[hidden] { display: none; }
@@ -195,7 +197,7 @@ label select { text-transform: none; }
 /* THE MAP'S HIDE LAW: dragging the grip far enough left (the sidebar
  * grows past the map's own 10% floor) hides the MAP column — the
  * sidebar then owns the whole width below the toolbar */
-#app.map-hidden { grid-template-columns: 0px 7px auto; }
+#app.map-hidden { grid-template-columns: 0px 7px auto 7px auto; }
 .cockpit-head {
   display: flex;
   justify-content: space-between;
