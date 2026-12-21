@@ -25,6 +25,8 @@ export interface CubeSpot {
   readonly role: string;
   readonly rank: number;
   readonly dims: string;
+  readonly inputs: string;
+  readonly outputs: string;
   readonly rgb: readonly [number, number, number];
   readonly fx: number;
   readonly fy: number;
@@ -123,7 +125,8 @@ export function unifiedCubeSpots(): readonly CubeSpot[] {
       const fy = ROW_FY[row] ?? 0.5;
       spots.push({
         id: spec.id, name: spec.id, role: spec.role, rank: spec.rank,
-        dims: spec.dims, rgb: PALETTE[colour++ % PALETTE.length], fx, fy,
+        dims: spec.dims, inputs: spec.inputs, outputs: spec.outputs,
+        rgb: PALETTE[colour++ % PALETTE.length], fx, fy,
       });
     }
   }
@@ -147,6 +150,102 @@ export function synapsesForUnified(spots: readonly CubeSpot[] =
 
 /** The unified tensor layout (kept for UI/tests). */
 export const ASTRA_CUBE_SPOTS: readonly CubeSpot[] = unifiedCubeSpots();
+
+// ---------------------------------------------------------------------------
+// Hover balloon — explains each tensor's inputs and outputs
+// ---------------------------------------------------------------------------
+
+interface ProjectedSpot {
+  readonly spot: CubeSpot;
+  readonly x: number;
+  readonly y: number;
+  readonly r: number;
+}
+
+interface BrainHover {
+  projected: readonly ProjectedSpot[];
+  readonly tooltip: HTMLDivElement;
+  activeId: string | null;
+}
+
+const brainHovers = new Map<HTMLCanvasElement, BrainHover>();
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function ensureBrainHover(canvas: HTMLCanvasElement): BrainHover {
+  const cached = brainHovers.get(canvas);
+  if (cached !== undefined) return cached;
+  const host = canvas.parentElement ?? canvas;
+  if (getComputedStyle(host).position === "static") {
+    host.style.position = "relative";
+  }
+  const tooltip = document.createElement("div");
+  tooltip.className = "brain-tooltip";
+  tooltip.style.display = "none";
+  host.appendChild(tooltip);
+  const hover: BrainHover = { projected: [], tooltip, activeId: null };
+  const hide = (): void => {
+    hover.activeId = null;
+    tooltip.style.display = "none";
+  };
+  const show = (spot: CubeSpot): void => {
+    if (hover.activeId === spot.id) return;
+    hover.activeId = spot.id;
+    tooltip.innerHTML = `
+      <div class="bt-title">${escapeHtml(spot.name)}</div>
+      <div class="bt-meta">${escapeHtml(spot.role)} &middot; ${escapeHtml(spot.dims)}</div>
+      <div class="bt-row"><span class="bt-key">Inputs</span><br>${escapeHtml(spot.inputs)}</div>
+      <div class="bt-row"><span class="bt-key">Output</span><br>${escapeHtml(spot.outputs)}</div>`;
+    tooltip.style.display = "block";
+  };
+  const move = (event: PointerEvent): void => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = event.clientX - rect.left;
+    const my = event.clientY - rect.top;
+    let hit: ProjectedSpot | null = null;
+    let bestScore = Infinity;
+    for (const entry of hover.projected) {
+      const dx = mx - entry.x;
+      const dy = my - entry.y;
+      const cubeHit = dx * dx + dy * dy <= entry.r * entry.r;
+      const labelHit = Math.abs(dx) <= 78 && dy >= entry.r * 0.35
+        && dy <= entry.r + 52;
+      if (!cubeHit && !labelHit) continue;
+      const score = cubeHit ? Math.hypot(dx, dy) : 1000 + Math.hypot(dx, dy);
+      if (score < bestScore) {
+        bestScore = score;
+        hit = entry;
+      }
+    }
+    if (hit === null) {
+      hide();
+      return;
+    }
+    show(hit.spot);
+    const host = canvas.parentElement ?? canvas;
+    const W = canvas.clientWidth;
+    const H = canvas.clientHeight;
+    const pad = 8;
+    const tipW = tooltip.offsetWidth || 280;
+    const tipH = tooltip.offsetHeight || 130;
+    let left = hit.x + hit.r + 14;
+    if (left + tipW > W - pad) left = hit.x - hit.r - 14 - tipW;
+    if (left < pad) left = pad;
+    let top = hit.y - tipH * 0.5;
+    if (top < pad) top = pad;
+    if (top + tipH > H - pad) top = Math.max(pad, H - tipH - pad);
+    const hostRect = host.getBoundingClientRect();
+    tooltip.style.left = `${rect.left - hostRect.left + left}px`;
+    tooltip.style.top = `${rect.top - hostRect.top + top}px`;
+  };
+  canvas.addEventListener("pointermove", move);
+  canvas.addEventListener("pointerleave", hide);
+  brainHovers.set(canvas, hover);
+  return hover;
+}
 
 // ---------------------------------------------------------------------------
 // WebGPU helpers — 1 radian FOV perspective, no HTML layout
@@ -525,19 +624,23 @@ function renderBrainWebGpu(state: any, time: number, activity: AstraBrainActivit
   pass.draw(lineVerts.length / 7);
   pass.end();
   state.device.queue.submit([encoder.finish()]);
-  if (state.labelsDiv !== null) {
-    const labels = spots.map((spot, i) => {
-      const [wx, , wz] = spotsWorld[i];
-      const tx = viewProj[0] * wx + viewProj[8] * wz + viewProj[12];
-      const ty = viewProj[1] * wx + viewProj[9] * wz + viewProj[13];
-      const tw = viewProj[3] * wx + viewProj[11] * wz + viewProj[15];
-      const ndcX = tx / tw, ndcY = ty / tw;
-      const screenX = (ndcX * 0.5 + 0.5) * W;
-      const screenY = (1 - (ndcY * 0.5 + 0.5)) * H;
-      return `<div style="position:absolute;left:${screenX}px;top:${screenY + 32}px;transform:translate(-50%,0);font:12px Rajdhani,monospace;color:rgba(200,235,255,0.95);text-align:center">${spot.name}<div style="color:rgba(70,115,140,0.9)">${spot.dims}</div></div>`;
-    }).join("");
-    state.labelsDiv.innerHTML = labels;
-  }
+  const hover = ensureBrainHover(canvas);
+  const projected: ProjectedSpot[] = [];
+  const labels = spots.map((spot, i) => {
+    const [wx, , wz] = spotsWorld[i];
+    const tx = viewProj[0] * wx + viewProj[8] * wz + viewProj[12];
+    const ty = viewProj[1] * wx + viewProj[9] * wz + viewProj[13];
+    const tw = viewProj[3] * wx + viewProj[11] * wz + viewProj[15];
+    const ndcX = tx / tw, ndcY = ty / tw;
+    const screenX = (ndcX * 0.5 + 0.5) * W;
+    const screenY = (1 - (ndcY * 0.5 + 0.5)) * H;
+    const distance = Math.hypot(wx - eye[0], -eye[1], wz - eye[2]);
+    const radius = Math.max(18, focal * 0.55 / Math.max(1, distance));
+    projected.push({ spot, x: screenX, y: screenY, r: radius });
+    return `<div style="position:absolute;left:${screenX}px;top:${screenY + 32}px;transform:translate(-50%,0);font:12px Rajdhani,monospace;color:rgba(200,235,255,0.95);text-align:center">${spot.name}<div style="color:rgba(70,115,140,0.9)">${spot.dims}</div></div>`;
+  }).join("");
+  hover.projected = projected;
+  if (state.labelsDiv !== null) state.labelsDiv.innerHTML = labels;
 }
 
 // ---------------------------------------------------------------------------
@@ -614,6 +717,10 @@ function drawBrainView2D(canvas: HTMLCanvasElement, time: number,
   const spots = ASTRA_CUBE_SPOTS;
   const synapses = synapsesForUnified(spots);
   const centres = spots.map((spot) => ({ x: spot.fx * W, y: spot.fy * H, spot }));
+  const hover = ensureBrainHover(canvas);
+  hover.projected = centres.map((centre) => ({
+    spot: centre.spot, x: centre.x, y: centre.y, r: size,
+  }));
   for (let s = 0; s < synapses.length; s++) {
     const [from, to] = synapses[s];
     const a = centres[from];
