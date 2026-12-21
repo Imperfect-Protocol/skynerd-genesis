@@ -637,9 +637,10 @@ export abstract class FlightElement {
     } else if (bankTarget === undefined) {
       aileron = 0.0;
     } else {
-      // The roll feedforward needs flying airspeed; parked on the runway
-      // (qDyn ~ 0) it is undefined and the plain bank-hold flies the roll.
-      if (r.airspeed < 5.0) {
+      // The roll feedforward needs flying airspeed; near zero / deep
+      // stall (qDyn tiny) it would divide by almost nothing and demand
+      // huge aileron, so the plain bank-hold flies the roll there.
+      if (r.airspeed < 20.0 || Math.abs(r.alpha) > 0.25) {
         aileron = 0.8 * (bankTarget - r.bank) + 0.9 * r.rateP;
       } else {
         const qDyn = 0.5 * RHO_SEA_LEVEL * r.airspeed * r.airspeed;
@@ -1606,7 +1607,13 @@ export class PushElement extends FlightElement {
   ];
 
   done(r: PhaseReadings): boolean {
-    return r.airspeed >= SYLLABUS.diveOutMps;
+    // A falling aircraft can already be above diveOutMps while still
+    // stalled (high alpha, nose near the horizon). The push must
+    // actually establish the nose-down, unstalled dive before the
+    // climb law takes over; otherwise the climb pulls into a spin.
+    return r.pitch <= GOAL_TOLERANCES.pitchDive
+      && r.airspeed >= SYLLABUS.diveOutMps
+      && r.alpha < 0.2;
   }
 }
 

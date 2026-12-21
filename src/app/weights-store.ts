@@ -42,11 +42,16 @@ export const TRAINED_LESSON_FILES = {
 
 export type TrainedLessonName = keyof typeof TRAINED_LESSON_FILES;
 
+export const EXTRA_WEIGHT_FILES = {
+  intuition_gate: "spin-left-intuition-gate.csv",
+} as const;
+
 const cache = new Map<string, LessonWeightsCheckpoint | null>();
 const loaded = new Set<string>();
 
 function weightsRelativePath(lessonName: string): string | null {
-  const file = (TRAINED_LESSON_FILES as Record<string, string>)[lessonName];
+  const file = (TRAINED_LESSON_FILES as Record<string, string>)[lessonName]
+    ?? (EXTRA_WEIGHT_FILES as Record<string, string>)[lessonName];
   return file === undefined ? null : `../../../weights/${file}`;
 }
 
@@ -125,12 +130,18 @@ export function getTakeoffWeights(): LessonWeightsCheckpoint | null {
   return getLessonWeights("takeoff");
 }
 
+export function getIntuitionGateWeights(): LessonWeightsCheckpoint | null {
+  return getLessonWeights("intuition_gate");
+}
+
 /** Browser/startup preload for every trained lesson. Safe to repeat. */
 export async function preloadLessonWeights(): Promise<void> {
   if (typeof fetch !== "function") {
     return;
   }
-  await Promise.all(Object.keys(TRAINED_LESSON_FILES).map(async (lesson) => {
+  const names = [...Object.keys(TRAINED_LESSON_FILES),
+    ...Object.keys(EXTRA_WEIGHT_FILES)];
+  await Promise.all(names.map(async (lesson) => {
     if (loaded.has(lesson)) {
       return;
     }

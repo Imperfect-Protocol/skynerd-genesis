@@ -155,19 +155,46 @@
 
 ## Recovery IntuitionTensor (stall / spin)
 
-- Added `src/app/recovery-mission.ts`: recovery `MissionTensor`
-  (goal deltas), `WaypointTensor` (phase slice + expected-anomaly flag),
-  execution via the trained recovery policy, and
-  `RecoveryIntuitionTensor`.
-- Intuition reads `EnergyTensor` (stall margin, departure state, energy
-  trend), mission kind and waypoint phase. Anomalies during intentional
-  entry phases are ignored; an unwanted stall/spin during recovery
-  modifies execution raw demand (push yoke/add power for stall,
-  opposite rudder/unload/idle for spin).
+- Added `src/app/recovery-mission.ts`: mission goal deltas,
+  phase execution selection, trained `IntuitionGateTensor`,
+  `RecoveryIntuitionTensor`, and `TwoBrainArbiter`. Two brains share the
+  aircraft: the mission brain follows the plan, while Intuition is the
+  second/survival brain. Recovery is not a mission; the mission goal
+  deltas keep running underneath the continuous survival blend.
+- `IntuitionGateTensor` loads `weights/spin-left-intuition-gate.csv`:
+  26 context banks (5 spin-left mission waypoints + 21 lesson phases),
+  50 inputs (EnergyTensor axes + normalized flight state + mission goal
+  deltas), 3 continuous outputs: `expectedAnomaly`, `spinEstablished`,
+  `spinCleared`. These gate signals are trained weights, not hard-coded
+  booleans.
+- `tools/intuition-gate-record.mjs` records instructor spin/stall
+  trajectories, labels the demonstrated phase sequence, and solves the
+  batch least-squares gate network (fit all-output accuracy 99.68%).
+- `RecoveryIntuitionTensor` reads EnergyTensor stall/departure/trend,
+  asks the trained gate for `expectedAnomaly`, and blends recovery
+  demand over mission execution with a smooth attack/release override
+  weight. Intentional entry anomalies are ignored; an unwanted
+  stall/spin during recovery modifies raw demand (push/add power for
+  stall, opposite rudder/unload/idle for spin).
+- `SpinLeftMissionWaypointTensor` encodes fly north -> cause spin ->
+  recover -> reach 3000 ft -> fly west and advances on the trained
+  `spinEstablished` / `spinCleared` outputs. Heading goals are computed
+  from the aircraft's actual current heading against absolute NORTH /
+  WEST targets, so a recovery that leaves the nose pointing west does
+  not get treated as if it were still north.
 - `LiveLessonPatternBrain.predictObserved` accepts an optional raw-demand
   modifier; recovery lessons route through the mission brain.
-- Tests: `brain-mission-tensors.test.ts` covers waypoint anomaly flags,
-  intuition modifications, and all three recovery flights completing.
+- Stall recovery no longer skips its push into a climb: `PushElement`
+  now completes only after the nose-down, unstalled dive is actually
+  established (pitch, airspeed, and alpha), instead of ending while a
+  falling aircraft is still stalled. The roll feedforward is also
+  disabled in deep stall / low speed so it cannot demand huge aileron.
+  Retrained `stall_recovery`, `comprehensive` (clamped physical targets
+  for boot e2e), and the Intuition gate weights.
+- Tests: `brain-mission-tensors.test.ts` covers trained gate loading,
+  phase and waypoint gate outputs, mission-script transitions, intuition
+  blending, stall recovery staying wings-level without departing into a
+  spin, and all three recovery flights completing.
 
 ## Tensor-map training sets for tactile / goal / phase
 

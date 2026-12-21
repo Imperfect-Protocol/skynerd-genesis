@@ -4,10 +4,22 @@ import {
   MissionTensor, WaypointTensor, stackTurn180ExecutionTensor,
 } from "../src/app/turn-180-mission.js";
 import {
-  RecoveryIntuitionTensor, RecoveryMissionTensor, RecoveryWaypointTensor,
+  IntuitionContextTensor, IntuitionGateTensor,
+  INTUITION_GATE_CONTEXT_COUNT, INTUITION_GATE_INPUT_SIZE,
+  INTUITION_GATE_OUTPUT_SIZE,
+  MissionTensor as HoldMissionTensor, RecoveryIntuitionTensor,
+  SpinLeftMissionWaypointTensor, TwoBrainArbiter,
 } from "../src/app/recovery-mission.js";
+import { getIntuitionGateWeights } from "../src/app/weights-store.js";
 import { FlightSchoolShow } from "../src/app/school-show.js";
-import { SYLLABUS } from "../src/learning/school.js";
+import { makeSchool } from "../src/app/boot-curriculum.js";
+import {
+  InstructorTwin, SCHOOL_DT, SYLLABUS, wrapPi,
+} from "../src/learning/school.js";
+import { EnergyTensor } from "../src/brain/tensors/energy.js";
+import { DEFAULT_PROFILE } from "../src/brain/config/profile.js";
+import { observeAircraft } from "../src/brain/adapters/simulator-adapter.js";
+import { episodeId, frameId } from "../src/brain/core/ids.js";
 
 section("mission -> waypoint -> execution tensors drive turn 180");
 {
@@ -88,51 +100,218 @@ section("mission -> waypoint -> execution tensors drive turn 180");
 
 section("IntuitionTensor modifies recovery execution for unwanted anomalies");
 {
-  const stall = RecoveryMissionTensor.recovery("stall");
-  const spin = RecoveryMissionTensor.recovery("spin_left");
-  const waypoint = new RecoveryWaypointTensor();
-  check("waypoint marks stall entry as expected and push/climb as recovery",
-    waypoint.select(stall, 0, "stall entry").expectedAnomaly === true
-    && waypoint.select(stall, 3, "push").expectedAnomaly === false
-    && waypoint.select(stall, 4, "climb").expectedAnomaly === false);
-  check("waypoint marks spin as expected and recovery legs as unwanted",
-    waypoint.select(spin, 3, "spin").expectedAnomaly === true
-    && waypoint.select(spin, 4, "opposite rudder").expectedAnomaly === false
-    && waypoint.select(spin, 5, "dive").expectedAnomaly === false);
+  const mission = HoldMissionTensor.holdStraight();
+  const waypoint = new IntuitionContextTensor();
+  check("mission tensor is hold-straight, not a recovery mission",
+    mission.headingDelta === 0 && mission.altitudeDelta === 0
+    && mission.vsDelta === 0 && mission.speedDelta === 0);
+  const spinAndNavigate = HoldMissionTensor.goal({
+    headingDelta: -Math.PI / 2,
+  });
+  check("a mission can contain an intentional spin and a navigation goal",
+    spinAndNavigate.headingDelta === -Math.PI / 2);
+  check("execution context selects the phase slice only",
+    waypoint.select(3, 15).weights[3] === 1
+    && waypoint.select(3, 15).phaseId === 15);
 
-  const intuition = new RecoveryIntuitionTensor();
+  const gateWeights = getIntuitionGateWeights();
+  check("trained intuition gate weights are loaded",
+    gateWeights !== null
+    && gateWeights.snapshot.inputSize === INTUITION_GATE_INPUT_SIZE
+    && gateWeights.snapshot.outputSize === INTUITION_GATE_OUTPUT_SIZE
+    && gateWeights.snapshot.elementCount === INTUITION_GATE_CONTEXT_COUNT);
+  const gate = IntuitionGateTensor.fromWeights();
+  check("trained intuition gate builds from weights", gate !== null);
+
+  const intuition = new RecoveryIntuitionTensor(gate);
+  const baseGateState = {
+    expectedAnomalyProbability: 0, spinEstablished: false,
+    spinEstablishedProbability: 0, spinCleared: false,
+    spinClearedProbability: 0,
+  };
   const stallState = {
+    ...baseGateState,
     stall: true, spin: false, anomaly: true, expectedAnomaly: false,
-    correctionWanted: true, stallClass: "stalled",
-    departureClass: "no departure", energyTrend: "loss",
+    correctionWanted: true, danger: 1, overrideWeight: 1,
+    stallClass: "stalled", departureClass: "no departure",
+    energyTrend: "loss",
   };
   const stallRaw = Float64Array.of(0.0, 0.05, 0.0, 0.4);
-  const stalled = intuition.modify(stall, stallState, "climb",
+  const stalled = intuition.modify(mission, stallState, "climb",
     { rateR: 0.0 }, stallRaw);
-  check("unwanted stall pushes the yoke and adds power",
+  check("full override pushes the yoke and adds power",
     stalled && stallRaw[1] <= -0.2 && stallRaw[3] === 1.0);
 
+  const partialRaw = Float64Array.of(0.0, 0.05, 0.0, 0.4);
+  intuition.modify(mission, { ...stallState, overrideWeight: 0.5 },
+    "climb", { rateR: 0.0 }, partialRaw);
+  check("intuition blends smoothly between mission and recovery demand",
+    partialRaw[1] > -0.2 && partialRaw[1] < 0.05
+    && partialRaw[3] > 0.4 && partialRaw[3] < 1.0);
+
   const safeRaw = Float64Array.of(0.0, 0.05, 0.0, 0.4);
-  const safe = intuition.modify(stall, { ...stallState,
-    correctionWanted: false }, "stall entry", { rateR: 0.0 }, safeRaw);
+  const safe = intuition.modify(mission, { ...stallState,
+    overrideWeight: 0 }, "stall entry", { rateR: 0.0 }, safeRaw);
   check("expected mission anomalies leave execution untouched",
     !safe && safeRaw[1] === 0.05 && safeRaw[3] === 0.4);
 
+  const missionPlan = Float64Array.of(0.0, 0.05, 0.0, 0.4);
+  const survivalPlan = intuition.survivalDemand(missionPlan, stallState,
+    "climb", { rateR: 0.0 });
+  const arbitrated = TwoBrainArbiter.blend(missionPlan, survivalPlan, 0.25);
+  check("two brains propose distinct demands and arbiter blends them",
+    survivalPlan[1] <= -0.2 && survivalPlan[3] === 1.0
+    && arbitrated[1] < missionPlan[1] && arbitrated[1] > survivalPlan[1]
+    && arbitrated[3] > missionPlan[3] && arbitrated[3] < survivalPlan[3]);
+
   const spinState = {
+    ...baseGateState,
     stall: false, spin: true, anomaly: true, expectedAnomaly: false,
-    correctionWanted: true, stallClass: "comfortable",
+    correctionWanted: true, danger: 1, overrideWeight: 1,
+    stallClass: "comfortable",
     departureClass: "established autorotation left", energyTrend: "loss",
   };
   const spinRaw = Float64Array.of(0.1, 0.1, 0.0, 0.5);
-  const spun = intuition.modify(spin, spinState, "dive",
+  const spun = intuition.modify(mission, spinState, "dive",
     { rateR: -1.0 }, spinRaw);
   check("unwanted spin applies opposite rudder and unloads the wing",
     spun && spinRaw[0] === 0.0 && spinRaw[1] <= 0.0
     && spinRaw[2] > 0.3 && spinRaw[3] <= 0.1);
 }
 
+section("trained gate drives spin-left mission script");
+{
+  const school = makeSchool();
+  const lesson = school.lessons.get("spin_recovery_left")!;
+  const gate = IntuitionGateTensor.fromWeights()!;
+  check("spin-left mission starts with gate-trained expected anomaly off",
+    new SpinLeftMissionWaypointTensor(gate).waypoint === "fly_north");
+
+  const absoluteScript = new SpinLeftMissionWaypointTensor(gate);
+  absoluteScript.reset("fly_north");
+  check("fly north corrects from current heading, not assumed heading",
+    Math.abs(absoluteScript.goal(0).headingDelta - Math.PI / 2) < 1e-9);
+  absoluteScript.reset("recover_spin");
+  check("recover spin keeps north mission intent when nose points west",
+    Math.abs(absoluteScript.goal(Math.PI).headingDelta
+      - wrapPi(Math.PI / 2 - Math.PI)) < 1e-9);
+  absoluteScript.reset("fly_west");
+  check("fly west targets absolute west after recovery",
+    absoluteScript.goal(Math.PI).headingDelta === 0
+    && Math.abs(absoluteScript.goal(Math.PI / 2).headingDelta
+      - Math.PI / 2) < 1e-9);
+
+  // Probe the phase-context gate used by the recovery brain.
+  const probeTwin = new InstructorTwin(lesson);
+  const probeEnergy = new EnergyTensor(DEFAULT_PROFILE);
+  let entryExpected: number | null = null;
+  let climbExpected: number | null = null;
+  for (let tick = 0; tick < 12000 && probeTwin.flying; tick++) {
+    const frame = observeAircraft(probeTwin.aircraft, school.world,
+      episodeId("gate-probe"), frameId(`gate-probe-${tick}`), tick,
+      SCHOOL_DT, { syntheticAerodynamicChannels: true });
+    const energyFrame = probeEnergy.observe(frame,
+      frameId(`gate-probe-${tick}:energy`));
+    const phase = probeTwin.cursor.current;
+    if (phase.name === "stall entry" && entryExpected === null) {
+      entryExpected = gate.predict({
+        frame, energy: energyFrame,
+        mission: HoldMissionTensor.holdStraight(),
+        context: { phaseId: phase.elementId },
+      }).expectedAnomaly;
+    }
+    if (phase.name === "climb" && climbExpected === null) {
+      climbExpected = gate.predict({
+        frame, energy: energyFrame,
+        mission: HoldMissionTensor.holdStraight(),
+        context: { phaseId: phase.elementId },
+      }).expectedAnomaly;
+    }
+    if (entryExpected !== null && climbExpected !== null) {
+      break;
+    }
+    probeTwin.observe();
+    if (!probeTwin.step(school)) {
+      break;
+    }
+  }
+  check("trained phase gate expects stall entry, not climb recovery",
+    entryExpected !== null && entryExpected > 0.5
+    && climbExpected !== null && climbExpected < 0.5);
+
+  // Drive the mission script with the real instructor spin trajectory.
+  const script = new SpinLeftMissionWaypointTensor(gate);
+  script.reset("cause_spin");
+  const twin = new InstructorTwin(lesson);
+  let causeCount = 0, causeExpectedSum = 0;
+  let recoveryCount = 0, recoveryExpectedSum = 0;
+  let sawCauseExpected = false, sawRecoveryUnexpected = false;
+  let sawSpinEstablished = false, sawSpinCleared = false;
+  let sawRecovery = false, sawReach = false, sawWest = false;
+  for (let tick = 0; tick < 12000 && twin.flying; tick++) {
+    const observation = script.advance(twin.aircraft, school.world,
+      tick, SCHOOL_DT);
+    sawSpinEstablished ||= observation.gate.spinEstablished >= 0.5;
+    sawSpinCleared ||= observation.gate.spinCleared >= 0.5;
+    if (observation.waypoint === "cause_spin") {
+      causeCount += 1;
+      causeExpectedSum += observation.gate.expectedAnomaly;
+      sawCauseExpected ||= observation.gate.expectedAnomaly >= 0.5;
+    } else if (observation.waypoint === "recover_spin") {
+      sawRecovery = true;
+      recoveryCount += 1;
+      recoveryExpectedSum += observation.gate.expectedAnomaly;
+      sawRecoveryUnexpected ||= observation.gate.expectedAnomaly < 0.5;
+    } else if (observation.waypoint === "reach_3000") {
+      sawReach = true;
+    } else if (observation.waypoint === "fly_west") {
+      sawWest = true;
+      break;
+    }
+    twin.observe();
+    if (!twin.step(school)) {
+      break;
+    }
+  }
+  check("trained gate marks cause_spin as expected anomaly",
+    causeCount > 0 && sawCauseExpected
+    && causeExpectedSum / causeCount > 0.8);
+  check("trained gate releases expected anomaly on recover_spin",
+    recoveryCount > 0 && sawRecoveryUnexpected
+    && recoveryExpectedSum / recoveryCount < 0.2);
+  check("trained gate detects spin established during cause_spin",
+    sawSpinEstablished);
+  check("trained gate detects spin cleared during recovery",
+    sawRecovery && sawReach && sawSpinCleared);
+  const finalForward = twin.aircraft.body.bodyAxes[0];
+  const finalHeading = Math.atan2(finalForward.y, finalForward.x);
+  check("mission script finishes at fly west goal",
+    sawWest && script.waypoint === "fly_west"
+    && Math.abs(script.goal(finalHeading).headingDelta
+      - wrapPi(Math.PI - finalHeading)) < 1e-9);
+}
+
 section("recovery mission brains finish with IntuitionTensor");
 {
+  const stallShow = FlightSchoolShow.withFreshPolicy();
+  stallShow.setControlsMode("both-suggest");
+  stallShow.flyLesson("stall_recovery");
+  let stallTicks = 0, stallMaxBank = 0;
+  while (stallTicks < 9000) {
+    stallShow.step();
+    stallTicks += 1;
+    stallMaxBank = Math.max(stallMaxBank,
+      Math.abs(stallShow.aircraftEntry.aircraft.body.bank));
+    if (stallShow.moment.finished) {
+      break;
+    }
+  }
+  const stallForward = stallShow.aircraftEntry.aircraft.body.bodyAxes[0];
+  const stallHeading = Math.atan2(stallForward.y, stallForward.x);
+  check("stall recovery stays wings-level and does not depart into a spin",
+    stallShow.moment.finished && Math.abs(stallHeading) < 0.05
+    && stallMaxBank < 0.05);
+
   for (const lesson of ["stall_recovery", "spin_recovery_left",
     "spin_recovery_right"]) {
     const show = FlightSchoolShow.withFreshPolicy();

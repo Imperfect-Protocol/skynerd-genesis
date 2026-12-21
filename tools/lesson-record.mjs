@@ -38,6 +38,10 @@ const successMaxRad = Number(process.argv[6] ?? 0.015);
 const successMeanRad = Number(process.argv[7] ?? 0.001);
 const demoWeight = Math.max(1, Math.floor(Number(process.argv[8] ?? 1)));
 const ridge = Number(process.argv[9] ?? 1e-8);
+const clampTargets = process.argv[10] === "1";
+const targetOf = (controls) => (clampTargets
+  ? normalizedControls(controls, map)
+  : normalizedRawControls(controls, map));
 
 const map = DEFAULT_TENSOR_MAP;
 const school = makeSchool();
@@ -68,7 +72,7 @@ const rates = map.outputs.map((output) => {
 const demoEntries = samples.map((sample) => ({
   features: sample.pattern,
   elementId: sample.elementId,
-  target: normalizedRawControls(sample.rawControls, map),
+  target: targetOf(sample.rawControls),
 }));
 const policy = new PatternPolicy(featureCount, map.outputs.length,
   elementCount, 5031);
@@ -99,7 +103,7 @@ function selfRun() {
     collected.push({
       features: observation.pattern,
       elementId: observation.elementId,
-      target: normalizedRawControls(raw, map),
+      target: targetOf(raw),
     });
     const prediction = live.predictObserved(observation, commands, SCHOOL_DT);
     const next = Float64Array.from(prediction.controls);
@@ -244,7 +248,7 @@ const absError = new Array(limits.length).fill(0);
 const maxError = new Array(limits.length).fill(0);
 for (const sample of samples) {
   const predicted = policy.predict(sample.pattern, sample.elementId);
-  const target = normalizedRawControls(sample.rawControls, map);
+  const target = targetOf(sample.rawControls);
   for (let channel = 0; channel < limits.length; channel++) {
     const error = Math.abs(predicted[channel] - target[channel]);
     absError[channel] += error / 2 / samples.length;
