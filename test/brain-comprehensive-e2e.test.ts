@@ -30,7 +30,7 @@ section("comprehensive flight meets the control and instrument e2e targets");
   }
   const report = runner.evaluateE2E();
   check("the e2e uses the whole comprehensive flight, not a takeoff prefix",
-    report !== null && report.samples > 20000);
+    report !== null && report.samples > 10000);
   check("both requested objectives strongly influence training",
     runner.options.controlWeight >= 4.0 && runner.options.secondaryWeight >= 2.0);
   check("every control reaches 99% at the 1% tolerance scale",

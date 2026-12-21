@@ -53,7 +53,7 @@ export interface PatternPolicySnapshot {
 
 // Deltified features are small (differences scaled into [-1, 1]), so the
 // linear banks need large coefficients to reconstruct the physical lever.
-const WEIGHT_LIMIT = 4096.0;
+const WEIGHT_LIMIT = 1e6;
 
 function bounded(value: number): number {
   return Math.max(-WEIGHT_LIMIT, Math.min(WEIGHT_LIMIT, value));

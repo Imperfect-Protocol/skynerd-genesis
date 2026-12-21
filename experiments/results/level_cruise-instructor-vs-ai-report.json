@@ -1,6 +1,6 @@
 {
   "lesson": "level_cruise",
-  "samples": 4000,
+  "samples": 2000,
   "duration_s": 20,
   "training": {
     "solver": "least-squares backprop objective + on-policy self-run rounds",
@@ -11,7 +11,7 @@
     "successMaxRad": 0.015,
     "successMeanRad": 0.001,
     "seed": 5031,
-    "sampleIntervalMs": 5
+    "sampleIntervalMs": 10
   },
   "channels": [
     {
@@ -21,8 +21,8 @@
     },
     {
       "label": "Steering Y",
-      "accuracy": 0.9999999473687357,
-      "maxNormalizedError": 0.0000014997771974889496
+      "accuracy": 0.9999999197065667,
+      "maxNormalizedError": 0.00000421379426820967
     },
     {
       "label": "Rudder",
@@ -31,22 +31,22 @@
     },
     {
       "label": "Throttle",
-      "accuracy": 0.9999997098720073,
-      "maxNormalizedError": 0.000004602414973908786
+      "accuracy": 0.9999994998449204,
+      "maxNormalizedError": 0.000006110410421089618
     }
   ],
   "steeringY": {
-    "accuracy": 0.9999999473687357,
-    "maxNormalizedError": 0.0000014997771974889496,
-    "meanAbsoluteErrorRad": 4.0550159459527514e-8
+    "accuracy": 0.9999999197065667,
+    "maxNormalizedError": 0.00000421379426820967,
+    "meanAbsoluteErrorRad": 6.460265068146973e-8
   },
   "errorThresholdRad": 0.001,
   "errorSamples": 0,
   "errorFraction": 0,
   "peakCount": 0,
   "selfRun": {
-    "ticks": 4000,
-    "twinTicks": 3999,
+    "ticks": 2000,
+    "twinTicks": 1999,
     "alive": false,
     "twinAlive": false,
     "finished": true,
@@ -57,25 +57,25 @@
     "errorFraction": 0,
     "peaks": 0,
     "meanAbsErrorRad": 0,
-    "maxAbsErrorRad": 0,
+    "maxAbsErrorRad": 0.000001,
     "closeEnough": true
   },
   "openLoop": {
-    "samples": 4000,
+    "samples": 2000,
     "errorSamples": 0,
     "errorFraction": 0,
-    "meanAbsErrorRad": 3.6588152838070914e-8,
-    "maxAbsErrorRad": 3.9456816038063725e-7
+    "meanAbsErrorRad": 5.54669759961126e-8,
+    "maxAbsErrorRad": 0.0000013068651315492619
   },
   "closeEnough": true,
   "history": [
     {
       "iteration": 0,
-      "trainMs": 41,
-      "demoEntries": 4000,
+      "trainMs": 69,
+      "demoEntries": 2000,
       "studentEntries": 0,
-      "ticks": 4000,
-      "twinTicks": 3999,
+      "ticks": 2000,
+      "twinTicks": 1999,
       "alive": false,
       "twinAlive": false,
       "finished": true,
@@ -86,7 +86,7 @@
       "errorFraction": 0,
       "peaks": 0,
       "meanAbsErrorRad": 0,
-      "maxAbsErrorRad": 0,
+      "maxAbsErrorRad": 0.000001,
       "closeEnough": true
     }
   ],

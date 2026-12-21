@@ -1,0 +1,95 @@
+{
+  "lesson": "steep_climbing_turn_right_180",
+  "samples": 1964,
+  "duration_s": 19.64,
+  "training": {
+    "solver": "least-squares backprop objective + on-policy self-run rounds",
+    "iterations": 0,
+    "demoWeight": 1,
+    "ridge": 1e-8,
+    "successFraction": 0.03,
+    "successMaxRad": 0.015,
+    "successMeanRad": 0.001,
+    "seed": 5031,
+    "sampleIntervalMs": 10
+  },
+  "channels": [
+    {
+      "label": "Steering X",
+      "accuracy": 0.9999832803279984,
+      "maxNormalizedError": 0.0002473036563948039
+    },
+    {
+      "label": "Steering Y",
+      "accuracy": 0.999999719894403,
+      "maxNormalizedError": 0.000011255827697329024
+    },
+    {
+      "label": "Rudder",
+      "accuracy": 0.9999999951329767,
+      "maxNormalizedError": 4.931397079022126e-7
+    },
+    {
+      "label": "Throttle",
+      "accuracy": 0.9999992995326186,
+      "maxNormalizedError": 0.000015591350541743765
+    }
+  ],
+  "steeringY": {
+    "accuracy": 0.999999719894403,
+    "maxNormalizedError": 0.000011255827697329024,
+    "meanAbsoluteErrorRad": 4.2645985323479363e-7
+  },
+  "errorThresholdRad": 0.001,
+  "errorSamples": 0,
+  "errorFraction": 0,
+  "peakCount": 0,
+  "selfRun": {
+    "ticks": 1964,
+    "twinTicks": 1963,
+    "alive": false,
+    "twinAlive": false,
+    "finished": true,
+    "crashed": false,
+    "lastElement": "settle",
+    "lastAltitudeFt": 2983.9,
+    "errorSamples": 0,
+    "errorFraction": 0,
+    "peaks": 0,
+    "meanAbsErrorRad": 0,
+    "maxAbsErrorRad": 0.000003,
+    "closeEnough": true
+  },
+  "openLoop": {
+    "samples": 1964,
+    "errorSamples": 0,
+    "errorFraction": 0,
+    "meanAbsErrorRad": 2.0902603651194571e-7,
+    "maxAbsErrorRad": 0.0000031919156192813936
+  },
+  "closeEnough": true,
+  "history": [
+    {
+      "iteration": 0,
+      "trainMs": 256,
+      "demoEntries": 1964,
+      "studentEntries": 0,
+      "ticks": 1964,
+      "twinTicks": 1963,
+      "alive": false,
+      "twinAlive": false,
+      "finished": true,
+      "crashed": false,
+      "lastElement": "settle",
+      "lastAltitudeFt": 2983.9,
+      "errorSamples": 0,
+      "errorFraction": 0,
+      "peaks": 0,
+      "meanAbsErrorRad": 0,
+      "maxAbsErrorRad": 0.000003,
+      "closeEnough": true
+    }
+  ],
+  "checkpoint": "weights/steep-climbing-turn-right-180-pattern-policy.csv",
+  "trace": "experiments/results/steep_climbing_turn_right_180-steering-y.csv"
+}

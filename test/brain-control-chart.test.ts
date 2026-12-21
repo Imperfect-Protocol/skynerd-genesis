@@ -13,28 +13,28 @@ import {
 } from "../src/app/control-chart.js";
 import { FlightSchoolShow } from "../src/app/school-show.js";
 
-section("the control trace is a 5 ms, four-channel history");
+section("the control trace is a 10 ms, four-channel history");
 {
   check("the four chart faces have the requested names and channel order",
     CONTROL_CHANNELS.map((entry) => entry.label).join("|")
       === "Steering X|Steering Y|Rudder|Throttle"
     && CONTROL_CHANNELS.every((entry, index) => entry.channel === index));
-  check("one trace frame represents exactly 5 ms",
-    TRACE_SECONDS_PER_TICK === 0.005);
+  check("one trace frame represents exactly 10 ms",
+    TRACE_SECONDS_PER_TICK === 0.01);
 
   const trace = new ControlTrace(3);
   trace.sample(1, [0.0, 0.1, -0.1, 0.8], [0.1, 0.0, 0.1, 0.7]);
   trace.sample(2, [0.1, 0.1, 0.0, 0.8], [0.0, 0.1, 0.0, 0.8]);
   trace.sample(3, [0.2, 0.2, 0.1, 0.9], [0.1, 0.1, 0.1, 0.8]);
   trace.sample(4, [0.3, 0.2, 0.2, 1.0], [0.2, 0.2, 0.0, 0.9]);
-  check("the trace is a bounded ring of whole 5 ms frames",
+  check("the trace is a bounded ring of whole 10 ms frames",
     trace.frames.length === 3 && trace.frames[0].tick === 2
     && trace.frames[2].tick === 4
     && trace.seconds === 3 * TRACE_SECONDS_PER_TICK
     && trace.frames.every((frame) => frame.instructor.length === 4
       && frame.ai.length === 4));
-  check("the default history holds six seconds at 200 Hz",
-    TRACE_CAPACITY === 1200);
+  check("the default history holds six seconds at 100 Hz",
+    TRACE_CAPACITY === 600);
 }
 
 section("each chart face uses every frame and a 25% inter-line band");
@@ -43,7 +43,7 @@ section("each chart face uses every frame and a 25% inter-line band");
   trace.sample(1, [-0.35, -0.35, -0.35, 0.0], [0.35, 0.35, 0.35, 1.0]);
   trace.sample(2, [0.35, 0.35, 0.35, 1.0], [-0.35, -0.35, -0.35, 0.0]);
   const face = controlChartFace(trace, 0, 200, 40, "Steering X");
-  check("both lines have one vertex per 5 ms sample, exactly 1 px apart",
+  check("both lines have one vertex per 10 ms sample, exactly 1 px apart",
     face.instructor.length === 2 && face.ai.length === 2
     && CHART_SAMPLE_SPACING === 1.0
     && face.instructor[0].x === 0 && face.instructor[1].x === 1.0
@@ -90,7 +90,7 @@ section("FlightSchoolShow records live instructor and AI samples");
     && last.ai.every((value, index) =>
       Number.isFinite(value) && value >= -0.35 && value <= 1.0));
   show.flyLesson("level_cruise");
-  check("a new attempt starts a fresh 5 ms trace",
+  check("a new attempt starts a fresh 10 ms trace",
     show.controlTrace.frames.length === 0);
 }
 
@@ -118,7 +118,7 @@ section("takeoff AI line tracks the instructor Steering Y");
     }
   }
   check("takeoff finishes with few Steering Y samples beyond threshold",
-    show.moment.finished && frames > 10000
+    show.moment.finished && frames > 5000
     && errorSamples / frames < 0.05);
 }
 

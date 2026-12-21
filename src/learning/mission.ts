@@ -132,10 +132,10 @@ const ATTACK_TURN = Math.PI / 2.0;
  * a 135° climbing turn (the roll-out's capture eats the attack arc's
  * overshoot, so the amount is nominal). */
 const RALLY_TURN = (3.0 * Math.PI) / 4.0;
-/** The level moment in the flank, ticks (8 s at 200 Hz). */
-const FLANK_HOLD_TICKS = 1600;
+/** The level moment in the flank, ticks (8 s at 100 Hz). */
+const FLANK_HOLD_TICKS = 800;
 /** The level flight before the will takes the controls (8 s). */
-const WILL_HOLD_TICKS = 1600;
+const WILL_HOLD_TICKS = 800;
 /** The sink through the attack turn AND the glide down to the attack
  *  floor, m/s — the school's own steep-descending regime (the 60°-bank
  *  idle turn holds exactly this). */
@@ -274,7 +274,7 @@ class LevelWingsElement extends FlightElement {
   }
 
   done(r: PhaseReadings): boolean {
-    return r.ticks >= 400 && Math.abs(r.bank) <= 0.05;
+    return r.ticks >= 200 && Math.abs(r.bank) <= 0.05;
   }
 }
 
@@ -328,7 +328,7 @@ class RollOutToHeadingElement extends FlightElement {
 
   done(r: PhaseReadings): boolean {
     const target = this.law.headingTo?.() ?? r.heading;
-    return r.ticks >= 400
+    return r.ticks >= 200
            && Math.abs(wrapPi(target - r.heading)) <= 0.02
            && Math.abs(r.bank) <= 0.05;
   }
@@ -485,7 +485,7 @@ export interface MissionOptions {
 export class MissionFlight implements MachineHost {
   readonly aircraft: Aircraft;
   readonly world: World;
-  readonly dt = 1.0 / 200.0;
+  readonly dt = 1.0 / 100.0;
   readonly flankSign: number;
 
   private readonly phases: readonly FlightElement[];
@@ -728,7 +728,7 @@ export class MissionFlight implements MachineHost {
     };
   }
 
-  /** One 200 Hz tick of the sortie: the pilot flies, the machine
+  /** One 100 Hz tick of the sortie: the pilot flies, the machine
    *  consumes the inputs through its own input method, and the
    *  drone's life ends only physically. */
   step(): boolean {

@@ -26,6 +26,41 @@
 - Design white paper: `docs/papers/gpu-tensor-inference.md`; ADR:
   `docs/adr/ADR-010-queued-pipelined-gpu-tensor-inference.md`.
 
+## 10 ms sampling + eight trained lesson policies
+
+- School/learning clock moved to **10 ms (100 Hz)**: `SCHOOL_DT = 1/100`,
+  `DECISION_EVERY = 20` (decision window remains 0.2 s), mission/waves
+  clocks and tick thresholds halved, lesson sampling
+  `SAMPLE_INTERVAL_MS = 10`, control trace `TRACE_SECONDS_PER_TICK =
+  0.01` and capacity 600 (six seconds at 100 Hz), main fixed `DT = 0.01`,
+  AstraMonitor decision window 20 ticks, `PHASE_BAND_TICKS` 10/100.
+- Trained and preloaded eight lesson policies using the raw-input +
+  self-run loop:
+  - `takeoff`: 7,976 ticks, error fraction 2.91%, max 0.01174 rad
+  - `level_cruise`: 2,000 ticks, 0% errors, max 0.000001 rad
+  - `climb_to_5000`: 13,029 ticks, 1.06% errors, max 0.00855 rad
+  - `descend_to_1000`: 13,957 ticks, 1.58% errors, mean 0.00021 rad
+    (one level-off transient peak 0.048 rad; open-loop max 0.0107 rad)
+  - `turn_left_180`: 3,724 ticks, 0% errors, max 0.000004 rad
+  - `turn_right_180`: 3,724 ticks, 0% errors, max 0.000004 rad
+  - `steep_turn_left_180`: 2,392 ticks, 0% errors, max 0.00023 rad
+  - `steep_turn_right_180`: 2,392 ticks, 0% errors, max 0.00023 rad
+- `weights-store.ts` preloads all eight CSV files; boot pretraining
+  restores each lesson head and continues on top; `FlightSchoolShow`
+  uses the matching trained pattern brain for all eight live scenarios.
+- Remaining lessons trained and saved too (20 CSV files total):
+  climbing/descending/steep-climbing/steep-descending turns,
+  stall/spin recovery left/right, and comprehensive. Climbing and
+  descending turns and steep-climbing turns close out at 0% error;
+  steep-descending turns finish at ~7.2% samples above 0.001 rad (max
+  ~0.005 rad) with exact open-loop fit. Stall/spin/comprehensive
+  policies fit the instructor trajectory (open-loop ~2-9% error) but
+  their own-flight runs still diverge in the unstable stall/spin
+  phases, so those remain open training work.
+- Raw training targets are unclamped control demands; the servo clamps
+  applied levers, allowing linear banks to represent saturated commands.
+- Full suite: **833 checks passed, 0 failed**.
+
 ## Takeoff recording + saved initial weights
 
 - `weights/takeoff-pattern-policy.csv` is the canonical saved weights

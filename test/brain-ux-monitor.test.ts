@@ -91,12 +91,12 @@ section("AstraMonitor shows every tensor live without touching controls");
     && finalSnapshot.learning.mode === "shadow"
     && finalSnapshot.learning.proposed >= 0);
   check("decisions advance only on decision windows",
-    finalSnapshot.decisionCount === 6
+    finalSnapshot.decisionCount === 12
     && monitor.update(plant.aircraft, 235) === finalSnapshot
     && monitor.update(plant.aircraft, 239) === finalSnapshot);
   const next = monitor.update(plant.aircraft, 240);
   check("next decision window produces a new snapshot",
-    next !== null && next.decisionCount === 7);
+    next !== null && next.decisionCount === 13);
   check("per-tensor activity EMA present and bounded",
     finalSnapshot.tensors.every((tensor) => {
       const value = finalSnapshot.activity[tensor.id];

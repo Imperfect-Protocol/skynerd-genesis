@@ -1,0 +1,135 @@
+{
+  "lesson": "climb_to_5000",
+  "samples": 13031,
+  "duration_s": 130.31,
+  "training": {
+    "solver": "least-squares backprop objective + on-policy self-run rounds",
+    "iterations": 2,
+    "demoWeight": 1,
+    "ridge": 1e-8,
+    "successFraction": 0.03,
+    "successMaxRad": 0.015,
+    "successMeanRad": 0.001,
+    "seed": 5031,
+    "sampleIntervalMs": 10
+  },
+  "channels": [
+    {
+      "label": "Steering X",
+      "accuracy": 1,
+      "maxNormalizedError": 0
+    },
+    {
+      "label": "Steering Y",
+      "accuracy": 0.9999302916819195,
+      "maxNormalizedError": 0.02829123875551398
+    },
+    {
+      "label": "Rudder",
+      "accuracy": 1,
+      "maxNormalizedError": 0
+    },
+    {
+      "label": "Throttle",
+      "accuracy": 0.999999995217327,
+      "maxNormalizedError": 0.0000015751656622375876
+    }
+  ],
+  "steeringY": {
+    "accuracy": 0.9999302916819195,
+    "maxNormalizedError": 0.02829123875551398,
+    "meanAbsoluteErrorRad": 0.00003538021022821289
+  },
+  "errorThresholdRad": 0.001,
+  "errorSamples": 138,
+  "errorFraction": 0.010591756850103615,
+  "peakCount": 28,
+  "selfRun": {
+    "ticks": 13029,
+    "twinTicks": 13029,
+    "alive": false,
+    "twinAlive": true,
+    "finished": true,
+    "crashed": false,
+    "lastElement": "level off",
+    "lastAltitudeFt": 4987.7,
+    "errorSamples": 138,
+    "errorFraction": 0.01059,
+    "peaks": 28,
+    "meanAbsErrorRad": 0.000035,
+    "maxAbsErrorRad": 0.008549,
+    "closeEnough": true
+  },
+  "openLoop": {
+    "samples": 13031,
+    "errorSamples": 215,
+    "errorFraction": 0.01649911748906454,
+    "meanAbsErrorRad": 0.00005701664200638588,
+    "maxAbsErrorRad": 0.0069916144704650985
+  },
+  "closeEnough": true,
+  "history": [
+    {
+      "iteration": 0,
+      "trainMs": 122,
+      "demoEntries": 13031,
+      "studentEntries": 0,
+      "ticks": 13031,
+      "twinTicks": 13030,
+      "alive": true,
+      "twinAlive": false,
+      "finished": false,
+      "crashed": false,
+      "lastElement": "level off",
+      "lastAltitudeFt": 4988.2,
+      "errorSamples": 244,
+      "errorFraction": 0.01873,
+      "peaks": 22,
+      "meanAbsErrorRad": 0.000221,
+      "maxAbsErrorRad": 0.035536,
+      "closeEnough": false
+    },
+    {
+      "iteration": 1,
+      "trainMs": 276,
+      "demoEntries": 13031,
+      "studentEntries": 13031,
+      "ticks": 13031,
+      "twinTicks": 13030,
+      "alive": true,
+      "twinAlive": false,
+      "finished": false,
+      "crashed": false,
+      "lastElement": "level off",
+      "lastAltitudeFt": 4987.8,
+      "errorSamples": 202,
+      "errorFraction": 0.0155,
+      "peaks": 14,
+      "meanAbsErrorRad": 0.000047,
+      "maxAbsErrorRad": 0.011192,
+      "closeEnough": false
+    },
+    {
+      "iteration": 2,
+      "trainMs": 265,
+      "demoEntries": 13031,
+      "studentEntries": 13031,
+      "ticks": 13029,
+      "twinTicks": 13029,
+      "alive": false,
+      "twinAlive": true,
+      "finished": true,
+      "crashed": false,
+      "lastElement": "level off",
+      "lastAltitudeFt": 4987.7,
+      "errorSamples": 138,
+      "errorFraction": 0.01059,
+      "peaks": 28,
+      "meanAbsErrorRad": 0.000035,
+      "maxAbsErrorRad": 0.008549,
+      "closeEnough": true
+    }
+  ],
+  "checkpoint": "weights/climb-to-5000-pattern-policy.csv",
+  "trace": "experiments/results/climb_to_5000-steering-y.csv"
+}

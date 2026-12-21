@@ -1,7 +1,7 @@
 /**
  * Supervised training sets for the configured tensor map.
  *
- * The instructor demonstrations are the training set: every 5 ms lesson
+ * The instructor demonstrations are the training set: every 10 ms lesson
  * sample already carries normalized instrument/tactile perception, the
  * desired goal channels, the active phase/element and the deltified
  * pattern. From those we derive labelled tasks for the non-instrument

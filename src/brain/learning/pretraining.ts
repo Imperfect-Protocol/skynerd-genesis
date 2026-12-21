@@ -118,8 +118,8 @@ export const TASK_LABELS: Readonly<Record<PretrainTask, readonly string[]>> = {
 };
 
 export const PHASE_BAND_TICKS = {
-  early: 20,   // < 0.1 s at 5 ms
-  mid: 200,    // < 1.0 s at 5 ms
+  early: 10,   // < 0.1 s at 10 ms
+  mid: 100,    // < 1.0 s at 10 ms
 } as const;
 
 function taskLabel(task: PretrainTask, frame: SensorFrame,

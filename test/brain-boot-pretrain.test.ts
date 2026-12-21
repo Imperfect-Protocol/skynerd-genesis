@@ -150,9 +150,9 @@ section("headless group loops race without an active group");
 
 section("lesson error is continuous control plus secondary perception");
 {
-  const trainer = new BootPretrainer(SMALL);
+  const trainer = new BootPretrainer({ ...SMALL, lessonInitialWeights: {} });
   trainer.runLessonPasses(1);
-  const firstReport = trainer.lessonEvaluation("climb_to_5000");
+  const firstReport = trainer.lessonEvaluation("climbing_turn_left_180");
   trainer.runLessonPasses(1);
   const progress = trainer.snapshot();
   const lessonRows = progress.rows.filter((row) => row.kind === "lesson");
@@ -161,7 +161,7 @@ section("lesson error is continuous control plus secondary perception");
       && row.accuracy !== null)
     && progress.lessonIterations
       === PRETRAIN_GROUPS.slice(1).length * 2);
-  const report = trainer.lessonEvaluation("climb_to_5000");
+  const report = trainer.lessonEvaluation("climbing_turn_left_180");
   check("lesson accuracy is driven by control and perception errors",
     report !== null && report.samples > 0
     && Number.isFinite(report.controlError)
@@ -170,7 +170,7 @@ section("lesson error is continuous control plus secondary perception");
     && report.totalError === 4.0 * report.controlError
       + 2.0 * report.perceptionError
     && report.accuracy === lessonRows.find((row) =>
-      row.label === "Climb to 5000")!.accuracy);
+      row.label === "Climbing turn left 180")!.accuracy);
   check("repeated hybrid passes reduce the combined lesson error",
     firstReport !== null && report !== null
     && report.totalError < firstReport.totalError);

@@ -1,7 +1,7 @@
 {
   "lesson": "turn_left_180",
-  "samples": 7445,
-  "duration_s": 37.225,
+  "samples": 3724,
+  "duration_s": 37.24,
   "training": {
     "solver": "least-squares backprop objective + on-policy self-run rounds",
     "iterations": 0,
@@ -11,18 +11,18 @@
     "successMaxRad": 0.015,
     "successMeanRad": 0.001,
     "seed": 5031,
-    "sampleIntervalMs": 5
+    "sampleIntervalMs": 10
   },
   "channels": [
     {
       "label": "Steering X",
-      "accuracy": 0.9999962116297636,
-      "maxNormalizedError": 0.00024401019437086946
+      "accuracy": 0.9999963967351988,
+      "maxNormalizedError": 0.00017466739391347463
     },
     {
       "label": "Steering Y",
-      "accuracy": 0.9999998223062206,
-      "maxNormalizedError": 0.000010525453461612821
+      "accuracy": 0.9999997325668969,
+      "maxNormalizedError": 0.000011926946560096574
     },
     {
       "label": "Rudder",
@@ -31,22 +31,22 @@
     },
     {
       "label": "Throttle",
-      "accuracy": 0.9999998139552196,
-      "maxNormalizedError": 0.00000914319132006014
+      "accuracy": 0.9999997176481892,
+      "maxNormalizedError": 0.000016407434898169093
     }
   ],
   "steeringY": {
-    "accuracy": 0.9999998223062206,
-    "maxNormalizedError": 0.000010525453461612821,
-    "meanAbsoluteErrorRad": 1.5394983872753194e-7
+    "accuracy": 0.9999997325668969,
+    "maxNormalizedError": 0.000011926946560096574,
+    "meanAbsoluteErrorRad": 2.2986408145502404e-7
   },
   "errorThresholdRad": 0.001,
   "errorSamples": 0,
   "errorFraction": 0,
   "peakCount": 0,
   "selfRun": {
-    "ticks": 7445,
-    "twinTicks": 7444,
+    "ticks": 3724,
+    "twinTicks": 3723,
     "alive": false,
     "twinAlive": false,
     "finished": true,
@@ -57,25 +57,25 @@
     "errorFraction": 0,
     "peaks": 0,
     "meanAbsErrorRad": 0,
-    "maxAbsErrorRad": 0.000003,
+    "maxAbsErrorRad": 0.000004,
     "closeEnough": true
   },
   "openLoop": {
-    "samples": 7445,
+    "samples": 3724,
     "errorSamples": 0,
     "errorFraction": 0,
-    "meanAbsErrorRad": 1.214058470323727e-7,
-    "maxAbsErrorRad": 0.0000032370551507447665
+    "meanAbsErrorRad": 1.8278034217951344e-7,
+    "maxAbsErrorRad": 0.000004127370118373053
   },
   "closeEnough": true,
   "history": [
     {
       "iteration": 0,
-      "trainMs": 80,
-      "demoEntries": 7445,
+      "trainMs": 87,
+      "demoEntries": 3724,
       "studentEntries": 0,
-      "ticks": 7445,
-      "twinTicks": 7444,
+      "ticks": 3724,
+      "twinTicks": 3723,
       "alive": false,
       "twinAlive": false,
       "finished": true,
@@ -86,7 +86,7 @@
       "errorFraction": 0,
       "peaks": 0,
       "meanAbsErrorRad": 0,
-      "maxAbsErrorRad": 0.000003,
+      "maxAbsErrorRad": 0.000004,
       "closeEnough": true
     }
   ],

@@ -244,7 +244,7 @@ export function evaluateTensorMap(
   const absError = new Array<number>(channels).fill(0.0);
   const maxAbsError = new Array<number>(channels).fill(0.0);
   const within = new Array<number>(channels).fill(0);
-  const dt = 0.005;
+  const dt = 0.01;
   const rates = map.outputs.map((output) => {
     const [low, high] = output.limit;
     const rate = output.channel === "throttle"

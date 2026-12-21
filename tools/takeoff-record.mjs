@@ -3,7 +3,7 @@
  * The instructor's flight supplies (inputs -> expected raw control action)
  * samples. The policy is then run ON ITS OWN (Solo:AI) with its rate-limited
  * force servo; its applied Steering Y is compared against the instructor
- * twin at the same 5 ms ticks. If the own-flight error is not close enough,
+ * twin at the same 10 ms ticks. If the own-flight error is not close enough,
  * the own-flight states are added with the instructor's expected raw
  * actions and training repeats.
  *
@@ -18,8 +18,8 @@ register("./graphics-loader.mjs", import.meta.url);
 const { DEFAULT_TENSOR_MAP } = await import("../build/src/brain/tensors/tensor-map.js");
 const { hashStable } = await import("../build/src/brain/core/hash.js");
 const {
-  buildLessonDataset, normalizedControls, CONTROL_LABELS,
-  LiveLessonPatternBrain, observeLessonFrameFor,
+  buildLessonDataset, normalizedControls, normalizedRawControls,
+  CONTROL_LABELS, LiveLessonPatternBrain, observeLessonFrameFor,
 } = await import("../build/src/app/lesson-samples.js");
 const { makeSchool } = await import("../build/src/app/boot-curriculum.js");
 const { PatternPolicy } = await import("../build/src/brain/learning/pattern-policy.js");
@@ -68,7 +68,7 @@ const rates = map.outputs.map((output) => {
 const demoEntries = samples.map((sample) => ({
   features: sample.pattern,
   elementId: sample.elementId,
-  target: normalizedControls(sample.rawControls, map),
+  target: normalizedRawControls(sample.rawControls, map),
 }));
 const policy = new PatternPolicy(featureCount, map.outputs.length,
   elementCount, 5031);
@@ -96,7 +96,7 @@ function selfRun() {
   let ticks = 0, errorSamples = 0, sumError = 0, maxError = 0;
   let twinTicks = 0, alive = true, twinAlive = true;
   while (alive && twinAlive && ticks < 30000) {
-    const raw = cursor.phaseTargets(aircraft.body);
+    const raw = cursor.phaseTargets(aircraft.body, false);
     const frame = observeLessonFrameFor(aircraft, school.world,
       "live", ticks, SCHOOL_DT);
     const observation = live.observe(ticks, frame, cursor,
@@ -104,7 +104,7 @@ function selfRun() {
     collected.push({
       features: observation.pattern,
       elementId: observation.elementId,
-      target: normalizedControls(raw, map),
+      target: normalizedRawControls(raw, map),
     });
     const prediction = live.predictObserved(observation, commands, SCHOOL_DT);
     const next = Float64Array.from(prediction.controls);
@@ -118,7 +118,7 @@ function selfRun() {
       twinTicks += 1;
       rows.push({
         tick: ticks,
-        time_s: +(ticks * 0.005).toFixed(3),
+        time_s: +(ticks * 0.01).toFixed(3),
         element: ELEMENT_VOCABULARY[observation.elementId]
           ?? String(observation.elementId),
         phase_index: cursor.index,
@@ -250,7 +250,7 @@ let climb1000Tick = null;
 for (let index = 0; index < samples.length; index++) {
   const sample = samples[index];
   const predicted = policy.predict(sample.pattern, sample.elementId);
-  const target = normalizedControls(sample.rawControls, map);
+  const target = normalizedRawControls(sample.rawControls, map);
   for (let channel = 0; channel < limits.length; channel++) {
     const error = Math.abs(predicted[channel] - target[channel]);
     absError[channel] += error / 2 / samples.length;
@@ -277,12 +277,12 @@ const report = {
   lesson: "takeoff",
   samples: samples.length,
   climb1000Tick,
-  duration_s: +(samples.length * 0.005).toFixed(3),
+  duration_s: +(samples.length * 0.01).toFixed(3),
   training: {
     solver: "least-squares backprop objective + on-policy self-run rounds",
     iterations: history.length - 1, demoWeight, ridge,
     successFraction, successMaxRad, successMeanRad,
-    seed: 5031, sampleIntervalMs: 5,
+    seed: 5031, sampleIntervalMs: 10,
   },
   channels: labels.map((label, index) => ({
     label,

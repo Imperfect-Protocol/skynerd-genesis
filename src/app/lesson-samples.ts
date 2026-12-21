@@ -1,5 +1,5 @@
 /**
- * Stage A lesson transitions, sampled at the simulator's 5 ms cadence.
+ * Stage A lesson transitions, sampled at the simulator's 10 ms cadence.
  *
  * The primary target is the instructor's CONTINUOUS four-lever command,
  * not a discrete servo class. Each sample also carries the measured
@@ -87,8 +87,8 @@ export const DELTA_GOAL_KEYS: readonly string[] =
 export const GOAL_DELTA_ACTUALS: readonly string[] =
   MAP.inputs.goal.map((goal) => goal.actual);
 
-/** The simulator's fixed physics tick (5 ms = 200 Hz). */
-export const SAMPLE_INTERVAL_MS = 5;
+/** The simulator's fixed physics tick (10 ms = 100 Hz). */
+export const SAMPLE_INTERVAL_MS = 10;
 
 export const PATTERN_CROSS_TIME_PAIRS: readonly (readonly [string, string])[] =
   MAP.bank("pattern_internal").config.crossTimePairs ?? [];
@@ -157,7 +157,7 @@ export interface LessonSample {
   readonly perception: readonly number[];
   /** Normalized perception at the previous tick, for temporal deltas. */
   readonly previousPerception: readonly number[] | null;
-  /** Normalized perception after one 5 ms application of the command. */
+  /** Normalized perception after one 10 ms application of the command. */
   readonly nextPerception: readonly number[];
   /** Desired/goal channel values at this tick (DELTA_GOAL_KEYS order). */
   readonly goals: readonly (number | null)[];
@@ -190,6 +190,22 @@ export function normalizedControls(controls: ArrayLike<number>,
                                    map: TensorMap = TENSOR_MAP): number[] {
   return Array.from({ length: map.outputs.length }, (_, channel) =>
     normalizedControl(channel, controls[channel], map));
+}
+
+/** Normalize an unclamped raw control demand; values may exceed [-1, 1]
+ *  so the linear policy can represent saturation demands before the
+ *  servo clamps the applied lever. */
+export function normalizedRawControl(channel: number, value: number,
+                                     map: TensorMap = TENSOR_MAP): number {
+  const [low, high] = map.outputs[channel]?.limit
+    ?? SURFACE_LIMITS[channel];
+  return 2.0 * (value - low) / (high - low) - 1.0;
+}
+
+export function normalizedRawControls(controls: ArrayLike<number>,
+                                      map: TensorMap = TENSOR_MAP): number[] {
+  return Array.from({ length: map.outputs.length }, (_, channel) =>
+    normalizedRawControl(channel, controls[channel], map));
 }
 
 /** Read the requested perception inputs in a stable normalized order. */
@@ -497,7 +513,7 @@ export class LiveLessonPatternBrain {
 
   predictObserved(observation: { pattern: number[]; elementId: number },
                   controlsBefore: ArrayLike<number>,
-                  dt: number = 0.005):
+                  dt: number = 0.01):
     { controls: Float64Array; elementId: number } {
     if (this.policy === null) {
       return {
@@ -523,7 +539,7 @@ export class LiveLessonPatternBrain {
 
   predict(tick: number, frame: SensorFrame, cursor: PhaseCursor,
           body: RigidBody, controlsBefore: ArrayLike<number>,
-          dt: number = 0.005):
+          dt: number = 0.01):
     { controls: Float64Array; elementId: number } {
     const observation = this.observe(tick, frame, cursor, body,
       controlsBefore);
@@ -539,7 +555,7 @@ export class LiveLessonPatternBrain {
   }
 }
 
-/** Fly the instructor once, recording EVERY 5 ms transition. */
+/** Fly the instructor once, recording EVERY 10 ms transition. */
 export function buildLessonDataset(school: FlightSchool, lessonName: string,
                                    ticks = 200,
                                    map: TensorMap = TENSOR_MAP): LessonDataset {

@@ -30,7 +30,7 @@
  * or the restart button ever starts anything over.
  *
  * The clock is a fixed-dt accumulator: wall time x speed becomes sim
- * ticks at exactly 1/200 s (5 ms) each — physics never sees a variable dt.
+ * ticks at exactly 1/100 s (10 ms) each — physics never sees a variable dt.
  */
 import { mphOf, vsHundredsOf, altFtOf, rpmOf } from "./units.js";
 import {
@@ -91,7 +91,7 @@ interface GoldenLesson {
   goals: { label: string; fraction: number }[];
 }
 
-const DT = 0.005;
+const DT = 0.01;
 
 const els = {
   app: document.getElementById("app")!,
@@ -981,7 +981,7 @@ function renderTabs(): void {
     }
   }
   // The chart is a separate panel above the table, so the log's keyed
-  // innerHTML update never destroys its canvas or its 5 ms history.
+  // innerHTML update never destroys its canvas or its 10 ms history.
   const trace = state.scenario === WAVES_SCENARIO
     ? null : state.school?.controlTrace ?? null;
   els.aiControlPanel.hidden = trace === null;

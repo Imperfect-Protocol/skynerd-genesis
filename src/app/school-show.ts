@@ -246,7 +246,7 @@ export class FlightSchoolShow {
     return this.flight === null ? null : this.flight.stateView();
   }
 
-  /** The AI State chart's 5 ms instructor/AI lever history. Fresh
+  /** The AI State chart's 10 ms instructor/AI lever history. Fresh
    *  per attempt; read-only to the chart. */
   readonly controlTrace = new ControlTrace();
 
@@ -331,7 +331,7 @@ export class FlightSchoolShow {
   }
 
   /**
-   * Advance by one 200 Hz tick — real time, every flight rendered as it
+   * Advance by one 100 Hz tick — real time, every flight rendered as it
    * flies, no shortcuts. The attempt flies until the machine lands or
    * its plan completes; the result holds a moment; the next attempt
    * begins (endlessly — the classroom never stops).
@@ -340,7 +340,7 @@ export class FlightSchoolShow {
     if (this.flight !== null) {
       const flight = this.flight;
       const alive = flight.step();
-      // One vertex per 5 ms simulation tick, for BOTH hands — even on
+      // One vertex per 10 ms simulation tick, for BOTH hands — even on
       // the attempt's final tick, so the chart ends where the flight did.
       this.controlTrace.sample(flight.tick, flight.instructorControls,
         flight.aiControls);

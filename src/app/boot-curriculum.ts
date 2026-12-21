@@ -37,7 +37,8 @@ import { PRETRAIN_GROUPS } from "./boot-groups.js";
 import {
   buildLessonDataset, CONTROL_LABELS, DYNAMICS_DELTA_TERMS,
   dynamicsControlGradient, dynamicsFeaturesFor, normalizedControls,
-  patternFeatureCount, PERCEPTION_LABELS, SECONDARY_PERCEPTION_COUNT,
+  normalizedRawControls, patternFeatureCount, PERCEPTION_LABELS,
+  SECONDARY_PERCEPTION_COUNT,
   SERVO_CHANNELS, type LessonDataset, type LessonSample,
 } from "./lesson-samples.js";
 import { buildTensorMapTrainingSet }
@@ -429,7 +430,7 @@ export function lessonPolicyFeatures(
  *  toward the policy's raw target, in normalized [-1, 1] control space. */
 export function servoStepNormalized(
   previous: ArrayLike<number>, rawTarget: ArrayLike<number>,
-  map: TensorMap = DEFAULT_TENSOR_MAP, dt: number = 0.005): number[] {
+  map: TensorMap = DEFAULT_TENSOR_MAP, dt: number = 0.01): number[] {
   return map.outputs.map((output, channel) => {
     const [low, high] = output.limit;
     const rate = output.channel === "throttle"

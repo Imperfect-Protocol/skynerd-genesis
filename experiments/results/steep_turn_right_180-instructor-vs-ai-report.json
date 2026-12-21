@@ -1,0 +1,115 @@
+{
+  "lesson": "steep_turn_right_180",
+  "samples": 2392,
+  "duration_s": 23.92,
+  "training": {
+    "solver": "least-squares backprop objective + on-policy self-run rounds",
+    "iterations": 1,
+    "demoWeight": 1,
+    "ridge": 1e-8,
+    "successFraction": 0.03,
+    "successMaxRad": 0.015,
+    "successMeanRad": 0.001,
+    "seed": 5031,
+    "sampleIntervalMs": 10
+  },
+  "channels": [
+    {
+      "label": "Steering X",
+      "accuracy": 0.9995268378163357,
+      "maxNormalizedError": 0.04565088306113063
+    },
+    {
+      "label": "Steering Y",
+      "accuracy": 0.9999997517163712,
+      "maxNormalizedError": 0.000009882774434893937
+    },
+    {
+      "label": "Rudder",
+      "accuracy": 0.9999999968440952,
+      "maxNormalizedError": 8.901486261980729e-8
+    },
+    {
+      "label": "Throttle",
+      "accuracy": 0.9999898493082141,
+      "maxNormalizedError": 0.00032787196408679
+    }
+  ],
+  "steeringY": {
+    "accuracy": 0.9999997517163712,
+    "maxNormalizedError": 0.000009882774434893937,
+    "meanAbsoluteErrorRad": 0.000018006250309377843
+  },
+  "errorThresholdRad": 0.001,
+  "errorSamples": 0,
+  "errorFraction": 0,
+  "peakCount": 0,
+  "selfRun": {
+    "ticks": 2392,
+    "twinTicks": 2391,
+    "alive": false,
+    "twinAlive": false,
+    "finished": true,
+    "crashed": false,
+    "lastElement": "settle",
+    "lastAltitudeFt": 2963.8,
+    "errorSamples": 0,
+    "errorFraction": 0,
+    "peaks": 0,
+    "meanAbsErrorRad": 0.000018,
+    "maxAbsErrorRad": 0.000233,
+    "closeEnough": true
+  },
+  "openLoop": {
+    "samples": 2392,
+    "errorSamples": 0,
+    "errorFraction": 0,
+    "meanAbsErrorRad": 1.6951218015731195e-7,
+    "maxAbsErrorRad": 0.0000034589710521289174
+  },
+  "closeEnough": true,
+  "history": [
+    {
+      "iteration": 0,
+      "trainMs": 92,
+      "demoEntries": 2392,
+      "studentEntries": 0,
+      "ticks": 2392,
+      "twinTicks": 2391,
+      "alive": true,
+      "twinAlive": false,
+      "finished": false,
+      "crashed": false,
+      "lastElement": "settle",
+      "lastAltitudeFt": 2963.9,
+      "errorSamples": 75,
+      "errorFraction": 0.03137,
+      "peaks": 4,
+      "meanAbsErrorRad": 0.00012,
+      "maxAbsErrorRad": 0.002551,
+      "closeEnough": false
+    },
+    {
+      "iteration": 1,
+      "trainMs": 47,
+      "demoEntries": 2392,
+      "studentEntries": 2392,
+      "ticks": 2392,
+      "twinTicks": 2391,
+      "alive": false,
+      "twinAlive": false,
+      "finished": true,
+      "crashed": false,
+      "lastElement": "settle",
+      "lastAltitudeFt": 2963.8,
+      "errorSamples": 0,
+      "errorFraction": 0,
+      "peaks": 0,
+      "meanAbsErrorRad": 0.000018,
+      "maxAbsErrorRad": 0.000233,
+      "closeEnough": true
+    }
+  ],
+  "checkpoint": "weights/steep-turn-right-180-pattern-policy.csv",
+  "trace": "experiments/results/steep_turn_right_180-steering-y.csv"
+}

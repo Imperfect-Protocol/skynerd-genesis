@@ -65,6 +65,7 @@ export class InstructorTwin {
   readonly hand: InstructorHand;
   private ended = false;
   private lastRaw: Float64Array | null = null;
+  private lastDemand: Float64Array | null = null;
 
   constructor(readonly lesson: Lesson) {
     this.aircraft = new Aircraft(lesson.spawn());
@@ -76,17 +77,26 @@ export class InstructorTwin {
     return !this.ended;
   }
 
-  /** The instructor's raw control decision from the last observe() —
-   *  the expected output for the inputs at that tick, before hand easing. */
+  /** The instructor's raw control demand from the last observe() —
+   *  the expected output for the inputs at that tick, before limit
+   *  clamping and hand easing. */
   get rawTargets(): Float64Array | null {
-    return this.lastRaw === null ? null : Float64Array.from(this.lastRaw);
+    return this.lastDemand === null
+      ? null : Float64Array.from(this.lastDemand);
   }
 
   /** The instructor's decision data for THIS tick: the element it is
    *  in and the actions its hands are stamping (computed from the raw
    *  targets BEFORE the easing moves the levers). */
   observe(): { elementId: number; actions: Int32Array } {
-    const raw = this.cursor.phaseTargets(this.aircraft.body);
+    const demand = this.cursor.phaseTargets(this.aircraft.body, false);
+    this.lastDemand = demand;
+    const raw = Float64Array.from(demand);
+    for (let channel = 0; channel < 3; channel++) {
+      raw[channel] = Math.max(SURFACE_LIMITS[channel][0],
+        Math.min(SURFACE_LIMITS[channel][1], raw[channel]));
+    }
+    raw[3] = Math.max(0.0, Math.min(1.0, raw[3]));
     this.lastRaw = raw;
     let actions = FlightSchool.movingLevels(
       raw, this.aircraft.surfacePositions);
@@ -183,8 +193,8 @@ export const DESIRE_DESCEND = 3;
 export const DESIRE_LEVEL = 4;
 export const DESIRE_RECOVER = 5;
 
-export const SCHOOL_DT = 1.0 / 200.0;     // 5 ms fixed physics/sampling clock (200 Hz)
-export const DECISION_EVERY = 40;         // 5 Hz decision clock = 0.2 s at 200 Hz
+export const SCHOOL_DT = 1.0 / 100.0;     // 10 ms fixed physics/sampling clock (100 Hz)
+export const DECISION_EVERY = 20;         // 5 Hz decision clock = 0.2 s at 100 Hz
 const AILERON_LIMIT = SURFACE_LIMITS[0][1];
 const ELEVATOR_LIMIT = SURFACE_LIMITS[1][1];
 const RUDDER_LIMIT = SURFACE_LIMITS[2][1];
@@ -384,7 +394,7 @@ export interface PhaseReadings {
   heading: number;
   /** Heading rate, rad/s (positive = turning right). */
   headingRate: number;
-  /** Ticks (5 ms) spent in this phase. */
+  /** Ticks (10 ms) spent in this phase. */
   ticks: number;
   /** Angle of attack, rad (for stall detection). */
   alpha: number;
@@ -605,7 +615,8 @@ export abstract class FlightElement {
    * The instructor's raw deflection targets for this element: the shared
    * feedback law over the element's commanded channels.
    */
-  targets(r: PhaseReadings, cursor: PhaseCursor): Float64Array {
+  targets(r: PhaseReadings, cursor: PhaseCursor,
+          clampToLimits: boolean = true): Float64Array {
     // The bank being held: the element's, or — in a heading-hold
     // roll-out — the bank that closes the remaining turn onto ±180°.
     const bankTarget = this.law.headingTo !== undefined
@@ -629,7 +640,7 @@ export abstract class FlightElement {
       // The roll feedforward needs flying airspeed; parked on the runway
       // (qDyn ~ 0) it is undefined and the plain bank-hold flies the roll.
       if (r.airspeed < 5.0) {
-        aileron = clamp(0.8 * (bankTarget - r.bank) + 0.9 * r.rateP, AILERON_LIMIT);
+        aileron = 0.8 * (bankTarget - r.bank) + 0.9 * r.rateP;
       } else {
         const qDyn = 0.5 * RHO_SEA_LEVEL * r.airspeed * r.airspeed;
         const kx = qDyn * SCHOOL_TABLES.wingArea * SCHOOL_TABLES.wingspan
@@ -639,9 +650,8 @@ export abstract class FlightElement {
         const rollFF = -requiredP * SCHOOL_TABLES.inertiaX * kx
           / (qDyn * SCHOOL_TABLES.wingArea * SCHOOL_TABLES.wingspan
              * SCHOOL_TABLES.clDa);
-        aileron = clamp(0.8 * (bankTarget - r.bank)
-                        + 0.9 * (r.rateP - requiredP) + rollFF,
-                        AILERON_LIMIT);
+        aileron = 0.8 * (bankTarget - r.bank)
+          + 0.9 * (r.rateP - requiredP) + rollFF;
       }
     }
     // elevator: pitch-hold, vs-hold (with a slow integral), or an override
@@ -671,8 +681,7 @@ export abstract class FlightElement {
           / SCHOOL_TABLES.cmDe;
         // The trim integral stays frozen through the capture (the stick
         // feedforward holds the trim); the normal hold resumes it, from 0.
-        elevator = clamp(stickFF + CAPTURE_KD * (r.rateQ - commandedRate),
-                         ELEVATOR_LIMIT);
+        elevator = stickFF + CAPTURE_KD * (r.rateQ - commandedRate);
       } else {
       if (this.law.pitchCapture === true) {
         // The capture is a one-way transition into the normal hold; without
@@ -700,9 +709,8 @@ export abstract class FlightElement {
         / SCHOOL_TABLES.cmDe;
       cursor.pitchIntegral = Math.max(-0.05, Math.min(0.15,
         cursor.pitchIntegral + 0.30 * (targetPitch - r.pitch) * SCHOOL_DT));
-      elevator = clamp(0.9 * (targetPitch - r.pitch) + cursor.pitchIntegral
-                       + 0.25 * r.rateQ + stickFF,
-                       ELEVATOR_LIMIT);
+      elevator = 0.9 * (targetPitch - r.pitch) + cursor.pitchIntegral
+        + 0.25 * r.rateQ + stickFF;
       }
     }
     // rudder: fixed, top rudder (steep turns), anti-spin, or pro-spin entry
@@ -713,7 +721,7 @@ export abstract class FlightElement {
       rudder = this.law.bankTarget === undefined ? 0.0
         : -Math.sign(this.law.bankTarget) * 0.05;
     } else if (this.law.rudder === "antiSpin") {
-      rudder = clamp(-0.5 * r.rateR, RUDDER_LIMIT);
+      rudder = -0.5 * r.rateR;
     } else if (this.law.rudder === "proSpin") {
       // Full rudder WITH the spin's rotation: left spin = left rudder,
       // right spin = right rudder.
@@ -726,8 +734,14 @@ export abstract class FlightElement {
     // and SPEED ON THE POWER, the way a real pilot does.
     const throttle = this.law.speedTarget === undefined
       ? this.law.throttle
-      : Math.max(0.0, Math.min(1.0,
-          this.law.throttle + 0.05 * (this.law.speedTarget - r.airspeed)));
+      : this.law.throttle + 0.05 * (this.law.speedTarget - r.airspeed);
+    if (clampToLimits) {
+      return Float64Array.of(
+        clamp(aileron, AILERON_LIMIT),
+        clamp(elevator, ELEVATOR_LIMIT),
+        clamp(rudder, RUDDER_LIMIT),
+        Math.max(0.0, Math.min(1.0, throttle)));
+    }
     return Float64Array.of(aileron, elevator, rudder, throttle);
   }
 }
@@ -824,9 +838,11 @@ export class PhaseCursor {
     };
   }
 
-  /** The instructor's raw deflection targets for the current element. */
-  phaseTargets(body: RigidBody): Float64Array {
-    return this.current.targets(this.readings(body), this);
+  /** The instructor's raw deflection targets for the current element.
+   *  `clampToLimits = false` returns the unclamped demand for training. */
+  phaseTargets(body: RigidBody, clampToLimits: boolean = true):
+    Float64Array {
+    return this.current.targets(this.readings(body), this, clampToLimits);
   }
 }
 
@@ -1294,7 +1310,7 @@ export class LevelOffElement extends FlightElement {
   }
 
   done(r: PhaseReadings): boolean {
-    return r.ticks >= 600 && Math.abs(r.vsMps) < 0.3;
+    return r.ticks >= 300 && Math.abs(r.vsMps) < 0.3;
   }
 }
 
@@ -1320,7 +1336,7 @@ export class CruiseElement extends FlightElement {
   ];
 
   done(r: PhaseReadings): boolean {
-    return r.ticks >= 4000;
+    return r.ticks >= 2000;
   }
 }
 
@@ -1418,7 +1434,7 @@ export class SettleElement extends FlightElement {
   }
 
   done(r: PhaseReadings): boolean {
-    return r.ticks >= 600 && Math.abs(r.vsMps) < 0.5;
+    return r.ticks >= 300 && Math.abs(r.vsMps) < 0.5;
   }
 }
 
@@ -1607,7 +1623,7 @@ export class DropWingElement extends FlightElement {
   }
 
   done(r: PhaseReadings): boolean {
-    return this.spinSign * r.rateR >= 0.6 || r.ticks >= 800;
+    return this.spinSign * r.rateR >= 0.6 || r.ticks >= 400;
   }
 }
 
@@ -1623,7 +1639,7 @@ export class SpinElement extends FlightElement {
   }
 
   done(r: PhaseReadings): boolean {
-    return r.ticks >= 400;
+    return r.ticks >= 200;
   }
 }
 
@@ -2024,13 +2040,13 @@ export class SoloFlight extends ExamFlight {
   }
 
   /** The instructor's eased ideal levers at this tick — the reference
-   *  line of the 5 ms control trace (a copy: the hand stays sealed). */
+   *  line of the 10 ms control trace (a copy: the hand stays sealed). */
   get instructorControls(): Float64Array {
     return Float64Array.from(this.twin.hand.commands);
   }
 
   /** The AI's own proposed levers at this tick — the student's line of
-   *  the 5 ms control trace, whether or not its hands fly. */
+   *  the 10 ms control trace, whether or not its hands fly. */
   get aiControls(): Float64Array {
     return this.patternControls !== null
       ? Float64Array.from(this.patternControls)

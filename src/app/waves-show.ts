@@ -72,12 +72,12 @@ export const PAIR_LAUNCH_EVERY = 5.0;
 /** The SingularityTensor's update round, ticks (1 s): the swarm speaks
  *  into the shared vessel, the vessel shares back, and the super-goal
  *  pulls whoever fell behind. */
-const SINGULARITY_ROUND_TICKS = 200;
+const SINGULARITY_ROUND_TICKS = 100;
 /** Drones connect to every other drone within this range, metres —
  *  the swarm's mesh, every nearby pair. */
 export const LINK_RANGE = 180.0;
 const TRAIL_CAP = 1200;
-const DT = 1.0 / 200.0;
+const DT = 1.0 / 100.0;
 
 /** One drone of the conveyor: its pair, seat, brain, machine, life. */
 interface ConveyorDrone {
@@ -314,7 +314,7 @@ export class WavesShow {
   }
 
   /**
-   * Advance the swarm by one 200 Hz tick: every drone's life steps at
+   * Advance the swarm by one 100 Hz tick: every drone's life steps at
    * once, the dead scream once, and the next pair rolls onto the
    * runway five seconds behind the last — the conveyor never stops.
    */

@@ -1,5 +1,5 @@
 /**
- * THE 5 ms CONTROL TRACE — one frame per Flight School tick (200 Hz).
+ * THE 10 ms CONTROL TRACE — one frame per Flight School tick (100 Hz).
  *
  * Both hands are recorded side by side: the instructor's eased ideal
  * path and the AI's own proposed lever targets. The chart is a pure
@@ -15,10 +15,10 @@ export const CONTROL_CHANNELS = [
   { label: "Throttle", channel: 3 },
 ] as const;
 
-/** FlightSchool.dt — one vertex per 5 ms. */
-export const TRACE_SECONDS_PER_TICK = 0.005;
-/** Six seconds of history (1200 vertices at 200 Hz). */
-export const TRACE_CAPACITY = 1200;
+/** FlightSchool.dt — one vertex per 10 ms. */
+export const TRACE_SECONDS_PER_TICK = 0.01;
+/** Six seconds of history (600 vertices at 100 Hz). */
+export const TRACE_CAPACITY = 600;
 
 export interface ControlFrame {
   readonly tick: number;
@@ -31,7 +31,7 @@ export class ControlTrace {
 
   constructor(readonly capacity: number = TRACE_CAPACITY) {}
 
-  /** Record both hands' four levers for this 5 ms tick. */
+  /** Record both hands' four levers for this 10 ms tick. */
   sample(tick: number, instructor: ArrayLike<number>,
          ai: ArrayLike<number>): void {
     this.frames_.push({
