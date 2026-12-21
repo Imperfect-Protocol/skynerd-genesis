@@ -1,49 +1,30 @@
 /**
- * ASTRA MONITOR — the read-only UI bridge to the new brain stack
- * (`src/brain/**`). It observes any live `Aircraft` at the 5 Hz decision
- * cadence, runs perception → Mission/Intuition proposals → deterministic
- * ActionArbiter → Servo demands → ActuatorFeedback/Error evaluation, and
- * records shadow learning proposals. It NEVER writes to the aircraft or
- * changes control outputs; the simulator's own pilot/controller still
- * flies the machine.
- *
- * Used by the AI State table in both the flight school (learning) and
- * the drone-attack game (flight) so every tensor is visible live.
+ * Unified live tensor monitor: the read-only view behind the in-flight
+ * AI State table. It computes the unified fuzzy input tensors, delta
+ * features, mission/waypoint selection, Intuition gate, and Execution
+ * demands for the observed aircraft without writing to the aircraft.
  */
 import { type Aircraft } from "../physics/aircraft.js";
 import { World } from "../core/world.js";
 import { type AircraftProfile, DEFAULT_PROFILE }
   from "../brain/config/profile.js";
 import { observeAircraft } from "../brain/adapters/simulator-adapter.js";
+import { episodeId, frameId } from "../brain/core/ids.js";
 import { type SensorFrame } from "../brain/adapters/sensor-frame.js";
-import { episodeId, frameId, axisId }
-  from "../brain/core/ids.js";
-import { type TensorFrame } from "../brain/core/tensor.js";
-import { LocationTensor } from "../brain/tensors/location.js";
-import { FlightTensor } from "../brain/tensors/flight.js";
-import { EnergyTensor } from "../brain/tensors/energy.js";
-import { ControlsTensor } from "../brain/tensors/controls.js";
-import { ManeuverTensor } from "../brain/tensors/maneuver.js";
-import { MissionTensor, type MissionRequest }
-  from "../brain/tensors/mission.js";
-import { IntuitionTensor } from "../brain/tensors/intuition.js";
-import { ServoTensor } from "../brain/tensors/servo.js";
-import { ActuatorFeedbackTensor }
-  from "../brain/tensors/actuator-feedback.js";
-import { ErrorTensor } from "../brain/tensors/error.js";
-import { ActionArbiter, type AcceptedReference, type SafetyState }
-  from "../brain/arbitration/action-arbiter.js";
-import { OutcomeEvaluator } from "../brain/evaluation/outcome-evaluator.js";
-import { RewardModulatedHebbian }
-  from "../brain/learning/reward-modulated-hebbian.js";
-import { LearnedServoMap } from "../brain/learning/servo-map.js";
-import { ActiveFeatureSet, type FeatureCandidate }
-  from "../brain/mapping/active-feature-set.js";
-import { defaultMissionRequest }
-  from "../brain/adapters/brain-flight.js";
+import { type ElementPattern } from "../learning/school.js";
+import {
+  FuzzyControlsTensor, FuzzyEnergyTensor, FuzzyFlightTensor,
+  FuzzyLocationTensor,
+} from "../brain/tensors/fuzzy.js";
+import {
+  FuzzyFeatureBuilder, UnifiedTensorNetwork,
+} from "../brain/learning/unified-network.js";
 import { type PretrainedBrain }
   from "../brain/learning/pretrained-brain.js";
-import { SURFACE_LIMITS } from "../physics/surfaces.js";
+import { getUnifiedNetwork } from "./weights-store.js";
+import {
+  UNIFIED_TENSOR_SPECS, type UnifiedTensorSpec,
+} from "./unified-tensor-view.js";
 
 export interface AstraAxisLine {
   readonly axis: string;
@@ -84,17 +65,10 @@ export interface AstraSnapshot {
   readonly simTick: number;
   readonly decision: AstraDecisionView;
   readonly tensors: readonly AstraTensorView[];
-  /** Per-tensor activity EMA (0..1): how confidently each tensor is
-   *  classifying right now — this is what the boot dialog's cubes fill
-   *  with while the classroom trains. */
   readonly activity: Readonly<Record<string, number>>;
   readonly learning: AstraLearningView;
-  /** Frozen Stage A pretrained classifiers active in this monitor. */
   readonly pretrainedTasks: readonly string[];
-  readonly mission: {
-    readonly valid: boolean;
-    readonly rejectionReason?: string;
-  };
+  readonly mission: { readonly valid: boolean; readonly rejectionReason?: string };
   readonly intuition: {
     readonly hazardClass: string;
     readonly severity: string;
@@ -104,316 +78,322 @@ export interface AstraSnapshot {
   };
 }
 
-function tensorView(frame: TensorFrame): AstraTensorView {
-  const lines: string[] = [];
-  const axes: AstraAxisLine[] = [];
-  for (const axisSpec of frame.spec.outputAxes) {
-    const activation = frame.activation(axisSpec.id);
-    if (axisSpec.id === axisId("Confidence")) {
-      axes.push({
-        axis: "Confidence",
-        label: activation.isUnknown() ? "unavailable"
-          : axisSpec.label(activation.dominant),
-        value: activation.confidence,
-        confidence: activation.confidence,
-        unknown: activation.isUnknown(),
-      });
-      continue;
-    }
-    if (activation.isUnknown()) {
-      lines.push(`${axisSpec.id}: unknown`);
-      axes.push({ axis: axisSpec.id, label: "unknown", value: 0,
-        confidence: 0, unknown: true });
-      continue;
-    }
-    if (axisSpec.kind === "MultiLabel") {
-      const active = axisSpec.labels
-        .map((label, index) => ({ label, value: activation.value(index) }))
-        .filter((entry) => entry.value > 0.05)
-        .sort((a, b) => b.value - a.value);
-      const text = active.length === 0 ? "none"
-        : active.map((entry) =>
-          `${entry.label} ${Math.round(entry.value * 100)}%`).join(", ");
-      lines.push(`${axisSpec.id}: ${text}`);
-      axes.push({
-        axis: axisSpec.id,
-        label: active[0]?.label ?? "none",
-        value: active[0]?.value ?? 0,
-        confidence: activation.confidence,
-        unknown: false,
-      });
-      continue;
-    }
-    const dominant = activation.dominant;
-    const label = dominant >= 0 ? axisSpec.label(dominant) : "none";
-    const value = dominant >= 0 ? activation.value(dominant) : 0;
-    lines.push(`${axisSpec.id}: ${label}`
-      + `${value > 0 ? ` ${Math.round(value * 100)}%` : ""}`);
-    axes.push({ axis: axisSpec.id, label, value,
-      confidence: activation.confidence, unknown: false });
+function frameValue(frame: SensorFrame, name: string): number {
+  const reading = frame.get(name);
+  return reading !== undefined && reading.valid
+    && Number.isFinite(reading.value) ? reading.value : 0.0;
+}
+
+function channelSummary(label: string, values: Float64Array,
+                        names: readonly string[]): string {
+  const top = Array.from(values)
+    .map((value, index) => ({ value, index }))
+    .filter((entry) => entry.value > 0.01)
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 2);
+  if (top.length === 0) return `${label}: none`;
+  return `${label}: ${top.map((entry) =>
+    `${names[entry.index] ?? entry.index} ${Math.round(entry.value * 100)}%`)
+    .join(" \u00b7 ")}`;
+}
+
+function channelActivity(values: Float64Array): number {
+  let max = 0;
+  for (const value of values) max = Math.max(max, value);
+  return max;
+}
+
+function topElements(weights: ArrayLike<number>,
+                     names: readonly string[]): string {
+  const top = Array.from(weights)
+    .map((weight, index) => ({ weight, index }))
+    .filter((entry) => entry.weight > 0.01)
+    .sort((a, b) => b.weight - a.weight)
+    .slice(0, 3);
+  if (top.length === 0) return "none";
+  return top.map((entry) =>
+    `${names[entry.index] ?? entry.index} ${Math.round(entry.weight * 100)}%`)
+    .join(" \u00b7 ");
+}
+
+function summary(values: readonly number[]): string {
+  let active = 0;
+  let max = 0;
+  for (const value of values) {
+    if (Math.abs(value) > 0.01) active += 1;
+    max = Math.max(max, Math.abs(value));
   }
-  return { id: frame.spec.tensorId, shape: frame.spec.shapeNotation,
-    lines, axes };
+  return `${active} active \u00b7 max ${max.toFixed(2)}`;
+}
+
+function makeTensorView(spec: UnifiedTensorSpec,
+                        lines: readonly string[]): AstraTensorView {
+  const axes = lines.map((line, index) => {
+    const colon = line.indexOf(":");
+    const axis = colon > 0 ? line.slice(0, colon) : `line${index}`;
+    const label = colon > 0 ? line.slice(colon + 1).trim() : line;
+    return { axis, label, value: 1, confidence: 1, unknown: false };
+  });
+  return {
+    id: spec.id,
+    shape: `${spec.dims} -> unified classes`,
+    lines,
+    axes,
+  };
 }
 
 export class AstraMonitor {
   private readonly world = new World({ halfExtent: 800.0 });
-  private readonly location: LocationTensor;
-  private readonly flight: FlightTensor;
-  private readonly energy: EnergyTensor;
-  private readonly controls: ControlsTensor;
-  private readonly maneuver: ManeuverTensor;
-  private readonly missionTensor: MissionTensor;
-  private readonly intuitionTensor: IntuitionTensor;
-  private readonly arbiter: ActionArbiter;
-  private readonly servo: ServoTensor;
-  private readonly actuatorFeedback: ActuatorFeedbackTensor;
-  private readonly errorTensor: ErrorTensor;
-  private readonly evaluator: OutcomeEvaluator;
-  private readonly hebbian: RewardModulatedHebbian;
-  private readonly activeFeatures: ActiveFeatureSet;
-  private readonly servoMap: LearnedServoMap;
-  private readonly request: MissionRequest;
+  private readonly episode = episodeId("ui-unified-monitor");
+  private readonly featureBuilder: FuzzyFeatureBuilder;
+  private readonly flight: FuzzyFlightTensor;
+  private readonly location: FuzzyLocationTensor;
+  private readonly energy: FuzzyEnergyTensor;
+  private readonly controls: FuzzyControlsTensor;
+  private readonly network: UnifiedTensorNetwork | null;
   private readonly pretrained: PretrainedBrain | null;
-  private readonly episode = episodeId("ui-astra-monitor");
   private snapshot: AstraSnapshot | null = null;
   private lastDecisionTick = -1;
   private decisionCount = 0;
-  private previousFrame: SensorFrame | null = null;
-  private previousReference: AcceptedReference | null = null;
-  private previousActuators: Float64Array | null = null;
-  private pendingKeys: string[] = [];
-  private lastModulator: number | null = null;
-  private lastGateReason: string | null = null;
-  /** Per-tensor activity EMA — the boot dialog's cube fill. */
-  private readonly activityEma = new Map<string, number>();
 
   constructor(profile: AircraftProfile = DEFAULT_PROFILE,
-              request?: MissionRequest,
+              _request?: unknown,
               pretrained?: PretrainedBrain | null) {
-    this.request = request ?? defaultMissionRequest();
     this.pretrained = pretrained ?? null;
-    this.location = new LocationTensor(profile);
-    this.flight = new FlightTensor(profile);
-    this.energy = new EnergyTensor(profile);
-    this.controls = new ControlsTensor(profile);
-    this.maneuver = new ManeuverTensor(profile);
-    this.missionTensor = new MissionTensor(profile);
-    this.intuitionTensor = new IntuitionTensor(profile);
-    this.arbiter = new ActionArbiter(profile);
-    this.servo = new ServoTensor(profile);
-    this.actuatorFeedback = new ActuatorFeedbackTensor(profile);
-    this.errorTensor = new ErrorTensor(profile);
-    this.evaluator = new OutcomeEvaluator(profile);
-    // Shadow learning only: computes eligibility and proposed updates for
-    // display; never mutates control outputs or the aircraft.
-    this.hebbian = new RewardModulatedHebbian({
-      learningRate: 0.1,
-      eligibility: { shortTauS: 0.5, longTauS: 2.0 },
-      bounds: { minWeight: -5.0, maxWeight: 5.0, initialWeight: 0.0 },
-      dt: 0.01,
-      tauSelect: "long",
-    }, "shadow");
-    this.activeFeatures = new ActiveFeatureSet({ maxActive: 4,
-      threshold: 0.2 });
-    this.servoMap = new LearnedServoMap(this.hebbian.store, "shadow",
-      { gain: 0.25, maxAbsDelta: 0.2 });
+    this.featureBuilder = new FuzzyFeatureBuilder(profile);
+    this.flight = new FuzzyFlightTensor(profile);
+    this.location = new FuzzyLocationTensor(profile);
+    this.energy = new FuzzyEnergyTensor(profile);
+    this.controls = new FuzzyControlsTensor(profile);
+    const snapshot = getUnifiedNetwork();
+    this.network = snapshot === null
+      ? null : UnifiedTensorNetwork.fromSnapshot(snapshot);
   }
 
-  /** Latest snapshot (null before the first decision window). */
   latest(): AstraSnapshot | null {
     return this.snapshot;
   }
 
-  /**
-   * Observe the aircraft at `tick`. Runs the full read-only pipeline on
-   * decision boundaries (every 10 ticks, or the first observation).
-   */
-  update(aircraft: Aircraft, tick: number): AstraSnapshot | null {
-    if (tick === this.lastDecisionTick) {
+  update(aircraft: Aircraft, tick: number, missionName: string = "level_cruise",
+         phaseIndex: number = 0): AstraSnapshot | null {
+    if (tick === this.lastDecisionTick) return this.snapshot;
+    if (this.snapshot !== null && tick - this.lastDecisionTick < 20) {
       return this.snapshot;
     }
-    const firstObservation = this.snapshot === null;
-    if (!firstObservation && tick - this.lastDecisionTick < 20) {
-      return this.snapshot;
-    }
-    if (tick < this.lastDecisionTick) {
-      return this.snapshot;
-    }
+    if (tick < this.lastDecisionTick) return this.snapshot;
     this.lastDecisionTick = tick;
     this.decisionCount += 1;
 
-    // Display monitor enables the clearly-labelled synthetic AoA /
-    // sideslip / load channels so Energy and Maneuver tensors populate;
-    // force-sensor channels remain absent (ControlsTensor shows unknown).
     const frame = observeAircraft(aircraft, this.world, this.episode,
-      frameId(`ui-frame-${tick}`), tick, 0.01,
+      frameId(`ui-unified-frame-${tick}`), tick, 0.01,
       { syntheticAerodynamicChannels: true });
-    const pretrained = this.pretrained ?? undefined;
-    const loc = this.location.observe(frame, frameId(`ui-${tick}:loc`), {},
-      pretrained);
-    const flt = this.flight.observe(frame, frameId(`ui-${tick}:flight`),
-      pretrained);
-    const en = this.energy.observe(frame, frameId(`ui-${tick}:energy`),
-      pretrained);
-    const ctrl = this.controls.observe(frame,
-      frameId(`ui-${tick}:controls`));
-    const man = this.maneuver.observe(frame, frameId(`ui-${tick}:maneuver`));
-    const mission = this.missionTensor.propose(this.request, tick, loc, flt,
-      { currentAltitudeM: frame.value("altitude") });
-    const intuition = this.intuitionTensor.propose({
-      tick, location: loc, flight: flt, energy: en, controls: ctrl,
-      maneuver: man,
-    }, frameId(`ui-${tick}:intuition`));
-
-    const flightConfidence = flt.activation(axisId("Confidence")).dominant;
-    const energyConfidence = en.activation(axisId("Confidence")).dominant;
-    const actuators = aircraft.surfacePositions;
-    let saturated = false;
-    for (let channel = 0; channel < 4; channel++) {
-      const [low, high] = SURFACE_LIMITS[channel];
-      if (actuators[channel] <= low + 1e-6
-          || actuators[channel] >= high - 1e-6) {
-        saturated = true;
-      }
-    }
-    const safety: SafetyState = {
-      sensorsValid: flightConfidence > 0,
-      sensorConfidenceClass: Math.min(flightConfidence, energyConfidence),
-      sensorsDisagree: false,
-      criticalInputStale: false,
-      actuatorFault: false,
-      actuatorSaturated: saturated,
+    const pattern: ElementPattern = {
+      bankError: null, pitchError: null, speedError: null, vsError: null,
+      headingError: null, turnRemaining: null, pitchIntegral: 0,
+      turned: 0, turnDirection: 1,
+      rateP: frameValue(frame, "roll_rate"),
+      rateQ: frameValue(frame, "pitch_rate"),
+      rateR: frameValue(frame, "yaw_rate"),
+      alpha: frameValue(frame, "aoa"),
+      hasBankTarget: false, hasPitchTarget: false,
+      hasSpeedTarget: false, hasVsTarget: false,
+      hasHeadingTarget: false, captureDone: false,
+      throttleBase: frameValue(frame, "throttle_position"),
     };
-    const reference = this.arbiter.decide({
-      simTick: tick, mission, intuition, safety,
-    });
-    const stallKey = `EnergyTensor.StallMargin.${
-      en.activation(axisId("StallMargin")).dominant}`;
-    const pitchKey = `FlightTensor.PitchClass.${
-      flt.activation(axisId("PitchClass")).dominant}`;
-    const servo = this.servo.step({
-      tick, reference, flight: flt, energy: en,
-      learned: { map: this.servoMap, contextKeys: [stallKey, pitchKey] },
-    }, frameId(`ui-${tick}:servo`), 0.2);
-    const feedback = this.actuatorFeedback.observe({
-      tick, dt: 0.2,
-      commanded: aircraft.handCommands,
-      measured: [
-        actuators[0], actuators[1], actuators[2], actuators[3],
-      ],
-      previousMeasured: this.previousActuators ?? undefined,
-    }, frameId(`ui-${tick}:af`));
+    const features = this.featureBuilder.encode(frame, pattern);
+    const flight = this.flight.encode(frame);
+    const location = this.location.encode(frame);
+    const energy = this.energy.encode(frame);
+    const controls = this.controls.encode(frame);
+    const profile = this.featureBuilder.profile;
 
-    let errorFrame: TensorFrame;
-    if (this.previousFrame !== null && this.previousReference !== null) {
-      errorFrame = this.errorTensor.observe({
-        tick, reference: this.previousReference,
-        before: this.previousFrame, after: frame,
-      }, frameId(`ui-${tick}:error`));
-      const outcome = this.evaluator.evaluate({
-        episodeId: this.episode,
-        decisionId: this.previousReference.decisionId,
-        windowStartTick: Math.max(0, tick - 20),
-        windowEndTick: tick,
-        before: this.previousFrame,
-        after: frame,
-        reference: this.previousReference,
-        errorFrame,
-        actuatorFeedbackFrame: feedback,
-        learningMode: "shadow",
-        eligibilityWindowComplete: true,
-      });
-      this.lastModulator = outcome.plasticityModulator;
-      this.lastGateReason = outcome.gateReason;
-      if (outcome.plasticityGateResult) {
-        this.hebbian.applyModulator(outcome.plasticityModulator, tick,
-          this.pendingKeys);
-      }
-    } else {
-      errorFrame = this.errorTensor.observe({
-        tick, reference,
-        before: frame, after: frame,
-      }, frameId(`ui-${tick}:error`));
-    }
+    const speedNames = profile.fuzzySpeedCentresMps.map((c) =>
+      `${c.toFixed(1)} m/s`);
+    const vsiNames = profile.fuzzyVerticalSpeedCentresMps.map((c) =>
+      `${c.toFixed(1)} m/s`);
+    const headingNames = Array.from({ length: profile.fuzzyHeadingSectors },
+      (_, i) => `${Math.round(i * 360 / profile.fuzzyHeadingSectors)}\u00b0`);
+    const pitchNames = profile.fuzzyPitchCentresRad.map((c) =>
+      `${Math.round(c * 180 / Math.PI)}\u00b0`);
+    const bankNames = profile.fuzzyBankCentresRad.map((c) =>
+      `${Math.round(c * 180 / Math.PI)}\u00b0`);
+    const turnNames = profile.fuzzyTurnCentresStdRate.map((c) =>
+      `${c.toFixed(2)} SR`);
+    const altNames = profile.fuzzyAltitudeCentresFt.map((c) => `${c} ft`);
+    const surfaceNames = profile.fuzzyControlSurfaceCentres.map((c) =>
+      `${c.toFixed(2)}`);
+    const throttleNames = profile.fuzzyThrottleCentres.map((c) =>
+      `${Math.round(c * 100)}%`);
 
-    const candidates: FeatureCandidate[] = [
-      { key: `${stallKey}->ServoTensor.PowerDemand.${
-        servo.frame.activation(axisId("PowerDemand")).dominant}`,
-        score: en.activation(axisId("StallMargin")).value(
-          en.activation(axisId("StallMargin")).dominant)
-          * servo.frame.activation(axisId("PowerDemand")).value(
-            servo.frame.activation(axisId("PowerDemand")).dominant) },
-      { key: `${pitchKey}->ServoTensor.PowerDemand.${
-        servo.frame.activation(axisId("PowerDemand")).dominant}`,
-        score: flt.activation(axisId("PitchClass")).value(
-          flt.activation(axisId("PitchClass")).dominant)
-          * servo.frame.activation(axisId("PowerDemand")).value(
-            servo.frame.activation(axisId("PowerDemand")).dominant) },
+    const flightLines = [
+      channelSummary("ASI", flight.channels["flight.asi"]!, speedNames),
+      channelSummary("VSI", flight.channels["flight.vsi"]!, vsiNames),
+      channelSummary("HEAD", flight.channels["flight.head"]!, headingNames),
+      channelSummary("PITCH", flight.channels["flight.pitch"]!, pitchNames),
+      channelSummary("BANK", flight.channels["flight.bank"]!, bankNames),
+      channelSummary("TURNCOORDINATOR", flight.channels["flight.turn"]!,
+        turnNames),
     ];
-    const selection = this.activeFeatures.select(candidates);
-    this.pendingKeys = selection.active.map((candidate) => {
-      const [source, target] = candidate.key.split("->");
-      return this.hebbian.coactivate(source, target, tick);
-    });
-
-    const frames: TensorFrame[] = [
-      mission.frame, intuition.frame, loc, flt, en, ctrl, man, servo.frame,
-      feedback, errorFrame,
+    const locationLines = [
+      channelSummary("ALT", location.channels["location.alt"]!, altNames),
+      channelSummary("HEAD", location.channels["location.head"]!,
+        headingNames),
     ];
-    const tensors = frames.map(tensorView);
-    const activity: Record<string, number> = {};
-    for (const tensor of tensors) {
-      const instant = tensor.axes
-        .filter((axis) => axis.axis !== "Confidence")
-        .map((axis) => axis.unknown ? 0.0 : axis.confidence);
-      const mean = instant.length === 0 ? 0.0
-        : instant.reduce((sum, value) => sum + value, 0) / instant.length;
-      const previous = this.activityEma.get(tensor.id) ?? 0.0;
-      const next = previous + 0.05 * (mean - previous);
-      this.activityEma.set(tensor.id, next);
-      activity[tensor.id] = next;
+    const energyLines = [
+      `STALL ${Math.round((energy.vector[0] ?? 0) * 100)}%`,
+      `CLIMB ${Math.round((energy.vector[1] ?? 0) * 100)}%`,
+      `DESCEND ${Math.round((energy.vector[2] ?? 0) * 100)}%`,
+    ];
+    const controlsLines = [
+      channelSummary("STEER X", controls.channels["controls.steer_x"]!,
+        surfaceNames),
+      channelSummary("STEER Y", controls.channels["controls.steer_y"]!,
+        surfaceNames),
+      channelSummary("RUDDER", controls.channels["controls.rudder"]!,
+        surfaceNames),
+      channelSummary("THROTTLE", controls.channels["controls.throttle"]!,
+        throttleNames),
+    ];
+
+    const currentSize = this.featureBuilder.currentSize;
+    const internalSize = this.featureBuilder.internalDeltaSize;
+    const goalSize = this.featureBuilder.goalDeltaSize;
+    const temporal = features.slice(currentSize, currentSize + internalSize);
+    const goal = features.slice(currentSize + internalSize,
+      currentSize + internalSize + goalSize);
+    const context = features.slice(currentSize + internalSize + goalSize);
+    const deltaLines = [
+      `current: ${currentSize} classes`,
+      `temporal delta: ${summary(temporal)}`,
+      `goal delta: ${summary(goal)}`,
+      `context delta: ${summary(context)}`,
+    ];
+
+    const network = this.network;
+    const missionIndex = network?.missionIndex(missionName) ?? -1;
+    const resolvedMission = missionIndex >= 0
+      ? missionIndex : (network?.missionIndex("level_cruise") ?? 0);
+    const missionDisplay = missionIndex >= 0 ? missionName : "level_cruise";
+    const phase = network === null ? 0 : Math.max(0, Math.min(phaseIndex,
+      Math.max(0, (network.snapshot.phaseCounts[resolvedMission] ?? 1) - 1)));
+    const missionOneHot = network?.missionWeights(resolvedMission)
+      ?? new Float64Array(0);
+    const waypoint = network?.waypoint(resolvedMission, phase) ?? {
+      elementWeights: new Float64Array(0),
+      expectedAnomaly: 0,
+      emergencyWeights: new Float64Array(0),
+    };
+    const elementNames = network?.snapshot.elementNames ?? [];
+    const urgency = network === null ? 0 : network.intuition(resolvedMission,
+      this.featureBuilder.intuitionBase(features), waypoint.elementWeights,
+      waypoint.expectedAnomaly);
+    const blendedElements = new Float64Array(waypoint.elementWeights.length);
+    for (let index = 0; index < blendedElements.length; index++) {
+      blendedElements[index] = (waypoint.elementWeights[index] ?? 0)
+        * (1 - urgency) + (waypoint.emergencyWeights[index] ?? 0) * urgency;
     }
+    const raw = network === null
+      ? new Float64Array(4)
+      : network.execution(resolvedMission, features, blendedElements);
+    const missionLines = [
+      `mission: ${missionDisplay}`,
+      `one-hot index: ${resolvedMission} (weight 1)`,
+      `mission classes: ${missionOneHot.length}`,
+    ];
+    const waypointLines = [
+      `phase: ${phase}`,
+      `normal element: ${topElements(waypoint.elementWeights, elementNames)}`,
+      `expected anomaly: ${waypoint.expectedAnomaly.toFixed(2)}`,
+      `emergency: ${topElements(waypoint.emergencyWeights, elementNames)}`,
+    ];
+    const intuitionLines = [
+      `urgency: ${urgency.toFixed(3)}`,
+      `expected anomaly: ${waypoint.expectedAnomaly.toFixed(2)}`,
+      `gate: ${urgency > 0.5 ? "emergency route active"
+        : waypoint.expectedAnomaly >= 0.5
+          ? "expected anomaly \u2014 mission passes"
+          : "mission passes"}`,
+    ];
+    const executionLines = [
+      `element: ${topElements(blendedElements, elementNames)}`,
+      `X ${(raw[0] ?? 0).toFixed(3)} \u00b7 Y ${(raw[1] ?? 0).toFixed(3)}`,
+      `R ${(raw[2] ?? 0).toFixed(3)} \u00b7 T ${(raw[3] ?? 0).toFixed(3)}`,
+    ];
+
+    const linesById: Record<string, readonly string[]> = {
+      FlightTensor: flightLines,
+      LocationTensor: locationLines,
+      EnergyTensor: energyLines,
+      ControlsTensor: controlsLines,
+      DeltaTensor: deltaLines,
+      MissionTensor: missionLines,
+      WaypointTensor: waypointLines,
+      IntuitionTensor: intuitionLines,
+      ExecutionTensor: executionLines,
+    };
+    const tensors = UNIFIED_TENSOR_SPECS.map((spec) =>
+      makeTensorView(spec, linesById[spec.id] ?? []));
+    const flightActivity = (channelActivity(flight.channels["flight.asi"]!)
+      + channelActivity(flight.channels["flight.vsi"]!)
+      + channelActivity(flight.channels["flight.head"]!)
+      + channelActivity(flight.channels["flight.pitch"]!)
+      + channelActivity(flight.channels["flight.bank"]!)
+      + channelActivity(flight.channels["flight.turn"]!)) / 6;
+    const locationActivity = (channelActivity(
+      location.channels["location.alt"]!)
+      + channelActivity(location.channels["location.head"]!)) / 2;
+    const controlsActivity = (channelActivity(
+      controls.channels["controls.steer_x"]!)
+      + channelActivity(controls.channels["controls.steer_y"]!)
+      + channelActivity(controls.channels["controls.rudder"]!)
+      + channelActivity(controls.channels["controls.throttle"]!)) / 4;
+    const deltaActivity = Math.min(1,
+      Math.max(...temporal.map(Math.abs), ...goal.map(Math.abs),
+        ...context.map(Math.abs), 0));
+    const activity: Record<string, number> = {
+      FlightTensor: flightActivity,
+      LocationTensor: locationActivity,
+      EnergyTensor: Math.max(...energy.vector, 0),
+      ControlsTensor: controlsActivity,
+      DeltaTensor: deltaActivity,
+      MissionTensor: missionOneHot.length > 0 ? 1 : 0,
+      WaypointTensor: 1,
+      IntuitionTensor: Math.max(urgency, waypoint.expectedAnomaly),
+      ExecutionTensor: Math.min(1, Math.max(...Array.from(raw).map(Math.abs), 0)),
+    };
+    const emergency = urgency > 0.5;
     this.snapshot = {
       decisionCount: this.decisionCount,
       simTick: tick,
       decision: {
-        source: reference.source,
-        mode: reference.mode,
-        reason: reference.reason,
-        agreement: reference.agreement,
-        constraints: reference.constraintsApplied,
-        rejected: reference.rejected,
-        recoveryProfile: reference.recoveryProfile,
+        source: "UnifiedMissionBrain",
+        mode: "mission -> waypoint -> intuition -> execution",
+        reason: `${missionDisplay} phase ${phase}`,
+        agreement: "weight-selected",
+        constraints: [],
+        rejected: [],
+        recoveryProfile: emergency ? "emergency waypoints" : null,
       },
       tensors,
       activity,
       pretrainedTasks: this.pretrained?.tasks() ?? [],
       learning: {
-        mode: this.hebbian.mode,
-        weights: this.hebbian.store.keys().length,
-        proposed: this.hebbian.proposed.length,
-        updates: this.hebbian.updates.length,
-        lastModulator: this.lastModulator,
-        gateReason: this.lastGateReason,
+        mode: "unified weights",
+        weights: network === null ? 0 : network.snapshot.executionWeights.length,
+        proposed: 0,
+        updates: 0,
+        lastModulator: null,
+        gateReason: null,
       },
-      mission: {
-        valid: mission.valid,
-        rejectionReason: mission.rejectionReason,
-      },
+      mission: { valid: network !== null },
       intuition: {
-        hazardClass: intuition.hazardClass,
-        severity: intuition.severity,
-        recoveryProfile: intuition.recoveryProfile,
-        valid: intuition.valid,
-        authorityRequest: intuition.authorityRequest,
+        hazardClass: emergency ? "unexpected anomaly" : "nominal",
+        severity: urgency > 0.5 ? "warning" : "none",
+        recoveryProfile: emergency ? "emergency waypoints" : null,
+        valid: true,
+        authorityRequest: emergency ? "emergency" : "pass",
       },
     };
-    this.previousFrame = frame;
-    this.previousReference = reference;
-    this.previousActuators = Float64Array.from(actuators);
     return this.snapshot;
   }
 }
-
-

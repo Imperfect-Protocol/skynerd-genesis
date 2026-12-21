@@ -321,9 +321,10 @@ section("frozen pretrained brain feeds the live Astra monitor");
     snapshot !== null && snapshot.pretrainedTasks.length === TASKS.length
     && snapshot.pretrainedTasks.includes("PitchClass"));
   const flight = snapshot!.tensors.find((t) => t.id === "FlightTensor")!;
-  check("FlightTensor rows show pretrained classifiers active",
-    flight.axes.some((axis) => axis.axis === "PitchClass")
-    && flight.axes.some((axis) => axis.axis === "BankClass"));
+  check("FlightTensor rows show unified fuzzy channels live",
+    flight.lines.some((line) => line.startsWith("ASI:"))
+    && flight.lines.some((line) => line.startsWith("BANK:"))
+    && snapshot!.tensors.length === 9);
 }
 
 finish("brain-boot-pretrain.test");

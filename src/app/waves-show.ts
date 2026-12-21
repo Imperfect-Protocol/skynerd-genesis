@@ -176,15 +176,22 @@ export class WavesShow {
   }
 
   /** The Astra monitor's read-only subject for the selected flying drone. */
-  get selectedMonitorSubject(): { aircraft: Aircraft; tick: number } | null {
+  get selectedMonitorSubject(): {
+    aircraft: Aircraft; tick: number;
+    missionName: string; phaseIndex: number;
+  } | null {
     const current = this.scene.current;
     if (current === null) {
       return null;
     }
     const drone = this.drones.find((d) => d.entry === current
                                     && d.flight.episodeOutcome === null);
-    return drone === undefined ? null
-      : { aircraft: drone.entry.aircraft, tick: drone.flight.tick };
+    return drone === undefined ? null : {
+      aircraft: drone.entry.aircraft,
+      tick: drone.flight.tick,
+      missionName: "level_cruise",
+      phaseIndex: 0,
+    };
   }
 
   /** THE CONTROLS DROPDOWN — whose hands fly the SELECTED drone. The

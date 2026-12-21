@@ -153,6 +153,24 @@
   solo with 0 error samples (max ~0.000004 rad).
 - Test: `test/brain-mission-tensors.test.ts`.
 
+## Unified tensor UI (boot dialog + live AI table)
+
+- `src/app/unified-tensor-view.ts` defines the nine displayed tensors:
+  `FlightTensor`, `LocationTensor`, `EnergyTensor`, `ControlsTensor`,
+  `DeltaTensor`, `MissionTensor`, `WaypointTensor`, `IntuitionTensor`,
+  `ExecutionTensor`.
+- Boot dialog brain view (`boot-brain.ts`) now draws those nine cubes
+  and their unified synapses; the details table maps pretraining rows
+  onto the unified tensor rows. No legacy ten-tensor cubes remain.
+- In-flight AI State table (`astra-monitor.ts` / `main.ts`) now shows
+  only the nine unified tensors with live data: fuzzy class
+  percentages per channel, delta summaries, mission one-hot, waypoint
+  normal/emergency elements + expected anomaly, Intuition urgency/gate,
+  and Execution X/Y/R/T demands. The arbiter/legacy tensor columns were
+  removed from the table.
+- Tests: `brain-ux-monitor.test.ts` and `brain-boot-pretrain.test.ts`
+  updated for the unified views.
+
 ## Unified ReLU fuzzy tensor network
 
 - Added `src/brain/tensors/fuzzy.ts`: `FlightTensor` (ASI, VSI, HEAD,

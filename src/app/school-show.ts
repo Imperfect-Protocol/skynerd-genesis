@@ -252,9 +252,16 @@ export class FlightSchoolShow {
 
   /** The Astra monitor's read-only subject: the flying aircraft and its
    *  simulation tick (null while the result holds between attempts). */
-  get monitorSubject(): { aircraft: Aircraft; tick: number } | null {
-    return this.flight === null ? null
-      : { aircraft: this.flight.aircraft, tick: this.flight.tick };
+  get monitorSubject(): {
+    aircraft: Aircraft; tick: number;
+    missionName: string; phaseIndex: number;
+  } | null {
+    return this.flight === null ? null : {
+      aircraft: this.flight.aircraft,
+      tick: this.flight.tick,
+      missionName: this.lesson.name,
+      phaseIndex: this.flight.cursor.index,
+    };
   }
 
   /** The AI log's delta column: the machine against the instructor's

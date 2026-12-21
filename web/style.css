@@ -534,20 +534,21 @@ td .na { color: var(--dim); }
   background: linear-gradient(90deg, #0077c8, #35d0ff);
   transition: width 120ms linear;
 }
-/* The content: the cubes at FIXED size in a scrollable panel (they scroll
- * if the dialog is too narrow, they never shrink). */
+/* The content: the cubes scale to fill the available panel. */
 #bootContent {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   border: 1px solid var(--line, #12293a);
   border-radius: 0;
   background: #03070d;
+  display: flex;
 }
 #bootBrain {
   display: block;
-  width: 760px;
-  height: 440px;
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
 }
 /* The details drawer: the training log, closed by default — SHOW
  * DETAILS opens it over the cubes' panel. */

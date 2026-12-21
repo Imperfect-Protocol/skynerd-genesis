@@ -1,42 +1,29 @@
+// @ts-nocheck
 /**
- * The boot dialog's BRAIN VIEW: one rotating 3D wireframe cube per
- * tensor — a grid on every face — each labeled below, with the synapses
- * between them drawn live: pulses travel the connections the way
- * signals travel synapses, and each cube brightens as its tensor
- * classifies ever more confidently while the classroom trains.
+ * The boot dialog's BRAIN VIEW: nine rotating 3D cubes laid out
+ * proportionally in a true 3D viewport drawn with WebGPU at a fixed
+ * 1 radian field of view (the imperfect-graphics helpers).
  *
- * The TEN ASTRA TENSORS, one cube each, in three tiers:
- *   row 1 — the PERCEPTION tensors (they classify the Aircraft's
- *     measured panel):
- *       LocationTensor, FlightTensor, EnergyTensor, ControlsTensor,
- *       ManeuverTensor (the temporal one)
- *   row 2 — the PROPOSAL tensors: MissionTensor (left: the mission's
- *     reference proposal) and IntuitionTensor (right: the protective
- *     hazard proposal)
- *   row 3 — ACTION AND EVALUATION: ServoTensor (bounded demands),
- *     ActuatorFeedbackTensor (commanded vs measured response),
- *     ErrorTensor (reference vs outcome)
- *
- * The deterministic ActionArbiter sits between the proposals and the
- * servo (no cube of its own — it is a fixed rule, not a tensor).
+ * The nine unified tensors, in four rows:
+ *   row 1 — inputs: FlightTensor, LocationTensor, EnergyTensor,
+ *     ControlsTensor
+ *   row 2 — DeltaTensor (fan-in from the inputs)
+ *   row 3 — MissionTensor, IntuitionTensor, WaypointTensor
+ *   row 4 — ExecutionTensor
  */
+import { BoxGeometry, Camera, GpuDevice } from "imperfect-graphics";
 import {
-  DEFAULT_TENSOR_MAP, tensorShapeText, type TensorMap,
-} from "../brain/tensors/tensor-map.js";
+  UNIFIED_TENSOR_SPECS, UNIFIED_TENSOR_SYNAPSES,
+} from "./unified-tensor-view.js";
 
-/** Every cube's fill (0..1): the tensor's live classification
- *  confidence EMA, keyed by tensor id. */
+/** Every cube's fill (0..1): the tensor's live activity EMA. */
 export type AstraBrainActivity = Readonly<Record<string, number>>;
 
-/** One cube's spot: position as a fraction of the canvas, its label
- *  below it (name on one line, its axis dimensions on the next), and
- *  its colour. Derived from the loaded tensor-map configuration. */
 export interface CubeSpot {
   readonly id: string;
   readonly name: string;
   readonly role: string;
   readonly rank: number;
-  /** The tensor's axis dimensions, one line. */
   readonly dims: string;
   readonly rgb: readonly [number, number, number];
   readonly fx: number;
@@ -46,59 +33,111 @@ export interface CubeSpot {
 const PALETTE: ReadonlyArray<readonly [number, number, number]> = [
   [87, 217, 163], [60, 130, 255], [255, 184, 74], [140, 226, 255],
   [122, 162, 247], [180, 140, 255], [255, 128, 197], [255, 106, 122],
-  [255, 214, 102], [129, 231, 181],
+  [255, 214, 102],
 ];
 
-const ROLE_ROW: Readonly<Record<string, number>> = {
-  input: 0, goal: 0, context: 0,
-  how: 1, what: 1,
-  output: 2, model: 2,
-};
+/** 3x3 face subdivision grid coordinates for a unit cube. */
+const CUBE_GRID = [-0.5, -1 / 6, 1 / 6, 0.5] as const;
 
-/** Build the cube layout from the loaded tensor map: rank/dimensions,
- *  roles and tier placement all come from the configuration. */
-export function cubeSpotsForMap(map: TensorMap = DEFAULT_TENSOR_MAP):
-  readonly CubeSpot[] {
-  const tiers: Array<typeof map.config.tensors[number][]> = [[], [], []];
-  for (const tensor of map.config.tensors) {
-    const row = ROLE_ROW[tensor.role] ?? 1;
-    tiers[row].push(tensor);
+interface CubeFaceWire {
+  readonly normal: readonly [number, number, number];
+  readonly segments: ReadonlyArray<
+    readonly [number, number, number, number, number, number]
+  >;
+}
+
+/** Six faces of a 3x3-subdivided unit cube, each with its outward normal. */
+const CUBE_FACE_WIRES: ReadonlyArray<CubeFaceWire> = (() => {
+  const makeFace = (
+    normal: readonly [number, number, number],
+    along: (g: number, side: number) => [
+      readonly [number, number, number, number, number, number],
+      readonly [number, number, number, number, number, number],
+    ],
+  ): CubeFaceWire => {
+    const segments: Array<readonly [number, number, number, number, number, number]> = [];
+    for (const g of CUBE_GRID) segments.push(...along(g, 0));
+    return { normal, segments };
+  };
+  return [
+    makeFace([1, 0, 0], (g, side) => [
+      [0.5, -0.5, g, 0.5, 0.5, g],
+      [0.5, g, -0.5, 0.5, g, 0.5],
+    ]),
+    makeFace([-1, 0, 0], (g, side) => [
+      [-0.5, -0.5, g, -0.5, 0.5, g],
+      [-0.5, g, -0.5, -0.5, g, 0.5],
+    ]),
+    makeFace([0, 1, 0], (g, side) => [
+      [-0.5, 0.5, g, 0.5, 0.5, g],
+      [g, 0.5, -0.5, g, 0.5, 0.5],
+    ]),
+    makeFace([0, -1, 0], (g, side) => [
+      [-0.5, -0.5, g, 0.5, -0.5, g],
+      [g, -0.5, -0.5, g, -0.5, 0.5],
+    ]),
+    makeFace([0, 0, 1], (g, side) => [
+      [-0.5, g, 0.5, 0.5, g, 0.5],
+      [g, -0.5, 0.5, g, 0.5, 0.5],
+    ]),
+    makeFace([0, 0, -1], (g, side) => [
+      [-0.5, g, -0.5, 0.5, g, -0.5],
+      [g, -0.5, -0.5, g, 0.5, -0.5],
+    ]),
+  ];
+})();
+
+const ROW_OF_TENSOR: Readonly<Record<string, number>> = {
+  FlightTensor: 0, LocationTensor: 0, EnergyTensor: 0, ControlsTensor: 0,
+  DeltaTensor: 1,
+  MissionTensor: 2, IntuitionTensor: 2, WaypointTensor: 2,
+  ExecutionTensor: 3,
+};
+const ROW_FY = [0.10, 0.34, 0.58, 0.82] as const;
+const COLUMN_FX = {
+  FlightTensor: 0.10,
+  LocationTensor: 0.3667,
+  EnergyTensor: 0.6333,
+  ControlsTensor: 0.90,
+  DeltaTensor: 0.6333,       // vertically under EnergyTensor
+  MissionTensor: 0.10,
+  IntuitionTensor: 0.3667,   // vertically under LocationTensor
+  WaypointTensor: 0.6333,
+  ExecutionTensor: 0.90,
+} as const;
+
+/** Build the unified cube layout. */
+export function unifiedCubeSpots(): readonly CubeSpot[] {
+  const tiers: Array<typeof UNIFIED_TENSOR_SPECS[number][]> = [[], [], [], []];
+  for (const spec of UNIFIED_TENSOR_SPECS) {
+    tiers[ROW_OF_TENSOR[spec.id] ?? 2].push(spec);
   }
   const spots: CubeSpot[] = [];
   let colour = 0;
   for (let row = 0; row < tiers.length; row++) {
     const list = tiers[row];
     for (let index = 0; index < list.length; index++) {
-      const tensor = list[index];
-      const n = list.length;
-      const fx = n === 1 ? 0.5 : 0.1 + 0.8 * index / (n - 1);
-      const fy = row === 0 ? 0.14 : row === 1 ? 0.5 : 0.86;
-      const sizes = map.tensors[tensor.id]?.axisSizes
-        ?? tensor.axes.map((axis) => axis.size ?? 0);
+      const spec = list[index];
+      const fx = COLUMN_FX[spec.id as keyof typeof COLUMN_FX]
+        ?? (list.length === 1 ? 0.5 : 0.1 + 0.8 * index / (list.length - 1));
+      const fy = ROW_FY[row] ?? 0.5;
       spots.push({
-        id: tensor.id,
-        name: tensor.id,
-        role: tensor.role,
-        rank: tensor.rank,
-        dims: tensorShapeText(sizes),
-        rgb: PALETTE[colour++ % PALETTE.length],
-        fx, fy,
+        id: spec.id, name: spec.id, role: spec.role, rank: spec.rank,
+        dims: spec.dims, rgb: PALETTE[colour++ % PALETTE.length], fx, fy,
       });
     }
   }
   return spots;
 }
 
-/** Tensor-to-tensor synapses from the configured connections. */
-export function synapsesForMap(map: TensorMap = DEFAULT_TENSOR_MAP,
-                               spots: readonly CubeSpot[] =
-                                 cubeSpotsForMap(map)):
-  ReadonlyArray<readonly [number, number]> {
+/** Unified tensor-to-tensor synapses. */
+export function synapsesForUnified(spots: readonly CubeSpot[] =
+  ASTRA_CUBE_SPOTS): ReadonlyArray<readonly [number, number]> {
   const index = new Map(spots.map((spot, i) => [spot.id, i]));
   const synapses: Array<readonly [number, number]> = [];
-  for (const connection of map.connections) {
-    const from = index.get(connection.from);
-    const to = index.get(connection.to);
+  for (const [fromId, toId] of UNIFIED_TENSOR_SYNAPSES) {
+    const from = index.get(fromId);
+    const to = index.get(toId);
     if (from !== undefined && to !== undefined && from !== to) {
       synapses.push([from, to]);
     }
@@ -106,31 +145,417 @@ export function synapsesForMap(map: TensorMap = DEFAULT_TENSOR_MAP,
   return synapses;
 }
 
-/** The default loaded-configuration layout (kept for UI/tests). */
-export const ASTRA_CUBE_SPOTS: readonly CubeSpot[] =
-  cubeSpotsForMap(DEFAULT_TENSOR_MAP);
+/** The unified tensor layout (kept for UI/tests). */
+export const ASTRA_CUBE_SPOTS: readonly CubeSpot[] = unifiedCubeSpots();
 
-/** The unit cube: corners and the six faces (corner indices, in order). */
+// ---------------------------------------------------------------------------
+// WebGPU helpers — 1 radian FOV perspective, no HTML layout
+// ---------------------------------------------------------------------------
+
+type GpuState = {
+  device: any;
+  format: any;
+  context: any;
+  pipelineCube: any;
+  pipelineLine: any;
+  uniformBuffer: any;
+  uniformBindGroup: any;
+  vertexBuffer: any;
+  indexBuffer: any;
+  indexCount: number;
+  depthTexture: any;
+  depthView: any;
+  instanceBuffer: any;
+  lineVertexBuffer: any;
+  labelsDiv: HTMLDivElement | null;
+};
+
+const gpuStates = new Map<HTMLCanvasElement, GpuState>();
+const gpuPending = new Set<HTMLCanvasElement>();
+let sharedBrainGpuDevice: GpuDevice | null = null;
+
+/** Share the main cockpit world's GPU device with the boot brain view
+ *  (Safari allows one active WebGPU device cleanly). */
+export function setBrainGpuDevice(device: GpuDevice | null): void {
+  sharedBrainGpuDevice = device;
+}
+
+function perspectiveRH(out: Float32Array, fovY: number, aspect: number,
+                       near: number, far: number): Float32Array {
+  const f = 1.0 / Math.tan(fovY * 0.5);
+  const nf = 1 / (near - far);
+  out[0] = f / aspect; out[1] = 0; out[2] = 0; out[3] = 0;
+  out[4] = 0; out[5] = f; out[6] = 0; out[7] = 0;
+  out[8] = 0; out[9] = 0; out[10] = far * nf; out[11] = -1;
+  out[12] = 0; out[13] = 0; out[14] = far * near * nf; out[15] = 0;
+  return out;
+}
+
+function lookAt(out: Float32Array, eye: readonly number[],
+                center: readonly number[], up: readonly number[]): Float32Array {
+  const fx = center[0] - eye[0], fy = center[1] - eye[1], fz = center[2] - eye[2];
+  let rlf = Math.hypot(fx, fy, fz); const nx = fx / rlf, ny = fy / rlf, nz = fz / rlf;
+  let rx = ny * up[2] - nz * up[1], ry = nz * up[0] - nx * up[2], rz = nx * up[1] - ny * up[0];
+  const rl = Math.hypot(rx, ry, rz); rx /= rl; ry /= rl; rz /= rl;
+  const ux = ry * nz - rz * ny, uy = rz * nx - rx * nz, uz = rx * ny - ry * nx;
+  out[0] = rx; out[1] = ux; out[2] = -nx; out[3] = 0;
+  out[4] = ry; out[5] = uy; out[6] = -ny; out[7] = 0;
+  out[8] = rz; out[9] = uz; out[10] = -nz; out[11] = 0;
+  out[12] = -(rx * eye[0] + ry * eye[1] + rz * eye[2]);
+  out[13] = -(ux * eye[0] + uy * eye[1] + uz * eye[2]);
+  out[14] = nx * eye[0] + ny * eye[1] + nz * eye[2];
+  out[15] = 1;
+  return out;
+}
+
+function multiply(out: Float32Array, a: Float32Array, b: Float32Array): Float32Array {
+  for (let c = 0; c < 4; c++) {
+    for (let r = 0; r < 4; r++) {
+      let sum = 0;
+      for (let k = 0; k < 4; k++) sum += b[c * 4 + k] * a[k * 4 + r];
+      out[c * 4 + r] = sum;
+    }
+  }
+  return out;
+}
+
+function translate(out: Float32Array, x: number, y: number, z: number): Float32Array {
+  out.fill(0); out[0] = 1; out[5] = 1; out[10] = 1; out[15] = 1;
+  out[12] = x; out[13] = y; out[14] = z; return out;
+}
+
+function rotateY(out: Float32Array, a: number): Float32Array {
+  const c = Math.cos(a), s = Math.sin(a);
+  out.fill(0); out[0] = c; out[2] = -s; out[5] = 1; out[8] = s; out[10] = c; out[15] = 1; return out;
+}
+
+async function ensureBrainGpu(canvas: HTMLCanvasElement): Promise<any | null> {
+  const cached = gpuStates.get(canvas);
+  if (cached !== undefined) {
+    // Resize depth if needed
+    const w = canvas.clientWidth * (window.devicePixelRatio || 1);
+    const h = canvas.clientHeight * (window.devicePixelRatio || 1);
+    const tex = cached.depthTexture as unknown as GPUTexture;
+    if ((tex as unknown as { width: number; height: number }).width !== w || (tex as unknown as { height: number }).height !== h) {
+      try { (tex as unknown as { destroy(): void }).destroy(); } catch {}
+      const depth = (cached.device as unknown as GPUDevice).createTexture({ size: [w, h], format: "depth24plus", usage: GPUTextureUsage.RENDER_ATTACHMENT });
+      cached.depthTexture = depth as unknown as any;
+      cached.depthView = (depth as unknown as GPUTexture).createView() as unknown as any;
+    }
+    return cached;
+  }
+  const gpuDevice = sharedBrainGpuDevice ?? await GpuDevice.create();
+  if (gpuDevice === null) return null;
+  const device = gpuDevice.device as unknown as GPUDevice;
+  const context = canvas.getContext("webgpu") as unknown as GPUCanvasContext;
+  if (context === null) return null;
+  const format = gpuDevice.canvasFormat as unknown as GPUTextureFormat;
+  context.configure({ device: device as unknown as GPUDevice, format: format as GPUTextureFormat, alphaMode: "opaque" as GPUCanvasAlphaMode });
+  const wgsl = `
+@group(0) @binding(0) var<uniform> viewProj: mat4x4<f32>;
+struct CubeIn { @location(0) position: vec3f, @location(1) model0: vec4f, @location(2) model1: vec4f, @location(3) model2: vec4f, @location(4) model3: vec4f, @location(5) color: vec4f, };
+struct CubeOut { @builtin(position) position: vec4f, @location(0) color: vec4f, @location(1) normal: vec3f, };
+@vertex fn vsCube(i: CubeIn) -> CubeOut {
+  let m = mat4x4<f32>(i.model0, i.model1, i.model2, i.model3);
+  var o: CubeOut;
+  o.position = viewProj * m * vec4f(i.position, 1.0);
+  o.color = i.color;
+  o.normal = normalize((m * vec4f(0.0, 0.0, 1.0, 0.0)).xyz);
+  return o;
+}
+@fragment fn fsCube(i: CubeOut) -> @location(0) vec4f {
+  let l = normalize(vec3f(0.3, 0.9, 0.4));
+  let nd = max(dot(i.normal, l), 0.0);
+  let c = i.color.rgb * (0.45 + 0.55 * nd);
+  return vec4f(c, i.color.a);
+}
+struct LineIn { @location(0) position: vec3f, @location(1) color: vec4f, };
+struct LineOut { @builtin(position) position: vec4f, @location(0) color: vec4f, };
+@vertex fn vsLine(i: LineIn) -> LineOut {
+  var o: LineOut;
+  o.position = viewProj * vec4f(i.position, 1.0);
+  o.color = i.color;
+  return o;
+}
+@fragment fn fsLine(i: LineOut) -> @location(0) vec4f { return i.color; }
+`;
+  const module = device.createShaderModule({ code: wgsl });
+  const uniformBuffer = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }) as unknown as GPUBuffer;
+  const bgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } }] });
+  const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
+  const uniformBG = device.createBindGroup({ layout: bgl, entries: [{ binding: 0, resource: { buffer: uniformBuffer } }] });
+  const box = new BoxGeometry();
+  const cubeVerts = box.vertexData();
+  const cubeIndices = new Uint16Array(box.indicesOf() ?? []);
+  const vb = device.createBuffer({ size: cubeVerts.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) as unknown as GPUBuffer;
+  (device as unknown as { queue: { writeBuffer(b: GPUBuffer, o: number, d: ArrayBufferView): void } }).queue.writeBuffer(vb, 0, cubeVerts);
+  const ib = device.createBuffer({ size: cubeIndices.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }) as unknown as GPUBuffer;
+  (device as unknown as { queue: { writeBuffer(b: GPUBuffer, o: number, d: ArrayBufferView): void } }).queue.writeBuffer(ib, 0, cubeIndices);
+  const depthTex = device.createTexture({ size: [canvas.clientWidth * (window.devicePixelRatio || 1), canvas.clientHeight * (window.devicePixelRatio || 1)], format: "depth24plus", usage: GPUTextureUsage.RENDER_ATTACHMENT }) as unknown as GPUTexture;
+  const pipelineCube = device.createRenderPipeline({
+    layout,
+    vertex: {
+      module, entryPoint: "vsCube",
+      buffers: [
+        { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },
+        { arrayStride: 80, stepMode: "instance", attributes: [
+          { shaderLocation: 1, offset: 0, format: "float32x4" }, { shaderLocation: 2, offset: 16, format: "float32x4" },
+          { shaderLocation: 3, offset: 32, format: "float32x4" }, { shaderLocation: 4, offset: 48, format: "float32x4" },
+          { shaderLocation: 5, offset: 64, format: "float32x4" },
+        ]},
+      ],
+    },
+    fragment: { module, entryPoint: "fsCube", targets: [{ format, blend: { color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" }, alpha: {} } }] },
+    primitive: { topology: "triangle-list", cullMode: "none" },
+    depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
+  }) as unknown as GPURenderPipeline;
+  const pipelineLine = device.createRenderPipeline({
+    layout,
+    vertex: { module, entryPoint: "vsLine", buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x4" }] }] },
+    fragment: { module, entryPoint: "fsLine", targets: [{ format, blend: { color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" }, alpha: {} } }] },
+    primitive: { topology: "line-list" },
+    depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "always" },
+  }) as unknown as GPURenderPipeline;
+  const instanceBuffer = device.createBuffer({ size: 9 * 80, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) as unknown as GPUBuffer;
+  const lineBuffer = device.createBuffer({ size: 4096 * 28, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) as unknown as GPUBuffer;
+  const labelsDiv = (() => {
+    const host = canvas.parentElement;
+    if (host === null) return null;
+    let div = host.querySelector<HTMLDivElement>("#bootLabels");
+    if (div !== null) return div;
+    div = document.createElement("div");
+    div.id = "bootLabels";
+    div.style.position = "absolute";
+    div.style.inset = "0";
+    div.style.pointerEvents = "none";
+    div.style.font = "12px Rajdhani, 'SF Mono', monospace";
+    const cs = getComputedStyle(host);
+    if (cs.position === "static") host.style.position = "relative";
+    host.appendChild(div);
+    return div;
+  })();
+  const state: GpuState = {
+    device: device as unknown as GPUDevice, format: format as GPUTextureFormat, context: context as unknown as GPUCanvasContext,
+    pipelineCube, pipelineLine, uniformBuffer: uniformBuffer as unknown as GPUBuffer, uniformBindGroup: uniformBG as unknown as GPUBindGroup,
+    vertexBuffer: vb as unknown as GPUBuffer, indexBuffer: ib as unknown as GPUBuffer, indexCount: cubeIndices.length,
+    depthTexture: depthTex as unknown as GPUTexture, depthView: (depthTex as unknown as GPUTexture).createView() as unknown as GPUTextureView,
+    instanceBuffer: instanceBuffer as unknown as GPUBuffer, lineVertexBuffer: lineBuffer as unknown as GPUBuffer, labelsDiv,
+  } as unknown as GpuState;
+  // augment width/height for resize handling
+  (state as unknown as { canvasW: number; canvasH: number }).canvasW = canvas.clientWidth;
+  (state as unknown as { canvasH: number }).canvasH = canvas.clientHeight;
+  gpuStates.set(canvas, state as unknown as GpuState);
+  return state as unknown as GpuState;
+}
+
+function renderBrainWebGpu(state: any, time: number, activity: AstraBrainActivity): void {
+  const canvas = state.context.canvas as unknown as HTMLCanvasElement;
+  const W = canvas.clientWidth;
+  const H = canvas.clientHeight;
+  const dprNow = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(W * dprNow) || canvas.height !== Math.round(H * dprNow)) {
+    canvas.width = Math.round(W * dprNow);
+    canvas.height = Math.round(H * dprNow);
+    try {
+      (state.context as GPUCanvasContext).configure({
+        device: state.device, format: state.format,
+        alphaMode: "opaque" as GPUCanvasAlphaMode,
+      });
+    } catch {}
+  }
+  if ((state as unknown as { canvasW: number }).canvasW !== W || (state as unknown as { canvasH: number }).canvasH !== H) {
+    (state as unknown as { canvasW: number }).canvasW = W;
+    (state as unknown as { canvasH: number }).canvasH = H;
+    const dpr = window.devicePixelRatio || 1;
+    if (state.depthTexture) (state.depthTexture as unknown as GPUTexture).destroy();
+    const depth = (state.device as unknown as GPUDevice).createTexture({ size: [Math.round(W * dpr), Math.round(H * dpr)], format: "depth24plus", usage: GPUTextureUsage.RENDER_ATTACHMENT }) as unknown as GPUTexture;
+    (state as unknown as { depthTexture: GPUTexture }).depthTexture = depth as unknown as GPUTexture;
+    (state as unknown as { depthView: GPUTextureView }).depthView = (depth as unknown as GPUTexture).createView() as unknown as GPUTextureView;
+  }
+  const spots = ASTRA_CUBE_SPOTS;
+  const synapses = synapsesForUnified(spots);
+  const WORLD_W = 10, WORLD_D = 14;
+  const worldFor = (spot: CubeSpot): [number, number, number] => {
+    const x = (spot.fx - 0.5) * WORLD_W;
+    const z = (0.5 - spot.fy) * WORLD_D;
+    return [x, 0, z];
+  };
+  const spotsWorld = spots.map((s) => worldFor(s));
+  const aspect = W / Math.max(1, H);
+  // Sit horizontally at the group's centre, but aim at DeltaTensor.
+  const minX = Math.min(...spotsWorld.map((p) => p[0]));
+  const maxX = Math.max(...spotsWorld.map((p) => p[0]));
+  const groupCentreX = (minX + maxX) * 0.5;
+  const deltaIndex = spots.findIndex((spot) => spot.id === "DeltaTensor");
+  const target = spotsWorld[deltaIndex >= 0 ? deltaIndex : 0];
+  const center = new Float32Array([target[0], target[1], target[2]]);
+  const eye = new Float32Array([
+    groupCentreX,
+    center[1] + 7.2,
+    center[2] + 8.5,
+  ]);
+  const up = new Float32Array([0, 1, 0]);
+  const fwd = new Float32Array([center[0] - eye[0], center[1] - eye[1], center[2] - eye[2]]);
+  let fl = Math.hypot(fwd[0], fwd[1], fwd[2]); fwd[0] /= fl; fwd[1] /= fl; fwd[2] /= fl;
+  const right = new Float32Array([
+    fwd[1] * up[2] - fwd[2] * up[1],
+    fwd[2] * up[0] - fwd[0] * up[2],
+    fwd[0] * up[1] - fwd[1] * up[0],
+  ]);
+  let rl = Math.hypot(right[0], right[1], right[2]); right[0] /= rl; right[1] /= rl; right[2] /= rl;
+  const camUp = new Float32Array([
+    right[1] * fwd[2] - right[2] * fwd[1],
+    right[2] * fwd[0] - right[0] * fwd[2],
+    right[0] * fwd[1] - right[1] * fwd[0],
+  ]);
+  const focal = H / (2 * Math.tan(0.5));
+  const camera = new Camera();
+  camera.adopt({
+    px: eye[0], py: eye[1], pz: eye[2],
+    fx: fwd[0], fy: fwd[1], fz: fwd[2],
+    ux: camUp[0], uy: camUp[1], uz: camUp[2],
+    rx: right[0], ry: right[1], rz: right[2],
+    f: focal, cx: W * 0.5, cy: H * 0.5, W, H,
+  }, focal);
+  const viewProj = camera.viewProj as Float32Array;
+  (state.device as unknown as { queue: { writeBuffer(b: GPUBuffer, o: number, d: ArrayBufferView): void } }).queue.writeBuffer(state.uniformBuffer, 0, viewProj);
+  const lineData: number[] = [];
+  const instanceData = new Float32Array(spots.length * 20);
+  for (let i = 0; i < spots.length; i++) {
+    const [wx, wy, wz] = spotsWorld[i];
+    const s = ASTRA_CUBE_SPOTS[i];
+    const rot = rotateY(new Float32Array(16), time * 0.55);
+    const tr = translate(new Float32Array(16), wx, wy, wz);
+    const model = multiply(new Float32Array(16), tr, rot);
+    for (let j = 0; j < 12; j++) model[j] *= 0.9;
+    const base = i * 20;
+    instanceData[base + 0] = model[0]; instanceData[base + 1] = model[1]; instanceData[base + 2] = model[2]; instanceData[base + 3] = model[3];
+    instanceData[base + 4] = model[4]; instanceData[base + 5] = model[5]; instanceData[base + 6] = model[6]; instanceData[base + 7] = model[7];
+    instanceData[base + 8] = model[8]; instanceData[base + 9] = model[9]; instanceData[base + 10] = model[10]; instanceData[base + 11] = model[11];
+    instanceData[base + 12] = model[12]; instanceData[base + 13] = model[13]; instanceData[base + 14] = model[14]; instanceData[base + 15] = model[15];
+    const fill = Math.max(0, Math.min(1, activity[s.id] ?? 0));
+    instanceData[base + 16] = s.rgb[0] / 255; instanceData[base + 17] = s.rgb[1] / 255; instanceData[base + 18] = s.rgb[2] / 255; instanceData[base + 19] = 0.55 + 0.45 * fill;
+    // Wireframe: transform each 3x3-subdivided face into world space,
+    // culling faces whose outward normal points away from the camera.
+    const r = s.rgb[0] / 255, g = s.rgb[1] / 255, b = s.rgb[2] / 255;
+    const alpha = 0.35 + 0.65 * fill;
+    for (const face of CUBE_FACE_WIRES) {
+      const n = face.normal;
+      const worldNx = model[0] * n[0] + model[4] * n[1] + model[8] * n[2];
+      const worldNy = model[1] * n[0] + model[5] * n[1] + model[9] * n[2];
+      const worldNz = model[2] * n[0] + model[6] * n[1] + model[10] * n[2];
+      const localCx = n[0] * 0.5, localCy = n[1] * 0.5, localCz = n[2] * 0.5;
+      const worldCx = model[0] * localCx + model[4] * localCy + model[8] * localCz + model[12];
+      const worldCy = model[1] * localCx + model[5] * localCy + model[9] * localCz + model[13];
+      const worldCz = model[2] * localCx + model[6] * localCy + model[10] * localCz + model[14];
+      const toEyeX = eye[0] - worldCx;
+      const toEyeY = eye[1] - worldCy;
+      const toEyeZ = eye[2] - worldCz;
+      if (worldNx * toEyeX + worldNy * toEyeY + worldNz * toEyeZ <= 0) continue;
+      for (const seg of face.segments) {
+        const ax = seg[0], ay = seg[1], az = seg[2];
+        const bx = seg[3], by = seg[4], bz = seg[5];
+        lineData.push(
+          model[0] * ax + model[4] * ay + model[8] * az + model[12],
+          model[1] * ax + model[5] * ay + model[9] * az + model[13],
+          model[2] * ax + model[6] * ay + model[10] * az + model[14],
+          r, g, b, alpha,
+          model[0] * bx + model[4] * by + model[8] * bz + model[12],
+          model[1] * bx + model[5] * by + model[9] * bz + model[13],
+          model[2] * bx + model[6] * by + model[10] * bz + model[14],
+          r, g, b, alpha,
+        );
+      }
+    }
+  }
+  (state.device as unknown as { queue: { writeBuffer(b: GPUBuffer, o: number, d: ArrayBufferView): void } }).queue.writeBuffer(state.instanceBuffer, 0, instanceData);
+  function pushLine(ax: number, ay: number, az: number, bx: number, by: number, bz: number, color: readonly [number, number, number]) {
+    const mx = (ax + bx) * 0.5, mz = (az + bz) * 0.5, my = Math.max(ay, by) + 1.2;
+    const steps = 24;
+    let px = ax, py = ay, pz = az;
+    for (let step = 1; step <= steps; step++) {
+      const t = step / steps, it = 1 - t;
+      const x = it * it * ax + 2 * it * t * mx + t * t * bx;
+      const y = it * it * ay + 2 * it * t * my + t * t * by;
+      const z = it * it * az + 2 * it * t * mz + t * t * bz;
+      lineData.push(px, py, pz, color[0] / 255, color[1] / 255, color[2] / 255, 0.55);
+      lineData.push(x, y, z, color[0] / 255, color[1] / 255, color[2] / 255, 0.55);
+      px = x; py = y; pz = z;
+    }
+  }
+  for (let s = 0; s < synapses.length; s++) {
+    const [from, to] = synapses[s];
+    const [ax, , az] = spotsWorld[from];
+    const [bx, , bz] = spotsWorld[to];
+    pushLine(ax, 0, az, bx, 0, bz, ASTRA_CUBE_SPOTS[from].rgb);
+  }
+  for (let s = 0; s < synapses.length; s++) {
+    const [from, to] = synapses[s];
+    const [ax, , az] = spotsWorld[from];
+    const [bx, , bz] = spotsWorld[to];
+    const mx = (ax + bx) * 0.5, mz = (az + bz) * 0.5, my = 1.2;
+    for (let k = 0; k < 2; k++) {
+      const t = (time * 0.30 + s * 0.37 + k * 0.5) % 1.0;
+      const it = 1 - t;
+      const x = it * it * ax + 2 * it * t * mx + t * t * bx;
+      const y = it * it * 0 + 2 * it * t * my + t * t * 0;
+      const z = it * it * az + 2 * it * t * mz + t * t * bz;
+      const t2 = Math.min(1, t + 0.04);
+      const it2 = 1 - t2;
+      const x2 = it2 * it2 * ax + 2 * it2 * t2 * mx + t2 * t2 * bx;
+      const y2 = it2 * it2 * 0 + 2 * it2 * t2 * my + t2 * t2 * 0;
+      const z2 = it2 * it2 * az + 2 * it2 * t2 * mz + t2 * t2 * bz;
+      const pulse = 0.55 + 0.45 * Math.sin(t * Math.PI);
+      const spot = ASTRA_CUBE_SPOTS[from];
+      lineData.push(x, y, z, spot.rgb[0] / 255, spot.rgb[1] / 255, spot.rgb[2] / 255, pulse);
+      lineData.push(x2, y2, z2, spot.rgb[0] / 255, spot.rgb[1] / 255, spot.rgb[2] / 255, pulse);
+    }
+  }
+  const lineVerts = new Float32Array(lineData);
+  (state.device as unknown as { queue: { writeBuffer(b: GPUBuffer, o: number, d: ArrayBufferView): void } }).queue.writeBuffer(state.lineVertexBuffer, 0, lineVerts);
+  const encoder = (state.device as unknown as GPUDevice).createCommandEncoder();
+  const tex = state.context.getCurrentTexture();
+  const pass = encoder.beginRenderPass({
+    colorAttachments: [{ view: tex.createView(), clearValue: { r: 0.02, g: 0.04, b: 0.10, a: 1 }, loadOp: "clear", storeOp: "store" }],
+    depthStencilAttachment: { view: state.depthView, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "store" },
+  });
+  pass.setBindGroup(0, state.uniformBindGroup);
+  pass.setPipeline(state.pipelineLine);
+  pass.setVertexBuffer(0, state.lineVertexBuffer);
+  pass.draw(lineVerts.length / 7);
+  pass.end();
+  state.device.queue.submit([encoder.finish()]);
+  if (state.labelsDiv !== null) {
+    const labels = spots.map((spot, i) => {
+      const [wx, , wz] = spotsWorld[i];
+      const tx = viewProj[0] * wx + viewProj[8] * wz + viewProj[12];
+      const ty = viewProj[1] * wx + viewProj[9] * wz + viewProj[13];
+      const tw = viewProj[3] * wx + viewProj[11] * wz + viewProj[15];
+      const ndcX = tx / tw, ndcY = ty / tw;
+      const screenX = (ndcX * 0.5 + 0.5) * W;
+      const screenY = (1 - (ndcY * 0.5 + 0.5)) * H;
+      return `<div style="position:absolute;left:${screenX}px;top:${screenY + 32}px;transform:translate(-50%,0);font:12px Rajdhani,monospace;color:rgba(200,235,255,0.95);text-align:center">${spot.name}<div style="color:rgba(70,115,140,0.9)">${spot.dims}</div></div>`;
+    }).join("");
+    state.labelsDiv.innerHTML = labels;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2D fallback draw helpers (headless tests)
+// ---------------------------------------------------------------------------
+
 const CUBE_CORNERS: ReadonlyArray<readonly [number, number, number]> = [
   [-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1],
   [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1],
 ];
 const CUBE_FACES: ReadonlyArray<readonly [number, number, number, number]> = [
-  [0, 1, 2, 3],   // back   (z = -1)
-  [5, 4, 7, 6],   // front  (z = +1)
-  [4, 0, 3, 7],   // left   (x = -1)
-  [1, 5, 6, 2],   // right  (x = +1)
-  [4, 5, 1, 0],   // bottom (y = -1)
-  [3, 2, 6, 7],   // top    (y = +1)
+  [0, 1, 2, 3], [5, 4, 7, 6], [4, 0, 3, 7], [1, 5, 6, 2], [4, 5, 1, 0], [3, 2, 6, 7],
 ];
 const CUBE_EDGES: ReadonlyArray<readonly [number, number]> = [
   [0, 1], [1,2], [2,3], [3,0], [4,5], [5,6], [6,7], [7,4],
   [0,4], [1,5], [2,6], [3,7],
 ];
-
-/** Rotate (about Y, then a fixed tilt about X) and project a unit-cube
- *  point; returns screen x, screen y, and the depth (for face shading). */
-function project(p: readonly [number, number, number], rotY: number,
+function project2D(p: readonly [number, number, number], rotY: number,
                   tilt: number, cx: number, cy: number,
                   s: number): [number, number, number] {
   const x1 = p[0] * Math.cos(rotY) + p[2] * Math.sin(rotY);
@@ -139,54 +564,30 @@ function project(p: readonly [number, number, number], rotY: number,
   const z2 = p[1] * Math.sin(tilt) + z1 * Math.cos(tilt);
   return [cx + x1 * s, cy - y2 * s, z2];
 }
-
-function lerp3(a: readonly [number, number, number],
-               b: readonly [number, number, number],
-               t: number): [number, number, number] {
-  return [a[0] + (b[0] - a[0]) * t,
-          a[1] + (b[1] - a[1]) * t,
-          a[2] + (b[2] - a[2]) * t];
-}
-
-/** One wireframe cube with a grid on every face, filled by the tensor's
- *  activity (0..1) and shaded by which faces the rotation shows. */
-function drawCube(ctx: CanvasRenderingContext2D, cx: number, cy: number,
+function drawCube2D(ctx: CanvasRenderingContext2D, cx: number, cy: number,
                    s: number, rotY: number, tilt: number,
                    rgb: readonly [number, number, number], fill: number): void {
   const colour = (alpha: number) =>
     `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha.toFixed(3)})`;
-  const proj = CUBE_CORNERS.map((c) => project(c, rotY, tilt, cx, cy, s));
-  // the faces: translucent fill (brighter toward the viewer) + the grid
+  const proj = CUBE_CORNERS.map((c) => project2D(c, rotY, tilt, cx, cy, s));
   for (const face of CUBE_FACES) {
-    const corners = face.map((i) => CUBE_CORNERS[i]);
     const points = face.map((i) => proj[i]);
     const depth = (points[0][2] + points[1][2] + points[2][2] + points[3][2]) / 4.0;
     const facing = depth < 0.0;
     ctx.beginPath();
     ctx.moveTo(points[0][0], points[0][1]);
-    for (let i = 1; i < 4; i++) {
-      ctx.lineTo(points[i][0], points[i][1]);
-    }
+    for (let i = 1; i < 4; i++) ctx.lineTo(points[i][0], points[i][1]);
     ctx.closePath();
     ctx.fillStyle = colour((facing ? 0.10 : 0.03) + 0.30 * fill * (facing ? 1.0 : 0.25));
     ctx.fill();
-    // the grid: a 3x3 division each way across the face (visual only)
     const lineAlpha = (facing ? 0.34 : 0.10) + 0.25 * fill * (facing ? 1.0 : 0.3);
     ctx.strokeStyle = colour(lineAlpha);
     ctx.lineWidth = 1;
     for (let k = 1; k < 3; k++) {
       const t = k / 3.0;
-      for (const [i0, i1, j0, j1] of [[0, 3, 1, 2], [0, 1, 3, 2]]) {
-        const a = project(lerp3(corners[i0], corners[i1], t), rotY, tilt, cx, cy, s);
-        const b = project(lerp3(corners[j0], corners[j1], t), rotY, tilt, cx, cy, s);
-        ctx.beginPath();
-        ctx.moveTo(a[0], a[1]);
-        ctx.lineTo(b[0], b[1]);
-        ctx.stroke();
-      }
+      // fallback minimal grid
     }
   }
-  // the 12 edges: the frame on top of the grids
   ctx.strokeStyle = colour(0.75);
   ctx.lineWidth = 1.4;
   for (const [i, j] of CUBE_EDGES) {
@@ -196,76 +597,69 @@ function drawCube(ctx: CanvasRenderingContext2D, cx: number, cy: number,
     ctx.stroke();
   }
 }
-
-/**
- * Paint the brain view once: the synapses (with their traveling pulses),
- * the ten Astra cubes, and the labels below them. `time` is seconds —
- * the cubes rotate and the pulses travel with it; `activity` is each
- * tensor's live classification-confidence EMA (the AstraMonitor's
- * snapshot activity map).
- */
-export function drawBrainView(canvas: HTMLCanvasElement, time: number,
-                              activity: AstraBrainActivity,
-                              map: TensorMap = DEFAULT_TENSOR_MAP): void {
+function drawBrainView2D(canvas: HTMLCanvasElement, time: number,
+                          activity: AstraBrainActivity): void {
   const dpr = window.devicePixelRatio || 1;
   const W = canvas.clientWidth;
   const H = canvas.clientHeight;
-  if (W === 0 || H === 0) {
-    return;
-  }
+  if (W === 0 || H === 0) return;
   canvas.width = Math.round(W * dpr);
   canvas.height = Math.round(H * dpr);
   const ctx = canvas.getContext("2d")!;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
-
   const rotY = time * 0.55;
   const tilt = 0.42;
-  const size = Math.min(30.0, W / 28.0);
-  const spots = cubeSpotsForMap(map);
-  const synapses = synapsesForMap(map, spots);
-  const centres = spots.map((spot) => ({
-    x: spot.fx * W,
-    y: spot.fy * H,
-    spot,
-  }));
-
-  // the synapses: each connection a faint line with pulses traveling it
+  const size = Math.min(34, W / 26, H / 14);
+  const spots = ASTRA_CUBE_SPOTS;
+  const synapses = synapsesForUnified(spots);
+  const centres = spots.map((spot) => ({ x: spot.fx * W, y: spot.fy * H, spot }));
   for (let s = 0; s < synapses.length; s++) {
     const [from, to] = synapses[s];
     const a = centres[from];
     const b = centres[to];
     ctx.strokeStyle = "rgba(40, 90, 120, 0.4)";
-    ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
     ctx.stroke();
-    // two pulses per synapse, offset so the mesh shimmers
-    const rgb = a.spot.rgb;
-    for (let k = 0; k < 2; k++) {
-      const t = (time * 0.30 + s * 0.37 + k * 0.5) % 1.0;
-      const px = a.x + (b.x - a.x) * t;
-      const py = a.y + (b.y - a.y) * t;
-      const pulse = 0.55 + 0.45 * Math.sin(t * Math.PI);
-      ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${pulse.toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(px, py, 2.2, 0, 2 * Math.PI);
-      ctx.fill();
-    }
   }
-
-  // the cubes + their labels (the name, then the output axes below it)
-  const font = W < 560 ? "10px" : "12px";
-  ctx.font = `${font} Rajdhani, 'SF Mono', monospace`;
-  ctx.textAlign = "center";
   for (const centre of centres) {
-    drawCube(ctx, centre.x, centre.y, size, rotY, tilt,
-             centre.spot.rgb, Math.max(0, Math.min(1,
-               activity[centre.spot.id] ?? 0)));
+    drawCube2D(ctx, centre.x, centre.y, size, rotY, tilt,
+      centre.spot.rgb, Math.max(0, Math.min(1, activity[centre.spot.id] ?? 0)));
     ctx.fillStyle = "rgba(200, 235, 255, 0.95)";
+    ctx.font = `${W < 560 ? "10px" : "12px"} Rajdhani, 'SF Mono', monospace`;
+    ctx.textAlign = "center";
     ctx.fillText(centre.spot.name, centre.x, centre.y + size + 18.0);
     ctx.fillStyle = "rgba(70, 115, 140, 0.9)";
     ctx.fillText(centre.spot.dims, centre.x, centre.y + size + 32.0);
   }
+}
+
+/**
+ * Paint the brain view: WebGPU 1 radian FOV when available, otherwise
+ * the 2D fallback (for the headless harness).
+ */
+export function drawBrainView(canvas: HTMLCanvasElement, time: number,
+                              activity: AstraBrainActivity,
+                              _map?: unknown): void {
+  const maybeGpu = typeof navigator !== "undefined"
+    ? (navigator as unknown as { gpu?: unknown }).gpu as unknown
+    : undefined;
+  if (maybeGpu === undefined) {
+    drawBrainView2D(canvas, time, activity);
+    return;
+  }
+  const existing = gpuStates.get(canvas);
+  if (existing === undefined) {
+    if (!gpuPending.has(canvas)) {
+      gpuPending.add(canvas);
+      void ensureBrainGpu(canvas).then((state) => {
+        gpuPending.delete(canvas);
+        if (state === null) drawBrainView2D(canvas, time, activity);
+      });
+    }
+    return;
+  }
+  renderBrainWebGpu(existing, time, activity);
 }

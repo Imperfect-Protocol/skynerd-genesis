@@ -59,7 +59,10 @@ import type { ControlMode } from "../learning/guardian.js";
 import { controlModeLabel } from "../learning/guardian.js";
 import { FlightInstruments } from "../learning/instruments.js";
 import { TRIM_SPEED } from "../learning/flight.js";
-import { drawBrainView } from "./boot-brain.js";
+import { drawBrainView, setBrainGpuDevice } from "./boot-brain.js";
+import {
+  UNIFIED_TENSOR_IDS, UNIFIED_TENSOR_SPECS,
+} from "./unified-tensor-view.js";
 import { preloadLessonWeights } from "./weights-store.js";
 import { ServoPolicy } from "../learning/servo-tensor.js";
 import type { Scene, SceneAircraft } from "./scene.js";
@@ -167,6 +170,7 @@ const sideWorlds: GpuWorldRenderer[] = [];
       if (gpuWorld === null) {
         return;
       }
+      setBrainGpuDevice(gpuWorld.gpuDevice);
       gpuTensorEngine = new GpuTensorEngine({
         device: gpuWorld.gpuDevice.device as unknown as WgpuDeviceLike,
       });
@@ -780,7 +784,8 @@ for (const button of tabButtons) {
  *  the drone the aircraft dropdown holds. */
 function aiSubject(): {
   view: TensorStateView | null;
-  subject: { aircraft: Aircraft; tick: number } | null;
+  subject: { aircraft: Aircraft; tick: number; missionName?: string;
+    phaseIndex?: number } | null;
   goalName: string;
   delta: HudDelta | null;
   key: string;
@@ -819,7 +824,8 @@ function aiSubject(): {
 /** Read-only Astra monitors, one per observed aircraft (kept small). */
 const astraMonitors = new Map<object, AstraMonitor>();
 function astraSnapshotFor(
-  subject: { aircraft: Aircraft; tick: number } | null,
+  subject: { aircraft: Aircraft; tick: number; missionName?: string;
+    phaseIndex?: number } | null,
 ): AstraSnapshot | null {
   if (subject === null) {
     return null;
@@ -835,7 +841,8 @@ function astraSnapshotFor(
       }
     }
   }
-  return monitor.update(subject.aircraft, subject.tick);
+  return monitor.update(subject.aircraft, subject.tick,
+    subject.missionName, subject.phaseIndex);
 }
 
 /** A class label split for display: the text, and the parenthetical
@@ -870,52 +877,22 @@ function astraTensorCell(tensor: AstraTensorView): string {
     `<div class="dom">${lines}</div></td>`;
 }
 
-/** The arbitration + learning cell: selected source, reason, agreement,
- *  hazard proposal and shadow-learning progress. */
-function astraArbiterCell(snapshot: AstraSnapshot): string {
-  const decision = snapshot.decision;
-  const hazard = `hazard: ${snapshot.intuition.hazardClass}`
-    + ` (${snapshot.intuition.severity})`
-    + (snapshot.intuition.recoveryProfile !== null
-      ? ` \u00b7 profile: ${snapshot.intuition.recoveryProfile}` : "");
-  const learning = `learning: ${snapshot.learning.mode}`
-    + ` \u00b7 proposed ${snapshot.learning.proposed}`
-    + ` \u00b7 weights ${snapshot.learning.weights}`
-    + (snapshot.learning.lastModulator !== null
-      ? ` \u00b7 mod ${snapshot.learning.lastModulator.toFixed(2)}` : "");
-  const constraints = decision.constraints.length > 0
-    ? `<div class="dom">constraints: ${esc(decision.constraints.join(", "))}</div>`
-    : "";
-  return `<td><div class="cls">${esc(decision.source)} \u00b7 `
-    + `${esc(decision.mode)}</div>`
-    + `<div class="dom">${esc(decision.reason)} \u00b7 agreement `
-    + `${esc(decision.agreement)}</div>`
-    + `<div class="dom">${esc(hazard)}</div>`
-    + `<div class="dom">${esc(learning)}</div>` + constraints + `</td>`;
-}
-
-/** The log's header: tick, arbiter/learning, then EVERY Astra tensor. */
+/** The log's header: tick, then every unified tensor. */
 const AI_TABLE_HEAD =
-  "<thead><tr><th>tick</th><th>arbiter / learning</th>" +
-  "<th>MissionTensor</th><th>IntuitionTensor</th><th>LocationTensor</th>" +
-  "<th>FlightTensor</th><th>EnergyTensor</th><th>ControlsTensor</th>" +
-  "<th>ManeuverTensor</th><th>ServoTensor</th>" +
-  "<th>ActuatorFeedbackTensor</th><th>ErrorTensor</th></tr></thead>";
+  "<thead><tr><th>tick</th>" +
+  UNIFIED_TENSOR_IDS.map((id) => `<th>${id}</th>`).join("") +
+  "</tr></thead>";
 
-/** One log row for one decision window of the Astra monitor. */
+/** One log row for one decision window of the unified monitor. */
 function astraRowCells(snapshot: AstraSnapshot): string {
-  return astraArbiterCell(snapshot)
-    + snapshot.tensors.map(astraTensorCell).join("");
+  return snapshot.tensors.map(astraTensorCell).join("");
 }
 
 /** The row's identity: qualitative state only (labels, not drifting
  *  shares), so a held state collapses into one row. */
 function astraRowKey(snapshot: AstraSnapshot): string {
-  const decision = snapshot.decision;
-  return `${decision.source}|${decision.mode}|${decision.reason}|`
-    + `${decision.agreement}|${decision.recoveryProfile ?? ""}|`
-    + snapshot.tensors.map((tensor) =>
-      `${tensor.id}:${tensor.lines.join(";")}`).join("|");
+  return snapshot.tensors.map((tensor) =>
+    `${tensor.id}:${tensor.lines.join(";")}`).join("|");
 }
 
 /** The tick cell: the current tick, and — once the row has spanned more
@@ -1481,6 +1458,66 @@ async function fetchJson(url: string): Promise<any> {
   return response.json();
 }
 
+/** Map old boot training rows into the unified tensor rows shown in the
+ *  pretrain dialog details table. */
+function unifiedBootRows(progress: {
+  rows: readonly BootPretrainRow[];
+  fraction: number;
+  done: boolean;
+}): BootPretrainRow[] {
+  const oldTensors = progress.rows.filter((row) => row.kind === "tensor");
+  const lessons = progress.rows.filter((row) => row.kind === "lesson");
+  const average = (rows: readonly BootPretrainRow[]): number | null => {
+    const values = rows.map((row) => row.accuracy)
+      .filter((value): value is number => value !== null);
+    return values.length === 0 ? null
+      : values.reduce((sum, value) => sum + value, 0) / values.length;
+  };
+  const tensorAccuracy = average(oldTensors) ?? progress.fraction;
+  const lessonAccuracy = average(lessons) ?? progress.fraction;
+  const maxOf = (rows: readonly BootPretrainRow[], key: "iteration" | "target" | "sample" | "samples"): number =>
+    rows.reduce((max, row) => Math.max(max, row[key]), 0);
+  const inputIds = new Set([
+    "FlightTensor", "LocationTensor", "EnergyTensor", "ControlsTensor",
+    "DeltaTensor",
+  ]);
+  const unifiedRows: BootPretrainRow[] = UNIFIED_TENSOR_SPECS.map((spec) => {
+    const input = inputIds.has(spec.id);
+    const source = input ? oldTensors : lessons;
+    return {
+      group: 0,
+      groupLabel: "UNIFIED TENSORS",
+      kind: "tensor",
+      label: spec.id,
+      detail: `${spec.role} · rank ${spec.rank} · shape ${spec.dims}`,
+      iteration: maxOf(source, "iteration"),
+      target: input ? maxOf(oldTensors, "target") : Math.max(1, maxOf(lessons, "target")),
+      sample: maxOf(source, "sample"),
+      samples: maxOf(source, "samples"),
+      accuracy: input ? tensorAccuracy : lessonAccuracy,
+      status: progress.done ? "done" : "training",
+    };
+  });
+  return [...unifiedRows, ...lessons];
+}
+
+/** Unified cube activity from the boot progress rows. */
+function unifiedBootActivity(progress: {
+  rows: readonly BootPretrainRow[];
+  fraction: number;
+}): Record<string, number> {
+  const rows = unifiedBootRows({
+    rows: progress.rows, fraction: progress.fraction, done: false,
+  });
+  const activity: Record<string, number> = {};
+  for (const spec of UNIFIED_TENSOR_SPECS) {
+    const row = rows.find((candidate) => candidate.label === spec.id);
+    activity[spec.id] = row?.accuracy ?? progress.fraction;
+  }
+  return activity;
+}
+
+
 /** The boot details' Stage A table — one row per backprop task: the
  *  tensor/task, the live epoch count and validation accuracy. Rendered
  *  as a real table (the dialog's own briefing sheet). */
@@ -1578,22 +1615,21 @@ async function bootTraining(): Promise<void> {
     // the cubes rotate and the synapses pulse while the tensors fill.
     await new Promise((resolve) => setTimeout(resolve, 0));
     const progress = await trainer.runChunk(14.0);
-    renderBootTable(progress.rows);
+    renderBootTable(unifiedBootRows(progress));
     els.bootFill.style.width = `${(progress.fraction * 100.0).toFixed(1)}%`;
     const accuracyLabel = `TOTAL ACCURACY `
       + `${(progress.totalAccuracy * 100.0).toFixed(1)}%`;
     els.bootFill.parentElement!.setAttribute("title", accuracyLabel);
     els.bootFill.parentElement!.setAttribute("aria-label", accuracyLabel);
-    // The ten cubes fill from a persistent activity EMA, as in the
-    // original classroom — now driven by the backprop classifiers'
-    // live validation accuracy.
-    for (const tensorId of Object.keys(progress.activity)) {
+    // The unified tensor cubes fill from the live training progress.
+    const unifiedActivity = unifiedBootActivity(progress);
+    for (const tensorId of UNIFIED_TENSOR_IDS) {
       const previous = bootActivity[tensorId] ?? 0.0;
       bootActivity[tensorId] = previous
-        + 0.05 * (progress.activity[tensorId] - previous);
+        + 0.05 * (unifiedActivity[tensorId] - previous);
     }
     drawBrainView(els.bootBrain, (performance.now() - t0) / 1000.0,
-                  bootActivity, trainer.tensorMap);
+                  bootActivity);
     iterations += 1;
     if (maxIterations !== null && iterations >= maxIterations) {
       trainer.finishNow();
