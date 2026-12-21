@@ -777,7 +777,14 @@ function drawPanel(): void {
   drawCockpitView(els.cockpitCanvas, title, view, [], foot,
                   els.cockpitTitle, els.cockpitFoot, gpuWorld,
                   els.lightCanvas, focal, els.glareCanvas);
-  drawControlsView(els.controlsCanvas, view);
+  const snapshot = astraSnapshotFor(aiSubject().subject);
+  drawControlsView(els.controlsCanvas, view, snapshot === null ? null : {
+    climb: snapshot.energy.climb,
+    descend: snapshot.energy.descend,
+    stall: snapshot.energy.stall,
+    spinLeft: snapshot.energy.spinLeft,
+    spinRight: snapshot.energy.spinRight,
+  });
   const centreW = els.cockpitCanvas.clientWidth;
   const sideW = els.worldCanvasL !== null
     ? els.worldCanvasL.clientWidth : 0;

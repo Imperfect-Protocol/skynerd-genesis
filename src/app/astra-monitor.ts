@@ -65,11 +65,20 @@ export interface AstraSeriesValue {
   readonly value: number;
 }
 
+export interface AstraEnergyView {
+  readonly climb: number;
+  readonly descend: number;
+  readonly stall: number;
+  readonly spinLeft: number;
+  readonly spinRight: number;
+}
+
 export interface AstraSnapshot {
   readonly decisionCount: number;
   readonly simTick: number;
   readonly decision: AstraDecisionView;
   readonly tensors: readonly AstraTensorView[];
+  readonly energy: AstraEnergyView;
   readonly activity: Readonly<Record<string, number>>;
   readonly learning: AstraLearningView;
   readonly pretrainedTasks: readonly string[];
@@ -524,6 +533,13 @@ export class AstraMonitor {
         recoveryProfile: emergency ? "emergency waypoints" : null,
       },
       tensors,
+      energy: {
+        climb: energy.channels["energy.climb"]![0] ?? 0,
+        descend: energy.channels["energy.descend"]![0] ?? 0,
+        stall: energy.channels["energy.stall"]![0] ?? 0,
+        spinLeft: energy.channels["energy.spin_left"]![0] ?? 0,
+        spinRight: energy.channels["energy.spin_right"]![0] ?? 0,
+      },
       activity,
       pretrainedTasks: this.pretrained?.tasks() ?? [],
       learning: {

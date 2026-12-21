@@ -1748,7 +1748,16 @@ function dashboardPath(ctx: CanvasRenderingContext2D,
   ctx.closePath();
 }
 
-export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView): void {
+export interface CockpitWarnings {
+  readonly climb: number;
+  readonly descend: number;
+  readonly stall: number;
+  readonly spinLeft: number;
+  readonly spinRight: number;
+}
+
+export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
+                                 warnings?: CockpitWarnings | null): void {
   const ctx = fitCanvas(canvas);
   const W = canvas.clientWidth;
   const H = canvas.clientHeight;
@@ -1952,6 +1961,36 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView): vo
   const revs = Math.max(0.0, Math.min(1.0, rpm / maxRpm));
   const barH = Math.max(10.0, Math.min(22.0, H * 0.30));
   const barY = midY - barH / 2;
+  // warning lights above the throttle bar: climb, descend, spin left,
+  // stall, spin right — brightness follows the energy value
+  const GREEN = [53, 208, 127] as const;
+  const DESCEND_BLUE = [80, 160, 255] as const;
+  const RED = [255, 80, 57] as const;
+  const AMBER = [255, 184, 74] as const;
+  const value = (v: number | undefined): number =>
+    Math.max(0, Math.min(1, v ?? 0));
+  const lights = [
+    { value: value(warnings?.climb), rgb: GREEN },
+    { value: value(warnings?.descend), rgb: DESCEND_BLUE },
+    { value: value(warnings?.spinLeft), rgb: AMBER },
+    { value: value(warnings?.stall), rgb: RED },
+    { value: value(warnings?.spinRight), rgb: AMBER },
+  ];
+  const lightGap = 4.0;
+  const lightW = Math.max(8.0, (rpmR - rpmL - 4 * lightGap) / 5);
+  const lightH = Math.max(6.0, Math.min(10.0, H * 0.07));
+  const lightY = Math.max(3.0, barY - lightH - 5.0);
+  for (let i = 0; i < lights.length; i++) {
+    const light = lights[i]!;
+    const lx = rpmL + i * (lightW + lightGap);
+    const strength = Math.max(0, Math.min(1, light.value));
+    ctx.fillStyle = "#0c1a26";
+    ctx.fillRect(lx, lightY, lightW, lightH);
+    ctx.fillStyle = rgbMix([0x14, 0x28, 0x3a], light.rgb, strength);
+    ctx.fillRect(lx + 1, lightY + 1, lightW - 2, lightH - 2);
+    ctx.strokeStyle = rgbMix([0x14, 0x28, 0x3a], light.rgb, strength);
+    ctx.strokeRect(lx + 0.5, lightY + 0.5, lightW - 1, lightH - 1);
+  }
   const SEGS = 14;
   const segW = (rpmR - rpmL) / SEGS;
   for (let i = 0; i < SEGS; i++) {
