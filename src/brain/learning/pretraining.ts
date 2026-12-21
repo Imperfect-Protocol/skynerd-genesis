@@ -18,6 +18,7 @@ import { type EpisodeId, episodeId }
 import {
   classificationMetrics, type ClassificationReport,
 } from "../evaluation/metrics.js";
+import { ELEMENT_VOCABULARY } from "../../learning/school.js";
 
 export const FEATURE_CHANNELS = [
   "pitch", "bank", "roll_rate", "pitch_rate", "yaw_rate", "airspeed",
@@ -34,7 +35,10 @@ export type PretrainTask =
   | "PitchClass"
   | "BankClass"
   | "AltitudeBand"
-  | "StallMargin";
+  | "StallMargin"
+  | "TactileClass"
+  | "GoalClass"
+  | "PhaseClass";
 
 export interface DatasetConfig {
   readonly task: PretrainTask;
@@ -77,6 +81,17 @@ export function featuresFromFrame(frame: SensorFrame): number[] {
     ? frame.value(name) / FEATURE_SCALES[name] : 0.0);
 }
 
+const TACTILE_DIRECTIONS = [
+  "pull", "push", "roll-left", "roll-right", "yaw-left", "yaw-right",
+] as const;
+const TACTILE_INTENSITIES = ["light", "moderate", "strong"] as const;
+const GOAL_VERTICALS = ["level", "climb", "descend"] as const;
+const GOAL_BANKS = [
+  "none", "left-light", "left-moderate", "left-steep",
+  "right-light", "right-moderate", "right-steep",
+] as const;
+const PHASE_BANDS = ["early", "mid", "late"] as const;
+
 export const TASK_LABELS: Readonly<Record<PretrainTask, readonly string[]>> = {
   PitchClass: ["strong nose-down", "nose-down", "slight down", "level",
     "slight up", "nose-up", "strong nose-up"],
@@ -87,7 +102,25 @@ export const TASK_LABELS: Readonly<Record<PretrainTask, readonly string[]>> = {
     "above 6000 ft"],
   StallMargin: ["comfortable", "reducing", "caution", "warning", "critical",
     "stalled"],
+  // 1 neutral + 6 directions × 3 intensity bands = 19 classes.
+  TactileClass: [
+    "neutral",
+    ...TACTILE_DIRECTIONS.flatMap((direction) =>
+      TACTILE_INTENSITIES.map((intensity) => `${direction}-${intensity}`)),
+  ],
+  // 3 vertical regimes × 7 bank regimes = 21 classes.
+  GoalClass: GOAL_VERTICALS.flatMap((vertical) =>
+    GOAL_BANKS.map((bank) => bank === "none"
+      ? vertical : `${vertical}-${bank}`)),
+  // 21 elements × 3 phase-progress bands = 63 classes.
+  PhaseClass: ELEMENT_VOCABULARY.flatMap((element) =>
+    PHASE_BANDS.map((band) => `${element}-${band}`)),
 };
+
+export const PHASE_BAND_TICKS = {
+  early: 20,   // < 0.1 s at 5 ms
+  mid: 200,    // < 1.0 s at 5 ms
+} as const;
 
 function taskLabel(task: PretrainTask, frame: SensorFrame,
                    profile: AircraftProfile): number {
@@ -109,6 +142,10 @@ function taskLabel(task: PretrainTask, frame: SensorFrame,
       // Simulator AoA truth is a LABEL ORACLE ONLY — never a feature.
       return nearestCentre(frame.truth?.alphaRad ?? 0.0,
         profile.stallMarginAoaCentresRad);
+    case "TactileClass":
+    case "GoalClass":
+    case "PhaseClass":
+      return 0;   // these tasks use lesson-demonstration datasets
   }
 }
 

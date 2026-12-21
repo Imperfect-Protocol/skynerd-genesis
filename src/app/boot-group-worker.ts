@@ -3,12 +3,12 @@
  * SHARED tensor buffer; it never owns those weights and uses no locks.
  * Its lesson heads are private to this group.
  */
-import { FEATURE_CHANNELS, TASK_LABELS }
-  from "../brain/learning/pretraining.js";
 import { SharedBrainWeights }
   from "../brain/learning/shared-weights.js";
 import { BootGroupRunner } from "./boot-group-runner.js";
-import { TASKS } from "./boot-curriculum.js";
+import { TASKS, taskInputSize, taskOutputSize }
+  from "./boot-curriculum.js";
+import { loadTensorMap } from "../brain/tensors/tensor-map.js";
 import {
   type BootWorkerInit, type BootWorkerProgress, type BootWorkerStop,
 } from "./boot-pretrain.js";
@@ -51,13 +51,16 @@ function loop(): void {
 self.onmessage = (event: MessageEvent<Incoming>): void => {
   const message = event.data;
   if (message.type === "init") {
+    const options = {
+      ...message.options,
+      tensorMap: loadTensorMap(message.options.tensorMap),
+    };
     const shared = new SharedBrainWeights(TASKS.map((spec) => ({
-      inputSize: FEATURE_CHANNELS.length,
-      hiddenSize: message.options.hiddenSize,
-      outputSize: TASK_LABELS[spec.task].length,
+      inputSize: taskInputSize(spec.task, options.tensorMap),
+      hiddenSize: options.hiddenSize,
+      outputSize: taskOutputSize(spec.task),
     })), message.buffer);
-    runner = new BootGroupRunner(message.group, shared, message.options,
-      false);
+    runner = new BootGroupRunner(message.group, shared, options, false);
     postProgress(true);
     loop();
     return;

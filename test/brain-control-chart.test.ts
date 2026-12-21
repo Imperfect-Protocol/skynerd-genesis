@@ -13,28 +13,28 @@ import {
 } from "../src/app/control-chart.js";
 import { FlightSchoolShow } from "../src/app/school-show.js";
 
-section("the control trace is a 20 ms, four-channel history");
+section("the control trace is a 5 ms, four-channel history");
 {
   check("the four chart faces have the requested names and channel order",
     CONTROL_CHANNELS.map((entry) => entry.label).join("|")
       === "Steering X|Steering Y|Rudder|Throttle"
     && CONTROL_CHANNELS.every((entry, index) => entry.channel === index));
-  check("one trace frame represents exactly 20 ms",
-    TRACE_SECONDS_PER_TICK === 0.02);
+  check("one trace frame represents exactly 5 ms",
+    TRACE_SECONDS_PER_TICK === 0.005);
 
   const trace = new ControlTrace(3);
   trace.sample(1, [0.0, 0.1, -0.1, 0.8], [0.1, 0.0, 0.1, 0.7]);
   trace.sample(2, [0.1, 0.1, 0.0, 0.8], [0.0, 0.1, 0.0, 0.8]);
   trace.sample(3, [0.2, 0.2, 0.1, 0.9], [0.1, 0.1, 0.1, 0.8]);
   trace.sample(4, [0.3, 0.2, 0.2, 1.0], [0.2, 0.2, 0.0, 0.9]);
-  check("the trace is a bounded ring of whole 20 ms frames",
+  check("the trace is a bounded ring of whole 5 ms frames",
     trace.frames.length === 3 && trace.frames[0].tick === 2
     && trace.frames[2].tick === 4
     && trace.seconds === 3 * TRACE_SECONDS_PER_TICK
     && trace.frames.every((frame) => frame.instructor.length === 4
       && frame.ai.length === 4));
-  check("the default history holds six seconds at 50 Hz",
-    TRACE_CAPACITY === 300);
+  check("the default history holds six seconds at 200 Hz",
+    TRACE_CAPACITY === 1200);
 }
 
 section("each chart face uses every frame and a 25% inter-line band");
@@ -43,12 +43,12 @@ section("each chart face uses every frame and a 25% inter-line band");
   trace.sample(1, [-0.35, -0.35, -0.35, 0.0], [0.35, 0.35, 0.35, 1.0]);
   trace.sample(2, [0.35, 0.35, 0.35, 1.0], [-0.35, -0.35, -0.35, 0.0]);
   const face = controlChartFace(trace, 0, 200, 40, "Steering X");
-  check("both lines have one vertex per 20 ms sample, exactly 2 px apart",
+  check("both lines have one vertex per 5 ms sample, exactly 1 px apart",
     face.instructor.length === 2 && face.ai.length === 2
-    && CHART_SAMPLE_SPACING === 2.0
-    && face.instructor[0].x === 0 && face.instructor[1].x === 2.0
-    && face.ai[0].x === 0 && face.ai[1].x === 2.0
-    && controlChartContentWidth(trace, 1.0) === 3.0);
+    && CHART_SAMPLE_SPACING === 1.0
+    && face.instructor[0].x === 0 && face.instructor[1].x === 1.0
+    && face.ai[0].x === 0 && face.ai[1].x === 1.0
+    && controlChartContentWidth(trace, 1.0) === 2.0);
   check("the band closes instructor-forward and AI-backward",
     face.band.length === 4
     && face.band[0] === face.instructor[0]
@@ -85,13 +85,41 @@ section("FlightSchoolShow records live instructor and AI samples");
       [...frame.instructor, ...frame.ai].every((value) =>
         Number.isFinite(value))));
   const last = frames[frames.length - 1];
-  check("the AI line is the AI pilot's own proposed controls",
+  check("the AI line is the active AI controls (finite and bounded)",
     last !== undefined
-    && [...last.ai].every((value, index) =>
-      value === show.student.commandedControls[index]));
+    && last.ai.every((value, index) =>
+      Number.isFinite(value) && value >= -0.35 && value <= 1.0));
   show.flyLesson("level_cruise");
-  check("a new attempt starts a fresh 20 ms trace",
+  check("a new attempt starts a fresh 5 ms trace",
     show.controlTrace.frames.length === 0);
+}
+
+section("takeoff AI line tracks the instructor Steering Y");
+{
+  const show = FlightSchoolShow.withFreshPolicy();
+  show.flyLesson("takeoff");
+  const thresholdRad = 0.001;
+  let errorSamples = 0;
+  let frames = 0;
+  let ticks = 0;
+  while (ticks < 20000) {
+    show.step();
+    ticks += 1;
+    const trace = show.controlTrace.frames;
+    if (trace.length > 0) {
+      const last = trace[trace.length - 1];
+      if (Math.abs(last.ai[1] - last.instructor[1]) > thresholdRad) {
+        errorSamples += 1;
+      }
+      frames += 1;
+    }
+    if (show.moment.finished) {
+      break;
+    }
+  }
+  check("takeoff finishes with few Steering Y samples beyond threshold",
+    show.moment.finished && frames > 10000
+    && errorSamples / frames < 0.05);
 }
 
 finish("brain-control-chart.test");

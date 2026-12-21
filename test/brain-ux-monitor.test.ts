@@ -9,22 +9,26 @@ import { ASTRA_CUBE_SPOTS } from "../src/app/boot-brain.js";
 import { SimulatorPlant, TRIM_COMMAND }
   from "../src/brain/adapters/simulator-adapter.js";
 import { episodeId } from "../src/brain/core/ids.js";
+import { DEFAULT_TENSOR_MAP, tensorShapeText }
+  from "../src/brain/tensors/tensor-map.js";
 
 const EXPECTED_TENSORS = [
   "MissionTensor", "IntuitionTensor", "LocationTensor", "FlightTensor",
   "EnergyTensor", "ControlsTensor", "ManeuverTensor", "ServoTensor",
   "ActuatorFeedbackTensor", "ErrorTensor",
 ];
+const BOOT_TENSORS = DEFAULT_TENSOR_MAP.config.tensors.map((t) => t.id);
 
-section("boot dialog brain view shows all ten Astra tensors");
+section("boot dialog brain view reflects the loaded tensor map");
 {
-  check("boot brain layout has one cube per Astra tensor",
-    ASTRA_CUBE_SPOTS.length === EXPECTED_TENSORS.length
-    && EXPECTED_TENSORS.every((id) =>
+  check("boot brain layout has one cube per configured tensor",
+    ASTRA_CUBE_SPOTS.length === BOOT_TENSORS.length
+    && BOOT_TENSORS.every((id) =>
       ASTRA_CUBE_SPOTS.some((spot) => spot.id === id)));
-  check("every boot cube has an output-axis dimension label",
-    ASTRA_CUBE_SPOTS.every((spot) => spot.dims.startsWith("\u2192")
-      && spot.dims.length > 1));
+  check("every boot cube shows its configured tensor shape",
+    ASTRA_CUBE_SPOTS.every((spot) =>
+      spot.dims === tensorShapeText(
+        DEFAULT_TENSOR_MAP.tensors[spot.id].axisSizes)));
 }
 
 section("AstraMonitor shows every tensor live without touching controls");
@@ -34,7 +38,7 @@ section("AstraMonitor shows every tensor live without touching controls");
   const monitor = new AstraMonitor();
   check("no snapshot before the first observation", monitor.latest() === null);
   let snapshot = null;
-  for (let tick = 0; tick < 60; tick++) {
+  for (let tick = 0; tick < 240; tick++) {
     plant.step(TRIM_COMMAND);
     const beforeActuators = [...plant.aircraft.surfacePositions];
     const beforeCommand = [...plant.aircraft.handCommands];
@@ -88,9 +92,9 @@ section("AstraMonitor shows every tensor live without touching controls");
     && finalSnapshot.learning.proposed >= 0);
   check("decisions advance only on decision windows",
     finalSnapshot.decisionCount === 6
-    && monitor.update(plant.aircraft, 55) === finalSnapshot
-    && monitor.update(plant.aircraft, 59) === finalSnapshot);
-  const next = monitor.update(plant.aircraft, 60);
+    && monitor.update(plant.aircraft, 235) === finalSnapshot
+    && monitor.update(plant.aircraft, 239) === finalSnapshot);
+  const next = monitor.update(plant.aircraft, 240);
   check("next decision window produces a new snapshot",
     next !== null && next.decisionCount === 7);
   check("per-tensor activity EMA present and bounded",

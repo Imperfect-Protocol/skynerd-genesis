@@ -26,6 +26,134 @@
 - Design white paper: `docs/papers/gpu-tensor-inference.md`; ADR:
   `docs/adr/ADR-010-queued-pipelined-gpu-tensor-inference.md`.
 
+## Takeoff recording + saved initial weights
+
+- `weights/takeoff-pattern-policy.csv` is the canonical saved weights
+  file (`src/brain/learning/pattern-policy-csv.ts`): metadata comments
+  plus `element,output,term,index,value` rows for every bias and weight.
+  `src/app/weights-store.ts` preloads it (Node sync via fs; browser via
+  fetch from `/weights/...csv`); `takeoff-pattern-brain.ts` and
+  `boot-curriculum.ts` both read this CSV. Vite copies `weights/` into
+  `dist/weights/` and the dev/standalone servers serve `.csv`.
+
+- Added `tools/takeoff-record.mjs`: runs the complete takeoff lesson
+  (runway -> rotate -> climb -> level off at 1000 ft) at 5 ms, records
+  Instructor vs AI Steering Y to
+  `experiments/results/takeoff-steering-y.csv`, writes a summary report
+  to `experiments/results/takeoff-instructor-vs-ai-report.json`, and
+  saves the trained deltified policy snapshot to
+  `weights/takeoff-pattern-policy.csv`.
+- `PatternPolicy.snapshot()` / `restore()` / `fromSnapshot()` added;
+  `boot-curriculum.ts` restores the CSV checkpoint as the initial
+  weights for the takeoff lesson head (when its tensor-map hash and
+  dimensions match), then pretraining continues on top of it. The CSV
+  is preloaded at app startup (`src/app/weights-store.ts`) for both the
+  boot dialog and the live UX control chart.
+- Training target is the instructor's **raw control decision** from the
+  inputs at each tick (`LessonSample.rawControls`), not the hand-eased
+  trajectory. `LiveLessonPatternBrain` feeds the raw decision through
+  the force-input `ImpulseServo` (rate-limited, zero force holds) to get
+  the applied lever. `tools/takeoff-record.mjs` now runs the policy on
+  its own (Solo:AI), collects own-flight input samples with the
+  instructor's expected raw actions, compares applied Steering Y with
+  the instructor twin at every 5 ms tick, and retrains until close
+  enough (`errorFraction <= 0.03`, mean <= 0.001 rad, max <= 0.015 rad,
+  lesson completed). The saved checkpoint is the best self-run result.
+- Latest self-run result: lesson completed in 15,960 ticks (79.8 s),
+  Steering Y error fraction **2.77%** at 0.001 rad, mean absolute error
+  **0.000079 rad**, max **0.00969 rad**; open-loop Pair:Instructor error
+  fraction **3.24%**, mean 0.000098 rad, max 0.00392 rad.
+- `tools/takeoff-plot.mjs` renders the recorded self-run CSV to
+  `experiments/results/takeoff-steering-y.svg` and `.html`.
+- Deviation metric: no mean-normalized accuracy; each sample is an error
+  only when `|AI - Instructor| > thresholdRad` (default 0.001 rad),
+  otherwise ignored. Report records `errorSamples`, `errorFraction`,
+  `peakCount`, contiguous peaks, self-run history and open-loop check.
+- Real cause fixed: the level-off pitch-capture branch was stateless and
+  chattered at the `|rateQ| > 0.02` boundary (raw elevator toggled
+  ±0.07 rad every 8 ticks, producing a 0.08 s triangle limit cycle and
+  34 of the 43 peaks). `PhaseCursor.captureDone` now latches the
+  one-way handoff into normal hold and is exposed as a mode context
+  feature so the policy can separate capture from normal hold.
+- `PatternPolicy.fitLeastSquares()` solves the same input->expected
+  output backprop objective per element bank for fast initial/self-run
+  fits. Hebbian mistake rule remains: `trainBatch` accepts
+  `mistakeThreshold`/`mistakeRate`; mistake samples pair active delta
+  features with the desired outcome and depress the mistaken firing
+  (dormant channels contribute zero), while Adam backprop sets the
+  update quantity. `trainMistakes()` provides mistake-only correction.
+  `test/brain-hybrid-pretrain.test.ts` covers active-delta wiring,
+  dormant-channel silence and exact least-squares fit.
+- UX wiring: `FlightSchoolShow` loads the takeoff CSV into a
+  `LiveLessonPatternBrain` (`src/app/takeoff-pattern-brain.ts`) and
+  passes it to `SoloFlight`; the AI line on the control chart is the
+  servo-applied deltified policy output, and when the AI holds the
+  controls those outputs drive the machine.
+
+## Tensor-map training sets for tactile / goal / phase
+
+- Added `src/app/tensor-map-training.ts` (`buildTensorMapTrainingSet`)
+  deriving labelled datasets from instructor demonstration trajectories:
+  - `TactileClass` (`TactileTensor`, 3 tactile features -> 7 classes)
+  - `GoalClass` (`GoalTensor`, 6 desired channels -> 7 goal regimes)
+  - `PhaseClass` (`PhaseTensor`, deltified pattern -> 21 element/phase
+    classes)
+- `tools/tensor-map-pretrain.mjs` demonstrates pretraining one
+  `MlpClassifier` per task.
+- Boot pretraining now includes all 7 Stage A tasks: InstrumentTensor
+  (Pitch/Bank/Altitude/Stall), TactileTensor (TactileClass), GoalTensor
+  (GoalClass), PhaseTensor (PhaseClass); each has its own input width,
+  labels, shared-weight region and non-zero sample progress in the
+  pretrain table. Test: `test/brain-tensor-map-training.test.ts`.
+- Full suite: **821 checks passed, 0 failed**.
+
+## 5 ms sampling overhaul
+
+- School/learning clock moved from 50 Hz (20 ms) to 200 Hz (5 ms):
+  `SCHOOL_DT = 1/200`, `DECISION_EVERY = 40` (decision window remains
+  0.2 s), school/mission tick thresholds scaled ×4, pitch-integral
+  update uses `SCHOOL_DT`, `classifyOutcome` takes dt.
+- UI clocks: main fixed-dt 0.005, school-show/waves-show 1/200,
+  control trace 5 ms (capacity 1200), AstraMonitor dt/decision window
+  0.005 / 40 ticks, lesson sampling `SAMPLE_INTERVAL_MS = 5`.
+- Comprehensive e2e still passes at 5 ms (96k samples; controls
+  99.72/99.71/99.83/99.68%, instruments 99.57–99.82%).
+
+## Takeoff tensor-map search — best found variant
+
+- Fuzzed absolute, raw-demand and impulse output modes with/without
+  previous-control feedback; hill-climbed the best map.
+- Best map saved at `config/learning/tensor-map-takeoff-best.json`:
+  `pattern_internal` 60 delta terms (10 cross channels, 13 temporal,
+  `alt-vsi`/`vsi-alt` cross-time pairs) + 1 goal delta (`pitch-goal_pitch`)
+  = 61 delta terms; previous-control feedback appended; absolute policy.
+- Best takeoff alignment found (60 passes × 40 epochs, lr 0.02, seed 3):
+  **min 99.9690%, mean 99.9832%**
+  - Steering X 99.994%, Steering Y 99.969%, Rudder 99.993%,
+    Throttle 99.976%
+  - max normalized errors: 0.0083 / 0.0225 / 0.0086 / 0.0104
+- More passes oscillate (80 passes dropped to 99.907%); raw-demand mode
+  improved throttle to 99.95% but hurt Steering Y; direct impulse mode
+  remained poor (min ~89.7%).
+
+## Force-input impulse servo (ADR-012)
+
+- Added `src/brain/learning/impulse-servo.ts`: force demand in [-1,1]
+  integrates at bounded surface/throttle rates, zero force holds the
+  lever, external `disturb()` models wind/tactile yoke movement.
+- Tensor map JSON gained an `actuator` block (`outputSemantics: "force"`,
+  `integration: "rate_limited"`, `holdOnZero: true`,
+  `tactileFeedback: "delta"`, max surface/throttle rates).
+- Takeoff design trials (paper §5.2): absolute pattern 99.75% Steering Y;
+  direct linear impulse target 88.58%; raw-demand + rate-limited force
+  servo 99.853% Steering Y / 99.90% throttle (best current).
+- Tests: `test/brain-impulse-servo.test.ts` (hold on zero, pull/push
+  integration, limits, tactile disturbance correction) + actuator map
+  check. Full suite: **818 checks passed, 0 failed**.
+- UX chart note: `FlightSchoolShow` still flies the legacy
+  `AiPilot`/`ServoPolicy` path, which springs toward neutral and updates
+  at 5 Hz; the new tensor map/impulse path is not wired into the UX yet.
+
 ## Configurable tensor map (ADR-011)
 
 - Added `config/learning/tensor-map-default.json` declaring inputs

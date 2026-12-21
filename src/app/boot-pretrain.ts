@@ -16,9 +16,7 @@
  * Only the person's DONE press freezes the checkpoints into the
  * `PretrainedBrain` transplanted into the live Astra stack.
  */
-import {
-  FEATURE_CHANNELS, TASK_LABELS,
-} from "../brain/learning/pretraining.js";
+import { FEATURE_CHANNELS } from "../brain/learning/pretraining.js";
 import { SharedBrainWeights } from "../brain/learning/shared-weights.js";
 import {
   PretrainedBrain, type PretrainedModelEntry,
@@ -26,8 +24,8 @@ import {
 import { PRETRAIN_GROUPS } from "./boot-groups.js";
 import { BootGroupRunner } from "./boot-group-runner.js";
 import {
-  ALL_TENSORS, TASKS, buildTensorRunners, defaultOptions,
-  initialGroupRows, makeSchool, totalAccuracyOf,
+  TASKS, buildTensorRunners, defaultOptions, initialGroupRows,
+  makeSchool, taskInputSize, taskOutputSize, tensorIdsOf, totalAccuracyOf,
   type BootGroupSnapshot, type BootPretrainOptions,
   type BootPretrainRow, type BootPretrainTaskReport, type LessonE2EReport,
   type LessonEvaluation, type RunningTask,
@@ -56,7 +54,11 @@ export interface BootPretrainProgress {
 export interface BootWorkerInit {
   readonly type: "init";
   readonly group: number;
-  readonly options: Required<BootPretrainOptions>;
+  /** Serializable options: tensorMap is posted as its plain JSON config
+   *  (methods are reconstructed inside the worker). */
+  readonly options: Omit<Required<BootPretrainOptions>, "tensorMap"> & {
+    readonly tensorMap: unknown;
+  };
   readonly buffer: SharedArrayBuffer;
 }
 
@@ -103,9 +105,9 @@ export class BootPretrainer {
     this.epochs = this.options.epochs;
     this.tensorIterations = this.options.tensorIterations;
     this.shared = new SharedBrainWeights(TASKS.map((spec) => ({
-      inputSize: FEATURE_CHANNELS.length,
+      inputSize: taskInputSize(spec.task, this.options.tensorMap),
       hiddenSize: this.options.hiddenSize,
-      outputSize: TASK_LABELS[spec.task].length,
+      outputSize: taskOutputSize(spec.task),
     })));
     // The host seeds the ONE buffer. Everything after this attaches to
     // the same cells without reinitialising them.
@@ -129,11 +131,20 @@ export class BootPretrainer {
         }
       };
       worker.postMessage({
-        type: "init", group, options: this.options,
+        type: "init", group,
+        options: {
+          ...this.options,
+          tensorMap: this.options.tensorMap.config,
+        },
         buffer: this.shared.buffer,
       });
       (this.workers as BootWorkerHandle[]).push(worker);
     }
+  }
+
+  /** Loaded tensor-map configuration used by the boot dialog. */
+  get tensorMap() {
+    return this.options.tensorMap;
   }
 
   /** The classroom is endless: only the person's DONE press ends it. */
@@ -254,7 +265,7 @@ export class BootPretrainer {
     for (let group = 0; group < PRETRAIN_GROUPS.length; group++) {
       const snapshot = this.snapshots.get(group);
       const fallback = initialGroupRows(group, this.options.epochs,
-        this.stopped ? "done" : "training");
+        this.stopped ? "done" : "training", this.options.tensorMap);
       const groupRows = snapshot?.rows ?? fallback;
       rows.push(...groupRows.map((row) => this.stopped
         ? { ...row, status: "done" as const } : row));
@@ -262,7 +273,7 @@ export class BootPretrainer {
     const totalAccuracy = totalAccuracyOf(rows);
     const fraction = totalAccuracy;
     const activity: Record<string, number> = {};
-    for (const tensorId of ALL_TENSORS) {
+    for (const tensorId of tensorIdsOf(this.options.tensorMap)) {
       activity[tensorId] = 0.85 * fraction;
     }
     for (const runner of this.runners) {

@@ -10,7 +10,7 @@
  */
 import {
   FlightSchool, SoloFlight, InstructorTwin, gradeName, DECISION_EVERY,
-  type Lesson, type GoalReportRow, RNG0_STATE, RNG0_INC,
+  SCHOOL_DT, type Lesson, type GoalReportRow, RNG0_STATE, RNG0_INC,
 } from "../learning/school.js";
 import { FlightInstruments } from "../learning/instruments.js";
 import { ServoPolicy } from "../learning/servo-tensor.js";
@@ -24,6 +24,7 @@ import { hudDelta, readoutOf, type HudDelta } from "./hud-delta.js";
 import type { ControlMode } from "../learning/guardian.js";
 import { controlModeLabel } from "../learning/guardian.js";
 import { ControlTrace } from "./control-trace.js";
+import { makeTakeoffPatternBrain } from "./takeoff-pattern-brain.js";
 
 const TRAIL_CAP = 1200;
 
@@ -82,7 +83,7 @@ export const GOAL_PHRASES: Record<string, string> = {
  * holding the finished result before the next one. */
 export type ShowStage = "flight" | "hold";
 
-const DT = 1.0 / 50.0;
+const DT = SCHOOL_DT;
 /** Once a flight is done, the result shows this long before the next
  * attempt begins. */
 const HOLD_S = 3.0;
@@ -182,9 +183,11 @@ export class FlightSchoolShow {
   private startFlight(): void {
     this.controlTrace.clear();
     const twin = new InstructorTwin(this.lesson);
+    const patternBrain = this.lesson.name === "takeoff"
+      ? makeTakeoffPatternBrain() : null;
     this.flight = new SoloFlight(this.school, this.lesson, this.student,
                                  this.rng, this.demoEpoch++,
-                                 this.controlsMode, twin);
+                                 this.controlsMode, twin, patternBrain ?? undefined);
     this.entry = this.scene.replace(this.entry, {
       label: "Aircraft",
       aircraft: this.flight.aircraft,
@@ -244,7 +247,7 @@ export class FlightSchoolShow {
     return this.flight === null ? null : this.flight.stateView();
   }
 
-  /** The AI State chart's 20 ms instructor/AI lever history. Fresh
+  /** The AI State chart's 5 ms instructor/AI lever history. Fresh
    *  per attempt; read-only to the chart. */
   readonly controlTrace = new ControlTrace();
 
@@ -329,7 +332,7 @@ export class FlightSchoolShow {
   }
 
   /**
-   * Advance by one 50 Hz tick — real time, every flight rendered as it
+   * Advance by one 200 Hz tick — real time, every flight rendered as it
    * flies, no shortcuts. The attempt flies until the machine lands or
    * its plan completes; the result holds a moment; the next attempt
    * begins (endlessly — the classroom never stops).
@@ -338,7 +341,7 @@ export class FlightSchoolShow {
     if (this.flight !== null) {
       const flight = this.flight;
       const alive = flight.step();
-      // One vertex per 20 ms simulation tick, for BOTH hands — even on
+      // One vertex per 5 ms simulation tick, for BOTH hands — even on
       // the attempt's final tick, so the chart ends where the flight did.
       this.controlTrace.sample(flight.tick, flight.instructorControls,
         flight.aiControls);

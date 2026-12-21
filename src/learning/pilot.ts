@@ -51,9 +51,9 @@ import type { SenseReading } from "./instruments.js";
 const RECOVERY_WINDOWS = Math.round(RECOVERY_HOLD_S * 5.0);
 
 /** The AI's own cadence when a caller does not say: 5 Hz, the frozen
- *  protocol's decision clock (school.ts's DECISION_EVERY is 10 ticks
- *  at 50 Hz — the same number; pilot.ts cannot import the school). */
-const DEFAULT_DECISION_EVERY = 10;
+ *  protocol's decision clock (school.ts's DECISION_EVERY is 40 ticks
+ *  at 200 Hz — the same number; pilot.ts cannot import the school). */
+const DEFAULT_DECISION_EVERY = 40;
 
 /**
  * The instructor's hand: eases commanded deflections toward the raw
@@ -241,7 +241,7 @@ export interface AiPilotOptions {
   /** The AI's own dice — the network's per-tensor streams and the
    *  exploration draw all come from here, deterministically. */
   readonly seedRng: NumpyPcg64;
-  /** Decision windows per decision (10 ticks at 50 Hz = the frozen
+  /** Decision windows per decision (40 ticks at 200 Hz = the frozen
    *  5 Hz protocol). */
   readonly decisionEvery?: number;
   /** The hands-off reflex between windows (the stick springs toward
@@ -317,7 +317,7 @@ export class AiPilot implements Pilot {
   private lastDecision: NetworkDecision | null = null;
   private lastChoices: Int32Array | null = null;
   /** The AI's own proposed levers, held between its 5 Hz decisions —
-   *  the AI line of the 20 ms control trace. */
+   *  the AI line of the 5 ms control trace. */
   private commanded: Float64Array | null = null;
   /** Whether the AI's own hands are on the levers — the pair
    *  controllers tell it (the instructor's hands mean the AI's
@@ -621,7 +621,7 @@ export class AiPilot implements Pilot {
     return this.lastChoices;
   }
 
-  /** The AI's own proposed lever targets, for the 20 ms trace. A copy:
+  /** The AI's own proposed lever targets, for the 5 ms trace. A copy:
    *  the AI's state stays its own business. */
   get commandedControls(): Float64Array {
     return this.commanded === null

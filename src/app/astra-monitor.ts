@@ -211,7 +211,7 @@ export class AstraMonitor {
       learningRate: 0.1,
       eligibility: { shortTauS: 0.5, longTauS: 2.0 },
       bounds: { minWeight: -5.0, maxWeight: 5.0, initialWeight: 0.0 },
-      dt: 0.02,
+      dt: 0.005,
       tauSelect: "long",
     }, "shadow");
     this.activeFeatures = new ActiveFeatureSet({ maxActive: 4,
@@ -234,7 +234,7 @@ export class AstraMonitor {
       return this.snapshot;
     }
     const firstObservation = this.snapshot === null;
-    if (!firstObservation && tick - this.lastDecisionTick < 10) {
+    if (!firstObservation && tick - this.lastDecisionTick < 40) {
       return this.snapshot;
     }
     if (tick < this.lastDecisionTick) {
@@ -247,7 +247,7 @@ export class AstraMonitor {
     // sideslip / load channels so Energy and Maneuver tensors populate;
     // force-sensor channels remain absent (ControlsTensor shows unknown).
     const frame = observeAircraft(aircraft, this.world, this.episode,
-      frameId(`ui-frame-${tick}`), tick, 0.02,
+      frameId(`ui-frame-${tick}`), tick, 0.005,
       { syntheticAerodynamicChannels: true });
     const pretrained = this.pretrained ?? undefined;
     const loc = this.location.observe(frame, frameId(`ui-${tick}:loc`), {},
@@ -314,7 +314,7 @@ export class AstraMonitor {
       const outcome = this.evaluator.evaluate({
         episodeId: this.episode,
         decisionId: this.previousReference.decisionId,
-        windowStartTick: Math.max(0, tick - 10),
+        windowStartTick: Math.max(0, tick - 40),
         windowEndTick: tick,
         before: this.previousFrame,
         after: frame,

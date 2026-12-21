@@ -550,13 +550,14 @@ export type EpisodeOutcomeName = typeof EpisodeOutcome[keyof typeof EpisodeOutco
  * (The Python signature takes an unused `elapsed` — kept for parity.)
  */
 export function classifyOutcome(body: RigidBody, world: World, _elapsed: number,
-                                stallSpeed = 4.0, slowLimit = 1.5): string | null {
+                                stallSpeed = 4.0, slowLimit = 1.5,
+                                dt = 0.02): string | null {
   const ground = world.terrainHeight(body.position.x, body.position.y);
   if (body.position.z <= ground + 1.0) {
     return EpisodeOutcome.CRASHED;
   }
   if (body.velocity.length() < stallSpeed) {
-    body.slowSeconds += 0.02;
+    body.slowSeconds += dt;
     if (body.slowSeconds >= slowLimit) {
       return EpisodeOutcome.STALLED;
     }

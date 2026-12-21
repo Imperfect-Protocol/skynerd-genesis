@@ -62,6 +62,15 @@ export interface TensorMapOutput {
   readonly limit: readonly [number, number];
 }
 
+export interface TensorMapActuatorConfig {
+  readonly outputSemantics: "force" | "position";
+  readonly integration: "rate_limited" | "direct";
+  readonly holdOnZero: boolean;
+  readonly maxSurfaceRateRadS: number;
+  readonly maxThrottleRatePerS: number;
+  readonly tactileFeedback: "delta";
+}
+
 export interface TensorMapTemporalCrossSpec {
   readonly left: readonly string[];
   readonly right: readonly string[];
@@ -108,9 +117,18 @@ export interface TensorMapConfig {
   readonly description?: string;
   readonly inputs: TensorMapInputs;
   readonly outputs: readonly TensorMapOutput[];
+  readonly actuator?: TensorMapActuatorConfig;
   readonly deltaBanks: Readonly<Record<string, TensorMapDeltaBankConfig>>;
   readonly tensors: readonly TensorMapTensorSpec[];
   readonly connections: readonly TensorMapConnectionSpec[];
+}
+
+/** Display shape: a rank-1 tensor is shown as N×1 (column vector). */
+export function tensorShapeText(axisSizes: readonly number[]): string {
+  if (axisSizes.length === 1) {
+    return `${axisSizes[0]}\u00d71`;
+  }
+  return axisSizes.join("\u00d7");
 }
 
 export interface TensorMapBank {
@@ -130,6 +148,7 @@ export interface TensorMap {
   readonly config: TensorMapConfig;
   readonly inputs: TensorMapInputs;
   readonly outputs: readonly TensorMapOutput[];
+  readonly actuator: TensorMapActuatorConfig;
   readonly banks: Readonly<Record<string, TensorMapBank>>;
   readonly tensors: Readonly<Record<string, TensorMapTensor>>;
   readonly connections: readonly TensorMapConnectionSpec[];
@@ -158,6 +177,15 @@ function optionalString(container: Record<string, unknown>, key: string,
   }
   if (typeof value !== "string" || value.length === 0) {
     throw new TensorMapError(`${path}.${key} must be a non-empty string`);
+  }
+  return value;
+}
+
+function requireBoolean(container: Record<string, unknown>, key: string,
+                        path: string): boolean {
+  const value = container[key];
+  if (typeof value !== "boolean") {
+    throw new TensorMapError(`${path}.${key} must be boolean`);
   }
   return value;
 }
@@ -280,6 +308,48 @@ function parsePhaseInput(raw: unknown, path: string): TensorMapPhaseInput {
     kind: "categorical",
     source: requireString(raw, "source", path),
     labels,
+  };
+}
+
+function parseActuator(raw: unknown): TensorMapActuatorConfig {
+  if (raw === undefined) {
+    return {
+      outputSemantics: "force",
+      integration: "rate_limited",
+      holdOnZero: true,
+      maxSurfaceRateRadS: 0.25,
+      maxThrottleRatePerS: 0.25,
+      tactileFeedback: "delta",
+    };
+  }
+  if (!isObject(raw)) {
+    throw new TensorMapError("actuator must be an object");
+  }
+  const outputSemantics = requireString(raw, "outputSemantics", "actuator");
+  if (outputSemantics !== "force" && outputSemantics !== "position") {
+    throw new TensorMapError(
+      "actuator.outputSemantics must be force | position");
+  }
+  const integration = requireString(raw, "integration", "actuator");
+  if (integration !== "rate_limited" && integration !== "direct") {
+    throw new TensorMapError(
+      "actuator.integration must be rate_limited | direct");
+  }
+  if (raw.tactileFeedback !== "delta") {
+    throw new TensorMapError("actuator.tactileFeedback must be delta");
+  }
+  const holdOnZero = requireBoolean(raw, "holdOnZero", "actuator");
+  const maxSurfaceRateRadS = requireNumber(raw, "maxSurfaceRateRadS",
+    "actuator");
+  const maxThrottleRatePerS = requireNumber(raw, "maxThrottleRatePerS",
+    "actuator");
+  if (!(maxSurfaceRateRadS > 0) || !(maxThrottleRatePerS > 0)) {
+    throw new TensorMapError("actuator rates must be positive");
+  }
+  return {
+    outputSemantics, integration, holdOnZero,
+    maxSurfaceRateRadS, maxThrottleRatePerS,
+    tactileFeedback: "delta",
   };
 }
 
@@ -423,6 +493,7 @@ export function loadTensorMap(raw: unknown): TensorMap {
     phase: parsePhaseInput(inputsRaw.phase, "inputs.phase"),
   };
   const outputs = parseOutputs(raw.outputs);
+  const actuator = parseActuator(raw.actuator);
   const banks = parseDeltaBanks(raw.deltaBanks);
 
   const channelIds = new Set<string>([
@@ -614,13 +685,13 @@ export function loadTensorMap(raw: unknown): TensorMap {
   const config: TensorMapConfig = {
     version,
     description: optionalString(raw, "description", "tensor-map"),
-    inputs, outputs, deltaBanks: Object.fromEntries(
+    inputs, outputs, actuator, deltaBanks: Object.fromEntries(
       Object.entries(banks).map(([id, bank]) => [id, bank.config])),
     tensors: Object.values(tensors).map((tensor) => tensor.spec),
     connections,
   };
   const map: TensorMap = {
-    version, config, inputs, outputs, banks, tensors, connections,
+    version, config, inputs, outputs, actuator, banks, tensors, connections,
     bank(id: string): TensorMapBank {
       const found = banks[id];
       if (found === undefined) {

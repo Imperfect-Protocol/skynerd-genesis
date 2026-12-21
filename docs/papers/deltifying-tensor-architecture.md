@@ -285,17 +285,17 @@ declares input axes as `SensorFrame.<channel>` references and output axes
 
 ### 3.1 Sampling clock
 
-The simulator physics clock is fixed at
+The school/learning physics clock is fixed at
 
 $$
-\Delta t = \frac{1}{50}\ \mathrm{s} = 20\ \mathrm{ms}.
+\Delta t = \frac{1}{200}\ \mathrm{s} = 5\ \mathrm{ms}.
 $$
 
-Each lesson sample is one 20 ms transition. The exported constant
-`SAMPLE_INTERVAL_MS = 20` documents this. The delta architecture accepts
-arbitrary integer lag ticks $\ell$, so a 2 ms cadence is possible once the
-physics clock is changed and its golden baseline is re-frozen; the current
-golden physics contract is 50 Hz.
+Each lesson sample is one 5 ms transition. The exported constant
+`SAMPLE_INTERVAL_MS = 5` documents this. The decision window remains
+0.2 s (40 ticks at 200 Hz), while every instrument/control sample is
+recorded at 5 ms so the deltified policy sees the servo transients that
+were aliased at 20 ms.
 
 ### 3.2 Channel sets
 
@@ -623,6 +623,67 @@ $$
 $$
 
 Weights are clamped to $[-8,8]$.
+
+### 5.1 Force-input servo semantics and tactile correction
+
+The brain's outputs are **force/impulse demands**, not absolute lever
+positions. The servo integrates a bounded force into the yoke/rudder/
+throttle position:
+
+$$
+u_t = \operatorname{clip}\!\left(
+u_{t-1} + \operatorname{clip}(f_t, -1, 1) \odot r \odot \Delta t,\;
+L,\; H
+\right),
+$$
+
+where $f_t$ is the brain's four-channel force demand, $r$ contains the
+surface and throttle rates, and $[L,H]$ are the mechanical limits.
+Consequences:
+
+- **Zero force holds**: $f_t = 0 \Rightarrow u_t = u_{t-1}$. No difference
+  means no new impulse; the yoke does not spring back to neutral.
+- **Pull/push are impulses**: a pull demand moves the lever up at the
+  bounded rate and it stays pulled until an opposite push demand arrives.
+- **Tactile disturbances are differences**: if wind moves the yoke by
+  $\delta_{\text{wind}}$, the lever changes externally
+  ($u'_t = u_t + \delta_{\text{wind}}$) and the temporal tactile delta
+  $\Delta_{\text{tactile}}(t) = \mathrm{tactile}(t) -
+  \mathrm{tactile}(t-1)$ becomes non-zero. The brain responds with a
+  corrective pull force.
+
+The tensor map records this in its `actuator` block:
+`outputSemantics: "force"`, `integration: "rate_limited"`,
+`holdOnZero: true`, `tactileFeedback: "delta"`. The implementation is
+`src/brain/learning/impulse-servo.ts` (`ImpulseServo`).
+
+### 5.2 Takeoff design trials
+
+We compared candidate output/feature designs on the instructor takeoff
+trajectory (4038 ticks, normalized accuracy = $1 - \text{MAE}/2$):
+
+| Design | Steering X | Steering Y | Rudder | Throttle |
+|---|---:|---:|---:|---:|
+| A: absolute policy, current deltas | 99.9845% | 99.7471% | 99.9482% | 99.7469% |
+| B: direct impulse target + linear policy + integration | 91.3883% | 88.5838% | 98.4647% | 89.2545% |
+| D: raw target demand + force-integrated servo, prev controls feature | 99.9631% | 99.8531% | 99.9779% | 99.9004% |
+| E: raw target demand + force-integrated servo, pattern only | 99.9846% | 99.7642% | 99.9482% | 99.8887% |
+| F: direct impulse target, pattern only | 97.9126% | 78.1975% | 85.6011% | 88.2002% |
+
+Findings:
+
+1. Directly training a linear policy on the clipped impulse target fails
+   because the instructor hand output is piecewise-saturated; the linear
+   map averages opposite saturated steps and integration accumulates the
+   error.
+2. Predicting a **raw desired demand** and letting a rate-limited force
+   servo integrate it is the best current design (D), and it naturally
+   provides hold-on-zero and tactile correction.
+3. The remaining Steering Y miss is concentrated at element transitions
+   and the nonlinear level-off capture branch; the next redesign step is
+   to separate the "what" (goal-delta mode selection) from the "how"
+   (internal-delta force shaping) and include the current servo/lever
+   state as a difference from the desired/neutral reference.
 
 ---
 

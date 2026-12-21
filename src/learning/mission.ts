@@ -132,10 +132,10 @@ const ATTACK_TURN = Math.PI / 2.0;
  * a 135° climbing turn (the roll-out's capture eats the attack arc's
  * overshoot, so the amount is nominal). */
 const RALLY_TURN = (3.0 * Math.PI) / 4.0;
-/** The level moment in the flank, ticks (8 s at 50 Hz). */
-const FLANK_HOLD_TICKS = 400;
+/** The level moment in the flank, ticks (8 s at 200 Hz). */
+const FLANK_HOLD_TICKS = 1600;
 /** The level flight before the will takes the controls (8 s). */
-const WILL_HOLD_TICKS = 400;
+const WILL_HOLD_TICKS = 1600;
 /** The sink through the attack turn AND the glide down to the attack
  *  floor, m/s — the school's own steep-descending regime (the 60°-bank
  *  idle turn holds exactly this). */
@@ -274,7 +274,7 @@ class LevelWingsElement extends FlightElement {
   }
 
   done(r: PhaseReadings): boolean {
-    return r.ticks >= 100 && Math.abs(r.bank) <= 0.05;
+    return r.ticks >= 400 && Math.abs(r.bank) <= 0.05;
   }
 }
 
@@ -328,7 +328,7 @@ class RollOutToHeadingElement extends FlightElement {
 
   done(r: PhaseReadings): boolean {
     const target = this.law.headingTo?.() ?? r.heading;
-    return r.ticks >= 100
+    return r.ticks >= 400
            && Math.abs(wrapPi(target - r.heading)) <= 0.02
            && Math.abs(r.bank) <= 0.05;
   }
@@ -485,7 +485,7 @@ export interface MissionOptions {
 export class MissionFlight implements MachineHost {
   readonly aircraft: Aircraft;
   readonly world: World;
-  readonly dt = 1.0 / 50.0;
+  readonly dt = 1.0 / 200.0;
   readonly flankSign: number;
 
   private readonly phases: readonly FlightElement[];
@@ -728,7 +728,7 @@ export class MissionFlight implements MachineHost {
     };
   }
 
-  /** One 50 Hz tick of the sortie: the pilot flies, the machine
+  /** One 200 Hz tick of the sortie: the pilot flies, the machine
    *  consumes the inputs through its own input method, and the
    *  drone's life ends only physically. */
   step(): boolean {
@@ -753,7 +753,7 @@ export class MissionFlight implements MachineHost {
       this.commands = this.controller.relax(this.commands, this.dt);
       this.pendingReward += this.dense.tick(this.aircraft.body) + 0.0005;
       const outcome = classifyOutcome(this.aircraft.body, this.world,
-                                      this.tick * this.dt);
+                                      this.tick * this.dt, 4.0, 1.5, this.dt);
       if (outcome !== null) {
         this.finish(outcome);
         return false;

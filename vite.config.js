@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite';
 import { standalone } from 'vite-plugin-standalone';
 import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
+import path from 'node:path';
 
 // Mirrors private-meet's pipeline:
 //   vite build                                                    → client bundle in dist/
@@ -18,6 +20,19 @@ export default defineConfig({
         index: './server/standalone-entry.js',
       },
     }),
+    {
+      // The trained CSV weights are fetched at startup by the browser;
+      // keep them beside the built app as /weights/<file>.csv.
+      name: 'copy-weights',
+      closeBundle() {
+        const source = fileURLToPath(new URL('./weights', import.meta.url));
+        const target = fileURLToPath(new URL('./dist/weights', import.meta.url));
+        if (fs.existsSync(source)) {
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.cpSync(source, target, { recursive: true });
+        }
+      },
+    },
   ],
   // The boot threads share tensor weights through SharedArrayBuffer, so
   // every dev/preview page must be cross-origin isolated.

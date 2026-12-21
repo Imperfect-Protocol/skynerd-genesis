@@ -20,111 +20,95 @@
  * The deterministic ActionArbiter sits between the proposals and the
  * servo (no cube of its own — it is a fixed rule, not a tensor).
  */
-import { DEFAULT_PROFILE, type AircraftProfile }
-  from "../brain/config/profile.js";
-import { LocationTensor } from "../brain/tensors/location.js";
-import { FlightTensor } from "../brain/tensors/flight.js";
-import { EnergyTensor } from "../brain/tensors/energy.js";
-import { ControlsTensor } from "../brain/tensors/controls.js";
-import { ManeuverTensor } from "../brain/tensors/maneuver.js";
-import { MissionTensor } from "../brain/tensors/mission.js";
-import { IntuitionTensor } from "../brain/tensors/intuition.js";
-import { ServoTensor } from "../brain/tensors/servo.js";
-import { ActuatorFeedbackTensor } from "../brain/tensors/actuator-feedback.js";
-import { ErrorTensor } from "../brain/tensors/error.js";
+import {
+  DEFAULT_TENSOR_MAP, tensorShapeText, type TensorMap,
+} from "../brain/tensors/tensor-map.js";
 
 /** Every cube's fill (0..1): the tensor's live classification
  *  confidence EMA, keyed by tensor id. */
 export type AstraBrainActivity = Readonly<Record<string, number>>;
 
-const profile: AircraftProfile = DEFAULT_PROFILE;
-const specs = [
-  new MissionTensor(profile).spec,
-  new IntuitionTensor(profile).spec,
-  new LocationTensor(profile).spec,
-  new FlightTensor(profile).spec,
-  new EnergyTensor(profile).spec,
-  new ControlsTensor(profile).spec,
-  new ManeuverTensor(profile).spec,
-  new ServoTensor(profile).spec,
-  new ActuatorFeedbackTensor(profile).spec,
-  new ErrorTensor(profile).spec,
-];
-
 /** One cube's spot: position as a fraction of the canvas, its label
- *  below it (name on one line, its output axes in braces on the next),
- *  and its colour. The cubes are VISUAL; the axis cardinalities are
- *  the truth. */
-interface CubeSpot {
+ *  below it (name on one line, its axis dimensions on the next), and
+ *  its colour. Derived from the loaded tensor-map configuration. */
+export interface CubeSpot {
   readonly id: string;
   readonly name: string;
-  /** The tensor's output-axis cardinalities, one line. */
+  readonly role: string;
+  readonly rank: number;
+  /** The tensor's axis dimensions, one line. */
   readonly dims: string;
   readonly rgb: readonly [number, number, number];
   readonly fx: number;
   readonly fy: number;
 }
 
-/** The tensor's true dimensions: its output axes' cardinalities. */
-const outputDims = (index: number): string =>
-  `\u2192${specs[index].outputAxes.map((axis) => axis.cardinality)
-    .join("\u00d7")}`;
-
-/**
- * THE LAYOUT — three tiers, the way the signals flow:
- *   row 1: the five PERCEPTION tensors
- *   row 2: the two PROPOSAL tensors (mission, intuition) — the
- *          deterministic arbiter between them and the servo
- *   row 3: ACTION and EVALUATION (servo demands, actuator feedback,
- *          error/outcome)
- */
-export const ASTRA_CUBE_SPOTS: readonly CubeSpot[] = [
-  { id: "LocationTensor", name: "LocationTensor",
-    dims: outputDims(2), rgb: [87, 217, 163], fx: 0.10, fy: 0.14 },
-  { id: "FlightTensor", name: "FlightTensor",
-    dims: outputDims(3), rgb: [60, 130, 255], fx: 0.30, fy: 0.14 },
-  { id: "EnergyTensor", name: "EnergyTensor",
-    dims: outputDims(4), rgb: [255, 184, 74], fx: 0.50, fy: 0.14 },
-  { id: "ControlsTensor", name: "ControlsTensor",
-    dims: outputDims(5), rgb: [140, 226, 255], fx: 0.70, fy: 0.14 },
-  { id: "ManeuverTensor", name: "ManeuverTensor",
-    dims: outputDims(6), rgb: [122, 162, 247], fx: 0.90, fy: 0.14 },
-  { id: "MissionTensor", name: "MissionTensor",
-    dims: outputDims(0), rgb: [180, 140, 255], fx: 0.30, fy: 0.50 },
-  { id: "IntuitionTensor", name: "IntuitionTensor",
-    dims: outputDims(1), rgb: [255, 128, 197], fx: 0.70, fy: 0.50 },
-  { id: "ServoTensor", name: "ServoTensor",
-    dims: outputDims(7), rgb: [255, 106, 122], fx: 0.20, fy: 0.86 },
-  { id: "ActuatorFeedbackTensor", name: "ActuatorFeedback",
-    dims: outputDims(8), rgb: [255, 214, 102], fx: 0.50, fy: 0.86 },
-  { id: "ErrorTensor", name: "ErrorTensor",
-    dims: outputDims(9), rgb: [129, 231, 181], fx: 0.80, fy: 0.86 },
+const PALETTE: ReadonlyArray<readonly [number, number, number]> = [
+  [87, 217, 163], [60, 130, 255], [255, 184, 74], [140, 226, 255],
+  [122, 162, 247], [180, 140, 255], [255, 128, 197], [255, 106, 122],
+  [255, 214, 102], [129, 231, 181],
 ];
 
-/** Cube indices for the synapse comments below. */
-const [LOCATION, FLIGHT, ENERGY, CONTROLS, MANEUVER, MISSION, INTUITION,
-       SERVO, FEEDBACK, ERROR] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+const ROLE_ROW: Readonly<Record<string, number>> = {
+  input: 0, goal: 0, context: 0,
+  how: 1, what: 1,
+  output: 2, model: 2,
+};
 
-/**
- * THE SYNAPSES (by index into ASTRA_CUBE_SPOTS), the plan's §2.1 dataflow:
- *   perception -> Intuition (it observes perception only — never the
- *   servo's requested command);
- *   location & flight -> Mission (its typed request context);
- *   both proposals -> Servo (through the deterministic arbiter);
- *   Servo -> the perception tensors (the closed loop: new observations);
- *   Servo's command -> ActuatorFeedback; feedback + proposals ->
- *   Error/Outcome evaluation.
- */
-const SYNAPSES: ReadonlyArray<readonly [number, number]> = [
-  [LOCATION, INTUITION], [FLIGHT, INTUITION], [ENERGY, INTUITION],
-  [CONTROLS, INTUITION], [MANEUVER, INTUITION],
-  [LOCATION, MISSION], [FLIGHT, MISSION],
-  [MISSION, SERVO], [INTUITION, SERVO],
-  [SERVO, LOCATION], [SERVO, FLIGHT], [SERVO, ENERGY],
-  [SERVO, CONTROLS], [SERVO, MANEUVER],
-  [SERVO, FEEDBACK],
-  [FEEDBACK, ERROR], [MISSION, ERROR], [INTUITION, ERROR],
-];
+/** Build the cube layout from the loaded tensor map: rank/dimensions,
+ *  roles and tier placement all come from the configuration. */
+export function cubeSpotsForMap(map: TensorMap = DEFAULT_TENSOR_MAP):
+  readonly CubeSpot[] {
+  const tiers: Array<typeof map.config.tensors[number][]> = [[], [], []];
+  for (const tensor of map.config.tensors) {
+    const row = ROLE_ROW[tensor.role] ?? 1;
+    tiers[row].push(tensor);
+  }
+  const spots: CubeSpot[] = [];
+  let colour = 0;
+  for (let row = 0; row < tiers.length; row++) {
+    const list = tiers[row];
+    for (let index = 0; index < list.length; index++) {
+      const tensor = list[index];
+      const n = list.length;
+      const fx = n === 1 ? 0.5 : 0.1 + 0.8 * index / (n - 1);
+      const fy = row === 0 ? 0.14 : row === 1 ? 0.5 : 0.86;
+      const sizes = map.tensors[tensor.id]?.axisSizes
+        ?? tensor.axes.map((axis) => axis.size ?? 0);
+      spots.push({
+        id: tensor.id,
+        name: tensor.id,
+        role: tensor.role,
+        rank: tensor.rank,
+        dims: tensorShapeText(sizes),
+        rgb: PALETTE[colour++ % PALETTE.length],
+        fx, fy,
+      });
+    }
+  }
+  return spots;
+}
+
+/** Tensor-to-tensor synapses from the configured connections. */
+export function synapsesForMap(map: TensorMap = DEFAULT_TENSOR_MAP,
+                               spots: readonly CubeSpot[] =
+                                 cubeSpotsForMap(map)):
+  ReadonlyArray<readonly [number, number]> {
+  const index = new Map(spots.map((spot, i) => [spot.id, i]));
+  const synapses: Array<readonly [number, number]> = [];
+  for (const connection of map.connections) {
+    const from = index.get(connection.from);
+    const to = index.get(connection.to);
+    if (from !== undefined && to !== undefined && from !== to) {
+      synapses.push([from, to]);
+    }
+  }
+  return synapses;
+}
+
+/** The default loaded-configuration layout (kept for UI/tests). */
+export const ASTRA_CUBE_SPOTS: readonly CubeSpot[] =
+  cubeSpotsForMap(DEFAULT_TENSOR_MAP);
 
 /** The unit cube: corners and the six faces (corner indices, in order). */
 const CUBE_CORNERS: ReadonlyArray<readonly [number, number, number]> = [
@@ -221,7 +205,8 @@ function drawCube(ctx: CanvasRenderingContext2D, cx: number, cy: number,
  * snapshot activity map).
  */
 export function drawBrainView(canvas: HTMLCanvasElement, time: number,
-                              activity: AstraBrainActivity): void {
+                              activity: AstraBrainActivity,
+                              map: TensorMap = DEFAULT_TENSOR_MAP): void {
   const dpr = window.devicePixelRatio || 1;
   const W = canvas.clientWidth;
   const H = canvas.clientHeight;
@@ -237,15 +222,17 @@ export function drawBrainView(canvas: HTMLCanvasElement, time: number,
   const rotY = time * 0.55;
   const tilt = 0.42;
   const size = Math.min(30.0, W / 28.0);
-  const centres = ASTRA_CUBE_SPOTS.map((spot) => ({
+  const spots = cubeSpotsForMap(map);
+  const synapses = synapsesForMap(map, spots);
+  const centres = spots.map((spot) => ({
     x: spot.fx * W,
     y: spot.fy * H,
     spot,
   }));
 
   // the synapses: each connection a faint line with pulses traveling it
-  for (let s = 0; s < SYNAPSES.length; s++) {
-    const [from, to] = SYNAPSES[s];
+  for (let s = 0; s < synapses.length; s++) {
+    const [from, to] = synapses[s];
     const a = centres[from];
     const b = centres[to];
     ctx.strokeStyle = "rgba(40, 90, 120, 0.4)";

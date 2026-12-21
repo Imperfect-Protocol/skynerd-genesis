@@ -50,6 +50,20 @@ section("default tensor map JSON defines the known inputs and outputs");
     && DEFAULT_TENSOR_MAP.tensors.ServoPolicyTensor.spec.rank === 2
     && DEFAULT_TENSOR_MAP.tensors.ServoPolicyTensor.axisSizes.join(",")
       === "4,81");
+  check("actuator semantics are force inputs with hold-on-zero",
+    fromJson.actuator.outputSemantics === "force"
+    && fromJson.actuator.integration === "rate_limited"
+    && fromJson.actuator.holdOnZero === true
+    && fromJson.actuator.tactileFeedback === "delta"
+    && fromJson.actuator.maxSurfaceRateRadS === 0.25);
+  const best = loadTensorMap(JSON.parse(readFileSync(
+    "config/learning/tensor-map-takeoff-best.json", "utf8")) as unknown);
+  check("takeoff best fuzzed map is a valid loadable configuration",
+    best.version === "tensor-map-v1"
+    && best.outputs.length === 4
+    && best.bank("pattern_internal").terms.length === 60
+    && best.bank("goal").terms.length === 1
+    && best.tensors.ServoPolicyTensor.axisSizes.join(",") === "4,61");
   check("connections wire goal deltas as what and internal as how",
     DEFAULT_TENSOR_MAP.connections.some((connection) =>
       connection.from === "GoalDeltaTensor"

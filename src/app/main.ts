@@ -30,7 +30,7 @@
  * or the restart button ever starts anything over.
  *
  * The clock is a fixed-dt accumulator: wall time x speed becomes sim
- * ticks at exactly 1/50 s each — physics never sees a variable dt.
+ * ticks at exactly 1/200 s (5 ms) each — physics never sees a variable dt.
  */
 import { mphOf, vsHundredsOf, altFtOf, rpmOf } from "./units.js";
 import {
@@ -60,6 +60,7 @@ import { controlModeLabel } from "../learning/guardian.js";
 import { FlightInstruments } from "../learning/instruments.js";
 import { TRIM_SPEED } from "../learning/flight.js";
 import { drawBrainView } from "./boot-brain.js";
+import { preloadTakeoffWeights } from "./weights-store.js";
 import { ServoPolicy } from "../learning/servo-tensor.js";
 import type { Scene, SceneAircraft } from "./scene.js";
 import { LandUse } from "./land.js";
@@ -90,7 +91,7 @@ interface GoldenLesson {
   goals: { label: string; fraction: number }[];
 }
 
-const DT = 0.02;
+const DT = 0.005;
 
 const els = {
   app: document.getElementById("app")!,
@@ -980,7 +981,7 @@ function renderTabs(): void {
     }
   }
   // The chart is a separate panel above the table, so the log's keyed
-  // innerHTML update never destroys its canvas or its 20 ms history.
+  // innerHTML update never destroys its canvas or its 5 ms history.
   const trace = state.scenario === WAVES_SCENARIO
     ? null : state.school?.controlTrace ?? null;
   els.aiControlPanel.hidden = trace === null;
@@ -1496,8 +1497,10 @@ function renderBootTable(rows: readonly BootPretrainRow[]): void {
     const output = row.kind === "tensor" ? "perception tensor"
       : "control + perception";
     const samples = row.samples > 0 ? row.samples : "\u2013";
+    const detail = row.detail === undefined || row.detail === ""
+      ? "" : `<div class="dom">${row.detail}</div>`;
     return separator + `<tr class="${row.status} ${row.kind}">` +
-      `<td>${row.label}</td>` +
+      `<td>${row.label}${detail}</td>` +
       `<td>${row.iteration} / ${row.target}</td>` +
       `<td title="current training sample / total samples">` +
       `${row.sample} / ${samples}</td>` +
@@ -1590,7 +1593,7 @@ async function bootTraining(): Promise<void> {
         + 0.05 * (progress.activity[tensorId] - previous);
     }
     drawBrainView(els.bootBrain, (performance.now() - t0) / 1000.0,
-                  bootActivity);
+                  bootActivity, trainer.tensorMap);
     iterations += 1;
     if (maxIterations !== null && iterations >= maxIterations) {
       trainer.finishNow();
@@ -1621,6 +1624,7 @@ async function bootTraining(): Promise<void> {
 }
 
 async function boot(): Promise<void> {
+  await preloadTakeoffWeights();
   const rngRef = await fetchJson("/reference/rng-ref.json");
   // The waves' master dice: the reference seed stream (seed 42).
   const seed42 = rngRef.seeds.find((s: { seed: number }) => s.seed === 42);

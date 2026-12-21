@@ -2,7 +2,7 @@
  * THE AI STATE CONTROL CHARTS — four stacked faces above the log table:
  * Steering X, Steering Y, Rudder, Throttle. Each face carries the
  * instructor's line, the AI's line, and a translucent 25% band between
- * them. Vertices are the ControlTrace's 20 ms frames drawn every 2 px,
+ * them. Vertices are the ControlTrace's 5 ms frames drawn every 1 px,
  * newest at the right edge.
  *
  * This module is pure drawing: the geometry is exported so tests can
@@ -14,8 +14,8 @@ import {
 
 /** The area between the two hands is filled at 25% opacity. */
 export const BAND_ALPHA = 0.25;
-/** Horizontal distance between adjacent 20 ms vertices, in CSS pixels. */
-export const CHART_SAMPLE_SPACING = 2.0;
+/** Horizontal distance between adjacent 5 ms vertices, in CSS pixels. */
+export const CHART_SAMPLE_SPACING = 1.0;
 export const INSTRUCTOR_COLOR = "#35c8ff";
 export const AI_COLOR = "#ff9f45";
 export const BAND_COLOR = "#7fc8ff";
@@ -34,7 +34,7 @@ export interface ControlChartFace {
 }
 
 /**
- * Map the trace's 20 ms frames into one chart face. Every frame is a
+ * Map the trace's 5 ms frames into one chart face. Every frame is a
  * vertex — no decimation, no decision-tick resampling.
  */
 export function controlChartContentWidth(trace: ControlTrace,
@@ -86,13 +86,15 @@ function strokeFace(ctx: CanvasRenderingContext2D, face: ControlChartFace,
   ctx.fillStyle = `rgba(127, 200, 255, ${BAND_ALPHA})`;
   ctx.fill();
   ctx.lineWidth = 1.2;
-  ctx.strokeStyle = AI_COLOR;
-  ctx.beginPath();
-  points(face.ai);
-  ctx.stroke();
   ctx.strokeStyle = INSTRUCTOR_COLOR;
   ctx.beginPath();
   points(face.instructor);
+  ctx.stroke();
+  // Draw the AI line last so it sits on top of the instructor line and
+  // is visibly present even when the two controls coincide.
+  ctx.strokeStyle = AI_COLOR;
+  ctx.beginPath();
+  points(face.ai);
   ctx.stroke();
 }
 
@@ -145,7 +147,7 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
       ctx.fillText("AI", Math.max(6.0, contentWidth - 36), y + 3);
     }
   });
-  // Follow the newest 20 ms vertex unless the person has deliberately
+  // Follow the newest 5 ms vertex unless the person has deliberately
   // scrolled left to inspect earlier history.
   if (scroller !== null && scroller !== undefined && wasAtRight) {
     scroller.scrollLeft = scroller.scrollWidth;

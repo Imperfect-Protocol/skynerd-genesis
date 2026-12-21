@@ -43,6 +43,14 @@
     { "id": "control_rudder", "label": "Rudder", "channel": "rudder", "limit": [-0.35, 0.35] },
     { "id": "control_throttle", "label": "Throttle", "channel": "throttle", "limit": [0.0, 1.0] }
   ],
+  "actuator": {
+    "outputSemantics": "force",
+    "integration": "rate_limited",
+    "holdOnZero": true,
+    "maxSurfaceRateRadS": 0.25,
+    "maxThrottleRatePerS": 0.25,
+    "tactileFeedback": "delta"
+  },
   "deltaBanks": {
     "pattern_internal": {
       "group": "internal",

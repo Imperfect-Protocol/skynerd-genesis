@@ -12,8 +12,10 @@ import {
 } from "../src/app/boot-pretrain.js";
 import { BootGroupRunner } from "../src/app/boot-group-runner.js";
 import { PRETRAIN_GROUPS } from "../src/app/boot-groups.js";
-import { initialGroupRows as groupRows }
-  from "../src/app/boot-curriculum.js";
+import {
+  TASKS as BOOT_TASKS, initialGroupRows as groupRows,
+  taskInputSize, taskOutputSize,
+} from "../src/app/boot-curriculum.js";
 import {
   PERCEPTION_LABELS, SECONDARY_PERCEPTION_COUNT,
 } from "../src/app/lesson-samples.js";
@@ -28,13 +30,18 @@ import { FlightInstruments } from "../src/learning/instruments.js";
 import { SimulatorPlant } from "../src/brain/adapters/simulator-adapter.js";
 import { episodeId } from "../src/brain/core/ids.js";
 import { DEFAULT_PROFILE } from "../src/brain/config/profile.js";
+import { DEFAULT_TENSOR_MAP }
+  from "../src/brain/tensors/tensor-map.js";
+
+const BOOT_TENSOR_COUNT = DEFAULT_TENSOR_MAP.config.tensors.length;
 
 const SMALL = {
   episodes: 4, ticksPerEpisode: 40, epochs: 3, hiddenSize: 4,
   learningRate: 0.05, tensorIterations: 5, lessonTicks: 30,
   seedBase: 7100,
 };
-const TASKS = ["PitchClass", "BankClass", "AltitudeBand", "StallMargin"];
+const TASKS = ["PitchClass", "BankClass", "AltitudeBand", "StallMargin",
+  "TactileClass", "GoalClass", "PhaseClass"];
 
 section("the curriculum groups cover every Flight School lesson");
 {
@@ -84,23 +91,26 @@ section("headless group loops race without an active group");
   const trainer = new BootPretrainer(SMALL);
   const first = await trainer.runChunk(0);
   check("every group trains from the first paint",
-    !first.done && first.rows.length === 10 + PRETRAIN_GROUPS
+    !first.done && first.rows.length === BOOT_TENSOR_COUNT + PRETRAIN_GROUPS
       .reduce((sum, group) => sum + group.lessons.length, 0)
     && first.rows.every((row) => row.status === "training")
-    && Object.keys(first.activity).length === 10);
+    && Object.keys(first.activity).length === BOOT_TENSOR_COUNT);
   check("the briefing sheet shows every tensor then every lesson",
-    first.rows.slice(0, 10).every((row) => row.kind === "tensor")
-    && first.rows.slice(10).every((row) => row.kind === "lesson")
+    first.rows.slice(0, BOOT_TENSOR_COUNT).every((row) =>
+      row.kind === "tensor" && typeof row.detail === "string"
+      && row.detail.includes("rank"))
+    && first.rows.slice(BOOT_TENSOR_COUNT)
+      .every((row) => row.kind === "lesson")
     && new Set(first.rows.map((row) => row.group)).size
       === PRETRAIN_GROUPS.length);
 
   const endless = new BootPretrainer(SMALL);
   endless.runEpochs(12);
   let progress = endless.snapshot();
-  check("all four Stage A tensors train round-robin",
-    progress.rows.filter((row) => row.accuracy !== null).length === 3
+  check("Stage A classifiers train on configured instrument/tactile/goal/phase tensors",
+    progress.rows.filter((row) => row.accuracy !== null).length === 4
     && progress.rows.filter((row) => row.kind === "tensor")
-      .slice(0, 10).every((row) => row.iteration <= 4));
+      .slice(0, BOOT_TENSOR_COUNT).every((row) => row.iteration <= 4));
   endless.runEpochs(40);
   progress = endless.snapshot();
   check("training continues past the scheduled epochs — only DONE stops",
@@ -116,12 +126,12 @@ section("headless group loops race without an active group");
     progress.done && progress.totalAccuracy === totalAccuracyOf(progress.rows)
     && progress.rows.every((row) => row.status === "done"));
   const brain = endless.graduate();
-  check("graduate carries four frozen backprop checkpoints",
-    brain.tasks().length === 4
+  check("graduate carries frozen checkpoints for every Stage A task",
+    brain.tasks().length === TASKS.length
     && TASKS.every((task) => brain.has(task) && brain.model(task)!.isFrozen));
   const reports = endless.taskReports();
   check("per-task validation and held-out test metrics recorded",
-    reports.length === 4 && reports.every((report) =>
+    reports.length === TASKS.length && reports.every((report) =>
       Number.isFinite(report.validation.accuracy)
       && Number.isFinite(report.test.macroF1)
       && report.test.classes.length > 0));
@@ -171,10 +181,10 @@ section("lesson error is continuous control plus secondary perception");
     && PERCEPTION_LABELS.slice(7).join("|")
       === "Tactile Feedback Steering X|Tactile Feedback Steering Y|Tactile Feedback Rudder");
 
-  const specs = [TASK_LABELS.PitchClass, TASK_LABELS.BankClass,
-    TASK_LABELS.AltitudeBand, TASK_LABELS.StallMargin].map((labels) => ({
-    inputSize: FEATURE_CHANNELS.length, hiddenSize: SMALL.hiddenSize,
-    outputSize: labels.length,
+  const specs = BOOT_TASKS.map((spec) => ({
+    inputSize: taskInputSize(spec.task, DEFAULT_TENSOR_MAP),
+    hiddenSize: SMALL.hiddenSize,
+    outputSize: taskOutputSize(spec.task),
   }));
   const group = new BootGroupRunner(1, new SharedBrainWeights(specs), SMALL,
     false);
@@ -278,7 +288,7 @@ section("boot pretraining is deterministic in the headless harness");
   check("DONE stops early, freezing whatever trained so far",
     early.done
     && early.snapshot().fraction === early.snapshot().totalAccuracy
-    && early.graduate().tasks().length === 4
+    && early.graduate().tasks().length === TASKS.length
     && early.snapshot().rows.find((row) => row.kind === "tensor"
       && row.accuracy !== null)!.iteration === 1);
   const epochOf = (): number => early.snapshot().rows.find((row) =>
@@ -308,7 +318,7 @@ section("frozen pretrained brain feeds the live Astra monitor");
     snapshot = monitor.update(plant.aircraft, tick);
   }
   check("monitor reports the frozen pretrained tasks",
-    snapshot !== null && snapshot.pretrainedTasks.length === 4
+    snapshot !== null && snapshot.pretrainedTasks.length === TASKS.length
     && snapshot.pretrainedTasks.includes("PitchClass"));
   const flight = snapshot!.tensors.find((t) => t.id === "FlightTensor")!;
   check("FlightTensor rows show pretrained classifiers active",

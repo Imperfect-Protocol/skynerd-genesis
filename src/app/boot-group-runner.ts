@@ -7,8 +7,9 @@
 import { PRETRAIN_GROUPS } from "./boot-groups.js";
 import { SharedBrainWeights } from "../brain/learning/shared-weights.js";
 import {
-  ALL_TENSORS, buildLessonHead, buildTensorRunners, defaultOptions,
-  evaluateLessonE2E, lessonTitle, makeSchool, runLessonExamples, trainOneEpoch,
+  buildLessonHead, buildTensorRunners, defaultOptions,
+  evaluateLessonE2E, lessonTitle, makeSchool, runLessonExamples,
+  tensorDetailOf, tensorIdsOf, trainOneEpoch,
   type BootGroupSnapshot, type BootPretrainOptions, type BootRowStatus,
   type LessonE2EReport, type LessonEvaluation, type LessonHead, type RunningTask,
 } from "./boot-curriculum.js";
@@ -82,13 +83,14 @@ export class BootGroupRunner {
     }
     const entry = this.heads.get("comprehensive");
     return entry === undefined ? null
-      : evaluateLessonE2E(entry, this.runners, "comprehensive");
+      : evaluateLessonE2E(entry, this.runners, "comprehensive",
+        this.options);
   }
 
   snapshot(): BootGroupSnapshot {
     const status: BootRowStatus = this.stopped ? "done" : "training";
     if (this.group === 0) {
-      const rows = ALL_TENSORS.map((tensorId) => {
+      const rows = tensorIdsOf(this.options.tensorMap).map((tensorId) => {
         const matching = this.runners.filter((runner) =>
           runner.spec.tensorId === tensorId);
         const epoch = matching.reduce((max, runner) =>
@@ -102,7 +104,9 @@ export class BootGroupRunner {
           Math.max(max, runner.totalSamples), 0);
         return {
           group: this.group, groupLabel: PRETRAIN_GROUPS[this.group].label,
-          kind: "tensor" as const, label: tensorId, iteration: epoch,
+          kind: "tensor" as const, label: tensorId,
+          detail: tensorDetailOf(this.options.tensorMap, tensorId),
+          iteration: epoch,
           target: this.options.epochs, sample, samples, accuracy, status,
         };
       });

@@ -1,5 +1,5 @@
 /**
- * Stage A lesson transitions, sampled at the simulator's 20 ms cadence.
+ * Stage A lesson transitions, sampled at the simulator's 5 ms cadence.
  *
  * The primary target is the instructor's CONTINUOUS four-lever command,
  * not a discrete servo class. Each sample also carries the measured
@@ -20,8 +20,13 @@
  */
 import {
   FlightSchool, InstructorTwin,
-  type ElementPattern,
+  type ElementPattern, type PhaseCursor,
 } from "../learning/school.js";
+import type { RigidBody } from "../physics/rigid-body.js";
+import type { Aircraft } from "../physics/aircraft.js";
+import type { World } from "../core/world.js";
+import type { PatternPolicy } from "../brain/learning/pattern-policy.js";
+import { ImpulseServo } from "../brain/learning/impulse-servo.js";
 import { ACTION_HOLD } from "../learning/servo-tensor.js";
 import { stopCount } from "../learning/instruments.js";
 import { observeAircraft } from "../brain/adapters/simulator-adapter.js";
@@ -82,10 +87,8 @@ export const DELTA_GOAL_KEYS: readonly string[] =
 export const GOAL_DELTA_ACTUALS: readonly string[] =
   MAP.inputs.goal.map((goal) => goal.actual);
 
-/** The simulator's fixed physics tick (20 ms = 50 Hz). Sampling is
- *  bounded by this clock; a finer 2 ms cadence would require re-freezing
- *  the golden physics clock. */
-export const SAMPLE_INTERVAL_MS = 20;
+/** The simulator's fixed physics tick (5 ms = 200 Hz). */
+export const SAMPLE_INTERVAL_MS = 5;
 
 export const PATTERN_CROSS_TIME_PAIRS: readonly (readonly [string, string])[] =
   MAP.bank("pattern_internal").config.crossTimePairs ?? [];
@@ -118,7 +121,7 @@ export const DYNAMICS_DELTA_TERMS: readonly DeltaTermSpec[] = [
   ...GOAL_DELTA_TERMS,
 ];
 
-export const PATTERN_CONTEXT_LENGTH = 12;
+export const PATTERN_CONTEXT_LENGTH = 13;
 
 /** Deltas of normalized channels live in [-2, 2]; scale by 1/2 so every
  *  learned input stays in the same [-1, 1] range as the old readings. */
@@ -141,6 +144,9 @@ export interface LessonSample {
   readonly features: readonly number[];
   /** The instructor's actual continuous lever commands, physical units. */
   readonly controls: readonly number[];
+  /** The instructor's raw control decision from the inputs at this tick,
+   *  before the hand rate limiter; the policy's expected output. */
+  readonly rawControls: readonly number[];
   /** Lever positions before this transition (the recurrent control input). */
   readonly previousControls: readonly number[];
   /** Observable maneuver context: which element/phase is being flown. */
@@ -151,7 +157,7 @@ export interface LessonSample {
   readonly perception: readonly number[];
   /** Normalized perception at the previous tick, for temporal deltas. */
   readonly previousPerception: readonly number[] | null;
-  /** Normalized perception after one 20 ms application of the command. */
+  /** Normalized perception after one 5 ms application of the command. */
   readonly nextPerception: readonly number[];
   /** Desired/goal channel values at this tick (DELTA_GOAL_KEYS order). */
   readonly goals: readonly (number | null)[];
@@ -283,6 +289,10 @@ function goalValuesFrom(perception: readonly number[], pattern: ElementPattern,
   });
 }
 
+export function patternFeatureCount(map: TensorMap = TENSOR_MAP): number {
+  return mapTerms(map).pattern.length + PATTERN_CONTEXT_LENGTH;
+}
+
 function mapTerms(map: TensorMap): {
   pattern: readonly DeltaTermSpec[];
   dynamics: readonly DeltaTermSpec[];
@@ -325,6 +335,7 @@ function patternVector(
     bounded(pattern.rateQ, 2.0),
     bounded(pattern.rateR, 2.0),
     bounded(pattern.alpha - pitch, 0.35),
+    pattern.captureDone ? 1.0 : 0.0,
   ];
 }
 
@@ -333,6 +344,15 @@ function observeLessonFrame(twin: InstructorTwin, school: FlightSchool,
   return withLessonTactile(observeAircraft(twin.aircraft, school.world,
     episodeId(`boot-${lessonName}`), frameId(`${lessonName}-${tick}`),
     tick, school.dt));
+}
+
+/** Live-frame equivalent of `observeLessonFrame` for runtime inference. */
+export function observeLessonFrameFor(aircraft: Aircraft, world: World,
+                                      lessonName: string, tick: number,
+                                      dt: number): SensorFrame {
+  return withLessonTactile(observeAircraft(aircraft, world,
+    episodeId(`live-${lessonName}`), frameId(`${lessonName}-${tick}`),
+    tick, dt));
 }
 
 /** Evaluate the configured lag-0/lag-1 delta terms for one snapshot pair.
@@ -401,7 +421,125 @@ export function dynamicsControlGradient(
   return dControls;
 }
 
-/** Fly the instructor once, recording EVERY 20 ms transition. */
+/** Live deltified pattern inference: maintains the same delta history and
+ *  feature construction as the lesson dataset, then runs PatternPolicy. */
+export class LiveLessonPatternBrain {
+  private readonly map: TensorMap;
+  private readonly terms: {
+    pattern: readonly DeltaTermSpec[];
+    dynamics: readonly DeltaTermSpec[];
+  };
+  private readonly deltifier: Deltifier;
+  private readonly pitchIndex: number;
+  private readonly servo: ImpulseServo;
+  private readonly throttleChannel: number;
+
+  constructor(map: TensorMap = TENSOR_MAP,
+              readonly policy: PatternPolicy | null = null) {
+    this.map = map;
+    this.terms = mapTerms(map);
+    this.deltifier = new Deltifier(this.terms.pattern);
+    const perceptionKeys = [
+      ...map.inputs.instruments, ...map.inputs.tactile,
+    ].map((channel) => channel.id);
+    this.pitchIndex = perceptionKeys.indexOf("pitch");
+    this.throttleChannel = map.outputs.findIndex(
+      (output) => output.channel === "throttle");
+    this.servo = new ImpulseServo({
+      limits: map.outputs.map((output, channel) =>
+        output.limit ?? SURFACE_LIMITS[channel] ?? [-1, 1]),
+      maxSurfaceRateRadS: map.actuator.maxSurfaceRateRadS,
+      maxThrottleRatePerS: map.actuator.maxThrottleRatePerS,
+      throttleChannel: this.throttleChannel >= 0
+        ? this.throttleChannel : undefined,
+    });
+  }
+
+  reset(initial?: ArrayLike<number>): void {
+    this.deltifier.reset();
+    this.servo.reset(initial);
+  }
+
+  /** Rate-limit a raw lever target through the force-input servo: zero
+   *  force holds, force integrates toward the target, limits clamp. */
+  private applyRawTarget(rawTargets: ArrayLike<number>, dt: number):
+    Float64Array {
+    const force = new Float64Array(rawTargets.length);
+    for (let channel = 0; channel < rawTargets.length; channel++) {
+      const rate = channel === this.throttleChannel
+        ? this.map.actuator.maxThrottleRatePerS
+        : this.map.actuator.maxSurfaceRateRadS;
+      const maxDelta = rate * dt;
+      const current = this.servo.position(channel);
+      const desired = rawTargets[channel] ?? 0;
+      force[channel] = maxDelta > 0
+        ? (desired - current) / maxDelta : 0;
+    }
+    return this.servo.step(force, dt);
+  }
+
+  observe(tick: number, frame: SensorFrame, cursor: PhaseCursor,
+          body: RigidBody, controlsBefore: ArrayLike<number>):
+    { pattern: number[]; elementId: number } {
+    const perception = perceptionFromFrame(frame, this.map);
+    const previousControls = normalizedControls(controlsBefore, this.map);
+    const pattern = cursor.current.pattern(
+      cursor.readings(body), cursor);
+    const goals = goalValuesFrom(perception, pattern, this.map);
+    const observation = this.deltifier.observe(tick,
+      channelSnapshot(perception, previousControls, goals, this.map));
+    const vector = patternVector(
+      observation.vector(this.terms.pattern)
+        .map((value) => value * DELTA_FEATURE_SCALE),
+      pattern, perception[this.pitchIndex >= 0 ? this.pitchIndex : 4] ?? 0);
+    return { pattern: vector, elementId: cursor.current.elementId };
+  }
+
+  predictObserved(observation: { pattern: number[]; elementId: number },
+                  controlsBefore: ArrayLike<number>,
+                  dt: number = 0.005):
+    { controls: Float64Array; elementId: number } {
+    if (this.policy === null) {
+      return {
+        controls: Float64Array.from(controlsBefore as ArrayLike<number>),
+        elementId: observation.elementId,
+      };
+    }
+    const normalized = this.policy.predict(observation.pattern,
+      observation.elementId);
+    const raw = new Float64Array(normalized.length);
+    for (let channel = 0; channel < normalized.length; channel++) {
+      const [low, high] = this.map.outputs[channel]?.limit
+        ?? SURFACE_LIMITS[channel];
+      const value = low + (Math.max(-1, Math.min(1, normalized[channel])) + 1)
+        / 2 * (high - low);
+      raw[channel] = Math.max(low, Math.min(high, value));
+    }
+    // The policy predicts the expected raw lever decision; the servo
+    // converts it to bounded force and integrates the actual lever.
+    const controls = this.applyRawTarget(raw, dt);
+    return { controls, elementId: observation.elementId };
+  }
+
+  predict(tick: number, frame: SensorFrame, cursor: PhaseCursor,
+          body: RigidBody, controlsBefore: ArrayLike<number>,
+          dt: number = 0.005):
+    { controls: Float64Array; elementId: number } {
+    const observation = this.observe(tick, frame, cursor, body,
+      controlsBefore);
+    return this.predictObserved(observation, controlsBefore, dt);
+  }
+
+  /** Runtime entry point used by the school's PatternBrain adapter. */
+  predictLive(tick: number, aircraft: Aircraft, world: World,
+              cursor: PhaseCursor, controlsBefore: ArrayLike<number>,
+              dt: number): { controls: Float64Array; elementId: number } {
+    const frame = observeLessonFrameFor(aircraft, world, "live", tick, dt);
+    return this.predict(tick, frame, cursor, aircraft.body, controlsBefore, dt);
+  }
+}
+
+/** Fly the instructor once, recording EVERY 5 ms transition. */
 export function buildLessonDataset(school: FlightSchool, lessonName: string,
                                    ticks = 200,
                                    map: TensorMap = TENSOR_MAP): LessonDataset {
@@ -424,6 +562,7 @@ export function buildLessonDataset(school: FlightSchool, lessonName: string,
   let previousGoals: readonly (number | null)[] | null = null;
   for (let tick = 0; tick < ticks && twin.flying; tick++) {
     const decision = twin.observe();
+    const rawControls = Array.from(twin.rawTargets ?? twin.hand.commands);
     const before = observeLessonFrame(twin, school, lessonName, tick);
     const leverBefore = Array.from(twin.hand.commands);
     const phaseIndex = twin.cursor.index;
@@ -442,6 +581,7 @@ export function buildLessonDataset(school: FlightSchool, lessonName: string,
     samples.push({
       features: featuresFromFrame(before),
       controls: appliedControls,
+      rawControls,
       previousControls: leverBefore,
       elementId: decision.elementId,
       phaseIndex,

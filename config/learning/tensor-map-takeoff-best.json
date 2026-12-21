@@ -1,0 +1,534 @@
+{
+  "version": "tensor-map-v1",
+  "description": "Configurable deltified tensor map for SKYNERD Genesis. Instruments + tactile + goal + phase -> internal/goal delta tensors -> servo policy -> steering/rudder/throttle outputs.",
+  "inputs": {
+    "instruments": [
+      {
+        "id": "asi",
+        "label": "ASI",
+        "sensor": "airspeed",
+        "unit": "m/s",
+        "scale": 40
+      },
+      {
+        "id": "vsi",
+        "label": "VSI",
+        "sensor": "vertical_speed",
+        "unit": "m/s",
+        "scale": 8
+      },
+      {
+        "id": "alt",
+        "label": "ALT",
+        "sensor": "altitude",
+        "unit": "m",
+        "scale": 2000
+      },
+      {
+        "id": "head",
+        "label": "HEAD",
+        "sensor": "heading",
+        "unit": "rad",
+        "scale": 3.141592653589793
+      },
+      {
+        "id": "pitch",
+        "label": "PITCH",
+        "sensor": "pitch",
+        "unit": "rad",
+        "scale": 0.35
+      },
+      {
+        "id": "bank",
+        "label": "BANK",
+        "sensor": "bank",
+        "unit": "rad",
+        "scale": 0.7
+      },
+      {
+        "id": "rpm",
+        "label": "RPM",
+        "sensor": "rpm",
+        "unit": "rpm",
+        "scale": 2700
+      }
+    ],
+    "tactile": [
+      {
+        "id": "tactile_x",
+        "label": "Tactile Feedback Steering X",
+        "sensor": "roll_force",
+        "unit": "N",
+        "scale": 100
+      },
+      {
+        "id": "tactile_y",
+        "label": "Tactile Feedback Steering Y",
+        "sensor": "pitch_force",
+        "unit": "N",
+        "scale": 100
+      },
+      {
+        "id": "tactile_r",
+        "label": "Tactile Feedback Rudder",
+        "sensor": "rudder_force",
+        "unit": "N",
+        "scale": 100
+      }
+    ],
+    "goal": [
+      {
+        "id": "goal_asi",
+        "label": "Desired ASI",
+        "actual": "asi",
+        "source": "error",
+        "error": "speedError",
+        "has": "hasSpeedTarget",
+        "scale": 40
+      },
+      {
+        "id": "goal_vsi",
+        "label": "Desired VSI",
+        "actual": "vsi",
+        "source": "error",
+        "error": "vsError",
+        "has": "hasVsTarget",
+        "scale": 8
+      },
+      {
+        "id": "goal_head",
+        "label": "Desired heading",
+        "actual": "head",
+        "source": "error",
+        "error": "headingError",
+        "has": "hasHeadingTarget",
+        "scale": 3.141592653589793
+      },
+      {
+        "id": "goal_pitch",
+        "label": "Desired pitch",
+        "actual": "pitch",
+        "source": "error",
+        "error": "pitchError",
+        "has": "hasPitchTarget",
+        "scale": 0.35
+      },
+      {
+        "id": "goal_bank",
+        "label": "Desired bank",
+        "actual": "bank",
+        "source": "error",
+        "error": "bankError",
+        "has": "hasBankTarget",
+        "scale": 0.7
+      },
+      {
+        "id": "goal_throttle",
+        "label": "Desired throttle",
+        "actual": "control_throttle",
+        "source": "throttleBase",
+        "scale": 1
+      }
+    ],
+    "phase": {
+      "id": "phase",
+      "label": "Current maneuver phase",
+      "kind": "categorical",
+      "source": "cursor.elementId",
+      "labels": [
+        "free flight",
+        "roll",
+        "rotate",
+        "climb",
+        "level off",
+        "cruise",
+        "roll in",
+        "turn",
+        "roll out",
+        "settle",
+        "stall entry",
+        "wait",
+        "break",
+        "push",
+        "drop wing",
+        "spin",
+        "opposite rudder",
+        "dive",
+        "descend",
+        "climbing turn",
+        "descending turn"
+      ]
+    }
+  },
+  "outputs": [
+    {
+      "id": "control_x",
+      "label": "Steering X",
+      "channel": "aileron",
+      "limit": [
+        -0.35,
+        0.35
+      ]
+    },
+    {
+      "id": "control_y",
+      "label": "Steering Y",
+      "channel": "elevator",
+      "limit": [
+        -0.35,
+        0.35
+      ]
+    },
+    {
+      "id": "control_rudder",
+      "label": "Rudder",
+      "channel": "rudder",
+      "limit": [
+        -0.35,
+        0.35
+      ]
+    },
+    {
+      "id": "control_throttle",
+      "label": "Throttle",
+      "channel": "throttle",
+      "limit": [
+        0,
+        1
+      ]
+    }
+  ],
+  "actuator": {
+    "outputSemantics": "force",
+    "integration": "rate_limited",
+    "holdOnZero": true,
+    "maxSurfaceRateRadS": 0.25,
+    "maxThrottleRatePerS": 0.25,
+    "tactileFeedback": "delta"
+  },
+  "deltaBanks": {
+    "pattern_internal": {
+      "group": "internal",
+      "crossChannel": [
+        "asi",
+        "vsi",
+        "alt",
+        "head",
+        "pitch",
+        "bank",
+        "rpm",
+        "tactile_x",
+        "tactile_y",
+        "tactile_r"
+      ],
+      "temporal": [
+        "asi",
+        "vsi",
+        "alt",
+        "head",
+        "pitch",
+        "bank",
+        "rpm",
+        "tactile_x",
+        "tactile_y",
+        "tactile_r",
+        "control_x",
+        "control_y",
+        "control_rudder"
+      ],
+      "crossTimePairs": [
+        [
+          "alt",
+          "vsi"
+        ],
+        [
+          "vsi",
+          "alt"
+        ]
+      ]
+    },
+    "dynamics_internal": {
+      "group": "internal",
+      "crossChannel": [
+        "asi",
+        "vsi",
+        "alt",
+        "head",
+        "pitch",
+        "bank",
+        "rpm",
+        "tactile_x",
+        "tactile_y",
+        "tactile_r",
+        "control_x",
+        "control_y",
+        "control_rudder",
+        "control_throttle"
+      ],
+      "temporal": [
+        "asi",
+        "vsi",
+        "alt",
+        "head",
+        "pitch",
+        "bank",
+        "rpm",
+        "tactile_x",
+        "tactile_y",
+        "tactile_r",
+        "control_x",
+        "control_y",
+        "control_rudder",
+        "control_throttle"
+      ],
+      "temporalCross": [
+        {
+          "left": [
+            "asi",
+            "vsi",
+            "alt",
+            "head",
+            "pitch",
+            "bank",
+            "rpm",
+            "tactile_x",
+            "tactile_y",
+            "tactile_r"
+          ],
+          "right": [
+            "control_x",
+            "control_y",
+            "control_rudder",
+            "control_throttle"
+          ],
+          "lagTicks": 1
+        }
+      ]
+    },
+    "goal": {
+      "group": "goal",
+      "goalPairs": [
+        [
+          "pitch",
+          "goal_pitch"
+        ]
+      ],
+      "temporalGoal": []
+    }
+  },
+  "tensors": [
+    {
+      "id": "InstrumentTensor",
+      "role": "input",
+      "rank": 1,
+      "axes": [
+        {
+          "id": "instrument",
+          "kind": "channels",
+          "channels": "instruments",
+          "size": 7
+        }
+      ],
+      "inputs": [
+        "instruments"
+      ],
+      "outputs": []
+    },
+    {
+      "id": "TactileTensor",
+      "role": "input",
+      "rank": 1,
+      "axes": [
+        {
+          "id": "tactile",
+          "kind": "channels",
+          "channels": "tactile",
+          "size": 3
+        }
+      ],
+      "inputs": [
+        "tactile"
+      ],
+      "outputs": []
+    },
+    {
+      "id": "GoalTensor",
+      "role": "goal",
+      "rank": 1,
+      "axes": [
+        {
+          "id": "goal",
+          "kind": "channels",
+          "channels": "goal",
+          "size": 6
+        }
+      ],
+      "inputs": [
+        "goal",
+        "phase"
+      ],
+      "outputs": []
+    },
+    {
+      "id": "PhaseTensor",
+      "role": "context",
+      "rank": 1,
+      "axes": [
+        {
+          "id": "phase",
+          "kind": "categorical",
+          "channels": "phase",
+          "size": 21
+        }
+      ],
+      "inputs": [
+        "phase"
+      ],
+      "outputs": []
+    },
+    {
+      "id": "InternalDeltaTensor",
+      "role": "how",
+      "rank": 1,
+      "axes": [
+        {
+          "id": "internal_delta",
+          "kind": "delta_bank",
+          "bank": "pattern_internal",
+          "size": 60
+        }
+      ],
+      "inputs": [
+        "InstrumentTensor",
+        "TactileTensor",
+        "controls",
+        "phase"
+      ],
+      "outputs": []
+    },
+    {
+      "id": "GoalDeltaTensor",
+      "role": "what",
+      "rank": 1,
+      "axes": [
+        {
+          "id": "goal_delta",
+          "kind": "delta_bank",
+          "bank": "goal",
+          "size": 1
+        }
+      ],
+      "inputs": [
+        "GoalTensor",
+        "InstrumentTensor",
+        "PhaseTensor"
+      ],
+      "outputs": []
+    },
+    {
+      "id": "ServoPolicyTensor",
+      "role": "output",
+      "rank": 2,
+      "axes": [
+        {
+          "id": "output",
+          "kind": "outputs",
+          "channels": "outputs",
+          "size": 4
+        },
+        {
+          "id": "input",
+          "kind": "delta_bank",
+          "bank": [
+            "pattern_internal",
+            "goal"
+          ],
+          "size": 61
+        }
+      ],
+      "inputs": [
+        "InternalDeltaTensor",
+        "GoalDeltaTensor",
+        "PhaseTensor"
+      ],
+      "outputs": [
+        "control_x",
+        "control_y",
+        "control_rudder",
+        "control_throttle"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": "instruments",
+      "to": "InstrumentTensor",
+      "kind": "input"
+    },
+    {
+      "from": "tactile",
+      "to": "TactileTensor",
+      "kind": "input"
+    },
+    {
+      "from": "goal",
+      "to": "GoalTensor",
+      "kind": "input"
+    },
+    {
+      "from": "phase",
+      "to": "PhaseTensor",
+      "kind": "input"
+    },
+    {
+      "from": "InstrumentTensor",
+      "to": "InternalDeltaTensor",
+      "kind": "internal_delta"
+    },
+    {
+      "from": "TactileTensor",
+      "to": "InternalDeltaTensor",
+      "kind": "internal_delta"
+    },
+    {
+      "from": "controls",
+      "to": "InternalDeltaTensor",
+      "kind": "feedback"
+    },
+    {
+      "from": "GoalTensor",
+      "to": "GoalDeltaTensor",
+      "kind": "goal_delta"
+    },
+    {
+      "from": "InstrumentTensor",
+      "to": "GoalDeltaTensor",
+      "kind": "actual_reference"
+    },
+    {
+      "from": "PhaseTensor",
+      "to": "GoalDeltaTensor",
+      "kind": "phase_context"
+    },
+    {
+      "from": "InternalDeltaTensor",
+      "to": "ServoPolicyTensor",
+      "kind": "how"
+    },
+    {
+      "from": "GoalDeltaTensor",
+      "to": "ServoPolicyTensor",
+      "kind": "what"
+    },
+    {
+      "from": "PhaseTensor",
+      "to": "ServoPolicyTensor",
+      "kind": "phase_gate"
+    },
+    {
+      "from": "ServoPolicyTensor",
+      "to": "outputs",
+      "kind": "output"
+    }
+  ]
+}

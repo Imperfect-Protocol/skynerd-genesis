@@ -15,6 +15,9 @@ import {
   buildLessonDataset, normalizedControls,
 } from "./lesson-samples.js";
 import { makeSchool } from "./boot-curriculum.js";
+import { InstructorTwin } from "../learning/school.js";
+
+export type TensorMapOutputMode = "absolute" | "raw-demand" | "impulse";
 
 export interface TensorMapFuzzOptions {
   readonly seed?: number;
@@ -26,6 +29,8 @@ export interface TensorMapFuzzOptions {
   readonly learningRate?: number;
   readonly hebbianRate?: number;
   readonly primaryWeight?: number;
+  readonly outputMode?: TensorMapOutputMode;
+  readonly includePrevControls?: boolean;
   readonly base?: TensorMap;
 }
 
@@ -65,7 +70,26 @@ function optionsWithDefaults(options: TensorMapFuzzOptions):
     learningRate: options.learningRate ?? 0.02,
     hebbianRate: options.hebbianRate ?? 0.001,
     primaryWeight: options.primaryWeight ?? 4.0,
+    outputMode: options.outputMode ?? "absolute",
+    includePrevControls: options.includePrevControls ?? false,
   };
+}
+
+function rawTargetsForLesson(school: ReturnType<typeof makeSchool>,
+                             lessonName: string): number[][] {
+  const lesson = school.lessons.get(lessonName);
+  if (lesson === undefined) {
+    throw new Error(`tensor-map-fuzz: unknown lesson ${lessonName}`);
+  }
+  const twin = new InstructorTwin(lesson);
+  const raws: number[][] = [];
+  while (twin.flying) {
+    twin.observe();
+    const raw = (twin as unknown as { lastRaw: Float64Array | null }).lastRaw;
+    raws.push(Array.from(raw ?? new Float64Array(4)));
+    twin.step(school);
+  }
+  return raws;
 }
 
 function cloneConfig(config: TensorMapConfig): {
@@ -174,19 +198,40 @@ export function evaluateTensorMap(
   options: TensorMapFuzzOptions = {},
 ): TensorMapEvaluation {
   const opts = optionsWithDefaults(options);
-  const dataset = buildLessonDataset(makeSchool(), opts.lesson,
+  const school = makeSchool();
+  const dataset = buildLessonDataset(school, opts.lesson,
     opts.ticks, map);
   const samples = dataset.samples;
-  const featureCount = samples[0]?.pattern.length ?? 0;
+  const raws = opts.outputMode === "raw-demand"
+    ? rawTargetsForLesson(school, opts.lesson).slice(0, samples.length)
+    : null;
+  const prevs = samples.map((sample) =>
+    normalizedControls(sample.previousControls, map));
+  const features = samples.map((sample, index) =>
+    opts.includePrevControls
+      ? [...sample.pattern, ...prevs[index]]
+      : [...sample.pattern]);
+  const featureCount = features[0]?.length ?? 0;
   const elementCount = samples.reduce((max, sample) =>
     Math.max(max, sample.elementId + 1), 1);
   const policy = new PatternPolicy(featureCount, map.outputs.length,
     elementCount, opts.seed + 31);
-  const entries = samples.map((sample) => ({
-    features: sample.pattern,
-    elementId: sample.elementId,
-    target: normalizedControls(sample.controls, map),
-  }));
+  const entries = samples.map((sample, index) => {
+    const control = normalizedControls(sample.controls, map);
+    const prev = prevs[index];
+    let target = control;
+    if (opts.outputMode === "raw-demand") {
+      const raw = raws?.[index] ?? sample.controls;
+      target = normalizedControls(raw, map);
+    } else if (opts.outputMode === "impulse") {
+      target = control.map((value, channel) => value - prev[channel]);
+    }
+    return {
+      features: features[index],
+      elementId: sample.elementId,
+      target,
+    };
+  });
   for (let pass = 0; pass < opts.passes; pass++) {
     policy.trainBatch(entries, {
       learningRate: opts.learningRate,
@@ -199,9 +244,37 @@ export function evaluateTensorMap(
   const absError = new Array<number>(channels).fill(0.0);
   const maxAbsError = new Array<number>(channels).fill(0.0);
   const within = new Array<number>(channels).fill(0);
+  const dt = 0.005;
+  const rates = map.outputs.map((output) => {
+    const [low, high] = output.limit;
+    const rate = output.channel === "throttle"
+      ? map.actuator.maxThrottleRatePerS
+      : map.actuator.maxSurfaceRateRadS;
+    return rate * dt * 2 / (high - low);
+  });
+  const state = prevs[0] === undefined
+    ? new Array<number>(channels).fill(0) : [...prevs[0]];
   for (let index = 0; index < samples.length; index++) {
     const sample = samples[index];
-    const predicted = policy.predict(sample.pattern, sample.elementId);
+    let predicted = policy.predict(features[index], sample.elementId);
+    if (opts.outputMode === "raw-demand") {
+      for (let channel = 0; channel < channels; channel++) {
+        const desired = predicted[channel] - state[channel];
+        const delta = Math.max(-rates[channel],
+          Math.min(rates[channel], desired));
+        state[channel] = Math.max(-1, Math.min(1,
+          state[channel] + delta));
+      }
+      predicted = state.slice();
+    } else if (opts.outputMode === "impulse") {
+      for (let channel = 0; channel < channels; channel++) {
+        const delta = Math.max(-rates[channel],
+          Math.min(rates[channel], predicted[channel]));
+        state[channel] = Math.max(-1, Math.min(1,
+          state[channel] + delta));
+      }
+      predicted = state.slice();
+    }
     const target = normalizedControls(sample.controls, map);
     for (let channel = 0; channel < channels; channel++) {
       const error = Math.abs(predicted[channel] - target[channel]);
