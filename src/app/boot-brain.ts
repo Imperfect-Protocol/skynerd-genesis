@@ -481,34 +481,81 @@ function renderBrainWebGpu(state: any, time: number, activity: AstraBrainActivit
   };
   const spotsWorld = spots.map((s) => worldFor(s));
   const aspect = W / Math.max(1, H);
-  // Sit horizontally at the group's centre, but aim at DeltaTensor.
+  // Start from the cluster's own world centre, then iterate the LookAt
+  // point against the actual 1-radian pinhole projection so the
+  // perspective-shifted cluster lands centred in the viewport.
   const minX = Math.min(...spotsWorld.map((p) => p[0]));
   const maxX = Math.max(...spotsWorld.map((p) => p[0]));
+  const minZ = Math.min(...spotsWorld.map((p) => p[2]));
+  const maxZ = Math.max(...spotsWorld.map((p) => p[2]));
   const groupCentreX = (minX + maxX) * 0.5;
-  const deltaIndex = spots.findIndex((spot) => spot.id === "DeltaTensor");
-  const target = spotsWorld[deltaIndex >= 0 ? deltaIndex : 0];
-  const center = new Float32Array([target[0], target[1], target[2]]);
+  const groupCentreZ = (minZ + maxZ) * 0.5;
+  const center = new Float32Array([groupCentreX, 0, groupCentreZ]);
   const eye = new Float32Array([
     groupCentreX,
     center[1] + 7.2,
     center[2] + 8.5,
   ]);
   const up = new Float32Array([0, 1, 0]);
-  const fwd = new Float32Array([center[0] - eye[0], center[1] - eye[1], center[2] - eye[2]]);
-  let fl = Math.hypot(fwd[0], fwd[1], fwd[2]); fwd[0] /= fl; fwd[1] /= fl; fwd[2] /= fl;
-  const right = new Float32Array([
-    fwd[1] * up[2] - fwd[2] * up[1],
-    fwd[2] * up[0] - fwd[0] * up[2],
-    fwd[0] * up[1] - fwd[1] * up[0],
-  ]);
-  let rl = Math.hypot(right[0], right[1], right[2]); right[0] /= rl; right[1] /= rl; right[2] /= rl;
-  const camUp = new Float32Array([
-    right[1] * fwd[2] - right[2] * fwd[1],
-    right[2] * fwd[0] - right[0] * fwd[2],
-    right[0] * fwd[1] - right[1] * fwd[0],
-  ]);
-  const focal = H / (2 * Math.tan(0.5));
+  const FOV_RAD = 1.0;
+  const focal = H / (2 * Math.tan(FOV_RAD * 0.5));
+  const HALF = 0.62;                 // rotated cube half-extent
   const camera = new Camera();
+  const camBasis = () => {
+    const fwd = new Float32Array([
+      center[0] - eye[0], center[1] - eye[1], center[2] - eye[2],
+    ]);
+    let fl = Math.hypot(fwd[0], fwd[1], fwd[2]);
+    fwd[0] /= fl; fwd[1] /= fl; fwd[2] /= fl;
+    const right = new Float32Array([
+      fwd[1] * up[2] - fwd[2] * up[1],
+      fwd[2] * up[0] - fwd[0] * up[2],
+      fwd[0] * up[1] - fwd[1] * up[0],
+    ]);
+    let rl = Math.hypot(right[0], right[1], right[2]);
+    right[0] /= rl; right[1] /= rl; right[2] /= rl;
+    const camUp = new Float32Array([
+      right[1] * fwd[2] - right[2] * fwd[1],
+      right[2] * fwd[0] - right[0] * fwd[2],
+      right[0] * fwd[1] - right[1] * fwd[0],
+    ]);
+    return { fwd, right, camUp };
+  };
+  for (let pass = 0; pass < 4; pass++) {
+    const { fwd, right, camUp } = camBasis();
+    let minSX = Infinity, maxSX = -Infinity;
+    let minSY = Infinity, maxSY = -Infinity;
+    for (const spot of spotsWorld) {
+      for (const dx of [-HALF, HALF]) {
+        for (const dy of [-HALF, HALF]) {
+          for (const dz of [-HALF, HALF]) {
+            const vx = spot[0] + dx - eye[0];
+            const vy = spot[1] + dy - eye[1];
+            const vz = spot[2] + dz - eye[2];
+            const depth = vx * fwd[0] + vy * fwd[1] + vz * fwd[2];
+            if (depth <= 0.2) continue;
+            const sx = W * 0.5
+              + focal * (vx * right[0] + vy * right[1] + vz * right[2]) / depth;
+            const sy = H * 0.5
+              - focal * (vx * camUp[0] + vy * camUp[1] + vz * camUp[2]) / depth;
+            minSX = Math.min(minSX, sx); maxSX = Math.max(maxSX, sx);
+            minSY = Math.min(minSY, sy); maxSY = Math.max(maxSY, sy);
+          }
+        }
+      }
+    }
+    if (!Number.isFinite(minSX)) break;
+    const offX = W * 0.5 - (minSX + maxSX) * 0.5;
+    const offY = H * 0.5 - (minSY + maxSY) * 0.5;
+    if (Math.abs(offX) < 0.25 && Math.abs(offY) < 0.25) break;
+    const depth = Math.hypot(center[0] - eye[0], center[1] - eye[1],
+                             center[2] - eye[2]);
+    const k = depth / focal;
+    for (let i = 0; i < 3; i++) {
+      center[i] += right[i] * (-offX * k) + camUp[i] * (offY * k);
+    }
+  }
+  const { fwd, right, camUp } = camBasis();
   camera.adopt({
     px: eye[0], py: eye[1], pz: eye[2],
     fx: fwd[0], fy: fwd[1], fz: fwd[2],
