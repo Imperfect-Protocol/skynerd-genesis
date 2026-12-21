@@ -1771,7 +1771,7 @@ function renderBootTable(rows: readonly BootPretrainRow[]): void {
       ? "" : `<div class="dom">${row.detail}</div>`;
     return separator + `<tr class="${row.status} ${row.kind}">` +
       `<td>${row.label}${detail}</td>` +
-      `<td>${row.iteration} / ${row.target}</td>` +
+      `<td>${row.iteration}</td>` +
       `<td title="current training sample / total samples">` +
       `${row.sample} / ${samples}</td>` +
       `<td title="accuracy at the ${output} output">${accuracy}</td>` +

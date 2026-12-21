@@ -21,9 +21,12 @@ import type {
 
 interface LessonState {
   readonly name: string;
-  readonly twin: InstructorTwin;
+  twin: InstructorTwin;
   readonly brain: PatternBrain | null;
-  ticks: number;
+  /** Cumulative ticks across every endless pass (never resets). */
+  totalTicks: number;
+  /** Completed passes of this lesson (monotonic across wraps). */
+  completed: number;
   done: boolean;
 }
 
@@ -35,6 +38,9 @@ export class UnifiedBootPretrainer {
   private tick = 0;
   private stopped = false;
   private lessonIterations = 0;
+  /** Best current-cycle completion seen so far: accuracy is monotonic
+   *  across endless wraps instead of dropping back to 0%. */
+  private bestFraction = 0.0;
 
   constructor() {
     this.names = [...this.school.lessons.keys()];
@@ -42,7 +48,9 @@ export class UnifiedBootPretrainer {
       const lesson = this.school.lessons.get(name)!;
       const twin = new InstructorTwin(lesson);
       const brain = makeUnifiedLessonPatternBrain(name);
-      this.lessonStates.push({ name, twin, brain, ticks: 0, done: false });
+      this.lessonStates.push({
+        name, twin, brain, totalTicks: 0, completed: 0, done: false,
+      });
     }
   }
 
@@ -63,13 +71,17 @@ export class UnifiedBootPretrainer {
 
   private advanceOneTick(): void {
     if (this.lessonCursor >= this.lessonStates.length) {
-      // Endless classroom: wrap and keep polishing.
+      // Endless classroom: wrap and keep polishing. Fresh instructor
+      // twins are required because an ended twin refuses to step — and
+      // the cumulative counters never reset, so the table does not
+      // flicker between completed and empty rows.
       this.lessonCursor = 0;
-      for (const state of this.lessonStates) {
-        state.done = false;
-        state.ticks = 0;
-      }
       this.lessonIterations += 1;
+      for (const state of this.lessonStates) {
+        const lesson = this.school.lessons.get(state.name)!;
+        state.twin = new InstructorTwin(lesson);
+        state.done = false;
+      }
     }
     const state = this.lessonStates[this.lessonCursor];
     if (state === undefined) return;
@@ -86,10 +98,14 @@ export class UnifiedBootPretrainer {
     void teaching;
     if (!state.twin.step(this.school)) {
       state.done = true;
+      state.completed += 1;
       this.lessonCursor += 1;
     }
-    state.ticks += 1;
+    state.totalTicks += 1;
     this.tick += 1;
+    const finished = this.lessonStates.filter((s) => s.done).length;
+    this.bestFraction = Math.max(this.bestFraction,
+      finished / Math.max(1, this.lessonStates.length));
   }
 
   graduate(): PretrainedBrain {
@@ -110,9 +126,10 @@ export class UnifiedBootPretrainer {
 
   snapshot(): BootPretrainProgress {
     const completed = this.lessonStates.filter((state) => state.done).length;
-    const fraction = Math.min(1, Math.max(0,
+    const cycleFraction = Math.min(1, Math.max(0,
       (completed + (this.lessonStates[this.lessonCursor]?.done ? 1 : 0))
       / Math.max(1, this.lessonStates.length)));
+    const fraction = Math.max(this.bestFraction, cycleFraction);
     const rows: BootPretrainRow[] = [];
     const status = this.stopped ? "done" as const : "training" as const;
     for (const spec of UNIFIED_TENSOR_SPECS) {
@@ -130,9 +147,9 @@ export class UnifiedBootPretrainer {
     for (const state of this.lessonStates) {
       rows.push({
         group: 0, groupLabel: "PRACTICE LESSONS", kind: "lesson",
-        label: state.name, iteration: state.done ? 1 : 0, target: 1,
-        sample: state.ticks, samples: state.ticks,
-        accuracy: state.done ? 1 : null, status,
+        label: state.name, iteration: state.completed, target: 1,
+        sample: state.totalTicks, samples: state.totalTicks,
+        accuracy: state.completed > 0 ? 1 : null, status,
       });
     }
     return {
