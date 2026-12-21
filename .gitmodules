@@ -1,0 +1,3 @@
+[submodule "imperfect-graphics"]
+	path = imperfect-graphics
+	url = git@github.com:Imperfect-Protocol/imperfect-graphics.git
