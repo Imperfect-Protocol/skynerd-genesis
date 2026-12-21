@@ -55,10 +55,13 @@ section("each chart face uses every frame and a 25% inter-line band");
     && face.band[1] === face.instructor[1]
     && face.band[2] === face.ai[1]
     && face.band[3] === face.ai[0]);
-  check("surface limits map to the top and bottom of a face",
-    face.instructor[0].y === 40 && face.instructor[1].y === 0
-    && face.ai[0].y === 0 && face.ai[1].y === 40
+  check("Steering X inverts vertically: left is up, right is down",
+    face.instructor[0].y === 0 && face.instructor[1].y === 40
+    && face.ai[0].y === 40 && face.ai[1].y === 0
     && channelFraction(3, 0.5) === 0.5);
+  const rudder = controlChartFace(trace, 2, 200, 40, "Rudder");
+  check("Rudder inverts vertically: left is up, right is down",
+    rudder.instructor[0].y === 0 && rudder.instructor[1].y === 40);
   check("the translucent area between the lines is 25% filled",
     BAND_ALPHA === 0.25);
   const faces = allControlChartFaces(trace, 200, 40);

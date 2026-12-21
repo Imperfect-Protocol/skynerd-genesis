@@ -1965,6 +1965,9 @@ export interface PatternBrain {
   learnFromInstructor?(tick: number, aircraft: Aircraft, world: World,
                        cursor: PhaseCursor,
                        rawTargets: ArrayLike<number>, dt: number): void;
+  /** The latest per-channel lever decisions for the direction grid:
+   *  destination stop per channel, or ACTION_HOLD when already there. */
+  readonly choices?: Int32Array | null;
 }
 
 export class SoloFlight extends ExamFlight {
@@ -2082,7 +2085,7 @@ export class SoloFlight extends ExamFlight {
   override get handInputs(): HandInputs {
     return this.controller.heldByInstructor
       ? { choices: null, fresh: false }
-      : { choices: this.ai.choices,
+      : { choices: this.patternBrain?.choices ?? this.ai.choices,
           fresh: this.tick % DECISION_EVERY < DECISION_EVERY / 2 };
   }
 

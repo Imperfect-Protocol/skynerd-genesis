@@ -192,6 +192,79 @@ label select { text-transform: none; }
  * grows past the map's own 10% floor) hides the MAP column — the
  * sidebar then owns the whole width below the toolbar */
 #app.map-hidden { grid-template-columns: 0px 7px auto 7px auto; }
+
+/* --- full screen mode -------------------------------------------------------
+ * The 3D cockpit view owns the whole screen; the live plots layer over the
+ * right 20% of it. Everything else (toolbar, map, bottom log, grips) hides. */
+#app.fullscreen {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "sidebar";
+}
+#app.fullscreen #bar,
+#app.fullscreen #stage,
+#app.fullscreen #sideGrip,
+#app.fullscreen #leftGrip,
+#app.fullscreen #bottomGrip,
+#app.fullscreen #results,
+#app.fullscreen #cockpit .cockpit-head,
+#app.fullscreen #cockpit-foot,
+#app.fullscreen #narration,
+#app.fullscreen #status {
+  display: none;
+}
+#app.fullscreen #cockpit {
+  padding: 0;
+  gap: 0;
+  background: #000;
+}
+#app.fullscreen #cockpit-view {
+  border: none;
+}
+#app.fullscreen #leftPanel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 20vw;
+  z-index: 20;
+  padding: 10px 8px;
+  background: rgba(8, 19, 29, 0.78);
+  backdrop-filter: blur(3px);
+}
+/* the lesson / restart / speed controls float transparently over the upper-left */
+#fullscreenControls {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 25;
+  display: none;
+  align-items: center;
+  gap: 8px;
+}
+#app.fullscreen #fullscreenControls {
+  display: flex;
+}
+#fullscreenControls label,
+#fullscreenControls button {
+  background: rgba(2, 7, 12, 0.28);
+  border: 1px solid rgba(120, 220, 255, 0.28);
+  color: rgba(201, 228, 242, 0.85);
+  backdrop-filter: blur(2px);
+}
+#fullscreenControls label {
+  padding: 4px 8px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+#fullscreenControls button {
+  padding: 4px 12px;
+}
+#fullscreenControls select {
+  background: rgba(6, 11, 19, 0.45);
+  border-color: rgba(120, 220, 255, 0.32);
+  color: #e4f6ff;
+}
 .cockpit-head {
   display: flex;
   justify-content: space-between;

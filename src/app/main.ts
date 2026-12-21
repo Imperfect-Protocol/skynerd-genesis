@@ -107,6 +107,8 @@ const els = {
   play: document.getElementById("play") as HTMLButtonElement,
   speed: document.getElementById("speed") as HTMLSelectElement,
   scenario: document.getElementById("scenario") as HTMLSelectElement,
+  fullscreenScenario:
+    document.getElementById("fullscreenScenario") as HTMLSelectElement | null,
   aircraft: document.getElementById("aircraft") as HTMLSelectElement,
   controls: document.getElementById("controls") as HTMLSelectElement,
   next: document.getElementById("next") as HTMLButtonElement,
@@ -114,6 +116,11 @@ const els = {
   zoomIn: document.getElementById("zoomIn") as HTMLButtonElement,
   zoomOut: document.getElementById("zoomOut") as HTMLButtonElement,
   zoomReset: document.getElementById("zoomReset") as HTMLButtonElement,
+  fullscreen: document.getElementById("fullscreen") as HTMLButtonElement | null,
+  fullscreenRestart: document.getElementById("fullscreenRestart") as
+    HTMLButtonElement | null,
+  fullscreenSpeed: document.getElementById("fullscreenSpeed") as
+    HTMLSelectElement | null,
   timeOfDay: document.getElementById("timeOfDay") as HTMLSelectElement | null,
   lensFlare: document.getElementById("lensFlare") as HTMLSelectElement | null,
   brightness: document.getElementById("brightness") as HTMLInputElement | null,
@@ -448,6 +455,7 @@ function autoSelect(): void {
  *  column sizes itself to its panels). */
 let leftWidth: number | null = null;
 let mapWidth: number | null = null;
+let fullscreenMode = false;
 
 function layoutSidebar(): void {
   const aside = els.cockpit;
@@ -460,7 +468,9 @@ function layoutSidebar(): void {
   // not a row, so the view takes every metre the column has.
   const others = [...aside.children].filter(
     (child): child is HTMLElement =>
-      !(child instanceof HTMLCanvasElement) && child !== els.cockpitView);
+      child instanceof HTMLElement
+      && !(child instanceof HTMLCanvasElement) && child !== els.cockpitView
+      && child.offsetHeight > 0);
   const used = others.reduce((sum, child) => sum + child.offsetHeight, 0.0);
   const gaps = gap * others.length;   // head|view and view|foot
   const avail = aside.clientHeight - padY;
@@ -479,7 +489,10 @@ function layoutSidebar(): void {
   let viewW = Math.round(viewH * 16 / 9);
   // the grid gives the cockpit the middle flexible track; fill it
   const colW = Math.round(aside.clientWidth - padX);
-  if (colW > 0) {
+  if (fullscreenMode) {
+    viewW = Math.max(2.0, colW);
+    viewH = Math.max(2.0, avail - used - gaps);
+  } else if (colW > 0) {
     if (colW < viewW) {
       viewW = colW;
       viewH = Math.round(viewW * 9 / 16);
@@ -1268,6 +1281,9 @@ function frame(ts: number): void {
 function setScenario(id: string): void {
   state.scenario = id;
   els.scenario.value = id;
+  if (els.fullscreenScenario !== null) {
+    els.fullscreenScenario.value = id;
+  }
   state.pinned = false;
   state.reportKey = "";
   state.camera.tracking = true;   // a fresh world: the view follows the action
@@ -1367,6 +1383,10 @@ function populateScenarioDropdown(lessons: readonly string[]): void {
   options.push(`<option value="${WAVES_SCENARIO}">Scenario 1: Drone Attack</option>`);
   els.scenario.innerHTML = options.join("");
   els.scenario.value = DEFAULT_SCENARIO;
+  if (els.fullscreenScenario !== null) {
+    els.fullscreenScenario.innerHTML = options.join("");
+    els.fullscreenScenario.value = DEFAULT_SCENARIO;
+  }
 }
 
 // --- controls -------------------------------------------------------------------------
@@ -1376,12 +1396,29 @@ els.play.addEventListener("click", () => {
   els.play.textContent = state.playing ? "\u23f8 pause" : "\u25b6 play";
 });
 els.restart.addEventListener("click", restart);
+els.fullscreenRestart?.addEventListener("click", restart);
+{
+  const speed = els.fullscreenSpeed;
+  if (speed !== null) {
+    speed.innerHTML = els.speed.innerHTML;
+    speed.value = els.speed.value;
+    speed.addEventListener("change", () => {
+      els.speed.value = speed.value;
+    });
+    els.speed.addEventListener("change", () => {
+      speed.value = els.speed.value;
+    });
+  }
+}
 els.next.addEventListener("click", () => {
   if (state.scenario !== WAVES_SCENARIO && state.school !== null) {
     state.school.skipToNextManeuver();
   }
 });
 els.scenario.addEventListener("change", () => setScenario(els.scenario.value));
+els.fullscreenScenario?.addEventListener("change", () => {
+  setScenario(els.fullscreenScenario!.value);
+});
 els.aircraft.addEventListener("change", () => {
   // The panel follows the chosen aircraft from here on (pin).
   const world = scene();
@@ -1596,6 +1633,40 @@ gripDrag(els.leftGrip, "x",
     applyPanelWidths();
   });
 
+/** Toggle the full screen presentation: the 3D view fills the screen and
+ *  the plots layer over its right 20%. Uses the browser's full screen API
+ *  when available, with a CSS-only fallback; Esc always exits. */
+function setFullscreenMode(on: boolean): void {
+  fullscreenMode = on;
+  els.app.classList.toggle("fullscreen", on);
+  layoutSidebar();
+}
+function enterFullscreen(): void {
+  setFullscreenMode(true);
+  if (typeof document.documentElement.requestFullscreen === "function") {
+    void document.documentElement.requestFullscreen().catch(() => {});
+  }
+}
+function exitFullscreen(): void {
+  setFullscreenMode(false);
+  if (document.fullscreenElement !== null
+      && typeof document.exitFullscreen === "function") {
+    void document.exitFullscreen().catch(() => {});
+  }
+}
+els.fullscreen?.addEventListener("click", () => {
+  if (fullscreenMode) {
+    exitFullscreen();
+  } else {
+    enterFullscreen();
+  }
+});
+document.addEventListener("fullscreenchange", () => {
+  if (document.fullscreenElement === null && fullscreenMode) {
+    setFullscreenMode(false);
+  }
+});
+
 layoutBottom();   // the initial 30%
 els.zoomReset.addEventListener("click", () => {
   state.span = 520.0;
@@ -1618,7 +1689,10 @@ window.addEventListener("resize", () => {
   layoutBottom();
 });
 window.addEventListener("keydown", (event) => {
-  if (event.code === "Space") {
+  if (event.key === "Escape" && fullscreenMode) {
+    event.preventDefault();
+    exitFullscreen();
+  } else if (event.code === "Space") {
     event.preventDefault();
     els.play.click();
   } else if (event.key === "r" || event.key === "R") {

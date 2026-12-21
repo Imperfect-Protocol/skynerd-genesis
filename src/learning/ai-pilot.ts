@@ -87,7 +87,7 @@ export interface AiIntent {
  *    blendFrom (and the lifecycle: installPriors, consolidate,
  *    prune, setExploration);
  *  - IT REPORTS: stateView (the AI state log), choices (the panel's
- *    AERT strip), lastIntent (the claimed element), counts (the boot
+ *    direction grid), lastIntent (the claimed element), counts (the boot
  *    dialog's cubes).
  *
  * Because the tensors are inside, WHATEVER tensors the brain should
@@ -408,7 +408,7 @@ export class AiPilot implements Pilot {
     return this.network.stateView();
   }
 
-  /** The AI's last per-channel choices (the panel's AERT strip). */
+  /** The AI's last per-channel choices (the panel's direction grid). */
   get choices(): Int32Array | null {
     return this.lastChoices;
   }

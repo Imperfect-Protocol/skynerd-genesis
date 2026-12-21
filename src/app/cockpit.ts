@@ -1626,12 +1626,12 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
 }
 
 /** The controls square: one NARROW HORIZONTAL STRIP —
- *        LEFT RUDDER | YOKE | RIGHT RUDDER | A E R T | the RPM bar —
+ *        LEFT RUDDER | YOKE | RIGHT RUDDER | direction grid | the RPM bar —
  * with every label riding the strip's BOTTOM EDGE.
  *
  * THE HAND'S INPUTS drive this panel — what the pilot at the controls is
  * commanding right now (the student's own inputs while it flies), not
- * merely where the airframe's surfaces happen to be. The A E R T strip
+ * merely where the airframe's surfaces happen to be. The direction grid
  * carries the four channels' decisions (A aileron, E elevator, R rudder,
  * T throttle — ▲ driving the lever up a level, ▼ down a level, · hold;
  * the beat dot pulses when a decision window just opened; while the
@@ -1774,15 +1774,14 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView): vo
   const inRud = s.rud;
   const inThr = Math.max(0.0, Math.min(1.0, s.throttle));
 
-  // THE STRIP: left rudder pedal, yoke, right rudder pedal, the A E R T
-  // decision boxes, the RPM bar — all centred on one row, labels below
+  // THE STRIP: left rudder pedal, yoke, right rudder pedal, the
+  // direction grid, the RPM bar — all centred on one row, labels below
   const textY = H - 8;              // the bottom text band's baseline
   const midY = (H - 26) / 2 + 4;    // the content row's centre
   const pl = W * 0.08;              // the left pedal's centre
   const yk = W * 0.21;              // the yoke's centre
   const pr = W * 0.355;             // the right pedal's centre
-  const aert0 = W * 0.44;           // the A E R T boxes' left edge
-  const rpmL = W * 0.66;            // the RPM bar's LEFT edge (full)
+  const aert0 = W * 0.44;           // the direction grid's left edge
   const rpmR = W - 16;              // the RPM bar's RIGHT edge (idle)
 
   ctx.font = "11px Rajdhani, 'SF Mono', monospace";
@@ -1790,6 +1789,13 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView): vo
   // --- the rudder pedals: left of the yoke, right of the yoke --------------
   const press = (inRud / SURF_MAX) * H * 0.10;   // one forward, one back
   const pedalH = H * 0.34;
+  // the active pedal's brightness follows the rudder force, not just on/off
+  const rudderForce = Math.min(1.0, Math.abs(inRud) / SURF_MAX);
+  const pedalLit = [
+    Math.round(0x14 + (0xff - 0x14) * rudderForce),
+    Math.round(0x28 + (0x8c - 0x28) * rudderForce),
+    Math.round(0x3a + (0x3a - 0x3a) * rudderForce),
+  ];
   for (const side of [-1, 1]) {
     const cx = side < 0 ? pl : pr;
     const forward = (inRud > 0 && side > 0) || (inRud < 0 && side < 0);
@@ -1803,7 +1809,9 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView): vo
     ctx.lineTo(cx + 11, midY);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = engaged ? "#ff8c3a" : "#14283a";
+    ctx.fillStyle = engaged
+      ? `rgb(${pedalLit[0]},${pedalLit[1]},${pedalLit[2]})`
+      : "#14283a";
     ctx.fillRect(cx - 7, midY + disp - pedalH / 2, 14, pedalH);
   }
 
@@ -1855,50 +1863,87 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView): vo
   ctx.restore();
   ctx.lineCap = "butt";
 
-  // --- A E R T: the four channels' decision boxes --------------------------
-  // ▲ driving the lever up a level, ▼ down a level, · hold/already there;
-  // the beat dot pulses when a decision window just opened. While the
-  // instructor demonstrates (no discrete decisions) the boxes rest.
-  const BOX = Math.max(10.0, Math.min(18.0, H * 0.16));
-  const CHANNEL_LABELS = ["A", "E", "R", "T"];
-  ctx.fillStyle = s.handFresh ? "#ff8c3a" : "#0c1a26";
-  ctx.beginPath();
-  ctx.arc(aert0 - 9, midY, 2.5, 0, 2 * Math.PI);
-  ctx.fill();
-  ctx.textAlign = "center";
-  for (let i = 0; i < 4; i++) {
-    const bx = aert0 + i * (BOX + 7);
-    ctx.strokeStyle = "#14283a";
-    ctx.strokeRect(bx + 0.5, midY - BOX / 2 + 0.5, BOX, BOX);
-    ctx.fillStyle = "#3d5a70";
-    ctx.fillText(CHANNEL_LABELS[i], bx + BOX / 2, textY);
-    const choice = s.handChoices;
-    if (choice === null) {
-      ctx.fillStyle = "#14283a";            // the instructor eases: rest
-      ctx.fillText("\u2014", bx + BOX / 2, midY + 3.5);
-      continue;
-    }
-    const level = choice[i];
-    if (level < 0) {                        // hold: the hand rests
-      ctx.fillStyle = "#3d5a70";
-      ctx.fillText("\u00b7", bx + BOX / 2, midY + 3.5);
-      continue;
-    }
-    const now = [inAil, inElev, inRud, inThr][i];
-    const nowLevel = levelOf(i, now);       // the stop the lever is at
-    if (level > nowLevel) {                 // driving the lever up
-      ctx.fillStyle = "#ff8c3a";
-      ctx.fillText("\u25b2", bx + BOX / 2, midY + 3.5);
-    } else if (level < nowLevel) {          // driving the lever down
-      ctx.fillStyle = "#9fd8ff";
-      ctx.fillText("\u25bc", bx + BOX / 2, midY + 4.5);
-    } else {                                // already at the level
-      ctx.fillStyle = "#3d5a70";
-      ctx.fillText("\u00b7", bx + BOX / 2, midY + 3.5);
+  // --- the direction grid: two rows of four boxes ---------------------------
+  // RL ED RR TU
+  // AL EU AR TD
+  // the active direction lights up; the other directions stay dark.
+  const ORANGE = [255, 140, 58] as const;
+  const BLUE = [159, 216, 255] as const;
+  const ACTIONS = [
+    { channel: 2, dir: -1, glyph: "\u25cf", rgb: ORANGE },
+    { channel: 1, dir: -1, glyph: "\u25b2", rgb: ORANGE },
+    { channel: 2, dir: 1, glyph: "\u25cf", rgb: BLUE },
+    { channel: 3, dir: 1, glyph: "\u25a0", rgb: ORANGE },
+    { channel: 0, dir: -1, glyph: "\u25c0", rgb: ORANGE },
+    { channel: 1, dir: 1, glyph: "\u25bc", rgb: BLUE },
+    { channel: 0, dir: 1, glyph: "\u25b6", rgb: BLUE },
+    { channel: 3, dir: -1, glyph: "\u25a0", rgb: BLUE },
+  ] as const;
+  const rgbMix = (a: readonly number[], b: readonly number[],
+                  t: number): string => {
+    const k = Math.max(0.0, Math.min(1.0, t));
+    const r = Math.round(a[0]! + (b[0]! - a[0]!) * k);
+    const g = Math.round(a[1]! + (b[1]! - a[1]!) * k);
+    const bl = Math.round(a[2]! + (b[2]! - a[2]!) * k);
+    return `rgb(${r},${g},${bl})`;
+  };
+  const force = [
+    Math.min(1.0, Math.abs(inAil) / SURF_MAX),
+    Math.min(1.0, Math.abs(inElev) / SURF_MAX),
+    Math.min(1.0, Math.abs(inRud) / SURF_MAX),
+    inThr,
+  ];
+  const BOX_W = Math.max(22.0, Math.min(28.0, H * 0.22));
+  const BOX_H = Math.max(18.0, Math.min(24.0, H * 0.18));
+  const COL_GAP = 5.0;
+  const ROW_GAP = 4.0;
+  const gridW = 4 * BOX_W + 3 * COL_GAP;
+  const gridH = 2 * BOX_H + ROW_GAP;
+  const gridTop = midY - gridH / 2;
+  const activeDir = [0, 0, 0, 0];
+  const choice = s.handChoices;
+  if (choice !== null) {
+    const now = [inAil, inElev, inRud, inThr];
+    for (let channel = 0; channel < 4; channel++) {
+      const level = choice[channel];
+      if (level >= 0) {
+        const nowLevel = levelOf(channel, now[channel]!);
+        activeDir[channel] = level > nowLevel ? 1
+          : level < nowLevel ? -1 : 0;
+      }
     }
   }
+  ctx.fillStyle = s.handFresh ? "#ff8c3a" : "#0c1a26";
+  ctx.beginPath();
+  ctx.arc(aert0 - 9, midY, 3.0, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (let i = 0; i < ACTIONS.length; i++) {
+    const action = ACTIONS[i]!;
+    const row = i < 4 ? 0 : 1;
+    const col = i % 4;
+    const bx = aert0 + col * (BOX_W + COL_GAP);
+    const by = gridTop + row * (BOX_H + ROW_GAP);
+    const active = activeDir[action.channel] === action.dir;
+    const strength = active ? force[action.channel]! : 0.0;
+    const colour = active
+      ? rgbMix([0x3d, 0x5a, 0x70], action.rgb, strength) : "#3d5a70";
+    ctx.lineWidth = active && strength > 0.05 ? 1.5 : 1;
+    ctx.strokeStyle = active
+      ? rgbMix([0x14, 0x28, 0x3a], action.rgb, strength) : "#14283a";
+    ctx.strokeRect(bx + 0.5, by + 0.5, BOX_W, BOX_H);
+    ctx.font = `bold ${Math.max(10, Math.round(BOX_H * 0.68))}px `
+      + "Rajdhani, 'SF Mono', monospace";
+    ctx.fillStyle = colour;
+    ctx.fillText(action.glyph, bx + BOX_W / 2, by + BOX_H / 2);
+  }
+  ctx.lineWidth = 1;
+  ctx.textBaseline = "alphabetic";
 
   // --- the engine: a horizontal RPM bar, INCREASING LEFTWARDS ---------------
+  const aertEnd = aert0 + gridW;
+  const rpmL = Math.max(W * 0.70, aertEnd + 18);  // shorter, clear of grid
   // Idle at the right edge, full at the left; green at idle, red at the
   // redline — the segment ramp runs right (idle) to left (full), lit
   // from the right edge as the revs rise.

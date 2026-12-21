@@ -12,6 +12,8 @@ import { DEFAULT_TENSOR_MAP, type TensorMap }
 import { SURFACE_LIMITS } from "../physics/surfaces.js";
 import { getUnifiedNetwork } from "./weights-store.js";
 import { unifiedExecutionTarget } from "../brain/learning/unified-training-rules.js";
+import { levelOf } from "../learning/instruments.js";
+import { ACTION_HOLD } from "../learning/servo-tensor.js";
 import type { PatternBrain } from "../learning/school.js";
 
 export class UnifiedMissionBrain implements PatternBrain {
@@ -20,6 +22,12 @@ export class UnifiedMissionBrain implements PatternBrain {
   private readonly throttleChannel: number;
   private lastTick = -1;
   private lastFeatures: number[] | null = null;
+  private lastChoices: Int32Array | null = null;
+
+  /** The latest per-channel lever decisions (destination stops). */
+  get choices(): Int32Array | null {
+    return this.lastChoices;
+  }
 
   constructor(readonly network: UnifiedTensorNetwork,
               readonly missionIndex: number,
@@ -46,6 +54,7 @@ export class UnifiedMissionBrain implements PatternBrain {
   reset(initial?: ArrayLike<number>): void {
     this.builder.reset();
     this.servo.reset(initial);
+    this.lastChoices = null;
   }
 
   predict(tick: number, aircraft: Parameters<typeof observeAircraft>[0],
@@ -82,6 +91,7 @@ export class UnifiedMissionBrain implements PatternBrain {
       raw[channel] = low + (target + 1.0) / 2.0 * (high - low);
     }
     const force = new Float64Array(raw.length);
+    const actions = new Int32Array(4).fill(ACTION_HOLD);
     for (let channel = 0; channel < raw.length; channel++) {
       const rate = channel === this.throttleChannel
         ? this.map.actuator.maxThrottleRatePerS
@@ -89,7 +99,12 @@ export class UnifiedMissionBrain implements PatternBrain {
       const maxDelta = rate * dt;
       force[channel] = maxDelta > 0
         ? (raw[channel] - this.servo.position(channel)) / maxDelta : 0.0;
+      const destination = levelOf(channel, raw[channel]);
+      if (destination !== levelOf(channel, this.servo.position(channel))) {
+        actions[channel] = destination;
+      }
     }
+    this.lastChoices = actions;
     const controls = this.servo.step(force, dt);
     let elementId = 0;
     let best = -Infinity;

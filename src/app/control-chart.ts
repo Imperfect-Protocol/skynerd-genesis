@@ -57,6 +57,12 @@ export function controlChartContentWidth(trace: ControlTrace,
     Math.max(0, trace.frames.length - 1) * CHART_SAMPLE_SPACING + 1.0);
 }
 
+/** Left/right controls read naturally with left UP and right DOWN. */
+function chartFraction(channel: number, value: number): number {
+  const fraction = channelFraction(channel, value);
+  return channel === 0 || channel === 2 ? 1.0 - fraction : fraction;
+}
+
 export function controlChartFace(
   trace: ControlTrace, channel: number, width: number, height: number,
   label: string, startIndex: number = 0,
@@ -71,7 +77,7 @@ export function controlChartFace(
       const frame = frames[index]!;
       out.push({
         x: (index - start) * CHART_SAMPLE_SPACING,
-        y: (1.0 - channelFraction(channel, frame[hand][channel] ?? 0.0))
+        y: (1.0 - chartFraction(channel, frame[hand][channel] ?? 0.0))
           * height,
       });
     }
