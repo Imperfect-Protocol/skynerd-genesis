@@ -157,10 +157,21 @@ const RIVER_VALLEY_W = 0.090;  // the river's valley, 3x the band: wide
  *  at every waterline (water at 0, the land never lower than this). */
 const LAND_MIN = 3.2;
 
+/** Smoothstep helper for the continuous render weights. */
+function smoothstep(a: number, b: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
 /** The world's tileable ground plan, one Biome per texel. */
 const MAP: Uint8Array = new Uint8Array(TEX * TEX);
 /** The same map's HEIGHT channel, metres above level 0. */
 const HEIGHT: Float32Array = new Float32Array(TEX * TEX);
+/** Smooth render weights per texel: RGBA = water, dry, rocky, forest;
+ *  grass is the remainder. The GPU and CPU ground shaders blend the
+ *  biome palettes continuously from these instead of snapping at hard
+ *  texel borders (SyndiNERD's smooth terrain colours). */
+const SMOOTH: Uint8Array = new Uint8Array(TEX * TEX * 4);
 {
   for (let ty = 0; ty < TEX; ty++) {
     const v = (ty + 0.5) / TEX;
@@ -176,7 +187,10 @@ const HEIGHT: Float32Array = new Float32Array(TEX * TEX);
       // the margin (0 at the midline, 1 at the band's edge) shapes the
       // valley — the water's width and its banks' gentle roll
       const riverMargin = Math.abs(vnoise(u, v, 5, 26) - 0.5) / RIVER_W;
-      const river = riverMargin < 1.0;      let biome: Biome;
+      const river = riverMargin < 1.0;
+      const m = 0.70 * vnoise(u, v, 9, 24)
+              + 0.30 * vnoise(u, v, 21, 25);
+      let biome: Biome;
       if (h < WATER_LEVEL || (river && h < RIVER_MAX_H)) {
         biome = Biome.Water;
       } else if (h < SHORE_LEVEL) {
@@ -184,8 +198,6 @@ const HEIGHT: Float32Array = new Float32Array(TEX * TEX);
       } else if (h > ROCK_LEVEL) {
         biome = Biome.Rocky;
       } else {
-        const m = 0.70 * vnoise(u, v, 9, 24)
-                + 0.30 * vnoise(u, v, 21, 25);
         biome = m > FOREST_M ? Biome.Forest
           : m < DRY_M && h > DRY_H ? Biome.Dry
           : Biome.Grass;
@@ -238,6 +250,40 @@ const HEIGHT: Float32Array = new Float32Array(TEX * TEX);
         }
         biome = Biome.Grass;             // the airfield's clearing + apron
       }
+      // Smooth render weights: continuous thresholds on the same
+      // noise fields (SyndiNERD's smoothstep colour transitions).
+      const waterH = 1.0 - smoothstep(WATER_LEVEL - 0.022,
+                                      WATER_LEVEL + 0.022, h);
+      const riverBand = 1.0 - smoothstep(0.75, 1.15, riverMargin);
+      const riverGate = 1.0 - smoothstep(RIVER_MAX_H - 0.05,
+                                         RIVER_MAX_H + 0.05, h);
+      const wWater = Math.min(1.0, Math.max(0.0,
+        Math.max(waterH, riverBand * riverGate)));
+      const wRock = smoothstep(ROCK_LEVEL - 0.055,
+                               ROCK_LEVEL + 0.055, h) * (1.0 - wWater);
+      const rem = (1.0 - wWater) * (1.0 - wRock);
+      const shore = smoothstep(WATER_LEVEL - 0.015,
+                               WATER_LEVEL + 0.025, h)
+        * (1.0 - smoothstep(SHORE_LEVEL - 0.035,
+                            SHORE_LEVEL + 0.035, h));
+      const dryUp = (1.0 - smoothstep(DRY_M - 0.055, DRY_M + 0.055, m))
+        * smoothstep(DRY_H - 0.045, DRY_H + 0.045, h);
+      const dryMix = Math.max(shore, dryUp);
+      let wDry = dryMix * rem;
+      let wForest = smoothstep(FOREST_M - 0.055, FOREST_M + 0.055, m)
+        * rem * (1.0 - dryMix);
+      // the airfield clearing: its smooth plateau apron is grass
+      const fieldMask = 1.0 - smoothstep(1.0, FIELD.rim, w);
+      const keep = 1.0 - fieldMask;
+      const wWaterOut = wWater * keep;
+      const wRockOut = wRock * keep;
+      const wDryOut = wDry * keep;
+      const wForestOut = wForest * keep;
+      const si = (ty * TEX + tx) * 4;
+      SMOOTH[si] = Math.round(Math.min(1, Math.max(0, wWaterOut)) * 255);
+      SMOOTH[si + 1] = Math.round(Math.min(1, Math.max(0, wDryOut)) * 255);
+      SMOOTH[si + 2] = Math.round(Math.min(1, Math.max(0, wRockOut)) * 255);
+      SMOOTH[si + 3] = Math.round(Math.min(1, Math.max(0, wForestOut)) * 255);
       MAP[ty * TEX + tx] = biome;
       HEIGHT[ty * TEX + tx] = elev;
     }
@@ -321,6 +367,37 @@ export class LandUse {
   /** The biome map, raw — the GPU pipeline's biome texture. */
   biomesOf(): Uint8Array {
     return MAP;
+  }
+
+  /** The smooth render-weight map, raw — RGBA = water, dry, rocky,
+   *  forest; grass is the remainder (GPU's smooth colour texture). */
+  smoothWeightsOf(): Uint8Array {
+    return SMOOTH;
+  }
+
+  /** Bilinear smooth render weights at a world point (CPU twin of the
+   *  GPU's linear smoothTex sample). */
+  smoothWeightsAt(x: number, y: number):
+      [number, number, number, number] {
+    const gx = x / TEXEL - 0.5;
+    const gy = y / TEXEL - 0.5;
+    const ix = Math.floor(gx);
+    const iy = Math.floor(gy);
+    const sx = gx - ix;
+    const sy = gy - iy;
+    const x0 = ix & TEX_MASK;
+    const y0 = iy & TEX_MASK;
+    const x1 = (x0 + 1) & TEX_MASK;
+    const y1 = (y0 + 1) & TEX_MASK;
+    const sample = (xx: number, yy: number, c: number): number =>
+      SMOOTH[(yy * TEX + xx) * 4 + c]! / 255;
+    const out: [number, number, number, number] = [0, 0, 0, 0];
+    for (let c = 0; c < 4; c++) {
+      const a = sample(x0, y0, c) + (sample(x1, y0, c) - sample(x0, y0, c)) * sx;
+      const b = sample(x0, y1, c) + (sample(x1, y1, c) - sample(x0, y1, c)) * sx;
+      out[c] = a + (b - a) * sy;
+    }
+    return out;
   }
 
   /** The tallest terrain within the 2^lvl-texel block containing

@@ -419,11 +419,42 @@ export class Ground {
     ];
   }
 
+  /** One smooth-colour tap: blend the biome palettes by the continuous
+   *  render weights (the GPU smoothTex law). */
+  private smoothTap(u: number, v: number, w: number,
+                    level: number): RGB {
+    const weights = this.land.smoothWeightsAt(u, v);
+    const wWater = weights[0];
+    const wDry = weights[1];
+    const wRocky = weights[2];
+    const wForest = weights[3];
+    const wGrass = Math.max(0, 1 - wWater - wDry - wRocky - wForest);
+    const list: readonly (readonly [Biome, number])[] = [
+      [Biome.Grass, wGrass], [Biome.Dry, wDry],
+      [Biome.Rocky, wRocky], [Biome.Forest, wForest],
+      [Biome.Water, wWater],
+    ];
+    let r = 0.0, g = 0.0, b = 0.0;
+    for (const [biome, weight] of list) {
+      if (weight <= 0.0001) {
+        continue;
+      }
+      let tap = this.checkerTap(u, v, w, level, biome);
+      if (biome === Biome.Forest || biome === Biome.Rocky) {
+        tap = this.mottleOver(tap, u, v, w, biome);
+      }
+      r += tap[0] * weight;
+      g += tap[1] * weight;
+      b += tap[2] * weight;
+    }
+    return [r, g, b];
+  }
+
   /** The ANISOTROPIC field sample: the pixel's ground footprint is a
    *  parallelogram spanned by the two per-pixel steps; up to ANISO_MAX
    *  taps march along its MAJOR axis, each tap filtered at the MINOR
-   *  axis width and taking its own biome from the land-use map — so
-   *  region boundaries blend at the tap scale. */
+   *  axis width and blending the continuous biome weights — so region
+   *  boundaries stay smooth at the tap scale. */
   private fieldTaps(u: number, v: number, stepXU: number, stepXV: number,
                     stepYU: number, stepYV: number,
                     level: number): RGB {
@@ -431,9 +462,7 @@ export class Ground {
     const ey = Math.hypot(stepYU, stepYV);
     if (!Number.isFinite(ex) || !Number.isFinite(ey) || ex < 1e-9 || ey < 1e-9) {
       // the horizon rim: no footprint — the current map, crisp
-      const biome = this.land.biomeAt(u, v);
-      const top = PYRAMIDS[biome][MIP_LEVELS - 1];
-      return this.checkerTap(u, v, top.cell, level, biome);
+      return this.smoothTap(u, v, CELL * 2 ** (MIP_LEVELS - 1), level);
     }
     let dirU: number;
     let dirV: number;
@@ -454,11 +483,7 @@ export class Ground {
       const off = ((j + 0.5) / aniso - 0.5) * major;
       const tu = u + dirU * off;
       const tv = v + dirV * off;
-      const biome = this.land.biomeAt(tu, tv);
-      let tap = this.checkerTap(tu, tv, minor, level, biome);
-      if (biome === Biome.Forest || biome === Biome.Rocky) {
-        tap = this.mottleOver(tap, tu, tv, minor, biome);
-      }
+      const tap = this.smoothTap(tu, tv, minor, level);
       r += tap[0];
       g += tap[1];
       b += tap[2];
@@ -483,7 +508,7 @@ export class Ground {
     if (cov <= 0.0) {
       return field;
     }
-    if (this.land.biomeAt(u, v) === Biome.Water) {
+    if (this.land.smoothWeightsAt(u, v)[0] > 0.5) {
       return field;          // roads end at the shore — no asphalt on water
     }
     // the nearer road family: its length coordinate and lateral offset

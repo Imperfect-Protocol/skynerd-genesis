@@ -170,6 +170,7 @@ const sideWorlds: GpuWorldRenderer[] = [];
   const textures = {
     heights: world.heightsOf(),
     biomes: world.biomesOf(),
+    smooth: world.smoothWeightsOf(),
   };
   void GpuWorldRenderer.create(gpuCanvas(els.worldCanvas), textures)
     .then(async (renderer) => {
