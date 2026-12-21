@@ -39,13 +39,13 @@ body {
   display: grid;
   /* the two grips are their own thin tracks, so they stay grabbable
    * even when the panel they resize is hidden (its track collapses) */
-  grid-template-columns: minmax(0, 1fr) 7px auto;
+  grid-template-columns: auto auto minmax(0, 1fr) 7px auto;
   grid-template-rows: auto minmax(0, 1fr) 7px auto;
   grid-template-areas:
-    "toolbar toolbar toolbar"
-    "main sidegrip sidebar"
-    "bottomgrip bottomgrip bottomgrip"
-    "bottom bottom bottom";
+    "toolbar toolbar toolbar toolbar toolbar"
+    "leftpanel leftgrip main sidegrip sidebar"
+    "bottomgrip bottomgrip bottomgrip bottomgrip bottomgrip"
+    "bottom bottom bottom bottom bottom";
 }
 
 /* --- toolbar (top edge, full width) --------------------------------------- */
@@ -92,6 +92,46 @@ label select { text-transform: none; }
 #badge { font-size: 11px; margin-left: auto; letter-spacing: 0.06em; }
 #badge.ok { color: var(--good); }
 #badge.bad { color: var(--bad); }
+
+/* --- left side panel: the live instructor/AI control trace ---------------- */
+#leftPanel {
+  grid-area: leftpanel;
+  display: flex;
+  flex-direction: column;
+  width: clamp(220px, 20vw, 320px);
+  min-height: 0;
+  padding: 10px 8px;
+  background: #08131d;
+  border-right: 1px solid var(--line);
+  overflow: hidden;
+}
+#leftPanel[hidden] { display: none; }
+#leftPanel #aiControlPanel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-bottom: none;
+  background: transparent;
+}
+#leftPanel #aiControlScroll {
+  flex: 1;
+  min-height: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+#leftPanel #aiControlsChart {
+  display: block;
+  height: auto;
+}
+#leftGrip {
+  grid-area: leftgrip;
+  width: 7px;
+  cursor: col-resize;
+}
+#leftGrip[hidden] { display: none; }
+#leftGrip::after { top: 25%; bottom: 25%; left: 3px; width: 1px; }
 
 /* --- main view (narration, the sky, the status line) ----------------------- */
 #stage {
@@ -692,4 +732,19 @@ td .na { color: var(--dim); }
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+/* Highest-probability class in the live AI State table. */
+#tabAi .prob-highlight {
+  color: #7fe0a8;
+  font-weight: 700;
+  text-shadow: 0 0 8px rgba(127, 224, 168, 0.35);
+}
+
+/* Older AI State rows keep the same highlight positions, but dimmer:
+ * only the newest (first) row stays bright. */
+#tabAi tbody tr:not(:first-child) .prob-highlight {
+  color: #4f8a6d;
+  font-weight: 600;
+  text-shadow: none;
 }

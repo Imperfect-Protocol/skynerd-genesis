@@ -67,16 +67,81 @@ section("ReLU fuzzy input tensors");
     && DEFAULT_PROFILE.fuzzyAltitudeCentresFt.includes(1000)
     && DEFAULT_PROFILE.fuzzyAltitudeCentresFt.includes(2000));
 
-  const energy = new FuzzyEnergyTensor(DEFAULT_PROFILE).encode(frameWith({
-    aoa: 0.30, vertical_speed: 3,
+  const loadedSnapshot = getUnifiedNetwork();
+  const energyWeights = loadedSnapshot === null ? null : {
+    inputSize: loadedSnapshot.energyInputSize,
+    outputCount: loadedSnapshot.energyOutputCount,
+    weights: loadedSnapshot.energyWeights,
+    biases: loadedSnapshot.energyBiases,
+  };
+  check("unified CSV contains trained EnergyTensor weights",
+    loadedSnapshot !== null && loadedSnapshot.energyOutputCount === 5
+    && loadedSnapshot.energyWeights.length === 5
+    && loadedSnapshot.energyWeights.every((row) =>
+      row.length === loadedSnapshot.energyInputSize
+      && row.some((value) => Math.abs(value) > 1e-9)));
+  const energyTensor = new FuzzyEnergyTensor(DEFAULT_PROFILE, energyWeights);
+  const energy = energyTensor.encode(frameWith({
+    airspeed: 20, bank: 0, vertical_speed: 3, turn_coordinator: 0,
   }));
-  check("EnergyTensor emits fuzzy STALL/CLIMB/DESCEND classes",
-    energy.vector.length === 3
+  check("EnergyTensor emits learned CLIMB/DESCEND/STALL/SPIN classes",
+    energy.vector.length === 5
     && energy.vector.every((value) => value >= 0 && value <= 1)
-    && Math.abs(energy.vector.reduce((sum, value) => sum + value, 0) - 1)
-      < 1e-9
-    && energy.channels["energy.stall"]![0]! > 0
-    && energy.channels["energy.climb"]![0]! > 0);
+    && energy.channels["energy.stall"]![0]! > 0.5
+    && energy.channels["energy.climb"]![0]! > 0.5
+    && energy.channels["energy.spin_left"]![0]! <= 0.5
+    && energy.channels["energy.spin_right"]![0]! <= 0.5);
+  const stallLow = energyTensor.encode(
+    frameWith({ airspeed: 20, bank: 0, vertical_speed: 0 }));
+  const stallHigh = energyTensor.encode(
+    frameWith({ airspeed: 50, bank: 0, vertical_speed: 0 }));
+  check("EnergyTensor STALL follows ASI below Vstall",
+    stallLow.channels["energy.stall"]![0]! >
+      stallHigh.channels["energy.stall"]![0]!);
+  const stallBanked = energyTensor.encode(
+    frameWith({ airspeed: 30, bank: 1.05, vertical_speed: 0 }));
+  const stallLevel = energyTensor.encode(
+    frameWith({ airspeed: 30, bank: 0, vertical_speed: 0 }));
+  check("EnergyTensor STALL rises with bank because Vstall(bank) rises",
+    stallBanked.channels["energy.stall"]![0]! >
+      stallLevel.channels["energy.stall"]![0]!);
+  const stallNoAoa = energyTensor.encode(
+    frameWith({ airspeed: 30, bank: 0, vertical_speed: 0 }));
+  const stallWithAoa = energyTensor.encode(
+    frameWith({ aoa: 0.40, airspeed: 30, bank: 0, vertical_speed: 0 }));
+  check("EnergyTensor STALL does not depend on AoA",
+    stallNoAoa.channels["energy.stall"]![0]!
+      === stallWithAoa.channels["energy.stall"]![0]!);
+  const climb = energyTensor.encode(
+    frameWith({ airspeed: 50, bank: 0, vertical_speed: 0.1 }));
+  const descend = energyTensor.encode(
+    frameWith({ airspeed: 50, bank: 0, vertical_speed: -0.1 }));
+  const level = energyTensor.encode(
+    frameWith({ airspeed: 50, bank: 0, vertical_speed: 0 }));
+  check("EnergyTensor CLIMB is VSI > 0 and DESCEND is VSI < 0",
+    climb.channels["energy.climb"]![0]! > 0.5
+    && climb.channels["energy.descend"]![0]! <= 0.5
+    && descend.channels["energy.descend"]![0]! > 0.5
+    && descend.channels["energy.climb"]![0]! <= 0.5
+    && level.channels["energy.climb"]![0]! <= 0.5
+    && level.channels["energy.descend"]![0]! <= 0.5);
+  const spinLeft = energyTensor.encode(frameWith({
+    airspeed: 20, bank: 0, vertical_speed: 0,
+    turn_coordinator: -0.8, sideslip: -0.15,
+  }));
+  const spinRight = energyTensor.encode(frameWith({
+    airspeed: 20, bank: 0, vertical_speed: 0,
+    turn_coordinator: 0.8, sideslip: 0.15,
+  }));
+  const noSpinFast = energyTensor.encode(frameWith({
+    airspeed: 50, bank: 0, vertical_speed: 0, turn_coordinator: -0.8,
+  }));
+  check("EnergyTensor SPINLEFT/SPINRIGHT learned from TURNCOORD when stalled",
+    spinLeft.channels["energy.spin_left"]![0]! > 0.5
+    && spinLeft.channels["energy.spin_right"]![0]! <= 0.5
+    && spinRight.channels["energy.spin_right"]![0]! > 0.5
+    && spinRight.channels["energy.spin_left"]![0]! <= 0.5
+    && noSpinFast.channels["energy.spin_left"]![0]! <= 0.5);
 
   const controls = new FuzzyControlsTensor(DEFAULT_PROFILE).encode(frameWith({
     aileron_position: -0.2, elevator_position: 0.05,
@@ -104,6 +169,8 @@ section("one combined unified network CSV and weight dimensions");
     && raw.includes("waypoint_element")
     && raw.includes("waypoint_anomaly")
     && raw.includes("intuition_weight")
+    && raw.includes("energy_weight")
+    && raw.includes("energy_bias")
     && raw.includes("mission,"));
   const parsed = parseUnifiedNetworkCsv(raw);
   const snapshot = getUnifiedNetwork();

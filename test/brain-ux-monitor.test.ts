@@ -76,11 +76,15 @@ section("AstraMonitor shows every unified tensor live without touching controls"
     byId.get("LocationTensor")!.lines.some((line) => line.startsWith("ALT:"))
     && byId.get("LocationTensor")!.lines.some((line) =>
       line.startsWith("HEAD:")));
-  check("EnergyTensor shows STALL/CLIMB/DESCEND",
+  check("EnergyTensor shows CLIMB/DESCEND/STALL/SPINLEFT/SPINRIGHT",
     byId.get("EnergyTensor")!.lines.some((line) => line.startsWith("STALL"))
     && byId.get("EnergyTensor")!.lines.some((line) => line.startsWith("CLIMB"))
     && byId.get("EnergyTensor")!.lines.some((line) =>
-      line.startsWith("DESCEND")));
+      line.startsWith("DESCEND"))
+    && byId.get("EnergyTensor")!.lines.some((line) =>
+      line.startsWith("SPINLEFT"))
+    && byId.get("EnergyTensor")!.lines.some((line) =>
+      line.startsWith("SPINRIGHT")));
   check("ControlsTensor shows STEER X/Y/RUDDER/THROTTLE",
     ["STEER X:", "STEER Y:", "RUDDER:", "THROTTLE:"]
       .every((prefix) => byId.get("ControlsTensor")!.lines.some((line) =>

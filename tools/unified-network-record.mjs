@@ -12,12 +12,12 @@
  *   node tools/unified-network-record.mjs
  */
 import { register } from "node:module";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 register("./graphics-loader.mjs", import.meta.url);
 
 const {
   FuzzyFeatureBuilder, UnifiedTensorNetwork, serializeUnifiedNetworkCsv,
-  UNIFIED_NETWORK_VERSION,
+  parseUnifiedNetworkCsv, UNIFIED_NETWORK_VERSION,
 } = await import("../build/src/brain/learning/unified-network.js");
 const { PatternPolicy } = await import("../build/src/brain/learning/pattern-policy.js");
 const { ImpulseServo } = await import("../build/src/brain/learning/impulse-servo.js");
@@ -31,9 +31,10 @@ const { Aircraft } = await import("../build/src/physics/aircraft.js");
 const { observeAircraft } = await import("../build/src/brain/adapters/simulator-adapter.js");
 const { episodeId, frameId, axisId } = await import("../build/src/brain/core/ids.js");
 const { EnergyTensor } = await import("../build/src/brain/tensors/energy.js");
+const { trainEnergyWeights } = await import("../build/src/brain/learning/energy-training.js");
 const { DEFAULT_PROFILE } = await import("../build/src/brain/config/profile.js");
 const { DEFAULT_TENSOR_MAP } = await import("../build/src/brain/tensors/tensor-map.js");
-const { normalizedRawControls } = await import("../build/src/app/lesson-samples.js");
+const { unifiedExecutionTarget } = await import("../build/src/brain/learning/unified-training-rules.js");
 function roundsFor(lessonName) {
   if (SELF_RUN_ROUNDS !== null) return SELF_RUN_ROUNDS;
   if (lessonName === "turn_left_180" || lessonName === "turn_right_180") {
@@ -51,19 +52,20 @@ function targetCapFor(lessonName) {
     || lessonName === "comprehensive" ? 1 : 2;
 }
 function executionTarget(raw, lessonName) {
-  const cap = targetCapFor(lessonName);
-  return normalizedRawControls(raw, DEFAULT_TENSOR_MAP).map((value) =>
-    Math.max(-cap, Math.min(cap, value)));
+  return unifiedExecutionTarget(raw, lessonName, DEFAULT_TENSOR_MAP);
 }
 const { SURFACE_LIMITS } = await import("../build/src/physics/surfaces.js");
 
-const EXEC_RIDGE = Number(process.env.EXEC_RIDGE ?? 10);
+const EXEC_RIDGE = Number(process.env.EXEC_RIDGE ?? 0.01);
 const INTUITION_RIDGE = Number(process.env.INTUITION_RIDGE ?? 10);
 const SELF_RUN_ROUNDS = process.env.SELF_RUN_ROUNDS === undefined
   ? null : Number(process.env.SELF_RUN_ROUNDS);
 const EXEC_MODE = process.env.EXEC_MODE ?? "pooled";
 const SELF_RUN_LESSONS = process.env.SELF_RUN_LESSONS
   ? process.env.SELF_RUN_LESSONS.split(",") : null;
+const CLI_LESSON = process.argv[2] && process.argv[2] !== "--all"
+  ? process.argv[2] : null;
+const ONLY_LESSON = CLI_LESSON ?? (process.env.LESSON ?? null);
 
 const f32 = (values) => Float32Array.from(values);
 const ENTRY_PHASES = new Set([
@@ -102,7 +104,8 @@ const lessonNames = [...school.lessons.keys()];
 const missionNames = [...lessonNames, SPIN_LEFT_MISSION];
 const elementNames = [...ELEMENT_VOCABULARY];
 const elementCount = elementNames.length;
-const builder = new FuzzyFeatureBuilder(DEFAULT_PROFILE);
+const energyWeights = trainEnergyWeights(DEFAULT_PROFILE);
+const builder = new FuzzyFeatureBuilder(DEFAULT_PROFILE, energyWeights);
 const missionCount = missionNames.length;
 const featureCount = builder.featureCount;
 const outputCount = DEFAULT_TENSOR_MAP.outputs.length;
@@ -247,6 +250,10 @@ function buildSnapshot(executionData, intuitionPolicy) {
     featureCount,
     outputCount,
     intuitionInputSize,
+    energyInputSize: energyWeights.inputSize,
+    energyOutputCount: energyWeights.outputCount,
+    energyWeights: energyWeights.weights,
+    energyBiases: energyWeights.biases,
     executionWeights: executionData.weights,
     executionBiases: executionData.biases,
     missionWeights,
@@ -369,7 +376,7 @@ function runMissionSelf(lessonName, mission, network, collect) {
   const aircraft = new Aircraft(lesson.spawn());
   const cursor = new PhaseCursor(lesson.phases, aircraft.body);
   const twin = new InstructorTwin(lesson);
-  const runBuilder = new FuzzyFeatureBuilder(DEFAULT_PROFILE);
+  const runBuilder = new FuzzyFeatureBuilder(DEFAULT_PROFILE, energyWeights);
   const servo = new ImpulseServo({
     limits: DEFAULT_TENSOR_MAP.outputs.map((output, channel) =>
       output.limit ?? SURFACE_LIMITS[channel]),
@@ -472,8 +479,20 @@ const execution = {
   biases: Array.from({ length: missionCount }, () =>
     new Array(elementCount).fill(null)),
 };
+if (ONLY_LESSON !== null) {
+  if (!lessonNames.includes(ONLY_LESSON)) {
+    throw new Error(`unknown scenario ${ONLY_LESSON}; known: ${lessonNames.join(", ")}`);
+  }
+  const existing = parseUnifiedNetworkCsv(
+    readFileSync("weights/unified-tensor-network.csv", "utf8"));
+  execution.weights = existing.executionWeights.map((mission) =>
+    mission.map((element) => element === null ? null : element.map((row) => [...row])));
+  execution.biases = existing.executionBiases.map((mission) =>
+    mission.map((biases) => biases === null ? null : [...biases]));
+}
 
 for (const lessonName of lessonNames) {
+  if (ONLY_LESSON !== null && lessonName !== ONLY_LESSON) continue;
   if (SELF_RUN_LESSONS !== null
       && !SELF_RUN_LESSONS.includes(lessonName)) continue;
   const mission = missionNames.indexOf(lessonName);

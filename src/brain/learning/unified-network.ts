@@ -14,6 +14,7 @@ import { type ElementPattern } from "../../learning/school.js";
 import {
   ENERGY_CHANNELS, FuzzyControlsTensor, FuzzyEnergyTensor,
   FuzzyFlightTensor, FuzzyLocationTensor, reluFuzzy, reluFuzzyCyclic,
+  type EnergyTensorWeights,
 } from "../tensors/fuzzy.js";
 
 export const UNIFIED_NETWORK_VERSION = "unified-network/1";
@@ -26,6 +27,10 @@ export interface UnifiedNetworkSnapshot {
   readonly featureCount: number;
   readonly outputCount: number;
   readonly intuitionInputSize: number;
+  readonly energyInputSize: number;
+  readonly energyOutputCount: number;
+  readonly energyWeights: readonly (readonly number[])[];
+  readonly energyBiases: readonly number[];
   readonly executionWeights: readonly (
     readonly (readonly (readonly number[])[] | null)[])[];
   readonly executionBiases: readonly (
@@ -64,10 +69,11 @@ export class FuzzyFeatureBuilder {
   private readonly controlsSize: number;
   private readonly internalStart: number;
 
-  constructor(readonly profile: AircraftProfile) {
+  constructor(readonly profile: AircraftProfile,
+              energyWeights: EnergyTensorWeights | null = null) {
     this.flight = new FuzzyFlightTensor(profile);
     this.location = new FuzzyLocationTensor(profile);
-    this.energy = new FuzzyEnergyTensor(profile);
+    this.energy = new FuzzyEnergyTensor(profile, energyWeights);
     this.controls = new FuzzyControlsTensor(profile);
     this.flightSize = profile.fuzzySpeedCentresMps.length
       + profile.fuzzyVerticalSpeedCentresMps.length
@@ -223,6 +229,21 @@ function featureVector(features: readonly number[], size: number): number[] {
   return out;
 }
 
+/** Deep-copy the mutable execution banks so one brain's online practice
+ *  does not leak into another brain or the loaded checkpoint. */
+export function cloneUnifiedSnapshot(
+  snapshot: UnifiedNetworkSnapshot,
+): UnifiedNetworkSnapshot {
+  return {
+    ...snapshot,
+    executionWeights: snapshot.executionWeights.map((mission) =>
+      mission.map((element) => element === null ? null
+        : element.map((row) => [...row]))),
+    executionBiases: snapshot.executionBiases.map((mission) =>
+      mission.map((biases) => biases === null ? null : [...biases])),
+  };
+}
+
 export class UnifiedTensorNetwork {
   constructor(readonly snapshot: UnifiedNetworkSnapshot) {}
 
@@ -307,6 +328,44 @@ export class UnifiedTensorNetwork {
     return output;
   }
 
+  /** One online least-squares (SGD) update to a mission/element bank.
+   *  Same features and target scaling as offline training. */
+  learnExecution(missionIndex: number, elementId: number,
+                 features: readonly number[], target: readonly number[],
+                 learningRate: number = 0.02): void {
+    const snap = this.snapshot;
+    const missionWeights = snap.executionWeights[missionIndex] as
+      | (number[][] | null)[]
+      | undefined;
+    const missionBiases = snap.executionBiases[missionIndex] as
+      | (number[] | null)[]
+      | undefined;
+    const weights = missionWeights?.[elementId];
+    const biases = missionBiases?.[elementId];
+    if (weights === null || weights === undefined
+        || biases === null || biases === undefined) {
+      return;
+    }
+    const input = featureVector(features, snap.featureCount);
+    const rate = Math.max(0.0, Math.min(0.5, learningRate));
+    for (let channel = 0; channel < snap.outputCount; channel++) {
+      const row = weights[channel];
+      if (row === undefined) continue;
+      let prediction = biases[channel] ?? 0.0;
+      for (let index = 0; index < input.length; index++) {
+        prediction += (row[index] ?? 0.0) * input[index]!;
+      }
+      const error = (target[channel] ?? 0.0) - prediction;
+      const delta = rate * error;
+      for (let index = 0; index < input.length; index++) {
+        row[index] = Math.max(-100, Math.min(100,
+          (row[index] ?? 0.0) + delta * input[index]!));
+      }
+      biases[channel] = Math.max(-100, Math.min(100,
+        (biases[channel] ?? 0.0) + delta));
+    }
+  }
+
   intuitionFeatures(intuitionBase: readonly number[],
                     elementWeights: ArrayLike<number>,
                     expectedAnomaly: number): number[] {
@@ -362,6 +421,8 @@ export function serializeUnifiedNetworkCsv(
     `# featureCount=${snapshot.featureCount}`,
     `# outputCount=${snapshot.outputCount}`,
     `# intuitionInputSize=${snapshot.intuitionInputSize}`,
+    `# energyInputSize=${snapshot.energyInputSize}`,
+    `# energyOutputCount=${snapshot.energyOutputCount}`,
   ];
   snapshot.missionNames.forEach((name, index) => {
     lines.push(`# mission.${index}=${name}`);
@@ -379,9 +440,16 @@ export function serializeUnifiedNetworkCsv(
     lines.push(`${section},${mission},${phase},${element},${output},`
       + `${index},${numberText(value)}`);
   };
+  snapshot.energyWeights.forEach((weightsRow, output) => {
+    weightsRow.forEach((value, index) => {
+      row("energy_weight", output, 0, 0, 0, index, value);
+    });
+  });
+  snapshot.energyBiases.forEach((value, output) => {
+    row("energy_bias", output, 0, 0, 0, 0, value);
+  });
   snapshot.missionWeights.forEach((row, mission) => {
     row.forEach((value, index) => {
-      row; // keep shape explicit
       lines.push(`mission,${mission},0,0,0,${index},${numberText(value)}`);
     });
   });
@@ -479,6 +547,10 @@ export function parseUnifiedNetworkCsv(text: string):
   const outputCount = parseInteger(meta.get("outputCount") ?? "", "outputCount");
   const intuitionInputSize = parseInteger(
     meta.get("intuitionInputSize") ?? "", "intuitionInputSize");
+  const energyInputSize = parseInteger(
+    meta.get("energyInputSize") ?? "0", "energyInputSize");
+  const energyOutputCount = parseInteger(
+    meta.get("energyOutputCount") ?? "0", "energyOutputCount");
   const missionNames = Array.from({ length: missionCount }, (_, index) =>
     meta.get(`mission.${index}`) ?? "");
   const elementNames = Array.from({ length: elementCount }, (_, index) =>
@@ -501,6 +573,9 @@ export function parseUnifiedNetworkCsv(text: string):
   const intuitionWeights = Array.from({ length: missionCount }, () =>
     new Array<number>(intuitionInputSize).fill(0.0));
   const intuitionBiases = new Array<number>(missionCount).fill(0.0);
+  const energyWeights = Array.from({ length: energyOutputCount }, () =>
+    new Array<number>(energyInputSize).fill(0.0));
+  const energyBiases = new Array<number>(energyOutputCount).fill(0.0);
   for (const line of rows) {
     const fields = line.split(",");
     if (fields.length !== 7) {
@@ -516,7 +591,17 @@ export function parseUnifiedNetworkCsv(text: string):
     if (!Number.isFinite(value)) {
       throw new Error("unified-network-csv: non-finite value");
     }
-    if (section === "mission") {
+    if (section === "energy_weight") {
+      if (mission >= energyOutputCount || index >= energyInputSize) {
+        throw new Error("unified-network-csv: energy weight out of bounds");
+      }
+      energyWeights[mission][index] = value;
+    } else if (section === "energy_bias") {
+      if (mission >= energyOutputCount) {
+        throw new Error("unified-network-csv: energy bias out of bounds");
+      }
+      energyBiases[mission] = value;
+    } else if (section === "mission") {
       if (mission >= missionCount || index >= missionCount) {
         throw new Error("unified-network-csv: mission row out of bounds");
       }
@@ -580,6 +665,10 @@ export function parseUnifiedNetworkCsv(text: string):
     featureCount,
     outputCount,
     intuitionInputSize,
+    energyInputSize,
+    energyOutputCount,
+    energyWeights,
+    energyBiases,
     executionWeights,
     executionBiases,
     missionWeights,

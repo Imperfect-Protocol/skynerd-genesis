@@ -1,5 +1,5 @@
 /**
- * THE AI STATE CONTROL CHARTS — four stacked faces above the log table:
+ * THE AI STATE CONTROL CHARTS — four stacked faces in the left side panel:
  * Steering X, Steering Y, Rudder, Throttle. Each face carries the
  * instructor's line, the AI's line, and a translucent 25% band between
  * them. Vertices are the ControlTrace's 10 ms frames drawn every 1 px,
@@ -16,6 +16,11 @@ import {
 export const BAND_ALPHA = 0.25;
 /** Horizontal distance between adjacent 10 ms vertices, in CSS pixels. */
 export const CHART_SAMPLE_SPACING = 1.0;
+/** Fixed vertical height of one control face; faces do not stretch to fill
+ *  the panel, leaving room for future plots below. */
+export const CHART_FACE_HEIGHT = 64;
+/** Gap between faces so the panel background shows between plots. */
+export const CHART_FACE_GAP = 4;
 export const INSTRUCTOR_COLOR = "#35c8ff";
 export const AI_COLOR = "#ff9f45";
 export const BAND_COLOR = "#7fc8ff";
@@ -45,15 +50,24 @@ export function controlChartContentWidth(trace: ControlTrace,
 
 export function controlChartFace(
   trace: ControlTrace, channel: number, width: number, height: number,
-  label: string,
+  label: string, startIndex: number = 0,
+  endIndex: number = trace.frames.length - 1,
 ): ControlChartFace {
   const frames = trace.frames;
-  const points = (hand: "instructor" | "ai"): ChartPoint[] =>
-    frames.map((frame, index) => ({
-      x: index * CHART_SAMPLE_SPACING,
-      y: (1.0 - channelFraction(channel, frame[hand][channel] ?? 0.0))
-        * height,
-    }));
+  const start = Math.max(0, Math.min(frames.length - 1, startIndex));
+  const end = Math.max(start - 1, Math.min(frames.length - 1, endIndex));
+  const points = (hand: "instructor" | "ai"): ChartPoint[] => {
+    const out: ChartPoint[] = [];
+    for (let index = start; index <= end; index++) {
+      const frame = frames[index]!;
+      out.push({
+        x: (index - start) * CHART_SAMPLE_SPACING,
+        y: (1.0 - channelFraction(channel, frame[hand][channel] ?? 0.0))
+          * height,
+      });
+    }
+    return out;
+  };
   const instructor = points("instructor");
   const ai = points("ai");
   return {
@@ -64,9 +78,11 @@ export function controlChartFace(
 
 export function allControlChartFaces(
   trace: ControlTrace, width: number, faceHeight: number,
+  startIndex: number = 0, endIndex: number = trace.frames.length - 1,
 ): readonly ControlChartFace[] {
   return CONTROL_CHANNELS.map((entry) =>
-    controlChartFace(trace, entry.channel, width, faceHeight, entry.label));
+    controlChartFace(trace, entry.channel, width, faceHeight, entry.label,
+      startIndex, endIndex));
 }
 
 function strokeFace(ctx: CanvasRenderingContext2D, face: ControlChartFace,
@@ -98,18 +114,20 @@ function strokeFace(ctx: CanvasRenderingContext2D, face: ControlChartFace,
   ctx.stroke();
 }
 
-/** Paint all four faces into the AI State tab's control canvas. */
+/** Paint all four faces into the left side panel's control canvas. */
 export function drawControlCharts(canvas: HTMLCanvasElement,
                                   trace: ControlTrace): void {
   const scroller = canvas.parentElement;
   const viewportWidth = scroller?.clientWidth ?? canvas.clientWidth;
-  const cssHeight = canvas.clientHeight;
-  if (viewportWidth <= 0 || cssHeight <= 0) {
+  if (viewportWidth <= 0) {
     return;
   }
-  const wasAtRight = scroller === null || scroller === undefined
-    || scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 8.0;
-  const contentWidth = controlChartContentWidth(trace, viewportWidth);
+  const faceHeight = CHART_FACE_HEIGHT;
+  const gap = CHART_FACE_GAP;
+  const cssHeight = faceHeight * CONTROL_CHANNELS.length
+    + gap * (CONTROL_CHANNELS.length - 1);
+  canvas.style.height = `${cssHeight}px`;
+  const contentWidth = Math.max(1, Math.floor(viewportWidth));
   canvas.style.width = `${contentWidth}px`;
   const dpr = window.devicePixelRatio || 1;
   const pixelWidth = Math.max(1, Math.round(contentWidth * dpr));
@@ -124,13 +142,17 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, contentWidth, cssHeight);
-  const faceHeight = cssHeight / CONTROL_CHANNELS.length;
-  const faces = allControlChartFaces(trace, contentWidth, faceHeight);
+  const capacity = Math.max(1,
+    Math.floor(contentWidth / CHART_SAMPLE_SPACING));
+  const startIndex = Math.max(0, trace.frames.length - capacity);
+  const endIndex = trace.frames.length - 1;
+  const faces = allControlChartFaces(trace, contentWidth, faceHeight,
+    startIndex, endIndex);
   ctx.font = "10px monospace";
   ctx.textBaseline = "top";
   faces.forEach((face, index) => {
-    const y = index * faceHeight;
-    ctx.fillStyle = index % 2 === 0 ? "#071320" : "#0a1725";
+    const y = index * (faceHeight + gap);
+    ctx.fillStyle = index % 2 === 0 ? "#02060a" : "#04090f";
     ctx.fillRect(0, y, contentWidth, faceHeight);
     ctx.strokeStyle = "rgba(53, 200, 255, 0.12)";
     ctx.beginPath();
@@ -147,9 +169,4 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
       ctx.fillText("AI", Math.max(6.0, contentWidth - 36), y + 3);
     }
   });
-  // Follow the newest 10 ms vertex unless the person has deliberately
-  // scrolled left to inspect earlier history.
-  if (scroller !== null && scroller !== undefined && wasAtRight) {
-    scroller.scrollLeft = scroller.scrollWidth;
-  }
 }

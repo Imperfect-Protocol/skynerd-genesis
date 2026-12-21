@@ -5,9 +5,10 @@ import { makeUnifiedLessonPatternBrain } from "./unified-brain.js";
 import type { Lesson, PatternBrain } from "../learning/school.js";
 
 export function makeLessonPatternBrain(lessonName: string,
-                                       _lesson?: Lesson):
+                                       _lesson?: Lesson,
+                                       cloneSnapshot: boolean = false):
   PatternBrain | null {
-  return makeUnifiedLessonPatternBrain(lessonName);
+  return makeUnifiedLessonPatternBrain(lessonName, cloneSnapshot);
 }
 
 export function makeTakeoffPatternBrain(): PatternBrain | null {

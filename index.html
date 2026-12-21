@@ -85,6 +85,20 @@
       </div>
     </div>
 
+    <aside id="leftPanel" aria-label="Instructor and AI controls">
+      <section id="aiControlPanel">
+        <div class="control-chart-head">
+          <span>CONTROL TRACE</span>
+          <span class="control-chart-note">10 ms samples · instructor / AI</span>
+        </div>
+        <div id="aiControlScroll" title="1 px per 10 ms sample · latest samples that fit">
+          <canvas id="aiControlsChart"></canvas>
+        </div>
+      </section>
+    </aside>
+
+    <div id="leftGrip" class="grip" title="drag to resize the control plot panel"></div>
+
     <div id="stage">
       <div id="narration" class="narration"></div>
       <canvas id="sky"></canvas>
@@ -117,15 +131,6 @@
       </div>
       <div class="tab-body" id="tabWiki"></div>
       <div class="tab-body" id="tabAi" hidden>
-        <section id="aiControlPanel" aria-label="Instructor and AI controls">
-          <div class="control-chart-head">
-            <span>CONTROL TRACE</span>
-            <span class="control-chart-note">10 ms samples · instructor / AI</span>
-          </div>
-          <div id="aiControlScroll" title="1 px per 10 ms sample · scroll to inspect history">
-            <canvas id="aiControlsChart"></canvas>
-          </div>
-        </section>
         <div id="aiTable"></div>
       </div>
     </div>

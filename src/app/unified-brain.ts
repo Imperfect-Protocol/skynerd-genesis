@@ -2,7 +2,7 @@
 import { DEFAULT_PROFILE, type AircraftProfile }
   from "../brain/config/profile.js";
 import {
-  FuzzyFeatureBuilder, UnifiedTensorNetwork,
+  FuzzyFeatureBuilder, UnifiedTensorNetwork, cloneUnifiedSnapshot,
 } from "../brain/learning/unified-network.js";
 import { ImpulseServo } from "../brain/learning/impulse-servo.js";
 import { observeAircraft } from "../brain/adapters/simulator-adapter.js";
@@ -11,18 +11,26 @@ import { DEFAULT_TENSOR_MAP, type TensorMap }
   from "../brain/tensors/tensor-map.js";
 import { SURFACE_LIMITS } from "../physics/surfaces.js";
 import { getUnifiedNetwork } from "./weights-store.js";
+import { unifiedExecutionTarget } from "../brain/learning/unified-training-rules.js";
 import type { PatternBrain } from "../learning/school.js";
 
 export class UnifiedMissionBrain implements PatternBrain {
   private readonly builder: FuzzyFeatureBuilder;
   private readonly servo: ImpulseServo;
   private readonly throttleChannel: number;
+  private lastTick = -1;
+  private lastFeatures: number[] | null = null;
 
   constructor(readonly network: UnifiedTensorNetwork,
               readonly missionIndex: number,
               readonly profile: AircraftProfile = DEFAULT_PROFILE,
               readonly map: TensorMap = DEFAULT_TENSOR_MAP) {
-    this.builder = new FuzzyFeatureBuilder(profile);
+    this.builder = new FuzzyFeatureBuilder(profile, {
+      inputSize: network.snapshot.energyInputSize,
+      outputCount: network.snapshot.energyOutputCount,
+      weights: network.snapshot.energyWeights,
+      biases: network.snapshot.energyBiases,
+    });
     this.throttleChannel = map.outputs.findIndex(
       (output) => output.channel === "throttle");
     this.servo = new ImpulseServo({
@@ -51,6 +59,8 @@ export class UnifiedMissionBrain implements PatternBrain {
     const readings = cursor.readings(aircraft.body);
     const pattern = cursor.current.pattern(readings, cursor);
     const features = this.builder.encode(frame, pattern);
+    this.lastTick = tick;
+    this.lastFeatures = features;
     const waypoint = this.network.waypoint(this.missionIndex, cursor.index);
     const urgency = this.network.intuition(this.missionIndex,
       this.builder.intuitionBase(features),
@@ -91,14 +101,37 @@ export class UnifiedMissionBrain implements PatternBrain {
     }
     return { controls, elementId };
   }
+
+  /** In-flight Pair practice: same feature builder, energy weights,
+   *  element bank, and execution target scaling as offline training. */
+  learnFromInstructor(tick: number, aircraft: Parameters<typeof observeAircraft>[0],
+                      world: Parameters<typeof observeAircraft>[1],
+                      cursor: Parameters<PatternBrain["predict"]>[3],
+                      rawTargets: ArrayLike<number>, dt: number): void {
+    let features = this.lastFeatures;
+    if (this.lastTick !== tick || features === null) {
+      const frame = observeAircraft(aircraft, world,
+        episodeId("unified-learn"), frameId(`unified-learn-${tick}`),
+        tick, dt, { syntheticAerodynamicChannels: true });
+      const readings = cursor.readings(aircraft.body);
+      const pattern = cursor.current.pattern(readings, cursor);
+      features = this.builder.encode(frame, pattern);
+    }
+    const missionName = this.network.missionNames[this.missionIndex]
+      ?? "level_cruise";
+    const target = unifiedExecutionTarget(rawTargets, missionName, this.map);
+    this.network.learnExecution(this.missionIndex,
+      cursor.current.elementId, features, target, 0.02);
+  }
 }
 
-export function makeUnifiedLessonPatternBrain(lessonName: string):
-  PatternBrain | null {
-  const snapshot = getUnifiedNetwork();
-  if (snapshot === null) {
+export function makeUnifiedLessonPatternBrain(lessonName: string,
+  cloneSnapshot: boolean = false): PatternBrain | null {
+  const loaded = getUnifiedNetwork();
+  if (loaded === null) {
     return null;
   }
+  const snapshot = cloneSnapshot ? cloneUnifiedSnapshot(loaded) : loaded;
   let network: UnifiedTensorNetwork;
   try {
     network = UnifiedTensorNetwork.fromSnapshot(snapshot);

@@ -95,7 +95,8 @@ export const FLIGHT_CHANNELS = [
 ] as const;
 export const LOCATION_CHANNELS = ["location.alt", "location.head"] as const;
 export const ENERGY_CHANNELS = [
-  "energy.stall", "energy.climb", "energy.descend",
+  "energy.climb", "energy.descend", "energy.stall",
+  "energy.spin_left", "energy.spin_right",
 ] as const;
 export const CONTROL_CHANNELS = [
   "controls.steer_x", "controls.steer_y", "controls.rudder",
@@ -183,35 +184,98 @@ export class FuzzyLocationTensor {
   }
 }
 
-/** EnergyTensor: STALL, CLIMB, DESCEND fuzzy ReLU classes. */
+/** Learned EnergyTensor weights (stored in the unified network CSV). */
+export interface EnergyTensorWeights {
+  readonly inputSize: number;
+  readonly outputCount: number;
+  readonly weights: readonly (readonly number[])[];
+  readonly biases: readonly number[];
+}
+
+/** Fuzzy input basis for the learned EnergyTensor: ASI, BANK, VSI, TURNCOORD
+ *  classes plus ASI x BANK, ASI x TURN, and BANK x TURN interactions. */
+export function energyInputFeatures(
+  profile: AircraftProfile,
+  asi: number | null,
+  vsi: number | null,
+  bank: number | null,
+  turnCoord: number | null,
+  slipSkid: number | null,
+): number[] {
+  const zeros = (length: number): number[] =>
+    new Array<number>(length).fill(0.0);
+  const speed = asi === null
+    ? zeros(profile.fuzzySpeedCentresMps.length)
+    : Array.from(reluFuzzy(asi, profile.fuzzySpeedCentresMps));
+  const vertical = vsi === null
+    ? zeros(profile.fuzzyVerticalSpeedCentresMps.length)
+    : Array.from(reluFuzzy(vsi, profile.fuzzyVerticalSpeedCentresMps));
+  const bankClasses = bank === null
+    ? zeros(profile.fuzzyBankCentresRad.length)
+    : Array.from(reluFuzzy(bank, profile.fuzzyBankCentresRad));
+  const turn = turnCoord === null
+    ? zeros(profile.fuzzyTurnCentresStdRate.length)
+    : Array.from(reluFuzzy(turnCoord * 3.0,
+      profile.fuzzyTurnCentresStdRate));
+  const slip = slipSkid === null
+    ? zeros(profile.sideslipCentresRad.length)
+    : Array.from(reluFuzzy(slipSkid, profile.sideslipCentresRad));
+  const out = [
+    ...speed, ...vertical, ...bankClasses, ...turn, ...slip,
+    vsi === null ? 0.0 : Math.tanh(vsi / profile.fuzzyVerticalSignScaleMps),
+    vsi === null ? 0.0 : Math.tanh(-vsi / profile.fuzzyVerticalSignScaleMps),
+  ];
+  for (const s of speed) {
+    for (const b of bankClasses) out.push(s * b);
+  }
+  for (const s of speed) {
+    for (const t of turn) out.push(s * t);
+  }
+  for (const b of bankClasses) {
+    for (const t of turn) out.push(b * t);
+  }
+  for (const s of speed) {
+    for (const slipClass of slip) out.push(s * slipClass);
+  }
+  for (const t of turn) {
+    for (const slipClass of slip) out.push(t * slipClass);
+  }
+  return out;
+}
+
+/** EnergyTensor: CLIMB, DESCEND, STALL, SPINLEFT, SPINRIGHT classes learned
+ *  from trained weights. Inputs are fuzzy classes of ASI, VSI, BANK, TURNCOORD
+ *  and their interactions. No thresholds are hard-coded here. */
 export class FuzzyEnergyTensor {
-  constructor(readonly profile: AircraftProfile) {}
+  constructor(readonly profile: AircraftProfile,
+              readonly weights: EnergyTensorWeights | null = null) {}
 
   encode(frame: SensorFrame): FuzzyTensorEncoding {
-    const aoa = frameValue(frame, "aoa");
-    const vsi = frameValue(frame, "vertical_speed");
-    const stallCaution = this.profile.stallMarginAoaCentresRad[2] ?? 0.19;
-    const critical = this.profile.criticalAoaRad;
-    const stallRaw = aoa === null || critical <= stallCaution
-      ? 0.0 : relu((aoa - stallCaution) / (critical - stallCaution));
-    const fullVs = this.profile.verticalSpeedCentresMps[
-      this.profile.fuzzyVerticalSpeedCentresMps.length - 2] ?? 4.0;
-    const climbRaw = vsi === null || fullVs <= 0
-      ? 0.0 : relu(vsi / fullVs);
-    const descendRaw = vsi === null || fullVs <= 0
-      ? 0.0 : relu(-vsi / fullVs);
-    const stall = Math.min(1.0, stallRaw);
-    const climb = Math.min(1.0, climbRaw);
-    const descend = Math.min(1.0, descendRaw);
-    const total = stall + climb + descend;
-    const values = total > 1e-9
-      ? Float64Array.of(stall / total, climb / total, descend / total)
-      : new Float64Array(3);
-    const channels: Record<string, Float64Array> = {
-      "energy.stall": Float64Array.of(values[0]),
-      "energy.climb": Float64Array.of(values[1]),
-      "energy.descend": Float64Array.of(values[2]),
-    };
+    const features = energyInputFeatures(
+      this.profile,
+      frameValue(frame, "airspeed"),
+      frameValue(frame, "vertical_speed"),
+      frameValue(frame, "bank"),
+      frameValue(frame, "turn_coordinator"),
+      frameValue(frame, "sideslip"),
+    );
+    const values = new Float64Array(ENERGY_CHANNELS.length);
+    if (this.weights !== null) {
+      for (let output = 0; output < values.length; output++) {
+        const row = this.weights.weights[output];
+        if (row === undefined) continue;
+        let sum = this.weights.biases[output] ?? 0.0;
+        const count = Math.min(features.length, row.length);
+        for (let index = 0; index < count; index++) {
+          sum += (row[index] ?? 0.0) * features[index]!;
+        }
+        values[output] = Math.max(0.0, Math.min(1.0, sum));
+      }
+    }
+    const channels: Record<string, Float64Array> = {};
+    for (let index = 0; index < ENERGY_CHANNELS.length; index++) {
+      channels[ENERGY_CHANNELS[index]] = Float64Array.of(values[index]!);
+    }
     return { channels, vector: Array.from(values) };
   }
 }

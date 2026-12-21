@@ -1960,6 +1960,11 @@ export interface PatternBrain {
   predict(tick: number, aircraft: Aircraft, world: World,
           cursor: PhaseCursor, controlsBefore: ArrayLike<number>,
           dt: number): { controls: Float64Array; elementId: number };
+  /** Optional instructor-driven learning using the same unified rules
+   *  as offline training (Pair: Instructor / Pair: AI practice). */
+  learnFromInstructor?(tick: number, aircraft: Aircraft, world: World,
+                       cursor: PhaseCursor,
+                       rawTargets: ArrayLike<number>, dt: number): void;
 }
 
 export class SoloFlight extends ExamFlight {
@@ -2119,6 +2124,14 @@ export class SoloFlight extends ExamFlight {
         this.commandsNow = Float64Array.from(prediction.controls);
         this.patternPreviousControls = Float64Array.from(
           prediction.controls);
+      }
+      if ((this.mode === "both-suggest" || this.mode === "both-guarded")
+          && this.patternBrain.learnFromInstructor !== undefined) {
+        const rawTargets = this.twin.rawTargets;
+        if (rawTargets !== null) {
+          this.patternBrain.learnFromInstructor(this.tick, this.aircraft,
+            this.school.world, this.cursor, rawTargets, dt);
+        }
       }
     }
     // The AI's claim drives the grading only — never the machine's

@@ -1,5 +1,6 @@
 /** Canonical list of tensors shown in the boot dialog and live AI table. */
 import { DEFAULT_PROFILE } from "../brain/config/profile.js";
+import { ENERGY_CHANNELS } from "../brain/tensors/fuzzy.js";
 
 const P = DEFAULT_PROFILE;
 const flightSize = P.fuzzySpeedCentresMps.length
@@ -9,7 +10,8 @@ const flightSize = P.fuzzySpeedCentresMps.length
 const locationSize = P.fuzzyAltitudeCentresFt.length + P.fuzzyHeadingSectors;
 const controlsSize = P.fuzzyControlSurfaceCentres.length * 3
   + P.fuzzyThrottleCentres.length;
-const currentSize = flightSize + locationSize + 3 + controlsSize;
+const energySize = ENERGY_CHANNELS.length;
+const currentSize = flightSize + locationSize + energySize + controlsSize;
 const goalSize = P.fuzzySpeedCentresMps.length
   + P.fuzzyVerticalSpeedCentresMps.length + P.fuzzyHeadingSectors
   + P.fuzzyPitchCentresRad.length + P.fuzzyBankCentresRad.length
@@ -20,8 +22,8 @@ const contextSize = P.fuzzyRateCentresRadS.length * 3
   + P.fuzzyVsErrorCentresMps.length
   + P.fuzzyIntegralCentres.length + 1;
 const deltaSize = currentSize + currentSize + goalSize + contextSize;
-const intuitionInputSize = flightSize + 3 + controlsSize
-  + flightSize + 3 + controlsSize + 21 + 1;
+const intuitionInputSize = flightSize + energySize + controlsSize
+  + flightSize + energySize + controlsSize + 21 + 1;
 
 export interface UnifiedTensorSpec {
   readonly id: string;
@@ -41,9 +43,9 @@ export const UNIFIED_TENSOR_SPECS: readonly UnifiedTensorSpec[] = [
     dims: `${locationSize}\u00d71`,
     inputs: "altitude, heading",
     outputs: "ReLU fuzzy classes: ALT, HEAD" },
-  { id: "EnergyTensor", role: "input", rank: 1, dims: "3\u00d71",
-    inputs: "angle of attack, vertical speed",
-    outputs: "ReLU fuzzy classes: STALL, CLIMB, DESCEND" },
+  { id: "EnergyTensor", role: "input", rank: 1, dims: "5\u00d71",
+    inputs: "ASI, VSI, BANK, TURNCOORD rate + slip/skid ball fuzzy classes; learned weights",
+    outputs: "CLIMB, DESCEND, STALL, SPINLEFT, SPINRIGHT" },
   { id: "ControlsTensor", role: "input", rank: 1,
     dims: `${controlsSize}\u00d71`,
     inputs: "aileron, elevator, rudder, throttle positions",

@@ -134,6 +134,7 @@ export class FlightSchoolShow {
   private entry: SceneAircraft;
   private lastScore: number | null = null;
   private lastScoreByInstructor = false;
+  private readonly patternBrains = new Map<string, ReturnType<typeof makeLessonPatternBrain>>();
   /** The school's monotonic epoch — each attempt's teach pulses land
    * in the next epoch, keeping the memory time-ordered. */
   private demoEpoch = 0;
@@ -183,7 +184,11 @@ export class FlightSchoolShow {
   private startFlight(): void {
     this.controlTrace.clear();
     const twin = new InstructorTwin(this.lesson);
-    const patternBrain = makeLessonPatternBrain(this.lesson.name, this.lesson);
+    let patternBrain = this.patternBrains.get(this.lesson.name);
+    if (patternBrain === undefined) {
+      patternBrain = makeLessonPatternBrain(this.lesson.name, this.lesson, true);
+      this.patternBrains.set(this.lesson.name, patternBrain);
+    }
     this.flight = new SoloFlight(this.school, this.lesson, this.student,
                                  this.rng, this.demoEpoch++,
                                  this.controlsMode, twin, patternBrain ?? undefined);

@@ -160,12 +160,18 @@ export class AstraMonitor {
               _request?: unknown,
               pretrained?: PretrainedBrain | null) {
     this.pretrained = pretrained ?? null;
-    this.featureBuilder = new FuzzyFeatureBuilder(profile);
+    const snapshot = getUnifiedNetwork();
+    const energyWeights = snapshot === null ? null : {
+      inputSize: snapshot.energyInputSize,
+      outputCount: snapshot.energyOutputCount,
+      weights: snapshot.energyWeights,
+      biases: snapshot.energyBiases,
+    };
+    this.featureBuilder = new FuzzyFeatureBuilder(profile, energyWeights);
     this.flight = new FuzzyFlightTensor(profile);
     this.location = new FuzzyLocationTensor(profile);
-    this.energy = new FuzzyEnergyTensor(profile);
+    this.energy = new FuzzyEnergyTensor(profile, energyWeights);
     this.controls = new FuzzyControlsTensor(profile);
-    const snapshot = getUnifiedNetwork();
     this.network = snapshot === null
       ? null : UnifiedTensorNetwork.fromSnapshot(snapshot);
   }
@@ -240,9 +246,11 @@ export class AstraMonitor {
         headingNames),
     ];
     const energyLines = [
-      `STALL ${Math.round((energy.vector[0] ?? 0) * 100)}%`,
-      `CLIMB ${Math.round((energy.vector[1] ?? 0) * 100)}%`,
-      `DESCEND ${Math.round((energy.vector[2] ?? 0) * 100)}%`,
+      `CLIMB ${Math.round((energy.channels["energy.climb"]![0] ?? 0) * 100)}%`,
+      `DESCEND ${Math.round((energy.channels["energy.descend"]![0] ?? 0) * 100)}%`,
+      `STALL ${Math.round((energy.channels["energy.stall"]![0] ?? 0) * 100)}%`,
+      `SPINLEFT ${Math.round((energy.channels["energy.spin_left"]![0] ?? 0) * 100)}%`,
+      `SPINRIGHT ${Math.round((energy.channels["energy.spin_right"]![0] ?? 0) * 100)}%`,
     ];
     const controlsLines = [
       channelSummary("STEER X", controls.channels["controls.steer_x"]!,

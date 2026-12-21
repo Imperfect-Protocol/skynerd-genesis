@@ -44,9 +44,8 @@ import {
   AstraMonitor, type AstraSnapshot, type AstraTensorView,
 } from "./astra-monitor.js";
 import type { Aircraft } from "../physics/aircraft.js";
-import {
-  BootPretrainer, type BootPretrainRow, type BootWorkerHandle,
-} from "./boot-pretrain.js";
+import type { BootPretrainRow } from "./boot-pretrain.js";
+import { UnifiedBootPretrainer } from "./unified-boot-pretrainer.js";
 import { FlightSchool, elementNameOf, RNG0_STATE, RNG0_INC }
   from "../learning/school.js";
 import { NumpyPcg64 } from "../core/rng.js";
@@ -100,6 +99,7 @@ const els = {
   app: document.getElementById("app")!,
   bar: document.getElementById("bar")!,
   sideGrip: document.getElementById("sideGrip")!,
+  leftGrip: document.getElementById("leftGrip")!,
   bottomGrip: document.getElementById("bottomGrip")!,
   sky: document.getElementById("sky") as HTMLCanvasElement,
   status: document.getElementById("status")!,
@@ -119,6 +119,7 @@ const els = {
   badge: document.getElementById("badge")!,
   tabWiki: document.getElementById("tabWiki")!,
   tabAi: document.getElementById("tabAi")!,
+  leftPanel: document.getElementById("leftPanel") as HTMLElement,
   aiControlPanel: document.getElementById("aiControlPanel") as HTMLElement,
   aiControlsChart: document.getElementById("aiControlsChart") as HTMLCanvasElement,
   aiTable: document.getElementById("aiTable")!,
@@ -370,6 +371,7 @@ function autoSelect(): void {
 /** The sidebar's explicit width once the grip has dragged it (null: the
  *  column sizes itself to its panels). */
 let sideWidth: number | null = null;
+let leftWidth: number | null = null;
 
 function layoutSidebar(): void {
   const aside = els.cockpit;
@@ -867,14 +869,130 @@ function esc(text: string): string {
     .replace(/>/g, "&gt;");
 }
 
+/** Wrap a highlighted token in the probability-highlight span. */
+function probHighlight(text: string): string {
+  return `<span class="prob-highlight">${esc(text)}</span>`;
+}
+
+/** Highlight the first (highest-probability) class on a summary line. */
+function highlightLine(line: string): string {
+  const colon = line.indexOf(": ");
+  if (colon >= 0) {
+    const prefix = esc(line.slice(0, colon + 2));
+    const parts = line.slice(colon + 2).split(" \u00b7 ");
+    const first = parts.shift() ?? "";
+    if (first.includes("%")) {
+      const match = /^(\S+)\s+(\d+%)$/.exec(first);
+      const rest = parts.length > 0
+        ? ` \u00b7 ${esc(parts.join(" \u00b7 "))}` : "";
+      if (match !== null) {
+        return `${prefix}${probHighlight(match[1])} ${esc(match[2])}${rest}`;
+      }
+      return `${prefix}${probHighlight(first)}${rest}`;
+    }
+  }
+  return esc(line);
+}
+
+/** Highlight a whole value after the first colon (fallback for non-% axes). */
+function highlightAfterColon(line: string): string {
+  const colon = line.indexOf(": ");
+  if (colon < 0) return probHighlight(line);
+  return `${esc(line.slice(0, colon + 2))}` +
+    `${probHighlight(line.slice(colon + 2))}`;
+}
+
+/** Highlight the token at a raw substring position. */
+function highlightToken(line: string, token: string): string {
+  const at = line.indexOf(token);
+  if (at < 0) return esc(line);
+  return `${esc(line.slice(0, at))}${probHighlight(token)}` +
+    `${esc(line.slice(at + token.length))}`;
+}
+
 /** One Astra tensor cell: tensor name, then each output axis's live
- *  dominant class / value (or explicit unknown). */
+ *  dominant class / value (or explicit unknown), with the highest
+ *  probability output highlighted. Every non-ignored tensor gets at
+ *  least one highlighted output. */
 function astraTensorCell(tensor: AstraTensorView): string {
-  const lines = tensor.lines.map((line) =>
-    `<div>${esc(line)}</div>`).join("");
+  const lines = tensor.lines;
+  const rendered: string[] = [];
+  const highlighted: boolean[] = [];
+  for (const line of lines) {
+    const html = highlightLine(line);
+    rendered.push(html);
+    highlighted.push(html !== esc(line));
+  }
+  if (tensor.id === "EnergyTensor") {
+    let maxIndex = -1;
+    let maxValue = -1;
+    lines.forEach((line, index) => {
+      const match = /(\d+)%$/.exec(line);
+      const value = match === null ? -1 : Number(match[1]);
+      if (value > maxValue) { maxValue = value; maxIndex = index; }
+    });
+    if (maxIndex >= 0) {
+      const line = lines[maxIndex]!;
+      const match = /^(\S+)\s+(\d+%)$/.exec(line);
+      rendered[maxIndex] = match === null ? probHighlight(line)
+        : `${probHighlight(match[1])} ${esc(match[2])}`;
+      highlighted[maxIndex] = true;
+    }
+  } else if (tensor.id === "MissionTensor") {
+    const index = lines.findIndex((line) => line.startsWith("mission:"));
+    if (index >= 0) {
+      rendered[index] = highlightAfterColon(lines[index]!);
+      highlighted[index] = true;
+    }
+  } else if (tensor.id === "IntuitionTensor") {
+    const index = lines.findIndex((line) => line.startsWith("urgency:"));
+    if (index >= 0) {
+      rendered[index] = highlightAfterColon(lines[index]!);
+      highlighted[index] = true;
+    }
+  } else if (tensor.id === "DeltaTensor") {
+    let maxIndex = -1;
+    let maxToken = "";
+    let maxValue = -1;
+    lines.forEach((line, index) => {
+      const match = /max\s+([0-9.]+)/.exec(line);
+      const value = match === null ? -1 : Number(match[1]);
+      if (value > maxValue) {
+        maxValue = value;
+        maxIndex = index;
+        maxToken = match?.[0] ?? "";
+      }
+    });
+    if (maxIndex >= 0 && maxToken !== "") {
+      rendered[maxIndex] = highlightToken(lines[maxIndex]!, maxToken);
+      highlighted[maxIndex] = true;
+    }
+  } else if (tensor.id === "ExecutionTensor") {
+    let bestLine = -1;
+    let bestToken = "";
+    let bestValue = -1;
+    lines.forEach((line, index) => {
+      for (const match of line.matchAll(/([XYRT])\s+(-?\d+(?:\.\d+)?)/g)) {
+        const value = Math.abs(Number(match[2]));
+        if (value > bestValue) {
+          bestValue = value;
+          bestLine = index;
+          bestToken = match[0];
+        }
+      }
+    });
+    if (bestLine >= 0 && bestToken !== "") {
+      rendered[bestLine] = highlightToken(lines[bestLine]!, bestToken);
+      highlighted[bestLine] = true;
+    }
+  }
+  if (lines.length > 0 && !highlighted.some(Boolean)) {
+    rendered[0] = highlightAfterColon(lines[0]!);
+  }
+  const html = rendered.map((line) => `<div>${line}</div>`).join("");
   return `<td title="${esc(tensor.shape)}">` +
     `<div class="cls">${esc(tensor.id)}</div>` +
-    `<div class="dom">${lines}</div></td>`;
+    `<div class="dom">${html}</div></td>`;
 }
 
 /** The log's header: tick, then every unified tensor. */
@@ -961,6 +1079,8 @@ function renderTabs(): void {
   // innerHTML update never destroys its canvas or its 10 ms history.
   const trace = state.scenario === WAVES_SCENARIO
     ? null : state.school?.controlTrace ?? null;
+  els.leftPanel.hidden = trace === null;
+  els.leftGrip.hidden = trace === null;
   els.aiControlPanel.hidden = trace === null;
   if (trace !== null) {
     drawControlCharts(els.aiControlsChart, trace);
@@ -1419,6 +1539,16 @@ gripDrag(els.sideGrip, "x",
     applySide();
   });
 
+gripDrag(els.leftGrip, "x",
+  () => ({ w: leftWidth ?? els.leftPanel.offsetWidth }),
+  (dx, start): void => {
+    const sw = window.innerWidth;
+    const maxW = Math.max(120, Math.min(sw * 0.55,
+      sw - els.cockpit.offsetWidth - 2 * GRIP_PX - 120));
+    leftWidth = Math.max(100, Math.min(maxW, start.w - dx));
+    els.leftPanel.style.width = `${Math.round(leftWidth)}px`;
+  });
+
 layoutBottom();   // the initial 30%
 els.zoomReset.addEventListener("click", () => {
   state.span = 260.0;
@@ -1428,6 +1558,13 @@ window.addEventListener("resize", () => {
   // the window changed: the panels re-fit, the grips' fractions re-apply
   layoutSidebar();
   layoutBottom();
+  if (leftWidth !== null) {
+    const sw = window.innerWidth;
+    const maxW = Math.max(120, Math.min(sw * 0.55,
+      sw - els.cockpit.offsetWidth - 2 * GRIP_PX - 120));
+    leftWidth = Math.max(100, Math.min(maxW, leftWidth));
+    els.leftPanel.style.width = `${Math.round(leftWidth)}px`;
+  }
   if (sideWidth !== null) {
     // the map law re-derives: the sidebar may own the whole width
     const sw = window.innerWidth;
@@ -1589,12 +1726,7 @@ async function bootTraining(): Promise<void> {
   els.bootLog.textContent =
     "skynerd genesis \u2014 Stage A supervised pretraining (backprop)\n";
   els.bootFill.style.width = "0%";
-  const workerFactory = typeof SharedArrayBuffer === "undefined"
-    ? undefined
-    : (_url: string): BootWorkerHandle =>
-      new Worker(new URL("./boot-group-worker.js", import.meta.url),
-        { type: "module" }) as unknown as BootWorkerHandle;
-  const trainer = new BootPretrainer(undefined, workerFactory);
+  const trainer = new UnifiedBootPretrainer();
   const iterationsParam =
     new URLSearchParams(location.search).get("pretrain_iterations");
   const parsedIterations = iterationsParam === null

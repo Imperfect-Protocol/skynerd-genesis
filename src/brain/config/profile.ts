@@ -70,6 +70,11 @@ export interface ProfileInput {
   readonly fuzzySpeedErrorCentresMps?: readonly number[];
   readonly fuzzyVsErrorCentresMps?: readonly number[];
   readonly fuzzyIntegralCentres?: readonly number[];
+  // Fuzzy EnergyTensor stall classification: ASI vs BANK-dependent Vstall.
+  readonly fuzzyStallSpeed1gMps?: number;
+  readonly fuzzyStallSpeedRiskMargin?: number;
+  readonly fuzzyStallMinCosBank?: number;
+  readonly fuzzyVerticalSignScaleMps?: number;
   // Synthetic-model envelope (deterministic guard; never trainable).
   readonly envelope?: {
     readonly maxBankRad: number;
@@ -143,6 +148,10 @@ export class AircraftProfile {
   readonly fuzzySpeedErrorCentresMps: readonly number[];
   readonly fuzzyVsErrorCentresMps: readonly number[];
   readonly fuzzyIntegralCentres: readonly number[];
+  readonly fuzzyStallSpeed1gMps: number;
+  readonly fuzzyStallSpeedRiskMargin: number;
+  readonly fuzzyStallMinCosBank: number;
+  readonly fuzzyVerticalSignScaleMps: number;
   readonly envelope: {
     readonly maxBankRad: number;
     readonly minPitchRad: number;
@@ -248,6 +257,13 @@ export class AircraftProfile {
       ?? [-8, -4, -2, -0.5, 0, 0.5, 2, 4, 8];
     this.fuzzyIntegralCentres = input.fuzzyIntegralCentres
       ?? [-0.05, -0.02, -0.01, 0, 0.01, 0.02, 0.05, 0.1, 0.15];
+    // 1 g clean stall from the synthetic C172 model: CLmax 2.2 at 1111 kg /
+    // 16.17 m² gives ~50 mph (~22.37 m/s). Bank raises Vstall by
+    // sqrt(1 / cos(bank)); risk fades to zero at the configured margin.
+    this.fuzzyStallSpeed1gMps = input.fuzzyStallSpeed1gMps ?? 22.37;
+    this.fuzzyStallSpeedRiskMargin = input.fuzzyStallSpeedRiskMargin ?? 1.4;
+    this.fuzzyStallMinCosBank = input.fuzzyStallMinCosBank ?? 0.2;
+    this.fuzzyVerticalSignScaleMps = input.fuzzyVerticalSignScaleMps ?? 0.25;
     this.envelope = input.envelope ?? {
       maxBankRad: 50 * deg,       // guardian DANGER_BANK_RAD (synthetic)
       minPitchRad: -15 * deg,     // guardian DANGER_PITCH_RAD (synthetic)
@@ -322,6 +338,18 @@ export class AircraftProfile {
     }
     if (!(this.criticalAoaRad > 0)) {
       throw new ProfileError("criticalAoaRad must be positive");
+    }
+    if (!(this.fuzzyStallSpeed1gMps > 0)) {
+      throw new ProfileError("fuzzyStallSpeed1gMps must be positive");
+    }
+    if (!(this.fuzzyStallSpeedRiskMargin > 1)) {
+      throw new ProfileError("fuzzyStallSpeedRiskMargin must be above 1");
+    }
+    if (!(this.fuzzyStallMinCosBank > 0 && this.fuzzyStallMinCosBank <= 1)) {
+      throw new ProfileError("fuzzyStallMinCosBank must be in (0, 1]");
+    }
+    if (!(this.fuzzyVerticalSignScaleMps > 0)) {
+      throw new ProfileError("fuzzyVerticalSignScaleMps must be positive");
     }
     if (!(this.maneuverHysteresisS >= 0)) {
       throw new ProfileError("maneuverHysteresisS must be non-negative");
