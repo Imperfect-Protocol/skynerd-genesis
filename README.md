@@ -1,6 +1,6 @@
 # SKYNERD - GENESIS
 
-<p align="center"><img width="640" src="/skynerd/splash/Skynerd.png" alt="Splash" /></p>
+<p align="center"><img width="640" src="./gallery/Skynerd.png" alt="Splash" /></p>
 
 The browser-native, GPU-accelerated next stage of the Skynerd drone swarm.
 The design brief lives in this folder: [Design Brief](SKYNERD_Genesis_Design_Brief.docx)
