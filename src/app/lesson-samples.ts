@@ -524,7 +524,8 @@ export class LiveLessonPatternBrain {
 
   predictObserved(observation: { pattern: number[]; elementId: number },
                   controlsBefore: ArrayLike<number>,
-                  dt: number = 0.01):
+                  dt: number = 0.01,
+                  modifyRaw?: (raw: Float64Array) => void):
     { controls: Float64Array; elementId: number } {
     if (this.policy === null) {
       return {
@@ -542,6 +543,8 @@ export class LiveLessonPatternBrain {
         / 2 * (high - low);
       raw[channel] = Math.max(low, Math.min(high, value));
     }
+    // Intuition may modify the raw execution demand before the servo.
+    modifyRaw?.(raw);
     // The policy predicts the expected raw lever decision; the servo
     // converts it to bounded force and integrates the actual lever.
     const controls = this.applyRawTarget(raw, dt);

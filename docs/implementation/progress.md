@@ -153,6 +153,22 @@
   solo with 0 error samples (max ~0.000004 rad).
 - Test: `test/brain-mission-tensors.test.ts`.
 
+## Recovery IntuitionTensor (stall / spin)
+
+- Added `src/app/recovery-mission.ts`: recovery `MissionTensor`
+  (goal deltas), `WaypointTensor` (phase slice + expected-anomaly flag),
+  execution via the trained recovery policy, and
+  `RecoveryIntuitionTensor`.
+- Intuition reads `EnergyTensor` (stall margin, departure state, energy
+  trend), mission kind and waypoint phase. Anomalies during intentional
+  entry phases are ignored; an unwanted stall/spin during recovery
+  modifies execution raw demand (push yoke/add power for stall,
+  opposite rudder/unload/idle for spin).
+- `LiveLessonPatternBrain.predictObserved` accepts an optional raw-demand
+  modifier; recovery lessons route through the mission brain.
+- Tests: `brain-mission-tensors.test.ts` covers waypoint anomaly flags,
+  intuition modifications, and all three recovery flights completing.
+
 ## Tensor-map training sets for tactile / goal / phase
 
 - Added `src/app/tensor-map-training.ts` (`buildTensorMapTrainingSet`)

@@ -9,6 +9,7 @@ import { DEFAULT_TENSOR_MAP }
 import { LiveLessonPatternBrain } from "./lesson-samples.js";
 import { getLessonWeights } from "./weights-store.js";
 import { makeTurn180MissionBrain } from "./turn-180-mission.js";
+import { makeRecoveryMissionBrain } from "./recovery-mission.js";
 import type { Lesson, PatternBrain } from "../learning/school.js";
 
 export function makeLessonPatternBrain(lessonName: string,
@@ -20,6 +21,15 @@ export function makeLessonPatternBrain(lessonName: string,
     const missionBrain = makeTurn180MissionBrain(lesson);
     if (missionBrain !== null) {
       return missionBrain;
+    }
+  }
+  if (lesson !== undefined
+      && (lessonName === "stall_recovery"
+        || lessonName === "spin_recovery_left"
+        || lessonName === "spin_recovery_right")) {
+    const recoveryBrain = makeRecoveryMissionBrain(lesson);
+    if (recoveryBrain !== null) {
+      return recoveryBrain;
     }
   }
   const checkpoint = getLessonWeights(lessonName);

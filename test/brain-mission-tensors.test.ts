@@ -3,6 +3,9 @@ import { check, section, finish } from "./harness.js";
 import {
   MissionTensor, WaypointTensor, stackTurn180ExecutionTensor,
 } from "../src/app/turn-180-mission.js";
+import {
+  RecoveryIntuitionTensor, RecoveryMissionTensor, RecoveryWaypointTensor,
+} from "../src/app/recovery-mission.js";
 import { FlightSchoolShow } from "../src/app/school-show.js";
 import { SYLLABUS } from "../src/learning/school.js";
 
@@ -80,6 +83,71 @@ section("mission -> waypoint -> execution tensors drive turn 180");
         show.moment.finished && frames > 3000 && errors === 0
         && maxError < 0.001);
     }
+  }
+}
+
+section("IntuitionTensor modifies recovery execution for unwanted anomalies");
+{
+  const stall = RecoveryMissionTensor.recovery("stall");
+  const spin = RecoveryMissionTensor.recovery("spin_left");
+  const waypoint = new RecoveryWaypointTensor();
+  check("waypoint marks stall entry as expected and push/climb as recovery",
+    waypoint.select(stall, 0, "stall entry").expectedAnomaly === true
+    && waypoint.select(stall, 3, "push").expectedAnomaly === false
+    && waypoint.select(stall, 4, "climb").expectedAnomaly === false);
+  check("waypoint marks spin as expected and recovery legs as unwanted",
+    waypoint.select(spin, 3, "spin").expectedAnomaly === true
+    && waypoint.select(spin, 4, "opposite rudder").expectedAnomaly === false
+    && waypoint.select(spin, 5, "dive").expectedAnomaly === false);
+
+  const intuition = new RecoveryIntuitionTensor();
+  const stallState = {
+    stall: true, spin: false, anomaly: true, expectedAnomaly: false,
+    correctionWanted: true, stallClass: "stalled",
+    departureClass: "no departure", energyTrend: "loss",
+  };
+  const stallRaw = Float64Array.of(0.0, 0.05, 0.0, 0.4);
+  const stalled = intuition.modify(stall, stallState, "climb",
+    { rateR: 0.0 }, stallRaw);
+  check("unwanted stall pushes the yoke and adds power",
+    stalled && stallRaw[1] <= -0.2 && stallRaw[3] === 1.0);
+
+  const safeRaw = Float64Array.of(0.0, 0.05, 0.0, 0.4);
+  const safe = intuition.modify(stall, { ...stallState,
+    correctionWanted: false }, "stall entry", { rateR: 0.0 }, safeRaw);
+  check("expected mission anomalies leave execution untouched",
+    !safe && safeRaw[1] === 0.05 && safeRaw[3] === 0.4);
+
+  const spinState = {
+    stall: false, spin: true, anomaly: true, expectedAnomaly: false,
+    correctionWanted: true, stallClass: "comfortable",
+    departureClass: "established autorotation left", energyTrend: "loss",
+  };
+  const spinRaw = Float64Array.of(0.1, 0.1, 0.0, 0.5);
+  const spun = intuition.modify(spin, spinState, "dive",
+    { rateR: -1.0 }, spinRaw);
+  check("unwanted spin applies opposite rudder and unloads the wing",
+    spun && spinRaw[0] === 0.0 && spinRaw[1] <= 0.0
+    && spinRaw[2] > 0.3 && spinRaw[3] <= 0.1);
+}
+
+section("recovery mission brains finish with IntuitionTensor");
+{
+  for (const lesson of ["stall_recovery", "spin_recovery_left",
+    "spin_recovery_right"]) {
+    const show = FlightSchoolShow.withFreshPolicy();
+    show.setControlsMode("ai");
+    show.flyLesson(lesson);
+    let ticks = 0;
+    while (ticks < 9000) {
+      show.step();
+      ticks += 1;
+      if (show.moment.finished) {
+        break;
+      }
+    }
+    check(`${lesson} completes its own recovery flight`,
+      show.moment.finished && show.controlTrace.frames.length >= 500);
   }
 }
 

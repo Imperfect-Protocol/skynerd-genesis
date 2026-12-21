@@ -2118,7 +2118,13 @@ export class SoloFlight extends ExamFlight {
     // cursor (the instructor flies the TRUE element; the early-yoke
     // bug was exactly a speculative cursor adoption).
     const intent = this.ai.lastIntent;
-    if (intent !== null && this.tick % DECISION_EVERY === 0) {
+    if (this.patternBrain !== null) {
+      this.chosenIndex = Math.min(this.cursor.index,
+        this.lesson.phases.length - 1);
+      if (this.tick % DECISION_EVERY === 0) {
+        this.trace.record(this.chosenIndex, this.cursor.readings(this.body));
+      }
+    } else if (intent !== null && this.tick % DECISION_EVERY === 0) {
       if (intent.elementId !== this.chosenElement.elementId) {
         let index = this.chosenIndex;
         while (index < this.lesson.phases.length - 1
