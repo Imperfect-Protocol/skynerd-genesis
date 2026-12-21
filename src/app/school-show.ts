@@ -24,7 +24,7 @@ import { hudDelta, readoutOf, type HudDelta } from "./hud-delta.js";
 import type { ControlMode } from "../learning/guardian.js";
 import { controlModeLabel } from "../learning/guardian.js";
 import { ControlTrace } from "./control-trace.js";
-import { makeTakeoffPatternBrain } from "./takeoff-pattern-brain.js";
+import { makeLessonPatternBrain } from "./takeoff-pattern-brain.js";
 
 const TRAIL_CAP = 1200;
 
@@ -183,8 +183,7 @@ export class FlightSchoolShow {
   private startFlight(): void {
     this.controlTrace.clear();
     const twin = new InstructorTwin(this.lesson);
-    const patternBrain = this.lesson.name === "takeoff"
-      ? makeTakeoffPatternBrain() : null;
+    const patternBrain = makeLessonPatternBrain(this.lesson.name);
     this.flight = new SoloFlight(this.school, this.lesson, this.student,
                                  this.rng, this.demoEpoch++,
                                  this.controlsMode, twin, patternBrain ?? undefined);

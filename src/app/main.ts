@@ -60,7 +60,7 @@ import { controlModeLabel } from "../learning/guardian.js";
 import { FlightInstruments } from "../learning/instruments.js";
 import { TRIM_SPEED } from "../learning/flight.js";
 import { drawBrainView } from "./boot-brain.js";
-import { preloadTakeoffWeights } from "./weights-store.js";
+import { preloadLessonWeights } from "./weights-store.js";
 import { ServoPolicy } from "../learning/servo-tensor.js";
 import type { Scene, SceneAircraft } from "./scene.js";
 import { LandUse } from "./land.js";
@@ -1624,7 +1624,7 @@ async function bootTraining(): Promise<void> {
 }
 
 async function boot(): Promise<void> {
-  await preloadTakeoffWeights();
+  await preloadLessonWeights();
   const rngRef = await fetchJson("/reference/rng-ref.json");
   // The waves' master dice: the reference seed stream (seed 42).
   const seed42 = rngRef.seeds.find((s: { seed: number }) => s.seed === 42);

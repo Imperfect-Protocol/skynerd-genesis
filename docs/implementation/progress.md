@@ -65,6 +65,19 @@
   fraction **3.24%**, mean 0.000098 rad, max 0.00392 rad.
 - `tools/takeoff-plot.mjs` renders the recorded self-run CSV to
   `experiments/results/takeoff-steering-y.svg` and `.html`.
+- `tools/lesson-record.mjs` generalizes the same raw-input + self-run
+  training loop to any lesson. Trained and preloaded checkpoints now
+  also cover:
+  - `weights/level-cruise-pattern-policy.csv` — self-run completed
+    4,000 ticks, Steering Y error fraction 0%, max 0.000003 rad.
+  - `weights/turn-left-180-pattern-policy.csv` — self-run completed
+    7,445 ticks, error fraction 0%, max 0.000003 rad.
+  - `weights/turn-right-180-pattern-policy.csv` — self-run completed
+    7,445 ticks, error fraction 0%, max 0.000003 rad.
+  `weights-store.ts` preloads every trained lesson CSV; boot
+  pretraining restores each lesson's checkpoint and continues on top;
+  `FlightSchoolShow` uses the trained pattern brain for all four
+  lessons.
 - Deviation metric: no mean-normalized accuracy; each sample is an error
   only when `|AI - Instructor| > thresholdRad` (default 0.001 rad),
   otherwise ignored. Report records `errorSamples`, `errorFraction`,

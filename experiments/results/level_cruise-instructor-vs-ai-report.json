@@ -1,0 +1,95 @@
+{
+  "lesson": "level_cruise",
+  "samples": 4000,
+  "duration_s": 20,
+  "training": {
+    "solver": "least-squares backprop objective + on-policy self-run rounds",
+    "iterations": 0,
+    "demoWeight": 1,
+    "ridge": 1e-8,
+    "successFraction": 0.03,
+    "successMaxRad": 0.015,
+    "successMeanRad": 0.001,
+    "seed": 5031,
+    "sampleIntervalMs": 5
+  },
+  "channels": [
+    {
+      "label": "Steering X",
+      "accuracy": 1,
+      "maxNormalizedError": 0
+    },
+    {
+      "label": "Steering Y",
+      "accuracy": 0.9999999473687357,
+      "maxNormalizedError": 0.0000014997771974889496
+    },
+    {
+      "label": "Rudder",
+      "accuracy": 1,
+      "maxNormalizedError": 0
+    },
+    {
+      "label": "Throttle",
+      "accuracy": 0.9999997098720073,
+      "maxNormalizedError": 0.000004602414973908786
+    }
+  ],
+  "steeringY": {
+    "accuracy": 0.9999999473687357,
+    "maxNormalizedError": 0.0000014997771974889496,
+    "meanAbsoluteErrorRad": 4.0550159459527514e-8
+  },
+  "errorThresholdRad": 0.001,
+  "errorSamples": 0,
+  "errorFraction": 0,
+  "peakCount": 0,
+  "selfRun": {
+    "ticks": 4000,
+    "twinTicks": 3999,
+    "alive": false,
+    "twinAlive": false,
+    "finished": true,
+    "crashed": false,
+    "lastElement": "cruise",
+    "lastAltitudeFt": 3001.4,
+    "errorSamples": 0,
+    "errorFraction": 0,
+    "peaks": 0,
+    "meanAbsErrorRad": 0,
+    "maxAbsErrorRad": 0,
+    "closeEnough": true
+  },
+  "openLoop": {
+    "samples": 4000,
+    "errorSamples": 0,
+    "errorFraction": 0,
+    "meanAbsErrorRad": 3.6588152838070914e-8,
+    "maxAbsErrorRad": 3.9456816038063725e-7
+  },
+  "closeEnough": true,
+  "history": [
+    {
+      "iteration": 0,
+      "trainMs": 41,
+      "demoEntries": 4000,
+      "studentEntries": 0,
+      "ticks": 4000,
+      "twinTicks": 3999,
+      "alive": false,
+      "twinAlive": false,
+      "finished": true,
+      "crashed": false,
+      "lastElement": "cruise",
+      "lastAltitudeFt": 3001.4,
+      "errorSamples": 0,
+      "errorFraction": 0,
+      "peaks": 0,
+      "meanAbsErrorRad": 0,
+      "maxAbsErrorRad": 0,
+      "closeEnough": true
+    }
+  ],
+  "checkpoint": "weights/level-cruise-pattern-policy.csv",
+  "trace": "experiments/results/level_cruise-steering-y.csv"
+}

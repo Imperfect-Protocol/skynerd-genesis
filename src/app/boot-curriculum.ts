@@ -31,7 +31,7 @@ import {
   DEFAULT_TENSOR_MAP, tensorShapeText, type TensorMap,
 } from "../brain/tensors/tensor-map.js";
 import {
-  getTakeoffWeights, type TakeoffWeightsCheckpoint,
+  getTrainedLessonWeights, type LessonWeightsCheckpoint,
 } from "./weights-store.js";
 import { PRETRAIN_GROUPS } from "./boot-groups.js";
 import {
@@ -71,8 +71,9 @@ export interface BootPretrainOptions {
   readonly profile?: AircraftProfile;
   /** Loaded tensor-map configuration (defaults to the JSON map). */
   readonly tensorMap?: TensorMap;
-  /** Preloaded trained weights from `weights/` (restored, then trained on). */
-  readonly takeoffInitialWeights?: TakeoffWeightsCheckpoint | null;
+  /** Preloaded trained weights from `weights/` per lesson. */
+  readonly lessonInitialWeights?:
+    Readonly<Record<string, LessonWeightsCheckpoint | null>> | null;
 }
 
 export type BootRowStatus = "training" | "idle" | "done";
@@ -262,8 +263,8 @@ export function defaultOptions(
     seedBase: options.seedBase ?? 5000,
     profile: options.profile ?? DEFAULT_PROFILE,
     tensorMap: options.tensorMap ?? DEFAULT_TENSOR_MAP,
-    takeoffInitialWeights: options.takeoffInitialWeights !== undefined
-      ? options.takeoffInitialWeights : getTakeoffWeights(),
+    lessonInitialWeights: options.lessonInitialWeights !== undefined
+      ? options.lessonInitialWeights : getTrainedLessonWeights(),
   };
 }
 
@@ -385,9 +386,8 @@ export function buildLessonHead(
   const patternSize = dataset.samples[0]?.pattern.length ?? 0;
   const policy = new PatternPolicy(patternSize,
     SERVO_CHANNELS, ELEMENT_VOCABULARY.length, options.seedBase + 31);
-  const initial = options.takeoffInitialWeights;
-  if (name === "takeoff"
-      && initial !== null && initial !== undefined
+  const initial = options.lessonInitialWeights?.[name] ?? null;
+  if (initial !== null
       && initial.version === "pattern-policy/1"
       && initial.snapshot.version === "pattern-policy/1"
       && initial.snapshot.inputSize === patternSize
@@ -397,7 +397,7 @@ export function buildLessonHead(
         || initial.featureCount === patternSize)
       && (initial.mapHash === undefined
         || initial.mapHash === hashStable(options.tensorMap.config))) {
-    // Preloaded from weights/takeoff-pattern-policy.csv; the lesson pass
+    // Preloaded from weights/<lesson>-pattern-policy.csv; the lesson pass
     // below continues training on top of these weights.
     policy.restore(initial.snapshot);
   }

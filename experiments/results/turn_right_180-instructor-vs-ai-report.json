@@ -1,0 +1,95 @@
+{
+  "lesson": "turn_right_180",
+  "samples": 7445,
+  "duration_s": 37.225,
+  "training": {
+    "solver": "least-squares backprop objective + on-policy self-run rounds",
+    "iterations": 0,
+    "demoWeight": 1,
+    "ridge": 1e-8,
+    "successFraction": 0.03,
+    "successMaxRad": 0.015,
+    "successMeanRad": 0.001,
+    "seed": 5031,
+    "sampleIntervalMs": 5
+  },
+  "channels": [
+    {
+      "label": "Steering X",
+      "accuracy": 0.9999961824538406,
+      "maxNormalizedError": 0.00024185957734257357
+    },
+    {
+      "label": "Steering Y",
+      "accuracy": 0.9999998094447958,
+      "maxNormalizedError": 0.000010622964707260318
+    },
+    {
+      "label": "Rudder",
+      "accuracy": 1,
+      "maxNormalizedError": 0
+    },
+    {
+      "label": "Throttle",
+      "accuracy": 0.9999998271664137,
+      "maxNormalizedError": 0.000009685952949367582
+    }
+  ],
+  "steeringY": {
+    "accuracy": 0.9999998094447958,
+    "maxNormalizedError": 0.000010622964707260318,
+    "meanAbsoluteErrorRad": 1.5749757180676127e-7
+  },
+  "errorThresholdRad": 0.001,
+  "errorSamples": 0,
+  "errorFraction": 0,
+  "peakCount": 0,
+  "selfRun": {
+    "ticks": 7445,
+    "twinTicks": 7444,
+    "alive": false,
+    "twinAlive": false,
+    "finished": true,
+    "crashed": false,
+    "lastElement": "settle",
+    "lastAltitudeFt": 2991.6,
+    "errorSamples": 0,
+    "errorFraction": 0,
+    "peaks": 0,
+    "meanAbsErrorRad": 0,
+    "maxAbsErrorRad": 0.000003,
+    "closeEnough": true
+  },
+  "openLoop": {
+    "samples": 7445,
+    "errorSamples": 0,
+    "errorFraction": 0,
+    "meanAbsErrorRad": 1.3034490559793646e-7,
+    "maxAbsErrorRad": 0.000003264984376399188
+  },
+  "closeEnough": true,
+  "history": [
+    {
+      "iteration": 0,
+      "trainMs": 80,
+      "demoEntries": 7445,
+      "studentEntries": 0,
+      "ticks": 7445,
+      "twinTicks": 7444,
+      "alive": false,
+      "twinAlive": false,
+      "finished": true,
+      "crashed": false,
+      "lastElement": "settle",
+      "lastAltitudeFt": 2991.6,
+      "errorSamples": 0,
+      "errorFraction": 0,
+      "peaks": 0,
+      "meanAbsErrorRad": 0,
+      "maxAbsErrorRad": 0.000003,
+      "closeEnough": true
+    }
+  ],
+  "checkpoint": "weights/turn-right-180-pattern-policy.csv",
+  "trace": "experiments/results/turn_right_180-steering-y.csv"
+}

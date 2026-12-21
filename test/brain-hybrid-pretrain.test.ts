@@ -20,7 +20,9 @@ import { PatternPolicy }
 import {
   parsePatternPolicyCsv, serializePatternPolicyCsv,
 } from "../src/brain/learning/pattern-policy-csv.js";
-import { getTakeoffWeights } from "../src/app/weights-store.js";
+import {
+  getLessonWeights, getTakeoffWeights, TRAINED_LESSON_FILES,
+} from "../src/app/weights-store.js";
 import {
   buildLessonHead, buildTensorRunners, defaultOptions, makeSchool,
   runLessonExamples, TASKS, taskInputSize, taskOutputSize,
@@ -206,6 +208,16 @@ section("saved takeoff weights restore as a pretraining checkpoint");
     && preloaded.snapshot.weights.every((bank, element) =>
       bank.every((value, index) =>
         value === checkpoint.snapshot.weights[element][index])));
+
+  check("startup weights store preloads every trained lesson",
+    Object.keys(TRAINED_LESSON_FILES).every((lesson) => {
+      const weights = getLessonWeights(lesson);
+      return weights !== null
+        && weights.mapHash === hashStable(DEFAULT_TENSOR_MAP.config)
+        && weights.snapshot.inputSize === checkpoint.snapshot.inputSize
+        && weights.snapshot.outputSize === 4
+        && weights.snapshot.elementCount === 21;
+    }));
 
   const options = defaultOptions({ lessonTicks: 20 });
   const shared = new SharedBrainWeights(TASKS.map((spec) => ({

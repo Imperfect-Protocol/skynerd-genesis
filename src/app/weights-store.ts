@@ -1,30 +1,43 @@
 /**
  * Preloaded trained weights store.
  *
- * `weights/takeoff-pattern-policy.csv` is the canonical file. Node
- * loads it synchronously from the repository (headless tests/tools);
- * the browser preloads it before the boot dialog or Flight School
- * starts. Boot pretraining restores this snapshot into the takeoff
- * lesson head and continues training on top of it.
+ * `weights/<lesson>-pattern-policy.csv` files are canonical. Node loads
+ * them synchronously from the repository (headless tests/tools); the
+ * browser preloads all trained lessons before the boot dialog or Flight
+ * School starts. Boot pretraining restores each lesson's snapshot and
+ * continues training on top of it.
  */
 import {
   parsePatternPolicyCsv, type PatternPolicyCsvCheckpoint,
 } from "../brain/learning/pattern-policy-csv.js";
 
-export type TakeoffWeightsCheckpoint = PatternPolicyCsvCheckpoint;
+export type LessonWeightsCheckpoint = PatternPolicyCsvCheckpoint;
 
-const WEIGHTS_RELATIVE_PATH = "../../../weights/takeoff-pattern-policy.csv";
+export const TRAINED_LESSON_FILES = {
+  takeoff: "takeoff-pattern-policy.csv",
+  level_cruise: "level-cruise-pattern-policy.csv",
+  turn_left_180: "turn-left-180-pattern-policy.csv",
+  turn_right_180: "turn-right-180-pattern-policy.csv",
+} as const;
 
-let cached: TakeoffWeightsCheckpoint | null = null;
-let loaded = false;
+export type TrainedLessonName = keyof typeof TRAINED_LESSON_FILES;
 
-export function takeoffWeightsUrl(): string {
-  return new URL(WEIGHTS_RELATIVE_PATH, import.meta.url).href;
+const cache = new Map<string, LessonWeightsCheckpoint | null>();
+const loaded = new Set<string>();
+
+function weightsRelativePath(lessonName: string): string | null {
+  const file = (TRAINED_LESSON_FILES as Record<string, string>)[lessonName];
+  return file === undefined ? null : `../../../weights/${file}`;
 }
 
-export function parseTakeoffWeightsCsv(
+export function lessonWeightsUrl(lessonName: string): string | null {
+  const path = weightsRelativePath(lessonName);
+  return path === null ? null : new URL(path, import.meta.url).href;
+}
+
+export function parseLessonWeightsCsv(
   text: string,
-): TakeoffWeightsCheckpoint | null {
+): LessonWeightsCheckpoint | null {
   try {
     return parsePatternPolicyCsv(text);
   } catch {
@@ -32,14 +45,19 @@ export function parseTakeoffWeightsCsv(
   }
 }
 
-export function setTakeoffWeights(
-  checkpoint: TakeoffWeightsCheckpoint | null,
+export function setLessonWeights(
+  lessonName: string,
+  checkpoint: LessonWeightsCheckpoint | null,
 ): void {
-  cached = checkpoint;
-  loaded = true;
+  cache.set(lessonName, checkpoint);
+  loaded.add(lessonName);
 }
 
-function readNodeWeightsText(): string | null {
+function readNodeWeightsText(lessonName: string): string | null {
+  const relative = weightsRelativePath(lessonName);
+  if (relative === null) {
+    return null;
+  }
   const proc = (globalThis as unknown as {
     process?: { getBuiltinModule?: (id: string) => unknown };
   }).process;
@@ -50,47 +68,73 @@ function readNodeWeightsText(): string | null {
     const fs = proc.getBuiltinModule("node:fs") as {
       readFileSync(path: URL, encoding: string): string;
     };
-    return fs.readFileSync(
-      new URL(WEIGHTS_RELATIVE_PATH, import.meta.url), "utf8");
+    return fs.readFileSync(new URL(relative, import.meta.url), "utf8");
   } catch {
     return null;
   }
 }
 
 /** Synchronous load: Node reads the CSV file; browser returns the
- *  preloaded cache (call preloadTakeoffWeights first). */
-export function getTakeoffWeights(): TakeoffWeightsCheckpoint | null {
-  if (loaded) {
-    return cached;
+ *  preloaded cache (call preloadLessonWeights first). */
+export function getLessonWeights(
+  lessonName: string,
+): LessonWeightsCheckpoint | null {
+  if (loaded.has(lessonName)) {
+    return cache.get(lessonName) ?? null;
   }
-  const text = readNodeWeightsText();
+  const text = readNodeWeightsText(lessonName);
   if (text === null) {
     return null;
   }
-  cached = parseTakeoffWeightsCsv(text);
-  loaded = true;
-  return cached;
+  const checkpoint = parseLessonWeightsCsv(text);
+  cache.set(lessonName, checkpoint);
+  loaded.add(lessonName);
+  return checkpoint;
 }
 
-/** Browser/startup preload. Safe to call repeatedly. */
-export async function preloadTakeoffWeights():
-  Promise<TakeoffWeightsCheckpoint | null> {
-  const existing = getTakeoffWeights();
-  if (existing !== null) {
-    return existing;
+export function getTrainedLessonWeights():
+  Record<string, LessonWeightsCheckpoint | null> {
+  const result: Record<string, LessonWeightsCheckpoint | null> = {};
+  for (const lessonName of Object.keys(TRAINED_LESSON_FILES)) {
+    result[lessonName] = getLessonWeights(lessonName);
   }
+  return result;
+}
+
+export function getTakeoffWeights(): LessonWeightsCheckpoint | null {
+  return getLessonWeights("takeoff");
+}
+
+/** Browser/startup preload for every trained lesson. Safe to repeat. */
+export async function preloadLessonWeights(): Promise<void> {
   if (typeof fetch !== "function") {
-    return null;
+    return;
   }
-  try {
-    const response = await fetch(takeoffWeightsUrl(), { cache: "no-store" });
-    if (!response.ok) {
-      return null;
+  await Promise.all(Object.keys(TRAINED_LESSON_FILES).map(async (lesson) => {
+    if (loaded.has(lesson)) {
+      return;
     }
-    cached = parseTakeoffWeightsCsv(await response.text());
-    loaded = true;
-    return cached;
-  } catch {
-    return null;
-  }
+    const url = lessonWeightsUrl(lesson);
+    if (url === null) {
+      return;
+    }
+    try {
+      const response = await fetch(url, { cache: "no-store" });
+      if (!response.ok) {
+        cache.set(lesson, null);
+        loaded.add(lesson);
+        return;
+      }
+      cache.set(lesson, parseLessonWeightsCsv(await response.text()));
+      loaded.add(lesson);
+    } catch {
+      // Leave unloaded so a later call/attempt can retry.
+    }
+  }));
+}
+
+export async function preloadTakeoffWeights():
+  Promise<LessonWeightsCheckpoint | null> {
+  await preloadLessonWeights();
+  return getLessonWeights("takeoff");
 }
