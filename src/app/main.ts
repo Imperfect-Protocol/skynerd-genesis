@@ -1044,8 +1044,8 @@ function astraTensorCell(tensor: AstraTensorView): string {
         : `${probHighlight(match[1])} ${esc(match[2])}`;
       highlighted[maxIndex] = true;
     }
-  } else if (tensor.id === "MissionTensor") {
-    const index = lines.findIndex((line) => line.startsWith("mission:"));
+  } else if (tensor.id === "ManoeuvreTensor") {
+    const index = lines.findIndex((line) => line.startsWith("manoeuvre:"));
     if (index >= 0) {
       rendered[index] = highlightAfterColon(lines[index]!);
       highlighted[index] = true;
@@ -1073,7 +1073,7 @@ function astraTensorCell(tensor: AstraTensorView): string {
       rendered[maxIndex] = highlightToken(lines[maxIndex]!, maxToken);
       highlighted[maxIndex] = true;
     }
-  } else if (tensor.id === "ExecutionTensor") {
+  } else if (tensor.id === "ExecutiveTensor") {
     let bestLine = -1;
     let bestToken = "";
     let bestValue = -1;

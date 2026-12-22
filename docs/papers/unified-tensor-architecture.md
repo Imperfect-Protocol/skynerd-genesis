@@ -12,18 +12,20 @@ rule-coded classifiers with one shared tensor machine:
 $$
 \text{SensorFrame}
 \longrightarrow
-\{\text{Flight},\text{Location},\text{Energy},\text{Controls}\}
+\{\text{Inertial},\text{Navigation},\text{Interoceptive},\text{Controls}\}
 \longrightarrow
-\text{Delta}
+\text{Temporal}
 \longrightarrow
-\text{Mission}+\text{Skills}
+\text{Manoeuvre}
 \longrightarrow
 \text{Intuition}
 \longrightarrow
-\text{Execution}.
+\text{Skills}
+\longrightarrow
+\text{Executive}.
 $$
 
-All nine tensors use ReLU fuzzy class encodings. The EnergyTensor is a
+All nine tensors use ReLU fuzzy class encodings. The InteroceptiveTensor is a
 learned five-class tensor whose inputs are the fuzzy classes of airspeed
 (ASI), vertical speed (VSI), bank, and both axes of the turn coordinator:
 turn rate (`turn_coordinator`) and slip/skid ball (`sideslip`). Its
@@ -40,12 +42,13 @@ The same learning machine is used in three contexts:
 - **PRETRAIN:** the student practices lessons with the instructor in the
   boot dialog (`UnifiedBootPretrainer`).
 - **INFLIGHT:** the student polishes skills in the classroom, including
-  `Pair: Instructor` and `Pair: AI` modes (`UnifiedMissionBrain`).
+  `Pair: Instructor` and `Pair: AI` modes (`UnifiedManoeuvreBrain`).
 
 The three contexts share the same fuzzy input encoding, the same learned
-EnergyTensor weights, the same TemporalTensor feature construction, the same
-mission/skills/execution/intuition structure, the same execution target
-normalisation, and the same instructor supervision rules.
+InteroceptiveTensor weights, the same TemporalTensor feature construction,
+the same deterministic plan/manoeuvre/skills/executive/intuition structure,
+the same executive target normalisation, and the same instructor
+supervision rules.
 
 ---
 
@@ -120,7 +123,7 @@ in the boot dialog and the live AI State table.
 
 ### 3.1 Input tensors
 
-#### FlightTensor
+#### InertialTensor
 
 Inputs are measured flight-instrument channels:
 
@@ -142,7 +145,7 @@ $$
 The turn-coordinator rate axis is scaled by three standard-rate units
 before classification, matching the simulator's normalised rate.
 
-#### LocationTensor
+#### NavigationTensor
 
 Inputs are altitude and heading:
 
@@ -156,9 +159,9 @@ $$
 \text{ALT},\ \text{HEAD}.
 $$
 
-#### EnergyTensor
+#### InteroceptiveTensor
 
-The EnergyTensor is the learned aerodynamic/energy state tensor. Its four
+The InteroceptiveTensor is the learned aerodynamic/energy state tensor. Its four
 sensor groups are
 
 $$
@@ -222,7 +225,7 @@ $$
 
 The weights $\{w_{k,i}\}$ and biases $\{b_k\}$ are stored in
 `weights/unified-tensor-network.csv` under the sections
-`energy_weight` and `energy_bias`. Runtime inference contains **no
+`interoceptive_weight` and `interoceptive_bias`. Runtime inference contains **no
 deterministic stall, climb, descend, or spin rule**.
 
 #### ControlsTensor
@@ -278,25 +281,34 @@ $$
 \mathbf{d}_{\text{goal}},\mathbf{d}_{\text{context}}].
 $$
 
-With the default profile and five EnergyTensor outputs:
+With the default profile and five InteroceptiveTensor outputs:
 
 $$
 |\mathbf{d}| = 164+164+85+109 = 522.
 $$
 
-### 3.3 MissionTensor
+### 3.3 ManoeuvreTensor
 
-MissionTensor is the mission selector. It is a one-hot vector over the 21
-missions:
+ManoeuvreTensor is the deterministic plan's output. A mission is a
+sequence of manoeuvre legs (`takeoff`, turn to heading A, continue to
+waypoint B, ...). A deterministic `PlanExecutor` monitors only the live
+NavigationTensor channels (`navigation.head` and `navigation.alt`),
+advances the leg when its navigation trigger fires, and emits:
 
 $$
-\mathbf{m}\in\{0,1\}^{21},
-\qquad \sum_{j=0}^{20} m_j=1.
+\mathbf{M}\in\mathbb{R}^{K\times(1+N)},
 $$
 
-The mission is selected externally — by the lesson name in the classroom
-or by the scenario selection in the monitor — and selects the mission
-rows/banks of Skills, Intuition, and Execution.
+where row $i$ corresponds to manoeuvre/skill $i$, column 0 is the
+one-hot selector, and columns $1\ldots N$ are fuzzy parameter classes
+$P[i][j]$. $N$ is the maximum parameter-class width across all skills
+in the SkillsTensor; each manoeuvre owns its own parameter kinds and
+pads the remaining slots with zeros. For example, a turn manoeuvre's
+heading-delta parameter uses the same 24 cyclic classes as the
+NavigationTensor HEAD channel, so 180°, 135°, 90°, and 30° are distinct
+class patterns. ManoeuvreTensor selects the manoeuvre rows/banks of
+Skills, Intuition, and Executive, and its parameter classes are appended
+to the ExecutiveTensor feature vector.
 
 ### 3.4 SkillsTensor
 
@@ -321,8 +333,8 @@ IntuitionTensor is the always-active survival gate. Its input is
 $$
 \mathbf{z}_{\text{intuition}} =
 [
-\mathbf{c}_{\text{Flight/Energy/Controls}}(t),
-\Delta\mathbf{c}_{\text{Flight/Energy/Controls}}(t),
+\mathbf{c}_{\text{Inertial/Interoceptive/Controls}}(t),
+\Delta\mathbf{c}_{\text{Inertial/Interoceptive/Controls}}(t),
 \mathbf{w}_{\text{normal}},
 a_{\text{expected}}
 ],
@@ -353,19 +365,20 @@ $$
 u\,\mathbf{w}_{\text{emergency}}.
 $$
 
-### 3.6 ExecutionTensor
+### 3.6 ExecutiveTensor
 
-ExecutionTensor maps the full Delta feature vector and the blended element
-weights to four normalised control demands:
+ExecutiveTensor maps the full Delta feature vector, the selected
+ManoeuvreTensor parameter classes, and the blended element weights to
+four normalised control demands:
 
 $$
 \mathbf{a}=
-\operatorname{Execution}(\mathbf{d},\mathbf{w}_{\text{blended}})
+\operatorname{Executive}(\mathbf{d},\mathbf{p},\mathbf{w}_{\text{blended}})
 =
 \sum_{e=0}^{20} w_{\text{blended},e}\,
-W_{\text{mission},e}\mathbf{d}+
+W_{\text{manoeuvre},e}\,[\mathbf{d},\mathbf{p}]+
 \sum_{e=0}^{20} w_{\text{blended},e}\,
-\mathbf{b}_{\text{mission},e}.
+\mathbf{b}_{\text{manoeuvre},e}.
 $$
 
 Its output is
@@ -381,12 +394,12 @@ before the aircraft receives them.
 
 ---
 
-## 4. EnergyTensor: Learned Weights, Not Hard-Coded Rules
+## 4. InteroceptiveTensor: Learned Weights, Not Hard-Coded Rules
 
 ### 4.1 Teacher supervision
 
 The teacher labels used by the shared training module
-(`src/brain/learning/energy-training.ts`) are:
+(`src/brain/learning/interoceptive-training.ts`) are:
 
 $$
 \begin{aligned}
@@ -417,7 +430,7 @@ a negative load factor.
 
 These formulas are **supervision only**. They are evaluated while
 building the training grid in `energyTrainingSamples()`. They are not
-evaluated by `FuzzyEnergyTensor.encode()`. At runtime the tensor computes
+evaluated by `FuzzyInteroceptiveTensor.encode()`. At runtime the tensor computes
 only the fuzzy feature vector and the learned linear map.
 
 ### 4.2 Training grid and fit
@@ -442,7 +455,7 @@ grid, so the offline trainer, pretrain dialog, and in-flight practice all
 share the same target definitions and feature ordering.
 
 The resulting weights are serialised in the single combined checkpoint
-`weights/unified-tensor-network.csv` as `energy_weight` and `energy_bias`
+`weights/unified-tensor-network.csv` as `interoceptive_weight` and `interoceptive_bias`
 rows, alongside the mission, skills, intuition, and execution weights.
 
 ### 4.3 Why interaction terms are included
@@ -466,9 +479,9 @@ turn-coordinator axes available to the learned classifier.
 
 `tools/unified-network-record.mjs` runs the instructor demonstrations for
 all 20 scenarios, pools samples by mission and element, fits the
-ExecutionTensor banks, derives the mission/skills/anomaly/emergency
+ExecutiveTensor banks, derives the mission/skills/anomaly/emergency
 tables, and fits the IntuitionTensor gate. It also calls the shared
-`trainEnergyWeights(profile)` to fit the EnergyTensor. The result is one
+`trainInteroceptiveWeights(profile)` to fit the InteroceptiveTensor. The result is one
 combined CSV:
 
 $$
@@ -478,7 +491,7 @@ $$
 The offline recorder uses:
 
 - `FuzzyFeatureBuilder` for the exact TemporalTensor features;
-- the shared EnergyTensor weights and teacher labels;
+- the shared InteroceptiveTensor weights and teacher labels;
 - `unifiedExecutionTarget(raw, missionName)` for target normalisation;
 - `PatternPolicy.fitLeastSquares` for the linear banks.
 
@@ -486,17 +499,17 @@ The offline recorder uses:
 
 The boot dialog now uses `UnifiedBootPretrainer`
 (`src/app/unified-boot-pretrainer.ts`). It creates a `FlightSchool` and
-one `UnifiedMissionBrain` per lesson, then runs instructor practice
+one `UnifiedManoeuvreBrain` per lesson, then runs instructor practice
 flights. Each practice tick:
 
 1. observes the instructor's twin aircraft and lesson cursor;
 2. obtains the instructor's raw lever targets;
-3. calls `UnifiedMissionBrain.learnFromInstructor(...)`.
+3. calls `UnifiedManoeuvreBrain.learnFromInstructor(...)`.
 
-That method uses the same `FuzzyFeatureBuilder`, the same EnergyTensor
+That method uses the same `FuzzyFeatureBuilder`, the same InteroceptiveTensor
 weights, the same mission/element bank, and the same
 `unifiedExecutionTarget` scaling as the offline recorder. It updates the
-selected ExecutionTensor bank with an online least-squares (SGD) step:
+selected ExecutiveTensor bank with an online least-squares (SGD) step:
 
 $$
 W_{k,i}\leftarrow W_{k,i}
@@ -511,13 +524,13 @@ trained offline; it does not train a separate MLP or legacy servo policy.
 ### 5.3 INFLIGHT — Pair: Instructor and Pair: AI
 
 The classroom's `FlightSchoolShow` creates the unified
-`UnifiedMissionBrain` through `makeLessonPatternBrain`. The brain's
+`UnifiedManoeuvreBrain` through `makeLessonPatternBrain`. The brain's
 prediction drives the AI line and, when the AI has the controls, the
 aircraft. In the two Pair modes:
 
 - **Pair: Instructor** — the instructor's hand flies the aircraft, while
   the unified student observes the same instructor targets and updates
-  its ExecutionTensor bank through `learnFromInstructor`;
+  its ExecutiveTensor bank through `learnFromInstructor`;
 - **Pair: AI** — the AI flies with the unified brain; the instructor's
   twin still supplies the same practice targets, so the student polishes
   the same banks with the same rules.
@@ -567,10 +580,10 @@ context fuzzy classes in TemporalTensor.
 
 `weights/unified-tensor-network.csv` is long-term memory. It stores:
 
-- EnergyTensor weights and biases;
+- InteroceptiveTensor weights and biases;
 - mission weights;
 - skills normal/anomaly/emergency tables;
-- ExecutionTensor weights and biases per mission/element;
+- ExecutiveTensor weights and biases per mission/element;
 - IntuitionTensor weights and biases per mission.
 
 `weights-store` loads this snapshot; the browser preloads it before the
@@ -592,7 +605,7 @@ frame.
 ### 6.6 ImpulseServo
 
 `ImpulseServo` remembers the actual applied actuator positions and applies
-surface/throttle rate limits. It turns ExecutionTensor demands into
+surface/throttle rate limits. It turns ExecutiveTensor demands into
 physical control movements.
 
 ### 6.7 Monitor and boot UI state
@@ -607,8 +620,8 @@ dialog's `bootActivity` EMA is visual smoothing only.
 
 | Responsibility | File |
 |---|---|
-| Fuzzy input tensors and learned EnergyTensor | `src/brain/tensors/fuzzy.ts` |
-| Shared EnergyTensor teacher labels/training | `src/brain/learning/energy-training.ts` |
+| Fuzzy input tensors and learned InteroceptiveTensor | `src/brain/tensors/fuzzy.ts` |
+| Shared InteroceptiveTensor teacher labels/training | `src/brain/learning/interoceptive-training.ts` |
 | Shared execution target normalisation | `src/brain/learning/unified-training-rules.ts` |
 | `FuzzyFeatureBuilder`, `UnifiedTensorNetwork`, CSV I/O | `src/brain/learning/unified-network.ts` |
 | Live unified mission brain and online practice | `src/app/unified-brain.ts` |
@@ -624,7 +637,7 @@ dialog's `bootActivity` EMA is visual smoothing only.
 
 ## 8. Review Questions
 
-- Is the EnergyTensor input basis (ASI, VSI, BANK, TURNCOORD rate, slip/skid
+- Is the InteroceptiveTensor input basis (ASI, VSI, BANK, TURNCOORD rate, slip/skid
   ball, plus interactions) the right level of representation?
 - Should slip/skid enter the spin teacher labels directly, or remain an
   input that the learner may weight as evidence?

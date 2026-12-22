@@ -1,12 +1,13 @@
 /**
- * Unified mission -> skills -> execution -> intuition tensor network.
+ * Unified manoeuvre -> intuition -> skills -> executive tensor network.
  *
- * One combined network structure stores every mission's skills weights,
- * one shared per-element ExecutionTensor, and the always-active
- * IntuitionTensor gate in a single CSV checkpoint. Mission selection is a
- * one-hot weight vector over the stacked mission dimension; skills
- * selection is a weight vector over the shared element axis; anomaly
- * expectation is another weight dimension (0 = normal, 1 = expected).
+ * One combined network structure stores every manoeuvre's skills weights,
+ * one shared per-element ExecutiveTensor, and the always-active
+ * IntuitionTensor gate in a single CSV checkpoint. Manoeuvre selection is a
+ * one-hot weight vector over the stacked manoeuvre dimension plus the
+ * ManoeuvreTensor parameter classes; skills selection is a weight vector
+ * over the shared element axis; anomaly expectation is another weight
+ * dimension (0 = normal, 1 = expected).
  */
 import { type AircraftProfile } from "../config/profile.js";
 import { type SensorFrame } from "../adapters/sensor-frame.js";
@@ -21,21 +22,23 @@ export const UNIFIED_NETWORK_VERSION = "unified-network/1";
 
 export interface UnifiedNetworkSnapshot {
   readonly version: typeof UNIFIED_NETWORK_VERSION;
-  readonly missionNames: readonly string[];
+  readonly manoeuvreNames: readonly string[];
   readonly elementNames: readonly string[];
   readonly phaseCounts: readonly number[];
   readonly featureCount: number;
+  /** Width N of the ManoeuvreTensor parameter-class row. */
+  readonly manoeuvreParameterWidth: number;
   readonly outputCount: number;
   readonly intuitionInputSize: number;
   readonly interoceptiveInputSize: number;
   readonly interoceptiveOutputCount: number;
   readonly interoceptiveWeights: readonly (readonly number[])[];
   readonly interoceptiveBiases: readonly number[];
-  readonly executionWeights: readonly (
+  readonly executiveWeights: readonly (
     readonly (readonly (readonly number[])[] | null)[])[];
-  readonly executionBiases: readonly (
+  readonly executiveBiases: readonly (
     readonly (readonly number[] | null)[])[];
-  readonly missionWeights: readonly (readonly number[])[];
+  readonly manoeuvreWeights: readonly (readonly number[])[];
   readonly skillsElements: readonly (readonly (readonly number[])[])[];
   readonly skillsExpectedAnomaly: readonly (readonly number[])[];
   readonly skillsEmergency: readonly (readonly number[])[];
@@ -236,10 +239,10 @@ export function cloneUnifiedSnapshot(
 ): UnifiedNetworkSnapshot {
   return {
     ...snapshot,
-    executionWeights: snapshot.executionWeights.map((mission) =>
+    executiveWeights: snapshot.executiveWeights.map((mission) =>
       mission.map((element) => element === null ? null
         : element.map((row) => [...row]))),
-    executionBiases: snapshot.executionBiases.map((mission) =>
+    executiveBiases: snapshot.executiveBiases.map((mission) =>
       mission.map((biases) => biases === null ? null : [...biases])),
   };
 }
@@ -254,37 +257,37 @@ export class UnifiedTensorNetwork {
     return new UnifiedTensorNetwork(snapshot);
   }
 
-  get missionNames(): readonly string[] {
-    return this.snapshot.missionNames;
+  get manoeuvreNames(): readonly string[] {
+    return this.snapshot.manoeuvreNames;
   }
 
-  missionIndex(name: string): number {
-    return this.snapshot.missionNames.indexOf(name);
+  manoeuvreIndex(name: string): number {
+    return this.snapshot.manoeuvreNames.indexOf(name);
   }
 
-  missionWeights(missionIndex: number): Float64Array {
-    const row = this.snapshot.missionWeights[missionIndex];
-    const out = new Float64Array(this.snapshot.missionNames.length);
+  manoeuvreWeights(manoeuvreIndex: number): Float64Array {
+    const row = this.snapshot.manoeuvreWeights[manoeuvreIndex];
+    const out = new Float64Array(this.snapshot.manoeuvreNames.length);
     if (row !== undefined) {
       out.set(row);
     }
     return out;
   }
 
-  skills(missionIndex: number, phaseIndex: number): SkillsSelection {
+  skills(manoeuvreIndex: number, phaseIndex: number): SkillsSelection {
     const elementCount = this.snapshot.elementNames.length;
     const normal = new Float64Array(elementCount);
     const emergency = new Float64Array(elementCount);
-    const phaseRows = this.snapshot.skillsElements[missionIndex];
+    const phaseRows = this.snapshot.skillsElements[manoeuvreIndex];
     const row = phaseRows?.[phaseIndex];
     if (row !== undefined) {
       normal.set(row);
     }
-    const emergencyRow = this.snapshot.skillsEmergency[missionIndex];
+    const emergencyRow = this.snapshot.skillsEmergency[manoeuvreIndex];
     if (emergencyRow !== undefined) {
       emergency.set(emergencyRow);
     }
-    const anomaly = this.snapshot.skillsExpectedAnomaly[missionIndex]?.[
+    const anomaly = this.snapshot.skillsExpectedAnomaly[manoeuvreIndex]?.[
       phaseIndex] ?? 0.0;
     return {
       elementWeights: normal,
@@ -293,13 +296,32 @@ export class UnifiedTensorNetwork {
     };
   }
 
-  execution(missionIndex: number, features: readonly number[],
-            elementWeights: ArrayLike<number>): Float64Array {
+  /** Build the full ExecutiveTensor input: Temporal features followed by
+   *  the selected manoeuvre's parameter classes. Accepts either base
+   *  features (and parameters separately) or an already-concatenated
+   *  feature vector of snapshot.featureCount entries. */
+  executiveInput(features: readonly number[],
+                 parameters?: ArrayLike<number> | null): number[] {
+    const snap = this.snapshot;
+    const input = featureVector(features, snap.featureCount);
+    const baseSize = Math.max(0, snap.featureCount - snap.manoeuvreParameterWidth);
+    if (features.length <= baseSize && parameters !== undefined
+        && parameters !== null) {
+      for (let index = 0; index < snap.manoeuvreParameterWidth; index++) {
+        input[baseSize + index] = parameters[index] ?? 0.0;
+      }
+    }
+    return input;
+  }
+
+  executive(manoeuvreIndex: number, features: readonly number[],
+            elementWeights: ArrayLike<number>,
+            parameters?: ArrayLike<number> | null): Float64Array {
     const output = new Float64Array(this.snapshot.outputCount);
-    const input = featureVector(features, this.snapshot.featureCount);
-    const missionWeights = this.snapshot.executionWeights[missionIndex];
-    const missionBiases = this.snapshot.executionBiases[missionIndex];
-    if (missionWeights === undefined || missionBiases === undefined) {
+    const input = this.executiveInput(features, parameters);
+    const manoeuvreWeights = this.snapshot.executiveWeights[manoeuvreIndex];
+    const manoeuvreBiases = this.snapshot.executiveBiases[manoeuvreIndex];
+    if (manoeuvreWeights === undefined || manoeuvreBiases === undefined) {
       return output;
     }
     for (let element = 0; element < elementWeights.length; element++) {
@@ -307,8 +329,8 @@ export class UnifiedTensorNetwork {
       if (Math.abs(weight) < 1e-12) {
         continue;
       }
-      const weights = missionWeights[element];
-      const biases = missionBiases[element];
+      const weights = manoeuvreWeights[element];
+      const biases = manoeuvreBiases[element];
       if (weights === null || weights === undefined
           || biases === null || biases === undefined) {
         continue;
@@ -328,25 +350,27 @@ export class UnifiedTensorNetwork {
     return output;
   }
 
-  /** One online least-squares (SGD) update to a mission/element bank.
-   *  Same features and target scaling as offline training. */
-  learnExecution(missionIndex: number, elementId: number,
+  /** One online least-squares (SGD) update to a manoeuvre/element bank.
+   *  Same features, manoeuvre parameters, and target scaling as offline
+   *  training. */
+  learnExecutive(manoeuvreIndex: number, elementId: number,
                  features: readonly number[], target: readonly number[],
-                 learningRate: number = 0.02): void {
+                 learningRate: number = 0.02,
+                 parameters?: ArrayLike<number> | null): void {
     const snap = this.snapshot;
-    const missionWeights = snap.executionWeights[missionIndex] as
+    const manoeuvreWeights = snap.executiveWeights[manoeuvreIndex] as
       | (number[][] | null)[]
       | undefined;
-    const missionBiases = snap.executionBiases[missionIndex] as
+    const manoeuvreBiases = snap.executiveBiases[manoeuvreIndex] as
       | (number[] | null)[]
       | undefined;
-    const weights = missionWeights?.[elementId];
-    const biases = missionBiases?.[elementId];
+    const weights = manoeuvreWeights?.[elementId];
+    const biases = manoeuvreBiases?.[elementId];
     if (weights === null || weights === undefined
         || biases === null || biases === undefined) {
       return;
     }
-    const input = featureVector(features, snap.featureCount);
+    const input = this.executiveInput(features, parameters);
     const rate = Math.max(0.0, Math.min(0.5, learningRate));
     for (let channel = 0; channel < snap.outputCount; channel++) {
       const row = weights[channel];
@@ -379,14 +403,14 @@ export class UnifiedTensorNetwork {
     return out;
   }
 
-  intuition(missionIndex: number, intuitionBase: readonly number[],
+  intuition(manoeuvreIndex: number, intuitionBase: readonly number[],
             elementWeights: ArrayLike<number>,
             expectedAnomaly: number): number {
     const input = this.intuitionFeatures(intuitionBase, elementWeights,
       expectedAnomaly);
-    const weights = this.snapshot.intuitionWeights[missionIndex]
+    const weights = this.snapshot.intuitionWeights[manoeuvreIndex]
       ?? this.snapshot.intuitionWeights[0] ?? [];
-    const bias = this.snapshot.intuitionBiases[missionIndex]
+    const bias = this.snapshot.intuitionBiases[manoeuvreIndex]
       ?? this.snapshot.intuitionBiases[0] ?? 0.0;
     let sum = bias;
     const count = Math.min(input.length, weights.length);
@@ -416,16 +440,17 @@ export function serializeUnifiedNetworkCsv(
   }
   const lines: string[] = [
     `# version=${snapshot.version}`,
-    `# missionCount=${snapshot.missionNames.length}`,
+    `# manoeuvreCount=${snapshot.manoeuvreNames.length}`,
     `# elementCount=${snapshot.elementNames.length}`,
     `# featureCount=${snapshot.featureCount}`,
+    `# manoeuvreParameterWidth=${snapshot.manoeuvreParameterWidth}`,
     `# outputCount=${snapshot.outputCount}`,
     `# intuitionInputSize=${snapshot.intuitionInputSize}`,
     `# interoceptiveInputSize=${snapshot.interoceptiveInputSize}`,
     `# interoceptiveOutputCount=${snapshot.interoceptiveOutputCount}`,
   ];
-  snapshot.missionNames.forEach((name, index) => {
-    lines.push(`# mission.${index}=${name}`);
+  snapshot.manoeuvreNames.forEach((name, index) => {
+    lines.push(`# manoeuvre.${index}=${name}`);
   });
   snapshot.elementNames.forEach((name, index) => {
     lines.push(`# element.${index}=${name}`);
@@ -433,11 +458,11 @@ export function serializeUnifiedNetworkCsv(
   snapshot.phaseCounts.forEach((count, index) => {
     lines.push(`# phaseCount.${index}=${count}`);
   });
-  lines.push("section,mission,phase,element,output,index,value");
-  const row = (section: string, mission: number, phase: number,
+  lines.push("section,manoeuvre,phase,element,output,index,value");
+  const row = (section: string, manoeuvre: number, phase: number,
                element: number, output: number, index: number,
                value: number): void => {
-    lines.push(`${section},${mission},${phase},${element},${output},`
+    lines.push(`${section},${manoeuvre},${phase},${element},${output},`
       + `${index},${numberText(value)}`);
   };
   snapshot.interoceptiveWeights.forEach((weightsRow, output) => {
@@ -448,53 +473,53 @@ export function serializeUnifiedNetworkCsv(
   snapshot.interoceptiveBiases.forEach((value, output) => {
     row("interoceptive_bias", output, 0, 0, 0, 0, value);
   });
-  snapshot.missionWeights.forEach((row, mission) => {
-    row.forEach((value, index) => {
-      lines.push(`mission,${mission},0,0,0,${index},${numberText(value)}`);
+  snapshot.manoeuvreWeights.forEach((weightsRow, manoeuvre) => {
+    weightsRow.forEach((value, index) => {
+      row("manoeuvre", manoeuvre, 0, 0, 0, index, value);
     });
   });
-  snapshot.skillsElements.forEach((phases, mission) => {
+  snapshot.skillsElements.forEach((phases, manoeuvre) => {
     phases.forEach((elements, phase) => {
       elements.forEach((value, element) => {
-        row("skills_element", mission, phase, element, 0, 0, value);
+        row("skills_element", manoeuvre, phase, element, 0, 0, value);
       });
     });
   });
-  snapshot.skillsExpectedAnomaly.forEach((phases, mission) => {
+  snapshot.skillsExpectedAnomaly.forEach((phases, manoeuvre) => {
     phases.forEach((value, phase) => {
-      row("skills_anomaly", mission, phase, 0, 0, 0, value);
+      row("skills_anomaly", manoeuvre, phase, 0, 0, 0, value);
     });
   });
-  snapshot.skillsEmergency.forEach((elements, mission) => {
+  snapshot.skillsEmergency.forEach((elements, manoeuvre) => {
     elements.forEach((value, element) => {
-      row("skills_emergency", mission, 0, element, 0, 0, value);
+      row("skills_emergency", manoeuvre, 0, element, 0, 0, value);
     });
   });
-  snapshot.executionWeights.forEach((missionElements, mission) => {
-    missionElements.forEach((channels, element) => {
+  snapshot.executiveWeights.forEach((manoeuvreElements, manoeuvre) => {
+    manoeuvreElements.forEach((channels, element) => {
       if (channels === null) return;
       channels.forEach((weights, output) => {
         weights.forEach((value, index) => {
-          row("execution_weight", mission, 0, element, output, index, value);
+          row("executive_weight", manoeuvre, 0, element, output, index, value);
         });
       });
     });
   });
-  snapshot.executionBiases.forEach((missionElements, mission) => {
-    missionElements.forEach((biases, element) => {
+  snapshot.executiveBiases.forEach((manoeuvreElements, manoeuvre) => {
+    manoeuvreElements.forEach((biases, element) => {
       if (biases === null) return;
       biases.forEach((value, output) => {
-        row("execution_bias", mission, 0, element, output, 0, value);
+        row("executive_bias", manoeuvre, 0, element, output, 0, value);
       });
     });
   });
-  snapshot.intuitionWeights.forEach((weights, mission) => {
+  snapshot.intuitionWeights.forEach((weights, manoeuvre) => {
     weights.forEach((value, index) => {
-      row("intuition_weight", mission, 0, 0, 0, index, value);
+      row("intuition_weight", manoeuvre, 0, 0, 0, index, value);
     });
   });
-  snapshot.intuitionBiases.forEach((value, mission) => {
-    row("intuition_bias", mission, 0, 0, 0, 0, value);
+  snapshot.intuitionBiases.forEach((value, manoeuvre) => {
+    row("intuition_bias", manoeuvre, 0, 0, 0, 0, value);
   });
   return `${lines.join("\n")}\n`;
 }
@@ -526,7 +551,7 @@ export function parseUnifiedNetworkCsv(text: string):
       continue;
     }
     if (!headerSeen) {
-      if (line !== "section,mission,phase,element,output,index,value") {
+      if (line !== "section,manoeuvre,phase,element,output,index,value") {
         throw new Error("unified-network-csv: missing header");
       }
       headerSeen = true;
@@ -541,9 +566,11 @@ export function parseUnifiedNetworkCsv(text: string):
   if (version !== UNIFIED_NETWORK_VERSION) {
     throw new Error("unified-network-csv: unsupported version");
   }
-  const missionCount = parseInteger(meta.get("missionCount") ?? "", "missionCount");
+  const manoeuvreCount = parseInteger(meta.get("manoeuvreCount") ?? "", "manoeuvreCount");
   const elementCount = parseInteger(meta.get("elementCount") ?? "", "elementCount");
   const featureCount = parseInteger(meta.get("featureCount") ?? "", "featureCount");
+  const manoeuvreParameterWidth = parseInteger(
+    meta.get("manoeuvreParameterWidth") ?? "0", "manoeuvreParameterWidth");
   const outputCount = parseInteger(meta.get("outputCount") ?? "", "outputCount");
   const intuitionInputSize = parseInteger(
     meta.get("intuitionInputSize") ?? "", "intuitionInputSize");
@@ -551,28 +578,28 @@ export function parseUnifiedNetworkCsv(text: string):
     meta.get("interoceptiveInputSize") ?? "0", "interoceptiveInputSize");
   const interoceptiveOutputCount = parseInteger(
     meta.get("interoceptiveOutputCount") ?? "0", "interoceptiveOutputCount");
-  const missionNames = Array.from({ length: missionCount }, (_, index) =>
-    meta.get(`mission.${index}`) ?? "");
+  const manoeuvreNames = Array.from({ length: manoeuvreCount }, (_, index) =>
+    meta.get(`manoeuvre.${index}`) ?? "");
   const elementNames = Array.from({ length: elementCount }, (_, index) =>
     meta.get(`element.${index}`) ?? "");
-  const phaseCounts = Array.from({ length: missionCount }, (_, index) =>
+  const phaseCounts = Array.from({ length: manoeuvreCount }, (_, index) =>
     parseInteger(meta.get(`phaseCount.${index}`) ?? "0", `phaseCount.${index}`));
-  const executionWeights: (number[][] | null)[][] = Array.from(
-    { length: missionCount }, () => new Array(elementCount).fill(null));
-  const executionBiases: (number[] | null)[][] = Array.from(
-    { length: missionCount }, () => new Array(elementCount).fill(null));
-  const missionWeights = Array.from({ length: missionCount }, () =>
-    new Array<number>(missionCount).fill(0.0));
-  const skillsElements = Array.from({ length: missionCount }, (_, mission) =>
+  const executiveWeights: (number[][] | null)[][] = Array.from(
+    { length: manoeuvreCount }, () => new Array(elementCount).fill(null));
+  const executiveBiases: (number[] | null)[][] = Array.from(
+    { length: manoeuvreCount }, () => new Array(elementCount).fill(null));
+  const manoeuvreWeights = Array.from({ length: manoeuvreCount }, () =>
+    new Array<number>(manoeuvreCount).fill(0.0));
+  const skillsElements = Array.from({ length: manoeuvreCount }, (_, mission) =>
     Array.from({ length: phaseCounts[mission] }, () =>
       new Array<number>(elementCount).fill(0.0)));
-  const skillsExpectedAnomaly = Array.from({ length: missionCount }, (_, mission) =>
+  const skillsExpectedAnomaly = Array.from({ length: manoeuvreCount }, (_, mission) =>
     new Array<number>(phaseCounts[mission]).fill(0.0));
-  const skillsEmergency = Array.from({ length: missionCount }, () =>
+  const skillsEmergency = Array.from({ length: manoeuvreCount }, () =>
     new Array<number>(elementCount).fill(0.0));
-  const intuitionWeights = Array.from({ length: missionCount }, () =>
+  const intuitionWeights = Array.from({ length: manoeuvreCount }, () =>
     new Array<number>(intuitionInputSize).fill(0.0));
-  const intuitionBiases = new Array<number>(missionCount).fill(0.0);
+  const intuitionBiases = new Array<number>(manoeuvreCount).fill(0.0);
   const interoceptiveWeights = Array.from({ length: interoceptiveOutputCount }, () =>
     new Array<number>(interoceptiveInputSize).fill(0.0));
   const interoceptiveBiases = new Array<number>(interoceptiveOutputCount).fill(0.0);
@@ -582,7 +609,7 @@ export function parseUnifiedNetworkCsv(text: string):
       throw new Error("unified-network-csv: malformed row");
     }
     const section = fields[0].trim();
-    const mission = parseInteger(fields[1], "mission");
+    const mission = parseInteger(fields[1], "manoeuvre");
     const phase = parseInteger(fields[2], "phase");
     const element = parseInteger(fields[3], "element");
     const output = parseInteger(fields[4], "output");
@@ -601,55 +628,55 @@ export function parseUnifiedNetworkCsv(text: string):
         throw new Error("unified-network-csv: interoceptive bias out of bounds");
       }
       interoceptiveBiases[mission] = value;
-    } else if (section === "mission") {
-      if (mission >= missionCount || index >= missionCount) {
-        throw new Error("unified-network-csv: mission row out of bounds");
+    } else if (section === "manoeuvre") {
+      if (mission >= manoeuvreCount || index >= manoeuvreCount) {
+        throw new Error("unified-network-csv: manoeuvre row out of bounds");
       }
-      missionWeights[mission][index] = value;
+      manoeuvreWeights[mission][index] = value;
     } else if (section === "skills_element") {
-      if (mission >= missionCount || phase >= phaseCounts[mission]
+      if (mission >= manoeuvreCount || phase >= phaseCounts[mission]
           || element >= elementCount) {
         throw new Error("unified-network-csv: skills row out of bounds");
       }
       skillsElements[mission][phase][element] = value;
     } else if (section === "skills_anomaly") {
-      if (mission >= missionCount || phase >= phaseCounts[mission]) {
+      if (mission >= manoeuvreCount || phase >= phaseCounts[mission]) {
         throw new Error("unified-network-csv: anomaly row out of bounds");
       }
       skillsExpectedAnomaly[mission][phase] = value;
     } else if (section === "skills_emergency") {
-      if (mission >= missionCount || element >= elementCount) {
+      if (mission >= manoeuvreCount || element >= elementCount) {
         throw new Error("unified-network-csv: emergency row out of bounds");
       }
       skillsEmergency[mission][element] = value;
-    } else if (section === "execution_weight") {
-      if (mission >= missionCount || element >= elementCount
+    } else if (section === "executive_weight") {
+      if (mission >= manoeuvreCount || element >= elementCount
           || output >= outputCount || index >= featureCount) {
-        throw new Error("unified-network-csv: execution row out of bounds");
+        throw new Error("unified-network-csv: executive row out of bounds");
       }
-      if (executionWeights[mission][element] === null) {
-        executionWeights[mission][element] = Array.from(
+      if (executiveWeights[mission][element] === null) {
+        executiveWeights[mission][element] = Array.from(
           { length: outputCount }, () =>
             new Array<number>(featureCount).fill(0.0));
       }
-      executionWeights[mission][element]![output][index] = value;
-    } else if (section === "execution_bias") {
-      if (mission >= missionCount || element >= elementCount
+      executiveWeights[mission][element]![output][index] = value;
+    } else if (section === "executive_bias") {
+      if (mission >= manoeuvreCount || element >= elementCount
           || output >= outputCount) {
-        throw new Error("unified-network-csv: execution bias out of bounds");
+        throw new Error("unified-network-csv: executive bias out of bounds");
       }
-      if (executionBiases[mission][element] === null) {
-        executionBiases[mission][element] = new Array<number>(outputCount)
+      if (executiveBiases[mission][element] === null) {
+        executiveBiases[mission][element] = new Array<number>(outputCount)
           .fill(0.0);
       }
-      executionBiases[mission][element]![output] = value;
+      executiveBiases[mission][element]![output] = value;
     } else if (section === "intuition_weight") {
-      if (mission >= missionCount || index >= intuitionInputSize) {
+      if (mission >= manoeuvreCount || index >= intuitionInputSize) {
         throw new Error("unified-network-csv: intuition row out of bounds");
       }
       intuitionWeights[mission][index] = value;
     } else if (section === "intuition_bias") {
-      if (mission >= missionCount) {
+      if (mission >= manoeuvreCount) {
         throw new Error("unified-network-csv: intuition bias out of bounds");
       }
       intuitionBiases[mission] = value;
@@ -659,19 +686,20 @@ export function parseUnifiedNetworkCsv(text: string):
   }
   return {
     version: UNIFIED_NETWORK_VERSION,
-    missionNames,
+    manoeuvreNames,
     elementNames,
     phaseCounts,
     featureCount,
+    manoeuvreParameterWidth,
     outputCount,
     intuitionInputSize,
     interoceptiveInputSize,
     interoceptiveOutputCount,
     interoceptiveWeights,
     interoceptiveBiases,
-    executionWeights,
-    executionBiases,
-    missionWeights,
+    executiveWeights,
+    executiveBiases,
+    manoeuvreWeights,
     skillsElements,
     skillsExpectedAnomaly,
     skillsEmergency,

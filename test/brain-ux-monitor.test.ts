@@ -27,13 +27,15 @@ section("boot dialog brain view reflects the unified tensors");
       return spec !== undefined && spot.dims === spec.dims;
     }));
   const pairs = UNIFIED_TENSOR_SYNAPSES.map(([from, to]) => `${from}->${to}`);
-  check("synapses show Intuition as the gate between Mission and Skills",
-    pairs.includes("MissionTensor->IntuitionTensor")
+  check("synapses show plan, Manoeuvre, Intuition, Skills and Executive",
+    pairs.includes("NavigationTensor->ManoeuvreTensor")
+    && pairs.includes("ManoeuvreTensor->IntuitionTensor")
+    && pairs.includes("ManoeuvreTensor->ExecutiveTensor")
     && pairs.includes("IntuitionTensor->SkillsTensor")
-    && pairs.includes("SkillsTensor->ExecutionTensor")
+    && pairs.includes("SkillsTensor->ExecutiveTensor")
     && pairs.includes("TemporalTensor->IntuitionTensor")
-    && pairs.includes("TemporalTensor->ExecutionTensor")
-    && !pairs.includes("MissionTensor->SkillsTensor")
+    && pairs.includes("TemporalTensor->ExecutiveTensor")
+    && !pairs.includes("ManoeuvreTensor->SkillsTensor")
     && !pairs.includes("SkillsTensor->IntuitionTensor")
     && synapsesForUnified().length === UNIFIED_TENSOR_SYNAPSES.length);
 }
@@ -96,11 +98,15 @@ section("AstraMonitor shows every unified tensor live without touching controls"
       line.startsWith("goal delta:"))
     && byId.get("TemporalTensor")!.lines.some((line) =>
       line.startsWith("context delta:")));
-  check("MissionTensor shows mission one-hot selection",
-    byId.get("MissionTensor")!.lines.some((line) =>
-      line.startsWith("mission:"))
-    && byId.get("MissionTensor")!.lines.some((line) =>
-      line.startsWith("one-hot index:")));
+  check("ManoeuvreTensor shows plan leg, one-hot selection and parameters",
+    byId.get("ManoeuvreTensor")!.lines.some((line) =>
+      line.startsWith("manoeuvre:"))
+    && byId.get("ManoeuvreTensor")!.lines.some((line) =>
+      line.startsWith("plan leg:"))
+    && byId.get("ManoeuvreTensor")!.lines.some((line) =>
+      line.startsWith("one-hot index:"))
+    && byId.get("ManoeuvreTensor")!.lines.some((line) =>
+      line.startsWith("parameters:")));
   check("SkillsTensor shows normal/emergency elements and expected anomaly",
     byId.get("SkillsTensor")!.lines.some((line) =>
       line.startsWith("normal element:"))
@@ -113,14 +119,15 @@ section("AstraMonitor shows every unified tensor live without touching controls"
       line.startsWith("urgency:"))
     && byId.get("IntuitionTensor")!.lines.some((line) =>
       line.startsWith("gate:")));
-  check("ExecutionTensor shows X/Y/R/T demands",
-    byId.get("ExecutionTensor")!.lines.some((line) =>
+  check("ExecutiveTensor shows X/Y/R/T demands",
+    byId.get("ExecutiveTensor")!.lines.some((line) =>
       line.startsWith("X "))
-    && byId.get("ExecutionTensor")!.lines.some((line) =>
+    && byId.get("ExecutiveTensor")!.lines.some((line) =>
       line.startsWith("R ")));
   check("unified monitor reports its source and learning mode",
-    finalSnapshot.decision.source === "UnifiedMissionBrain"
-    && finalSnapshot.learning.mode === "unified weights");
+    finalSnapshot.decision.source === "UnifiedManoeuvreBrain"
+    && finalSnapshot.learning.mode === "unified weights"
+    && finalSnapshot.decision.mode.includes("manoeuvre"));
   check("decisions advance only on decision windows",
     finalSnapshot.decisionCount === 12
     && monitor.update(plant.aircraft, 235, "level_cruise", 0) === finalSnapshot

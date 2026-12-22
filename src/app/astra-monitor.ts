@@ -1,8 +1,9 @@
 /**
  * Unified live tensor monitor: the read-only view behind the in-flight
  * AI State table. It computes the unified fuzzy input tensors, delta
- * features, mission/skills selection, Intuition gate, and Execution
- * demands for the observed aircraft without writing to the aircraft.
+ * features, deterministic plan -> ManoeuvreTensor selection/parameters,
+ * Intuition gate, Skills, and Executive demands for the observed aircraft
+ * without writing to the aircraft.
  */
 import { type Aircraft } from "../physics/aircraft.js";
 import { World } from "../core/world.js";
@@ -17,8 +18,14 @@ import {
   FuzzyNavigationTensor,
 } from "../brain/tensors/fuzzy.js";
 import {
+  type ManoeuvreTensorEncoding,
+} from "../brain/tensors/manoeuvre.js";
+import {
   FuzzyFeatureBuilder, UnifiedTensorNetwork,
 } from "../brain/learning/unified-network.js";
+import {
+  PlanExecutor, planForManoeuvre,
+} from "../brain/learning/plan-executor.js";
 import { type PretrainedBrain }
   from "../brain/learning/pretrained-brain.js";
 import { getUnifiedNetwork } from "./weights-store.js";
@@ -85,7 +92,7 @@ export interface AstraSnapshot {
   readonly activity: Readonly<Record<string, number>>;
   readonly learning: AstraLearningView;
   readonly pretrainedTasks: readonly string[];
-  readonly mission: { readonly valid: boolean; readonly rejectionReason?: string };
+  readonly manoeuvre: { readonly valid: boolean; readonly rejectionReason?: string };
   readonly intuition: {
     readonly hazardClass: string;
     readonly severity: string;
@@ -143,6 +150,42 @@ function summary(values: readonly number[]): string {
   return `${active} active \u00b7 max ${max.toFixed(2)}`;
 }
 
+function parameterSummary(encoding: ManoeuvreTensorEncoding,
+                          profile: AircraftProfile): string {
+  const parts: string[] = [];
+  for (const [channel, values] of Object.entries(encoding.parameters)) {
+    let bestIndex = 0;
+    let bestValue = 0;
+    for (let index = 0; index < values.length; index++) {
+      const value = values[index] ?? 0;
+      if (value > bestValue) {
+        bestValue = value;
+        bestIndex = index;
+      }
+    }
+    if (bestValue <= 0.01) continue;
+    const kind = channel.replace(/^manoeuvre\./, "");
+    let label = String(bestIndex);
+    if (kind === "heading_delta" || kind === "waypoint_bearing") {
+      label = `${Math.round(bestIndex * 360 / profile.fuzzyHeadingSectors)}\u00b0`;
+    } else if (kind === "altitude_target") {
+      label = `${profile.fuzzyAltitudeCentresFt[bestIndex] ?? 0} ft`;
+    } else if (kind === "bank_target" || kind === "pitch_target") {
+      const centres = kind === "bank_target"
+        ? profile.fuzzyBankCentresRad : profile.fuzzyPitchCentresRad;
+      label = `${Math.round((centres[bestIndex] ?? 0) * 180 / Math.PI)}\u00b0`;
+    } else if (kind === "speed_target") {
+      label = `${(profile.fuzzySpeedCentresMps[bestIndex] ?? 0).toFixed(1)} m/s`;
+    } else if (kind === "throttle_target") {
+      label = `${Math.round((profile.fuzzyThrottleCentres[bestIndex] ?? 0) * 100)}%`;
+    } else if (kind === "vs_target") {
+      label = `${(profile.fuzzyVerticalSpeedCentresMps[bestIndex] ?? 0).toFixed(1)} m/s`;
+    }
+    parts.push(`${kind} ${label} ${Math.round(bestValue * 100)}%`);
+  }
+  return parts.length === 0 ? "none" : parts.join(" \u00b7 ");
+}
+
 function makeTensorView(spec: UnifiedTensorSpec,
                         lines: readonly string[]): AstraTensorView {
   const axes = lines.map((line, index) => {
@@ -170,6 +213,8 @@ export class AstraMonitor {
   private readonly controls: FuzzyControlsTensor;
   private readonly network: UnifiedTensorNetwork | null;
   private readonly pretrained: PretrainedBrain | null;
+  private readonly planExecutors = new Map<string, PlanExecutor>();
+  private readonly chartPlans = new Map<string, PlanExecutor>();
   private snapshot: AstraSnapshot | null = null;
   private lastDecisionTick = -1;
   private decisionCount = 0;
@@ -193,6 +238,24 @@ export class AstraMonitor {
     this.controls = new FuzzyControlsTensor(profile);
     this.network = snapshot === null
       ? null : UnifiedTensorNetwork.fromSnapshot(snapshot);
+  }
+
+  private observeManoeuvre(
+    plans: Map<string, PlanExecutor>,
+    frame: SensorFrame,
+    tick: number,
+    missionName: string,
+  ): { encoding: ManoeuvreTensorEncoding; plan: PlanExecutor } {
+    const names = this.network?.manoeuvreNames ?? ["level_cruise"];
+    const resolvedName = names.includes(missionName)
+      ? missionName : "level_cruise";
+    let plan = plans.get(missionName);
+    if (plan === undefined) {
+      plan = planForManoeuvre(resolvedName, this.featureBuilder.profile, names);
+      plans.set(missionName, plan);
+    }
+    const navigation = this.navigation.encode(frame);
+    return { encoding: plan.step(navigation, tick), plan };
   }
 
   /** Per-10 ms series for the left-side tensor plots. Uses a separate
@@ -232,19 +295,24 @@ export class AstraMonitor {
       currentSize + internalSize + goalSize);
     const context = features.slice(currentSize + internalSize + goalSize);
     const network = this.network;
-    const missionIndex = network?.missionIndex(missionName) ?? -1;
-    const resolvedMission = missionIndex >= 0
-      ? missionIndex : (network?.missionIndex("level_cruise") ?? 0);
-    const phase = network === null ? 0 : Math.max(0, Math.min(phaseIndex,
-      Math.max(0, (network.snapshot.phaseCounts[resolvedMission] ?? 1) - 1)));
-    const missionOneHot = network?.missionWeights(resolvedMission)
+    const observed = this.observeManoeuvre(this.chartPlans, frame, tick,
+      missionName);
+    const manoeuvreEncoding = observed.encoding;
+    const resolvedManoeuvre = network === null
+      ? 0 : Math.min(manoeuvreEncoding.selected,
+        Math.max(0, network.manoeuvreNames.length - 1));
+    const phaseStart = observed.plan.currentLeg.phaseStart ?? 0;
+    const phase = network === null ? 0 : Math.max(0, Math.min(
+      phaseIndex - phaseStart,
+      Math.max(0, (network.snapshot.phaseCounts[resolvedManoeuvre] ?? 1) - 1)));
+    const manoeuvreOneHot = network?.manoeuvreWeights(resolvedManoeuvre)
       ?? new Float64Array(0);
-    const skills = network?.skills(resolvedMission, phase) ?? {
+    const skills = network?.skills(resolvedManoeuvre, phase) ?? {
       elementWeights: new Float64Array(0),
       expectedAnomaly: 0,
       emergencyWeights: new Float64Array(0),
     };
-    const urgency = network === null ? 0 : network.intuition(resolvedMission,
+    const urgency = network === null ? 0 : network.intuition(resolvedManoeuvre,
       this.chartBuilder.intuitionBase(features), skills.elementWeights,
       skills.expectedAnomaly);
     const blendedElements = new Float64Array(skills.elementWeights.length);
@@ -254,7 +322,8 @@ export class AstraMonitor {
     }
     const raw = network === null
       ? new Float64Array(4)
-      : network.execution(resolvedMission, features, blendedElements);
+      : network.executive(resolvedManoeuvre, features, blendedElements,
+        manoeuvreEncoding.parameterVector);
     const maxOf = (values: ArrayLike<number>): number => {
       let max = 0;
       for (let i = 0; i < values.length; i++) {
@@ -272,8 +341,10 @@ export class AstraMonitor {
     };
     const demand = (value: number): number =>
       Math.max(0, Math.min(1, (value + 1) * 0.5));
-    const missionCount = network?.missionNames.length ?? 1;
+    const manoeuvreCount = network?.manoeuvreNames.length ?? 1;
     const profile = this.featureBuilder.profile;
+    const parameterActivity = manoeuvreEncoding.parameterVector.reduce(
+      (max, value) => Math.max(max, value), 0);
     const dominantIndex = (values: ArrayLike<number>): number => {
       let best = 0;
       let bestValue = -Infinity;
@@ -351,10 +422,11 @@ export class AstraMonitor {
         { label: "GOAL", value: maxAbsSlice(goal) },
         { label: "CONTEXT", value: maxAbsSlice(context) },
       ],
-      MissionTensor: [
-        { label: "MISSION", value: missionCount > 1
-          ? resolvedMission / (missionCount - 1) : 0 },
-        { label: "ONE-HOT", value: missionOneHot[resolvedMission] ?? 0 },
+      ManoeuvreTensor: [
+        { label: "LEG", value: manoeuvreCount > 1
+          ? resolvedManoeuvre / (manoeuvreCount - 1) : 0 },
+        { label: "SELECT", value: manoeuvreOneHot[resolvedManoeuvre] ?? 0 },
+        { label: "PARAM", value: parameterActivity },
       ],
       SkillsTensor: [
         { label: "NORMAL", value: maxWeight(skills.elementWeights) },
@@ -366,7 +438,7 @@ export class AstraMonitor {
         { label: "EXPECTED", value: skills.expectedAnomaly },
         { label: "GATE", value: urgency > 0.5 ? 1 : skills.expectedAnomaly >= 0.5 ? 0.5 : 0 },
       ],
-      ExecutionTensor: [
+      ExecutiveTensor: [
         { label: "X", value: demand(raw[0] ?? 0) },
         { label: "Y", value: demand(raw[1] ?? 0) },
         { label: "R", value: demand(raw[2] ?? 0) },
@@ -476,21 +548,28 @@ export class AstraMonitor {
     ];
 
     const network = this.network;
-    const missionIndex = network?.missionIndex(missionName) ?? -1;
-    const resolvedMission = missionIndex >= 0
-      ? missionIndex : (network?.missionIndex("level_cruise") ?? 0);
-    const missionDisplay = missionIndex >= 0 ? missionName : "level_cruise";
-    const phase = network === null ? 0 : Math.max(0, Math.min(phaseIndex,
-      Math.max(0, (network.snapshot.phaseCounts[resolvedMission] ?? 1) - 1)));
-    const missionOneHot = network?.missionWeights(resolvedMission)
+    const observed = this.observeManoeuvre(this.planExecutors, frame, tick,
+      missionName);
+    const manoeuvreEncoding = observed.encoding;
+    const plan = observed.plan;
+    const resolvedManoeuvre = network === null
+      ? 0 : Math.min(manoeuvreEncoding.selected,
+        Math.max(0, network.manoeuvreNames.length - 1));
+    const manoeuvreDisplay = network?.manoeuvreNames[resolvedManoeuvre]
+      ?? missionName;
+    const phaseStart = plan.currentLeg.phaseStart ?? 0;
+    const phase = network === null ? 0 : Math.max(0, Math.min(
+      phaseIndex - phaseStart,
+      Math.max(0, (network.snapshot.phaseCounts[resolvedManoeuvre] ?? 1) - 1)));
+    const manoeuvreOneHot = network?.manoeuvreWeights(resolvedManoeuvre)
       ?? new Float64Array(0);
-    const skills = network?.skills(resolvedMission, phase) ?? {
+    const skills = network?.skills(resolvedManoeuvre, phase) ?? {
       elementWeights: new Float64Array(0),
       expectedAnomaly: 0,
       emergencyWeights: new Float64Array(0),
     };
     const elementNames = network?.snapshot.elementNames ?? [];
-    const urgency = network === null ? 0 : network.intuition(resolvedMission,
+    const urgency = network === null ? 0 : network.intuition(resolvedManoeuvre,
       this.featureBuilder.intuitionBase(features), skills.elementWeights,
       skills.expectedAnomaly);
     const blendedElements = new Float64Array(skills.elementWeights.length);
@@ -500,11 +579,14 @@ export class AstraMonitor {
     }
     const raw = network === null
       ? new Float64Array(4)
-      : network.execution(resolvedMission, features, blendedElements);
-    const missionLines = [
-      `mission: ${missionDisplay}`,
-      `one-hot index: ${resolvedMission} (weight 1)`,
-      `mission classes: ${missionOneHot.length}`,
+      : network.executive(resolvedManoeuvre, features, blendedElements,
+        manoeuvreEncoding.parameterVector);
+    const manoeuvreLines = [
+      `manoeuvre: ${manoeuvreDisplay}`,
+      `plan leg: ${plan.currentLeg.label} (${plan.legIndex + 1}/${plan.legs.length})`,
+      `one-hot index: ${resolvedManoeuvre} (weight 1)`,
+      `manoeuvre classes: ${manoeuvreOneHot.length}`,
+      `parameters: ${parameterSummary(manoeuvreEncoding, profile)}`,
     ];
     const skillsLines = [
       `phase: ${phase}`,
@@ -520,8 +602,9 @@ export class AstraMonitor {
           ? "expected anomaly \u2014 mission passes"
           : "mission passes"}`,
     ];
-    const executionLines = [
+    const executiveLines = [
       `element: ${topElements(blendedElements, elementNames)}`,
+      `parameters: ${parameterSummary(manoeuvreEncoding, profile)}`,
       `X ${(raw[0] ?? 0).toFixed(3)} \u00b7 Y ${(raw[1] ?? 0).toFixed(3)}`,
       `R ${(raw[2] ?? 0).toFixed(3)} \u00b7 T ${(raw[3] ?? 0).toFixed(3)}`,
     ];
@@ -532,10 +615,10 @@ export class AstraMonitor {
       InteroceptiveTensor: interoceptiveLines,
       ControlsTensor: controlsLines,
       TemporalTensor: deltaLines,
-      MissionTensor: missionLines,
+      ManoeuvreTensor: manoeuvreLines,
       SkillsTensor: skillsLines,
       IntuitionTensor: intuitionLines,
-      ExecutionTensor: executionLines,
+      ExecutiveTensor: executiveLines,
     };
     const tensors = UNIFIED_TENSOR_SPECS.map((spec) =>
       makeTensorView(spec, linesById[spec.id] ?? []));
@@ -555,25 +638,29 @@ export class AstraMonitor {
     const deltaActivity = Math.min(1,
       Math.max(...temporal.map(Math.abs), ...goal.map(Math.abs),
         ...context.map(Math.abs), 0));
+    const manoeuvreActivity = Math.max(
+      manoeuvreOneHot.length > 0 ? 1 : 0,
+      ...manoeuvreEncoding.parameterVector,
+      0);
     const activity: Record<string, number> = {
       InertialTensor: inertialActivity,
       NavigationTensor: navigationActivity,
       InteroceptiveTensor: Math.max(...interoceptive.vector, 0),
       ControlsTensor: controlsActivity,
       TemporalTensor: deltaActivity,
-      MissionTensor: missionOneHot.length > 0 ? 1 : 0,
+      ManoeuvreTensor: manoeuvreActivity,
       SkillsTensor: 1,
       IntuitionTensor: Math.max(urgency, skills.expectedAnomaly),
-      ExecutionTensor: Math.min(1, Math.max(...Array.from(raw).map(Math.abs), 0)),
+      ExecutiveTensor: Math.min(1, Math.max(...Array.from(raw).map(Math.abs), 0)),
     };
     const emergency = urgency > 0.5;
     this.snapshot = {
       decisionCount: this.decisionCount,
       simTick: tick,
       decision: {
-        source: "UnifiedMissionBrain",
-        mode: "mission -> skills -> intuition -> execution",
-        reason: `${missionDisplay} phase ${phase}`,
+        source: "UnifiedManoeuvreBrain",
+        mode: "plan -> manoeuvre -> intuition -> skills -> executive",
+        reason: `${manoeuvreDisplay} phase ${phase}`,
         agreement: "weight-selected",
         constraints: [],
         rejected: [],
@@ -591,13 +678,13 @@ export class AstraMonitor {
       pretrainedTasks: this.pretrained?.tasks() ?? [],
       learning: {
         mode: "unified weights",
-        weights: network === null ? 0 : network.snapshot.executionWeights.length,
+        weights: network === null ? 0 : network.snapshot.executiveWeights.length,
         proposed: 0,
         updates: 0,
         lastModulator: null,
         gateReason: null,
       },
-      mission: { valid: network !== null },
+      manoeuvre: { valid: network !== null },
       intuition: {
         hazardClass: emergency ? "unexpected anomaly" : "nominal",
         severity: urgency > 0.5 ? "warning" : "none",

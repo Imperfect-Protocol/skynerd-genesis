@@ -1,4 +1,4 @@
-/** Live mission brain backed by the one unified tensor network. */
+/** Live manoeuvre brain backed by the one unified tensor network. */
 import { DEFAULT_PROFILE, type AircraftProfile }
   from "../brain/config/profile.js";
 import {
@@ -9,20 +9,30 @@ import { observeAircraft } from "../brain/adapters/simulator-adapter.js";
 import { episodeId, frameId } from "../brain/core/ids.js";
 import { DEFAULT_TENSOR_MAP, type TensorMap }
   from "../brain/tensors/tensor-map.js";
+import { FuzzyNavigationTensor } from "../brain/tensors/fuzzy.js";
+import { type ManoeuvreTensorEncoding }
+  from "../brain/tensors/manoeuvre.js";
+import {
+  PlanExecutor, planForManoeuvre,
+} from "../brain/learning/plan-executor.js";
 import { SURFACE_LIMITS } from "../physics/surfaces.js";
 import { getUnifiedNetwork } from "./weights-store.js";
-import { unifiedExecutionTarget } from "../brain/learning/unified-training-rules.js";
+import { unifiedExecutiveTarget } from "../brain/learning/unified-training-rules.js";
 import { levelOf } from "../learning/instruments.js";
 import { ACTION_HOLD } from "../learning/servo-tensor.js";
 import type { PatternBrain } from "../learning/school.js";
 
-export class UnifiedMissionBrain implements PatternBrain {
+export class UnifiedManoeuvreBrain implements PatternBrain {
   private readonly builder: FuzzyFeatureBuilder;
+  private readonly navigationTensor: FuzzyNavigationTensor;
   private readonly servo: ImpulseServo;
   private readonly throttleChannel: number;
+  private readonly plan: PlanExecutor;
   private lastTick = -1;
   private lastFeatures: number[] | null = null;
   private lastChoices: Int32Array | null = null;
+  private lastPlanTick = -1;
+  private lastManoeuvre: ManoeuvreTensorEncoding | null = null;
 
   /** The latest per-channel lever decisions (destination stops). */
   get choices(): Int32Array | null {
@@ -30,15 +40,24 @@ export class UnifiedMissionBrain implements PatternBrain {
   }
 
   constructor(readonly network: UnifiedTensorNetwork,
-              readonly missionIndex: number,
+              readonly manoeuvreIndex: number,
               readonly profile: AircraftProfile = DEFAULT_PROFILE,
-              readonly map: TensorMap = DEFAULT_TENSOR_MAP) {
+              readonly map: TensorMap = DEFAULT_TENSOR_MAP,
+              plan: PlanExecutor | null = null,
+              readonly lessonName?: string) {
     this.builder = new FuzzyFeatureBuilder(profile, {
       inputSize: network.snapshot.interoceptiveInputSize,
       outputCount: network.snapshot.interoceptiveOutputCount,
       weights: network.snapshot.interoceptiveWeights,
       biases: network.snapshot.interoceptiveBiases,
     });
+    this.navigationTensor = new FuzzyNavigationTensor(profile);
+    this.plan = plan ?? new PlanExecutor(profile, network.manoeuvreNames, [{
+      label: network.manoeuvreNames[manoeuvreIndex] ?? "manoeuvre",
+      manoeuvre: network.manoeuvreNames[manoeuvreIndex] ?? "",
+      trigger: { kind: "none" },
+      phaseStart: 0,
+    }]);
     this.throttleChannel = map.outputs.findIndex(
       (output) => output.channel === "throttle");
     this.servo = new ImpulseServo({
@@ -53,8 +72,31 @@ export class UnifiedMissionBrain implements PatternBrain {
 
   reset(initial?: ArrayLike<number>): void {
     this.builder.reset();
+    this.plan.reset();
     this.servo.reset(initial);
     this.lastChoices = null;
+    this.lastFeatures = null;
+    this.lastPlanTick = -1;
+    this.lastManoeuvre = null;
+  }
+
+  private observeManoeuvre(frame: Parameters<typeof this.builder.encode>[0],
+                           tick: number): ManoeuvreTensorEncoding {
+    if (this.lastManoeuvre !== null && this.lastPlanTick === tick) {
+      return this.lastManoeuvre;
+    }
+    const navigation = this.navigationTensor.encode(frame);
+    const encoding = this.plan.step(navigation, tick);
+    this.lastManoeuvre = encoding;
+    this.lastPlanTick = tick;
+    return encoding;
+  }
+
+  private phaseIndexFor(cursor: Parameters<PatternBrain["predict"]>[3],
+                        manoeuvre: ManoeuvreTensorEncoding): number {
+    const phaseCount = this.network.snapshot.phaseCounts[manoeuvre.selected] ?? 1;
+    const phaseStart = this.plan.currentLeg.phaseStart ?? 0;
+    return Math.max(0, Math.min(phaseCount - 1, cursor.index - phaseStart));
   }
 
   predict(tick: number, aircraft: Parameters<typeof observeAircraft>[0],
@@ -70,8 +112,11 @@ export class UnifiedMissionBrain implements PatternBrain {
     const features = this.builder.encode(frame, pattern);
     this.lastTick = tick;
     this.lastFeatures = features;
-    const skills = this.network.skills(this.missionIndex, cursor.index);
-    const urgency = this.network.intuition(this.missionIndex,
+    const manoeuvre = this.observeManoeuvre(frame, tick);
+    const selected = manoeuvre.selected;
+    const phase = this.phaseIndexFor(cursor, manoeuvre);
+    const skills = this.network.skills(selected, phase);
+    const urgency = this.network.intuition(selected,
       this.builder.intuitionBase(features),
       skills.elementWeights, skills.expectedAnomaly);
     const elementWeights = new Float64Array(skills.elementWeights.length);
@@ -80,8 +125,8 @@ export class UnifiedMissionBrain implements PatternBrain {
         * (1.0 - urgency)
         + (skills.emergencyWeights[index] ?? 0.0) * urgency;
     }
-    const normalized = this.network.execution(
-      this.missionIndex, features, elementWeights);
+    const normalized = this.network.executive(
+      selected, features, elementWeights, manoeuvre.parameterVector);
     const raw = new Float64Array(normalized.length);
     for (let channel = 0; channel < normalized.length; channel++) {
       const [low, high] = this.map.outputs[channel]?.limit
@@ -117,26 +162,41 @@ export class UnifiedMissionBrain implements PatternBrain {
     return { controls, elementId };
   }
 
-  /** In-flight Pair practice: same feature builder, energy weights,
-   *  element bank, and execution target scaling as offline training. */
+  /** In-flight Pair practice: same feature builder, interoceptive weights,
+   *  element bank, manoeuvre parameters, and executive target scaling as
+   *  offline training. */
   learnFromInstructor(tick: number, aircraft: Parameters<typeof observeAircraft>[0],
                       world: Parameters<typeof observeAircraft>[1],
                       cursor: Parameters<PatternBrain["predict"]>[3],
                       rawTargets: ArrayLike<number>, dt: number): void {
     let features = this.lastFeatures;
-    if (this.lastTick !== tick || features === null) {
-      const frame = observeAircraft(aircraft, world,
+    const needsFrame = this.lastTick !== tick || features === null
+      || this.lastManoeuvre === null || this.lastPlanTick !== tick;
+    let frame: Parameters<typeof this.builder.encode>[0] | null = null;
+    if (needsFrame) {
+      frame = observeAircraft(aircraft, world,
         episodeId("unified-learn"), frameId(`unified-learn-${tick}`),
         tick, dt, { syntheticAerodynamicChannels: true });
-      const readings = cursor.readings(aircraft.body);
-      const pattern = cursor.current.pattern(readings, cursor);
-      features = this.builder.encode(frame, pattern);
+      if (this.lastTick !== tick || features === null) {
+        const readings = cursor.readings(aircraft.body);
+        const pattern = cursor.current.pattern(readings, cursor);
+        features = this.builder.encode(frame, pattern);
+      }
     }
-    const missionName = this.network.missionNames[this.missionIndex]
-      ?? "level_cruise";
-    const target = unifiedExecutionTarget(rawTargets, missionName, this.map);
-    this.network.learnExecution(this.missionIndex,
-      cursor.current.elementId, features, target, 0.02);
+    if (features === null) {
+      return;
+    }
+    const manoeuvre = this.lastManoeuvre !== null
+      && this.lastPlanTick === tick && frame === null
+      ? this.lastManoeuvre
+      : this.observeManoeuvre(frame!, tick);
+    const selected = manoeuvre.selected;
+    const manoeuvreName = this.lessonName
+      ?? this.network.manoeuvreNames[selected] ?? "level_cruise";
+    const target = unifiedExecutiveTarget(rawTargets, manoeuvreName, this.map);
+    this.network.learnExecutive(selected,
+      cursor.current.elementId, features, target, 0.02,
+      manoeuvre.parameterVector);
   }
 }
 
@@ -153,9 +213,12 @@ export function makeUnifiedLessonPatternBrain(lessonName: string,
   } catch {
     return null;
   }
-  const missionIndex = network.missionIndex(lessonName);
-  if (missionIndex < 0) {
+  const manoeuvreIndex = network.manoeuvreIndex(lessonName);
+  if (manoeuvreIndex < 0) {
     return null;
   }
-  return new UnifiedMissionBrain(network, missionIndex);
+  const plan = planForManoeuvre(lessonName, DEFAULT_PROFILE,
+    network.manoeuvreNames);
+  return new UnifiedManoeuvreBrain(network, manoeuvreIndex,
+    DEFAULT_PROFILE, DEFAULT_TENSOR_MAP, plan, lessonName);
 }

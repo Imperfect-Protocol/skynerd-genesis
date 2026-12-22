@@ -1,5 +1,5 @@
 /** Unified fuzzy tensor network: ReLU classifications, one combined CSV,
- *  mission/skills/execution/intuition dimensions, anomaly expectation. */
+ *  manoeuvre/parameter/skills/executive/intuition dimensions, anomaly expectation. */
 import { check, section, finish } from "./harness.js";
 import { readFileSync } from "node:fs";
 import { DEFAULT_PROFILE } from "../src/brain/config/profile.js";
@@ -12,10 +12,16 @@ import {
   FuzzyFeatureBuilder, UnifiedTensorNetwork, parseUnifiedNetworkCsv,
 } from "../src/brain/learning/unified-network.js";
 import {
+  ManoeuvreParameterSpace, ManoeuvreTensor,
+} from "../src/brain/tensors/manoeuvre.js";
+import {
+  PlanExecutor, waypointMissionPlan, type PlanLeg,
+} from "../src/brain/learning/plan-executor.js";
+import {
   UNIFIED_NETWORK_FILE, getUnifiedNetwork,
 } from "../src/app/weights-store.js";
 import { makeLessonPatternBrain } from "../src/app/takeoff-pattern-brain.js";
-import { UnifiedMissionBrain } from "../src/app/unified-brain.js";
+import { UnifiedManoeuvreBrain } from "../src/app/unified-brain.js";
 import { SensorFrame } from "../src/brain/adapters/sensor-frame.js";
 import { episodeId, frameId } from "../src/brain/core/ids.js";
 import { FlightSchool, elementIdOf } from "../src/learning/school.js";
@@ -177,28 +183,37 @@ section("one combined unified network CSV and weight dimensions");
 {
   const raw = readFileSync(`weights/${UNIFIED_NETWORK_FILE}`, "utf8");
   check("all tensor weights live in one combined CSV",
-    raw.includes("section,mission,phase,element,output,index,value")
-    && raw.includes("execution_weight")
+    raw.includes("section,manoeuvre,phase,element,output,index,value")
+    && raw.includes("executive_weight")
     && raw.includes("skills_element")
     && raw.includes("skills_anomaly")
     && raw.includes("intuition_weight")
     && raw.includes("interoceptive_weight")
     && raw.includes("interoceptive_bias")
-    && raw.includes("mission,"));
+    && raw.includes("manoeuvreParameterWidth=")
+    && raw.includes("\nmanoeuvre,")
+    && !raw.includes("\nmission,"));
   const parsed = parseUnifiedNetworkCsv(raw);
   const snapshot = getUnifiedNetwork();
   check("weights store preloads the unified network",
-    snapshot !== null && snapshot.missionNames.join("|")
-      === parsed.missionNames.join("|")
+    snapshot !== null && snapshot.manoeuvreNames.join("|")
+      === parsed.manoeuvreNames.join("|")
     && snapshot.elementNames.length === 21);
+  const parameterSpace = new ManoeuvreParameterSpace(DEFAULT_PROFILE,
+    snapshot!.manoeuvreNames);
+  check("CSV records ManoeuvreTensor parameter width and executive input size",
+    snapshot!.manoeuvreParameterWidth === parameterSpace.width
+    && snapshot!.featureCount
+      === new FuzzyFeatureBuilder(DEFAULT_PROFILE).featureCount
+        + parameterSpace.width);
   const network = UnifiedTensorNetwork.fromSnapshot(snapshot!);
-  check("mission one-hot selects the mission row",
-    network.missionWeights(0)[0] === 1
-    && network.missionWeights(0)[1] === 0
-    && network.missionWeights(3)[3] === 1);
-  const spinLeft = network.missionIndex("spin_recovery_left");
-  const level = network.missionIndex("level_cruise");
-  const stall = network.missionIndex("stall_recovery");
+  check("manoeuvre one-hot selects the manoeuvre row",
+    network.manoeuvreWeights(0)[0] === 1
+    && network.manoeuvreWeights(0)[1] === 0
+    && network.manoeuvreWeights(3)[3] === 1);
+  const spinLeft = network.manoeuvreIndex("spin_recovery_left");
+  const level = network.manoeuvreIndex("level_cruise");
+  const stall = network.manoeuvreIndex("stall_recovery");
   const spinEntryPhase = schoolPhaseIndex("spin_recovery_left", "spin");
   const stallEntryPhase = schoolPhaseIndex("stall_recovery",
     "stall entry");
@@ -214,19 +229,86 @@ section("one combined unified network CSV and weight dimensions");
     && network.skills(spinLeft, spinEntryPhase).emergencyWeights
       .reduce((sum, weight) => sum + weight, 0) > 0.999);
 
-  const droneAttack = network.missionIndex(DRONE_ATTACK_MISSION);
+  const droneAttack = network.manoeuvreIndex(DRONE_ATTACK_MISSION);
   check("Drone Attack is a trained mission with its skills chain",
     droneAttack >= 0
     && network.skills(droneAttack, 0).elementWeights[elementIdOf("roll")] === 1
     && network.skills(droneAttack, 22).elementWeights[elementIdOf("spin")] === 1
     && network.skills(droneAttack, 22).expectedAnomaly === 1);
 
+  const manoeuvreTensor = new ManoeuvreTensor(DEFAULT_PROFILE,
+    snapshot!.manoeuvreNames);
+  const turn90 = manoeuvreTensor.encode(
+    network.manoeuvreIndex("turn_left_180"), { heading_delta: Math.PI / 2 });
+  const turn180 = manoeuvreTensor.encode(
+    network.manoeuvreIndex("turn_left_180"), { heading_delta: Math.PI });
+  const headingClass90 = Math.round(90 / 360 * DEFAULT_PROFILE.fuzzyHeadingSectors);
+  const headingClass180 = Math.round(180 / 360 * DEFAULT_PROFILE.fuzzyHeadingSectors);
+  check("ManoeuvreTensor is one-hot selection + N fuzzy parameter classes",
+    manoeuvreTensor.rows === snapshot!.manoeuvreNames.length
+    && manoeuvreTensor.columns === 1 + parameterSpace.width
+    && turn90.vector.length
+      === manoeuvreTensor.rows * manoeuvreTensor.columns
+    && turn90.selection[turn90.selected] === 1
+    && turn90.rows[turn90.selected]![0] === 1
+    && turn90.parameterVector.length === parameterSpace.width
+    && turn90.parameters["manoeuvre.heading_delta"]![headingClass90] === 1
+    && turn180.parameters["manoeuvre.heading_delta"]![headingClass180] === 1);
+  const baseFeatures = new Array(
+    new FuzzyFeatureBuilder(DEFAULT_PROFILE).featureCount).fill(0.1);
+  check("ExecutiveTensor consumes ManoeuvreTensor parameter classes",
+    network.executiveInput(baseFeatures, turn90.parameterVector).length
+      === snapshot!.featureCount
+    && network.executiveInput(baseFeatures, turn90.parameterVector)
+      .slice(-parameterSpace.width).some((value) => value > 0));
+
+  const planLegs: readonly PlanLeg[] = [
+    { label: "takeoff", manoeuvre: "takeoff",
+      parameters: { altitude_target: 1000 },
+      trigger: { kind: "altitude", altitudeFt: 1000, toleranceFt: 100 },
+      phaseStart: 0 },
+    { label: "turn to 090", manoeuvre: "turn_left_180",
+      parameters: { heading_delta: Math.PI / 2 },
+      trigger: { kind: "heading", headingRad: Math.PI / 2, toleranceRad: 0.2 },
+      phaseStart: 0 },
+    { label: "continue", manoeuvre: "level_cruise",
+      parameters: { altitude_target: 1000 },
+      trigger: { kind: "none" }, phaseStart: 0 },
+  ];
+  const planExecutor = new PlanExecutor(DEFAULT_PROFILE,
+    snapshot!.manoeuvreNames, planLegs);
+  const navTensor = new FuzzyNavigationTensor(DEFAULT_PROFILE);
+  const planStart = planExecutor.step(navTensor.encode(frameWith({
+    altitude: 0, heading: 0,
+  })), 0);
+  const planAltitude = planExecutor.step(navTensor.encode(frameWith({
+    altitude: 1000 / 3.28084, heading: 0,
+  })), 10);
+  const planHeading = planExecutor.step(navTensor.encode(frameWith({
+    altitude: 1000 / 3.28084, heading: Math.PI / 2,
+  })), 20);
+  check("PlanExecutor monitors NavigationTensor and emits ManoeuvreTensor",
+    planStart.selected === network.manoeuvreIndex("takeoff")
+    && planAltitude.selected === network.manoeuvreIndex("turn_left_180")
+    && planAltitude.parameters["manoeuvre.heading_delta"]![headingClass90] === 1
+    && planHeading.selected === network.manoeuvreIndex("level_cruise")
+    && planExecutor.legIndex === 2);
+  const waypointLegs = waypointMissionPlan(DEFAULT_PROFILE);
+  check("deterministic waypoint plan chains turn/waypoint/steep legs",
+    waypointLegs.length === 7
+    && waypointLegs[0]!.manoeuvre === "takeoff"
+    && waypointLegs[1]!.manoeuvre === "turn_right_180"
+    && waypointLegs[2]!.label.includes("waypoint B")
+    && waypointLegs[5]!.manoeuvre === "steep_turn_right_180"
+    && waypointLegs[6]!.label.includes("waypoint F")
+    && (waypointLegs[5]!.parameters?.heading_delta ?? 0) > 2.0);
+
   const takeoffBrain = makeLessonPatternBrain("takeoff");
-  check("every lesson uses the same unified mission brain structure",
-    takeoffBrain instanceof UnifiedMissionBrain
-    && makeLessonPatternBrain("spin_recovery_left") instanceof UnifiedMissionBrain
-    && makeLessonPatternBrain("comprehensive") instanceof UnifiedMissionBrain
-    && makeLessonPatternBrain(DRONE_ATTACK_MISSION) instanceof UnifiedMissionBrain);
+  check("every lesson uses the same unified manoeuvre brain structure",
+    takeoffBrain instanceof UnifiedManoeuvreBrain
+    && makeLessonPatternBrain("spin_recovery_left") instanceof UnifiedManoeuvreBrain
+    && makeLessonPatternBrain("comprehensive") instanceof UnifiedManoeuvreBrain
+    && makeLessonPatternBrain(DRONE_ATTACK_MISSION) instanceof UnifiedManoeuvreBrain);
 
   const builder = new FuzzyFeatureBuilder(DEFAULT_PROFILE);
   const frame = frameWith({
@@ -249,9 +331,9 @@ section("one combined unified network CSV and weight dimensions");
     wp.elementWeights, wp.expectedAnomaly);
   check("Intuition gate sends zero for nominal expected-anomaly-off state",
     urgency === 0);
-  const rawControls = network.execution(level, features,
-    wp.elementWeights);
-  check("ExecutionTensor returns four finite control demands",
+  const rawControls = network.executive(level, features,
+    wp.elementWeights, new Array(parameterSpace.width).fill(0));
+  check("ExecutiveTensor returns four finite control demands",
     rawControls.length === 4
     && [...rawControls].every((value) => Number.isFinite(value)));
 }

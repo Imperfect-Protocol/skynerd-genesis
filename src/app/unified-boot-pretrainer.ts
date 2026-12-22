@@ -3,8 +3,9 @@
  *
  * Same problem, same machine, same learning as the offline recorder and
  * the in-flight Pair modes: the instructor's practice lessons feed the
- * one UnifiedMissionBrain through the same FuzzyFeatureBuilder, energy
- * weights, execution target scaling, and online least-squares update.
+ * one UnifiedManoeuvreBrain through the same FuzzyFeatureBuilder,
+ * interoceptive weights, executive target scaling, and online
+ * least-squares update.
  */
 import { FlightSchool } from "../learning/school.js";
 import { FlightInstruments } from "../learning/instruments.js";

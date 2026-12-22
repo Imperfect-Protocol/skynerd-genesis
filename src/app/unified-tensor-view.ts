@@ -1,8 +1,13 @@
 /** Canonical list of tensors shown in the boot dialog and live AI table. */
 import { DEFAULT_PROFILE } from "../brain/config/profile.js";
 import { INTEROCEPTIVE_CHANNELS } from "../brain/tensors/fuzzy.js";
+import {
+  MANOEUVRE_TENSOR_ROWS, ManoeuvreParameterSpace,
+} from "../brain/tensors/manoeuvre.js";
 
 const P = DEFAULT_PROFILE;
+const manoeuvreParameterWidth = new ManoeuvreParameterSpace(P).width;
+const manoeuvreColumns = 1 + manoeuvreParameterWidth;
 const inertialSize = P.fuzzySpeedCentresMps.length
   + P.fuzzyVerticalSpeedCentresMps.length
   + P.fuzzyPitchCentresRad.length + P.fuzzyBankCentresRad.length
@@ -55,19 +60,21 @@ export const UNIFIED_TENSOR_SPECS: readonly UnifiedTensorSpec[] = [
     dims: `${deltaSize}\u00d71`,
     inputs: "current fuzzy classes from Inertial/Navigation/Interoceptive/Controls, previous-frame classes, goal targets/errors, flight context",
     outputs: "temporal class deltas, goal class deltas, context fuzzy classes" },
-  { id: "MissionTensor", role: "mission", rank: 1, dims: "21\u00d71",
-    inputs: "mission selection (lesson/mission index)",
-    outputs: "mission one-hot selector (21 classes)" },
+  { id: "ManoeuvreTensor", role: "manoeuvre", rank: 2,
+    dims: `${MANOEUVRE_TENSOR_ROWS}\u00d7${manoeuvreColumns}`,
+    inputs: "deterministic PlanExecutor monitoring NavigationTensor; one-hot selection + fuzzy parameter classes (heading delta, altitude, bank, speed, throttle...)",
+    outputs: "one-hot manoeuvre selector column + N max parameter classes (P[i][j])" },
   { id: "IntuitionTensor", role: "intuition", rank: 2,
-    dims: `21\u00d7${intuitionInputSize}`,
-    inputs: "Inertial/Interoceptive/Controls current classes + temporal deltas, Skills element weights, expected anomaly (mission selects weights)",
+    dims: `${MANOEUVRE_TENSOR_ROWS}\u00d7${intuitionInputSize}`,
+    inputs: "Inertial/Interoceptive/Controls current classes + temporal deltas, Skills element weights, expected anomaly (manoeuvre selects weights)",
     outputs: "urgency gate 0..1 for switching to emergency recovery" },
-  { id: "SkillsTensor", role: "skills", rank: 2, dims: "21\u00d721",
-    inputs: "mission selection + phase index (checkpoint lookup)",
+  { id: "SkillsTensor", role: "skills", rank: 2,
+    dims: `${MANOEUVRE_TENSOR_ROWS}\u00d721`,
+    inputs: "manoeuvre selection + phase index (checkpoint lookup)",
     outputs: "normal element weights, expected-anomaly weight, emergency element weights" },
-  { id: "ExecutionTensor", role: "execution", rank: 2,
-    dims: `4\u00d7${deltaSize}`,
-    inputs: "TemporalTensor features, blended Skills element weights (mission selects execution bank)",
+  { id: "ExecutiveTensor", role: "executive", rank: 2,
+    dims: `4\u00d7${deltaSize + manoeuvreParameterWidth}`,
+    inputs: "TemporalTensor features + selected ManoeuvreTensor parameter classes, blended Skills element weights (manoeuvre selects executive bank)",
     outputs: "control demands X (roll), Y (pitch), R (rudder), T (throttle)" },
 ];
 
@@ -80,9 +87,11 @@ export const UNIFIED_TENSOR_SYNAPSES: readonly (readonly [string, string])[] = [
   ["NavigationTensor", "TemporalTensor"],
   ["InteroceptiveTensor", "TemporalTensor"],
   ["ControlsTensor", "TemporalTensor"],
+  ["NavigationTensor", "ManoeuvreTensor"],
   ["TemporalTensor", "IntuitionTensor"],
-  ["MissionTensor", "IntuitionTensor"],
+  ["ManoeuvreTensor", "IntuitionTensor"],
+  ["ManoeuvreTensor", "ExecutiveTensor"],
   ["IntuitionTensor", "SkillsTensor"],
-  ["TemporalTensor", "ExecutionTensor"],
-  ["SkillsTensor", "ExecutionTensor"],
+  ["TemporalTensor", "ExecutiveTensor"],
+  ["SkillsTensor", "ExecutiveTensor"],
 ];

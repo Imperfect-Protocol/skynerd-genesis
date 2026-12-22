@@ -21,6 +21,8 @@ const {
 } = await import("../build/src/brain/learning/interoceptive-training.js");
 const { interoceptiveInputFeatures } =
   await import("../build/src/brain/tensors/fuzzy.js");
+const { ManoeuvreParameterSpace } =
+  await import("../build/src/brain/tensors/manoeuvre.js");
 
 const FILE = "weights/unified-tensor-network.csv";
 const command = process.argv[2] ?? "inspect";
@@ -71,9 +73,10 @@ if (command === "inspect") {
   console.log(JSON.stringify({
     file: FILE,
     version: snapshot.version,
-    missionCount: snapshot.missionNames.length,
+    manoeuvreCount: snapshot.manoeuvreNames.length,
     elementCount: snapshot.elementNames.length,
     featureCount: snapshot.featureCount,
+    manoeuvreParameterWidth: snapshot.manoeuvreParameterWidth,
     outputCount: snapshot.outputCount,
     intuitionInputSize: snapshot.intuitionInputSize,
     interoceptiveInputSize: snapshot.interoceptiveInputSize,
@@ -90,6 +93,8 @@ if (command === "inspect") {
     biases: snapshot.interoceptiveBiases,
   };
   const builder = new FuzzyFeatureBuilder(DEFAULT_PROFILE, interoceptiveWeights);
+  const parameterSpace = new ManoeuvreParameterSpace(DEFAULT_PROFILE,
+    snapshot.manoeuvreNames);
   const expectedInteroceptiveInput = interoceptiveInputFeatures(DEFAULT_PROFILE, 0, 0, 0, 0, 0).length;
   const errors = [];
   if (snapshot.interoceptiveOutputCount !== 5) errors.push("interoceptiveOutputCount must be 5");
@@ -103,14 +108,18 @@ if (command === "inspect") {
   if (snapshot.interoceptiveWeights.some((row) => !row.some((v) => Math.abs(v) > 1e-9))) {
     errors.push("interoceptive weights are empty");
   }
-  if (snapshot.featureCount !== builder.featureCount) {
-    errors.push(`featureCount ${snapshot.featureCount} != builder ${builder.featureCount}`);
+  if (snapshot.manoeuvreParameterWidth !== parameterSpace.width) {
+    errors.push(`manoeuvreParameterWidth ${snapshot.manoeuvreParameterWidth} != ${parameterSpace.width}`);
+  }
+  if (snapshot.featureCount
+      !== builder.featureCount + snapshot.manoeuvreParameterWidth) {
+    errors.push(`featureCount ${snapshot.featureCount} != builder ${builder.featureCount} + parameters ${snapshot.manoeuvreParameterWidth}`);
   }
   if (snapshot.intuitionInputSize !== builder.intuitionBaseSize + snapshot.elementNames.length + 1) {
     errors.push("intuitionInputSize mismatch");
   }
-  if (snapshot.missionNames.length !== snapshot.missionWeights.length) {
-    errors.push("mission weight row count mismatch");
+  if (snapshot.manoeuvreNames.length !== snapshot.manoeuvreWeights.length) {
+    errors.push("manoeuvre weight row count mismatch");
   }
   const fit = interoceptiveAccuracy(snapshot);
   if (fit.accuracy[2] < 0.95) {
@@ -127,6 +136,7 @@ if (command === "inspect") {
   console.log(JSON.stringify({
     ok: true,
     featureCount: snapshot.featureCount,
+    manoeuvreParameterWidth: snapshot.manoeuvreParameterWidth,
     intuitionInputSize: snapshot.intuitionInputSize,
     interoceptiveInputSize: snapshot.interoceptiveInputSize,
     interoceptiveFit: fit,

@@ -8,8 +8,8 @@
  *   row 1 — inputs: InertialTensor, NavigationTensor, InteroceptiveTensor,
  *     ControlsTensor
  *   row 2 — TemporalTensor (fan-in from the inputs)
- *   row 3 — MissionTensor, IntuitionTensor, SkillsTensor
- *   row 4 — ExecutionTensor
+ *   row 3 — ManoeuvreTensor, IntuitionTensor, SkillsTensor
+ *   row 4 — ExecutiveTensor
  */
 import { BoxGeometry, Camera, GpuDevice } from "imperfect-graphics";
 import {
@@ -92,8 +92,8 @@ const CUBE_FACE_WIRES: ReadonlyArray<CubeFaceWire> = (() => {
 const ROW_OF_TENSOR: Readonly<Record<string, number>> = {
   InertialTensor: 0, NavigationTensor: 0, InteroceptiveTensor: 0, ControlsTensor: 0,
   TemporalTensor: 1,
-  MissionTensor: 2, IntuitionTensor: 2, SkillsTensor: 2,
-  ExecutionTensor: 3,
+  ManoeuvreTensor: 2, IntuitionTensor: 2, SkillsTensor: 2,
+  ExecutiveTensor: 3,
 };
 const ROW_FY = [0.10, 0.34, 0.58, 0.82] as const;
 const COLUMN_FX = {
@@ -102,10 +102,10 @@ const COLUMN_FX = {
   InteroceptiveTensor: 0.6333,
   ControlsTensor: 0.90,
   TemporalTensor: 0.6333,       // vertically under InteroceptiveTensor
-  MissionTensor: 0.10,
+  ManoeuvreTensor: 0.10,
   IntuitionTensor: 0.3667,   // vertically under NavigationTensor
   SkillsTensor: 0.6333,
-  ExecutionTensor: 0.90,
+  ExecutiveTensor: 0.90,
 } as const;
 
 /** Build the unified cube layout. */
