@@ -247,11 +247,15 @@ export class AstraMonitor {
     missionName: string,
   ): { encoding: ManoeuvreTensorEncoding; plan: PlanExecutor } {
     const names = this.network?.manoeuvreNames ?? ["level_cruise"];
-    const resolvedName = names.includes(missionName)
-      ? missionName : "level_cruise";
     let plan = plans.get(missionName);
     if (plan === undefined) {
-      plan = planForManoeuvre(resolvedName, this.featureBuilder.profile, names);
+      try {
+        plan = planForManoeuvre(missionName, this.featureBuilder.profile,
+          names);
+      } catch {
+        plan = planForManoeuvre("level_cruise", this.featureBuilder.profile,
+          names);
+      }
       plans.set(missionName, plan);
     }
     const navigation = this.navigation.encode(frame);

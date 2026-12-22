@@ -15,7 +15,8 @@ import {
   ManoeuvreParameterSpace, ManoeuvreTensor,
 } from "../src/brain/tensors/manoeuvre.js";
 import {
-  PlanExecutor, waypointMissionPlan, type PlanLeg,
+  PlanExecutor, comprehensivePlan, droneAttackPlan, waypointMissionPlan,
+  type PlanLeg,
 } from "../src/brain/learning/plan-executor.js";
 import {
   UNIFIED_NETWORK_FILE, getUnifiedNetwork,
@@ -24,7 +25,7 @@ import { makeLessonPatternBrain } from "../src/app/takeoff-pattern-brain.js";
 import { UnifiedManoeuvreBrain } from "../src/app/unified-brain.js";
 import { SensorFrame } from "../src/brain/adapters/sensor-frame.js";
 import { episodeId, frameId } from "../src/brain/core/ids.js";
-import { FlightSchool, elementIdOf } from "../src/learning/school.js";
+import { FlightSchool } from "../src/learning/school.js";
 import { DRONE_ATTACK_MISSION } from "../src/learning/mission.js";
 import { FlightInstruments } from "../src/learning/instruments.js";
 import { TRIM_SPEED } from "../src/learning/flight.js";
@@ -195,10 +196,13 @@ section("one combined unified network CSV and weight dimensions");
     && !raw.includes("\nmission,"));
   const parsed = parseUnifiedNetworkCsv(raw);
   const snapshot = getUnifiedNetwork();
-  check("weights store preloads the unified network",
+  check("weights store preloads the unified network without plan missions",
     snapshot !== null && snapshot.manoeuvreNames.join("|")
       === parsed.manoeuvreNames.join("|")
-    && snapshot.elementNames.length === 21);
+    && snapshot.elementNames.length === 21
+    && snapshot.manoeuvreNames.length === 20
+    && !snapshot.manoeuvreNames.includes("comprehensive")
+    && !snapshot.manoeuvreNames.includes("drone_attack"));
   const parameterSpace = new ManoeuvreParameterSpace(DEFAULT_PROFILE,
     snapshot!.manoeuvreNames);
   check("CSV records ManoeuvreTensor parameter width and executive input size",
@@ -229,12 +233,15 @@ section("one combined unified network CSV and weight dimensions");
     && network.skills(spinLeft, spinEntryPhase).emergencyWeights
       .reduce((sum, weight) => sum + weight, 0) > 0.999);
 
-  const droneAttack = network.manoeuvreIndex(DRONE_ATTACK_MISSION);
-  check("Drone Attack is a trained mission with its skills chain",
-    droneAttack >= 0
-    && network.skills(droneAttack, 0).elementWeights[elementIdOf("roll")] === 1
-    && network.skills(droneAttack, 22).elementWeights[elementIdOf("spin")] === 1
-    && network.skills(droneAttack, 22).expectedAnomaly === 1);
+  check("Comprehensive and Drone Attack are deterministic mission plans",
+    network.manoeuvreIndex("comprehensive") < 0
+    && network.manoeuvreIndex(DRONE_ATTACK_MISSION) < 0
+    && comprehensivePlan().length > 1
+    && droneAttackPlan(-1).length > 1
+    && comprehensivePlan().every((leg) =>
+      snapshot!.manoeuvreNames.includes(leg.manoeuvre))
+    && droneAttackPlan(-1).every((leg) =>
+      snapshot!.manoeuvreNames.includes(leg.manoeuvre)));
 
   const manoeuvreTensor = new ManoeuvreTensor(DEFAULT_PROFILE,
     snapshot!.manoeuvreNames);

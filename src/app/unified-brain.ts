@@ -214,11 +214,14 @@ export function makeUnifiedLessonPatternBrain(lessonName: string,
     return null;
   }
   const manoeuvreIndex = network.manoeuvreIndex(lessonName);
-  if (manoeuvreIndex < 0) {
+  let plan: PlanExecutor;
+  try {
+    plan = planForManoeuvre(lessonName, DEFAULT_PROFILE,
+      network.manoeuvreNames);
+  } catch {
     return null;
   }
-  const plan = planForManoeuvre(lessonName, DEFAULT_PROFILE,
-    network.manoeuvreNames);
-  return new UnifiedManoeuvreBrain(network, manoeuvreIndex,
+  return new UnifiedManoeuvreBrain(network,
+    manoeuvreIndex >= 0 ? manoeuvreIndex : plan.currentManoeuvreIndex,
     DEFAULT_PROFILE, DEFAULT_TENSOR_MAP, plan, lessonName);
 }

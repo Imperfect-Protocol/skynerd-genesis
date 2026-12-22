@@ -268,4 +268,8 @@ export class ManoeuvreTensor {
   }
 }
 
-export const MANOEUVRE_TENSOR_ROWS = 22;
+/** One row per trained manoeuvre/skill: 19 classroom lessons excluding
+ *  the comprehensive mission plan, plus the synthetic spin-left mission.
+ *  Comprehensive and Drone Attack are deterministic plans, not trained
+ *  skills, so they do not occupy ManoeuvreTensor rows. */
+export const MANOEUVRE_TENSOR_ROWS = 20;

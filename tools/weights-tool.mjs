@@ -121,6 +121,10 @@ if (command === "inspect") {
   if (snapshot.manoeuvreNames.length !== snapshot.manoeuvreWeights.length) {
     errors.push("manoeuvre weight row count mismatch");
   }
+  if (snapshot.manoeuvreNames.includes("comprehensive")
+      || snapshot.manoeuvreNames.includes("drone_attack")) {
+    errors.push("deterministic missions must not be trained as manoeuvre rows");
+  }
   const fit = interoceptiveAccuracy(snapshot);
   if (fit.accuracy[2] < 0.95) {
     errors.push(`interoceptive stall fit below 0.95: ${fit.accuracy.join(",")}`);
