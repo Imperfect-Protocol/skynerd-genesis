@@ -215,5 +215,5 @@ layered cubes on the Y=0 plane:
 Tensor cube labels use the shape notation
 `all-input-dims->all-output-dims`; component cubes are labelled by their
 provider name. The camera looks at the perspective-adjusted centre of the
-whole layered graph. Mouse controls: wheel zooms, drag pans, Ctrl+drag
-orbits, and double-click resets the view.
+whole layered graph. Mouse controls: wheel zooms, drag pans, and
+Ctrl+drag orbits.

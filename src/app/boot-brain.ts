@@ -44,16 +44,24 @@ const PALETTE: ReadonlyArray<readonly [number, number, number]> = [
 const SPEC_RGB: readonly [number, number, number] = [112, 150, 175];
 
 const MAX_PARTICLES = 5200;
-/** Three Y-planes, top to bottom: constants, fuzzy spheres, tensors. */
+/** Only tensors with trained/learned weights get sparkles. */
+const ML_TENSOR_IDS = new Set([
+  "InteroceptiveTensor", "IntuitionTensor", "ExecutiveTensor",
+]);
+/** Three Y-planes, top to bottom: constants, fuzzy/PlanExecutor spheres, tensors. */
 const PLANE_Y = {
   spec: 4,
   fuzzy: 2,
   tensor: 0,
 } as const;
 
+function isBallSpot(spot: CubeSpot): boolean {
+  return spot.kind === "fuzzy" || spot.kind === "plan";
+}
+
 function planeYOf(spot: CubeSpot): number {
   if (spot.kind === "spec") return PLANE_Y.spec;
-  if (spot.kind === "fuzzy") return PLANE_Y.fuzzy;
+  if (isBallSpot(spot)) return PLANE_Y.fuzzy;
   return PLANE_Y.tensor;
 }
 
@@ -201,14 +209,8 @@ function hitTestProjected(canvas: HTMLCanvasElement,
   for (const entry of hover.projected) {
     const dx = mx - entry.x;
     const dy = my - entry.y;
-    const cubeHit = dx * dx + dy * dy <= entry.r * entry.r;
-    const displayLabel = entry.spot.kind === "tensor"
-      ? humanizeLabel(entry.spot.name) : displayLabelOf(entry.spot);
-    const labelWidth = Math.max(90, displayLabel.length * 7);
-    const labelHit = Math.abs(dx) <= labelWidth && dy >= entry.r * 0.35
-      && dy <= entry.r + 70;
-    if (!cubeHit && !labelHit) continue;
-    const score = cubeHit ? Math.hypot(dx, dy) : 1000 + Math.hypot(dx, dy);
+    if (dx * dx + dy * dy > entry.r * entry.r) continue;
+    const score = Math.hypot(dx, dy);
     if (entry.depth < bestDepth - 1e-6
         || (Math.abs(entry.depth - bestDepth) <= 1e-6 && score < bestScore)) {
       bestDepth = entry.depth;
@@ -258,20 +260,6 @@ function brainViewOf(canvas: HTMLCanvasElement): BrainViewState {
     brainViews.set(canvas, state);
   }
   return state;
-}
-
-function resetBrainView(state: BrainViewState): void {
-  state.yaw = 0;
-  state.pitch = 0;
-  state.zoom = 1;
-  state.panX = 0;
-  state.panY = 0;
-  state.dragging = false;
-  state.mode = null;
-  state.selectedIds = [];
-  state.panWorld[0] = 0;
-  state.panWorld[1] = 0;
-  state.panWorld[2] = 0;
 }
 
 function ensureBrainViewControls(canvas: HTMLCanvasElement): BrainViewState {
@@ -351,10 +339,6 @@ function ensureBrainViewControls(canvas: HTMLCanvasElement): BrainViewState {
   canvas.addEventListener("pointerup", endDrag);
   canvas.addEventListener("pointercancel", endDrag);
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
-  canvas.addEventListener("dblclick", (event) => {
-    event.preventDefault();
-    resetBrainView(state);
-  });
   return state;
 }
 
@@ -481,14 +465,8 @@ function ensureBrainHover(canvas: HTMLCanvasElement): BrainHover {
     for (const entry of hover.projected) {
       const dx = mx - entry.x;
       const dy = my - entry.y;
-      const cubeHit = dx * dx + dy * dy <= entry.r * entry.r;
-      const displayLabel = entry.spot.kind === "tensor"
-        ? humanizeLabel(entry.spot.name) : displayLabelOf(entry.spot);
-      const labelWidth = Math.max(90, displayLabel.length * 7);
-      const labelHit = Math.abs(dx) <= labelWidth && dy >= entry.r * 0.35
-        && dy <= entry.r + 70;
-      if (!cubeHit && !labelHit) continue;
-      const score = cubeHit ? Math.hypot(dx, dy) : 1000 + Math.hypot(dx, dy);
+      if (dx * dx + dy * dy > entry.r * entry.r) continue;
+      const score = Math.hypot(dx, dy);
       if (entry.depth < bestDepth - 1e-6
           || (Math.abs(entry.depth - bestDepth) <= 1e-6 && score < bestScore)) {
         bestDepth = entry.depth;
@@ -973,10 +951,10 @@ function renderBrainWebGpu(state: any, time: number, activity: AstraBrainActivit
   const spotsWorld = spots.map((s) => worldFor(s));
   // Default camera view (from the readout): LookAt centre and spherical
   // coordinates around it.
-  const center = new Float32Array([0.02, -0.64, -2.49]);
-  const defaultAlpha = 160 * Math.PI / 180;
-  const defaultTheta = 24 * Math.PI / 180;
-  const defaultDistance = 15.43;
+  const center = new Float32Array([0.11, -1.60, -0.32]);
+  const defaultAlpha = 84 * Math.PI / 180;
+  const defaultTheta = 74 * Math.PI / 180;
+  const defaultDistance = 17.85;
   const eye = new Float32Array([
     center[0] + defaultDistance * Math.cos(defaultTheta) * Math.sin(defaultAlpha),
     center[1] + defaultDistance * Math.sin(defaultTheta),
@@ -1086,7 +1064,7 @@ function renderBrainWebGpu(state: any, time: number, activity: AstraBrainActivit
   const lineData: number[] = [];
   const particleData = new Float32Array(MAX_PARTICLES * 9);
   let particleCount = 0;
-  const cubeCount = spots.filter((spot) => spot.kind !== "fuzzy").length;
+  const cubeCount = spots.filter((spot) => !isBallSpot(spot)).length;
   const sphereCount = spots.length - cubeCount;
   const instanceData = new Float32Array(spots.length * 20);
   let cubeCursor = 0;
@@ -1101,7 +1079,7 @@ function renderBrainWebGpu(state: any, time: number, activity: AstraBrainActivit
     const tr = translate(new Float32Array(16), wx, wy, wz);
     const model = multiply(new Float32Array(16), tr, rot);
     for (let j = 0; j < 12; j++) model[j] *= 0.9;
-    const instanceIndex = s.kind === "fuzzy" ? sphereCursor++ : cubeCursor++;
+    const instanceIndex = isBallSpot(s) ? sphereCursor++ : cubeCursor++;
     const base = instanceIndex * 20;
     instanceData[base + 0] = model[0]; instanceData[base + 1] = model[1]; instanceData[base + 2] = model[2]; instanceData[base + 3] = model[3];
     instanceData[base + 4] = model[4]; instanceData[base + 5] = model[5]; instanceData[base + 6] = model[6]; instanceData[base + 7] = model[7];
@@ -1112,7 +1090,7 @@ function renderBrainWebGpu(state: any, time: number, activity: AstraBrainActivit
     instanceData[base + 19] = dimmed ? 0.32 : 0.55 + 0.45 * fill;
     const r = rgb[0] / 255, g = rgb[1] / 255, b = rgb[2] / 255;
     const alpha = dimmed ? 0.25 : 0.35 + 0.65 * fill;
-    if (s.kind === "fuzzy") {
+    if (isBallSpot(s)) {
       appendSphereLattice(lineData, model, r, g, b, alpha);
       continue;
     }
@@ -1148,12 +1126,12 @@ function renderBrainWebGpu(state: any, time: number, activity: AstraBrainActivit
     }
   }
   (state.device as unknown as { queue: { writeBuffer(b: GPUBuffer, o: number, d: ArrayBufferView): void } }).queue.writeBuffer(state.instanceBuffer, 0, instanceData);
-  // Glowing motes orbit non-constant cubes; constants and fuzzy spheres
-  // have no sparkles.
+  // Sparkles only over ML-backed tensors; deterministic components,
+  // constants, fuzzy spheres, and dimmed nodes have none.
   for (let i = 0; i < spots.length; i++) {
     const [wx, , wz] = spotsWorld[i];
     const spot = ASTRA_CUBE_SPOTS[i];
-    if (spot.kind === "spec" || spot.kind === "fuzzy" || isDimmed(i)) continue;
+    if (!ML_TENSOR_IDS.has(spot.id) || isDimmed(i)) continue;
     const fill = Math.max(0, Math.min(1, activity[spot.id] ?? 0));
     const cr = spot.rgb[0] / 255, cg = spot.rgb[1] / 255, cb = spot.rgb[2] / 255;
     for (let j = 0; j < 72 && particleCount < MAX_PARTICLES; j++) {
@@ -1486,7 +1464,7 @@ function drawBrainView2D(canvas: HTMLCanvasElement, time: number,
       ? [105, 110, 118] : centre.spot.rgb;
     const fill = Math.max(0, Math.min(1, activity[centre.spot.id] ?? 0));
     const spotRot = centre.spot.kind === "spec" ? 0 : rotY;
-    if (centre.spot.kind === "fuzzy") {
+    if (isBallSpot(centre.spot)) {
       drawSphere2D(ctx, centre.x, centre.y, size, rotY, rgb,
         dimmed ? fill * 0.35 : fill);
     } else {
