@@ -89,14 +89,14 @@ export interface FuzzyTensorEncoding {
   readonly vector: number[];
 }
 
-export const FLIGHT_CHANNELS = [
-  "flight.asi", "flight.vsi", "flight.head", "flight.pitch",
-  "flight.bank", "flight.turn",
+export const INERTIAL_CHANNELS = [
+  "inertial.asi", "inertial.vsi", "inertial.pitch",
+  "inertial.bank", "inertial.turn",
 ] as const;
-export const LOCATION_CHANNELS = ["location.alt", "location.head"] as const;
-export const ENERGY_CHANNELS = [
-  "energy.climb", "energy.descend", "energy.stall",
-  "energy.spin_left", "energy.spin_right",
+export const NAVIGATION_CHANNELS = ["navigation.alt", "navigation.head"] as const;
+export const INTEROCEPTIVE_CHANNELS = [
+  "interoceptive.climb", "interoceptive.descend", "interoceptive.stall",
+  "interoceptive.spin_left", "interoceptive.spin_right",
 ] as const;
 export const CONTROL_CHANNELS = [
   "controls.steer_x", "controls.steer_y", "controls.rudder",
@@ -112,35 +112,31 @@ export const CONTROL_FUZZY_CENTRES = {
 
 export const HEADING_FUZZY_SECTORS = 24;
 
-/** FlightTensor: ASI, VSI, HEAD, PITCH, BANK, TURN COORDINATOR. */
-export class FuzzyFlightTensor {
+/** InertialTensor: ASI, VSI, PITCH, BANK, TURN COORDINATOR. */
+export class FuzzyInertialTensor {
   constructor(readonly profile: AircraftProfile) {}
 
   encode(frame: SensorFrame): FuzzyTensorEncoding {
     const asi = frameValue(frame, "airspeed");
     const vsi = frameValue(frame, "vertical_speed");
-    const head = frameValue(frame, "heading");
     const pitch = frameValue(frame, "pitch");
     const bank = frameValue(frame, "bank");
     const turn = frameValue(frame, "turn_coordinator");
     const channels: Record<string, Float64Array> = {
-      "flight.asi": asi === null
+      "inertial.asi": asi === null
         ? new Float64Array(this.profile.fuzzySpeedCentresMps.length)
         : reluFuzzy(asi, this.profile.fuzzySpeedCentresMps),
-      "flight.vsi": vsi === null
+      "inertial.vsi": vsi === null
         ? new Float64Array(this.profile.fuzzyVerticalSpeedCentresMps.length)
         : reluFuzzy(vsi, this.profile.fuzzyVerticalSpeedCentresMps),
-      "flight.head": head === null
-        ? new Float64Array(this.profile.fuzzyHeadingSectors)
-        : reluFuzzyCyclic(head, this.profile.fuzzyHeadingSectors),
-      "flight.pitch": pitch === null
+      "inertial.pitch": pitch === null
         ? new Float64Array(this.profile.fuzzyPitchCentresRad.length)
         : reluFuzzy(pitch, this.profile.fuzzyPitchCentresRad),
-      "flight.bank": bank === null
+      "inertial.bank": bank === null
         ? new Float64Array(this.profile.fuzzyBankCentresRad.length)
         : reluFuzzy(bank, this.profile.fuzzyBankCentresRad),
       // Turn coordinator sensor is normalised to +/-3 standard rates.
-      "flight.turn": turn === null
+      "inertial.turn": turn === null
         ? new Float64Array(this.profile.fuzzyTurnCentresStdRate.length)
         : reluFuzzy(turn * 3.0, this.profile.fuzzyTurnCentresStdRate),
     };
@@ -151,7 +147,7 @@ export class FuzzyFlightTensor {
 
 function FLIGHT_VECTOR(channels: Record<string, Float64Array>): number[] {
   const vector: number[] = [];
-  for (const id of FLIGHT_CHANNELS) {
+  for (const id of INERTIAL_CHANNELS) {
     for (const value of channels[id]) {
       vector.push(value);
     }
@@ -159,23 +155,23 @@ function FLIGHT_VECTOR(channels: Record<string, Float64Array>): number[] {
   return vector;
 }
 
-/** LocationTensor: ALT, HEAD absolute fuzzy classes. */
-export class FuzzyLocationTensor {
+/** NavigationTensor: ALT, HEAD absolute fuzzy classes. */
+export class FuzzyNavigationTensor {
   constructor(readonly profile: AircraftProfile) {}
 
   encode(frame: SensorFrame): FuzzyTensorEncoding {
     const alt = frameValue(frame, "altitude");
     const head = frameValue(frame, "heading");
     const channels: Record<string, Float64Array> = {
-      "location.alt": alt === null
+      "navigation.alt": alt === null
         ? new Float64Array(this.profile.fuzzyAltitudeCentresFt.length)
         : reluFuzzy(alt * 3.28084, this.profile.fuzzyAltitudeCentresFt),
-      "location.head": head === null
+      "navigation.head": head === null
         ? new Float64Array(this.profile.fuzzyHeadingSectors)
         : reluFuzzyCyclic(head, this.profile.fuzzyHeadingSectors),
     };
     const vector: number[] = [];
-    for (const id of LOCATION_CHANNELS) {
+    for (const id of NAVIGATION_CHANNELS) {
       for (const value of channels[id]) {
         vector.push(value);
       }
@@ -184,17 +180,17 @@ export class FuzzyLocationTensor {
   }
 }
 
-/** Learned EnergyTensor weights (stored in the unified network CSV). */
-export interface EnergyTensorWeights {
+/** Learned InteroceptiveTensor weights (stored in the unified network CSV). */
+export interface InteroceptiveTensorWeights {
   readonly inputSize: number;
   readonly outputCount: number;
   readonly weights: readonly (readonly number[])[];
   readonly biases: readonly number[];
 }
 
-/** Fuzzy input basis for the learned EnergyTensor: ASI, BANK, VSI, TURNCOORD
+/** Fuzzy input basis for the learned InteroceptiveTensor: ASI, BANK, VSI, TURNCOORD
  *  classes plus ASI x BANK, ASI x TURN, and BANK x TURN interactions. */
-export function energyInputFeatures(
+export function interoceptiveInputFeatures(
   profile: AircraftProfile,
   asi: number | null,
   vsi: number | null,
@@ -243,15 +239,15 @@ export function energyInputFeatures(
   return out;
 }
 
-/** EnergyTensor: CLIMB, DESCEND, STALL, SPINLEFT, SPINRIGHT classes learned
+/** InteroceptiveTensor: CLIMB, DESCEND, STALL, SPINLEFT, SPINRIGHT classes learned
  *  from trained weights. Inputs are fuzzy classes of ASI, VSI, BANK, TURNCOORD
  *  and their interactions. No thresholds are hard-coded here. */
-export class FuzzyEnergyTensor {
+export class FuzzyInteroceptiveTensor {
   constructor(readonly profile: AircraftProfile,
-              readonly weights: EnergyTensorWeights | null = null) {}
+              readonly weights: InteroceptiveTensorWeights | null = null) {}
 
   encode(frame: SensorFrame): FuzzyTensorEncoding {
-    const features = energyInputFeatures(
+    const features = interoceptiveInputFeatures(
       this.profile,
       frameValue(frame, "airspeed"),
       frameValue(frame, "vertical_speed"),
@@ -259,7 +255,7 @@ export class FuzzyEnergyTensor {
       frameValue(frame, "turn_coordinator"),
       frameValue(frame, "sideslip"),
     );
-    const values = new Float64Array(ENERGY_CHANNELS.length);
+    const values = new Float64Array(INTEROCEPTIVE_CHANNELS.length);
     if (this.weights !== null) {
       for (let output = 0; output < values.length; output++) {
         const row = this.weights.weights[output];
@@ -273,8 +269,8 @@ export class FuzzyEnergyTensor {
       }
     }
     const channels: Record<string, Float64Array> = {};
-    for (let index = 0; index < ENERGY_CHANNELS.length; index++) {
-      channels[ENERGY_CHANNELS[index]] = Float64Array.of(values[index]!);
+    for (let index = 0; index < INTEROCEPTIVE_CHANNELS.length; index++) {
+      channels[INTEROCEPTIVE_CHANNELS[index]] = Float64Array.of(values[index]!);
     }
     return { channels, vector: Array.from(values) };
   }
@@ -308,8 +304,8 @@ export class FuzzyControlsTensor {
 
 /** Exact names requested for the unified input tensor set. */
 export {
-  FuzzyFlightTensor as FlightTensor,
-  FuzzyLocationTensor as LocationTensor,
-  FuzzyEnergyTensor as EnergyTensor,
+  FuzzyInertialTensor as InertialTensor,
+  FuzzyNavigationTensor as NavigationTensor,
+  FuzzyInteroceptiveTensor as InteroceptiveTensor,
   FuzzyControlsTensor as ControlsTensor,
 };

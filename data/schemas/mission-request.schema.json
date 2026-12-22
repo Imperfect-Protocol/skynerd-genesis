@@ -14,7 +14,7 @@
       "type": "object",
       "required": ["coordinateFrame"],
       "properties": {
-        "waypointId": { "type": "string" },
+        "skillsId": { "type": "string" },
         "coordinate": {
           "type": "object",
           "required": ["x", "y", "z"],

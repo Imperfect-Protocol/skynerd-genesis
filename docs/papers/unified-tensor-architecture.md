@@ -16,7 +16,7 @@ $$
 \longrightarrow
 \text{Delta}
 \longrightarrow
-\text{Mission}+\text{Waypoint}
+\text{Mission}+\text{Skills}
 \longrightarrow
 \text{Intuition}
 \longrightarrow
@@ -43,8 +43,8 @@ The same learning machine is used in three contexts:
   `Pair: Instructor` and `Pair: AI` modes (`UnifiedMissionBrain`).
 
 The three contexts share the same fuzzy input encoding, the same learned
-EnergyTensor weights, the same DeltaTensor feature construction, the same
-mission/waypoint/execution/intuition structure, the same execution target
+EnergyTensor weights, the same TemporalTensor feature construction, the same
+mission/skills/execution/intuition structure, the same execution target
 normalisation, and the same instructor supervision rules.
 
 ---
@@ -240,9 +240,9 @@ $$
 \text{STEER X},\ \text{STEER Y},\ \text{RUDDER},\ \text{THROTTLE}.
 $$
 
-### 3.2 DeltaTensor
+### 3.2 TemporalTensor
 
-DeltaTensor is not a stored object; it is the feature vector produced by
+TemporalTensor is not a stored object; it is the feature vector produced by
 `FuzzyFeatureBuilder.encode(frame, pattern)`.
 
 Let the concatenated current input classes be
@@ -296,11 +296,11 @@ $$
 
 The mission is selected externally — by the lesson name in the classroom
 or by the scenario selection in the monitor — and selects the mission
-rows/banks of Waypoint, Intuition, and Execution.
+rows/banks of Skills, Intuition, and Execution.
 
-### 3.4 WaypointTensor
+### 3.4 SkillsTensor
 
-WaypointTensor maps a mission and phase index to an element selection:
+SkillsTensor maps a mission and phase index to an element selection:
 
 $$
 (\mathbf{w}_{\text{normal}},\ a_{\text{expected}},
@@ -343,7 +343,7 @@ u=\operatorname{clip}_{[0,1]}
 \mathbf{w}_{\text{intuition}}^{\top}\mathbf{z}_{\text{intuition}}\right).
 $$
 
-The gate blends the normal and emergency waypoint banks:
+The gate blends the normal and emergency skills banks:
 
 $$
 \mathbf{w}_{\text{blended}}
@@ -443,7 +443,7 @@ share the same target definitions and feature ordering.
 
 The resulting weights are serialised in the single combined checkpoint
 `weights/unified-tensor-network.csv` as `energy_weight` and `energy_bias`
-rows, alongside the mission, waypoint, intuition, and execution weights.
+rows, alongside the mission, skills, intuition, and execution weights.
 
 ### 4.3 Why interaction terms are included
 
@@ -466,7 +466,7 @@ turn-coordinator axes available to the learned classifier.
 
 `tools/unified-network-record.mjs` runs the instructor demonstrations for
 all 20 scenarios, pools samples by mission and element, fits the
-ExecutionTensor banks, derives the mission/waypoint/anomaly/emergency
+ExecutionTensor banks, derives the mission/skills/anomaly/emergency
 tables, and fits the IntuitionTensor gate. It also calls the shared
 `trainEnergyWeights(profile)` to fit the EnergyTensor. The result is one
 combined CSV:
@@ -477,7 +477,7 @@ $$
 
 The offline recorder uses:
 
-- `FuzzyFeatureBuilder` for the exact DeltaTensor features;
+- `FuzzyFeatureBuilder` for the exact TemporalTensor features;
 - the shared EnergyTensor weights and teacher labels;
 - `unifiedExecutionTarget(raw, missionName)` for target normalisation;
 - `PatternPolicy.fitLeastSquares` for the linear banks.
@@ -561,7 +561,7 @@ The flight-school phase cursor supplies:
 - body-rate and angle-of-attack readings.
 
 These are not stored in tensors. They are the source of the goal and
-context fuzzy classes in DeltaTensor.
+context fuzzy classes in TemporalTensor.
 
 ### 6.3 Learned checkpoint
 
@@ -569,7 +569,7 @@ context fuzzy classes in DeltaTensor.
 
 - EnergyTensor weights and biases;
 - mission weights;
-- waypoint normal/anomaly/emergency tables;
+- skills normal/anomaly/emergency tables;
 - ExecutionTensor weights and biases per mission/element;
 - IntuitionTensor weights and biases per mission.
 

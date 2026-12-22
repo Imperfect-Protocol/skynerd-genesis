@@ -138,12 +138,12 @@
   servo-applied deltified policy output, and when the AI holds the
   controls those outputs drive the machine.
 
-## Mission → waypoint → execution prototype (turn 180)
+## Mission → skills → execution prototype (turn 180)
 
 - Added `src/app/turn-180-mission.ts`:
   - `MissionTensor.turn180(direction)` outputs signed heading goal delta
     (`±180°`) and bank target, not a lesson selector.
-  - `WaypointTensor` selects one-hot over 8 execution slices
+  - `SkillsTensor` selects one-hot over 8 execution slices
     (`left/right × start/maintain/stop/settle`) from remaining heading
     delta and bank.
   - `stackTurn180ExecutionTensor()` stacks the trained left/right turn
@@ -157,14 +157,14 @@
 
 - `src/app/unified-tensor-view.ts` defines the nine displayed tensors:
   `FlightTensor`, `LocationTensor`, `EnergyTensor`, `ControlsTensor`,
-  `DeltaTensor`, `MissionTensor`, `WaypointTensor`, `IntuitionTensor`,
+  `TemporalTensor`, `MissionTensor`, `SkillsTensor`, `IntuitionTensor`,
   `ExecutionTensor`.
 - Boot dialog brain view (`boot-brain.ts`) now draws those nine cubes
   and their unified synapses; the details table maps pretraining rows
   onto the unified tensor rows. No legacy ten-tensor cubes remain.
 - In-flight AI State table (`astra-monitor.ts` / `main.ts`) now shows
   only the nine unified tensors with live data: fuzzy class
-  percentages per channel, delta summaries, mission one-hot, waypoint
+  percentages per channel, delta summaries, mission one-hot, skills
   normal/emergency elements + expected anomaly, Intuition urgency/gate,
   and Execution X/Y/R/T demands. The arbiter/legacy tensor columns were
   removed from the table.
@@ -182,7 +182,7 @@
 - Added `src/brain/learning/unified-network.ts`: `FuzzyFeatureBuilder`
   builds current class activations, temporal class deltas, goal class
   deltas, and fuzzy context deltas. `UnifiedTensorNetwork` stacks the
-  mission dimension, waypoint element weights, anomaly-expectation
+  mission dimension, skills element weights, anomaly-expectation
   dimension, execution weights, and the always-active Intuition gate in
   one combined checkpoint.
 - `weights/unified-tensor-network.csv` is the one combined weight file
@@ -191,13 +191,13 @@
   `UnifiedMissionBrain` (no lesson-name routing switch).
 - `tools/unified-network-record.mjs` records instructor trajectories and
   runs on-policy self-run rounds per mission, blending/keeping the best
-  execution banks, waypoint/anomaly/emergency weights, and calibrating
+  execution banks, skills/anomaly/emergency weights, and calibrating
   the ReLU Intuition gate so nominal states stay at zero and unexpected
-  stall/spin states activate emergency waypoints.
+  stall/spin states activate emergency skills.
 - Anomaly expectation is a weight dimension: 1 for spin/stall entry
   phases (and comprehensive entry phases), 0 for every other mission.
 - Test: `test/brain-unified-network.test.ts` covers ReLU fuzzy classes,
-  combined CSV loading, mission/waypoint one-hot selection, anomaly
+  combined CSV loading, mission/skills one-hot selection, anomaly
   expectation, Intuition zero gate, and live unified brain routing.
 
 ## Recovery IntuitionTensor (stall / spin)
@@ -209,7 +209,7 @@
   second/survival brain. Recovery is not a mission; the mission goal
   deltas keep running underneath the continuous survival blend.
 - `IntuitionGateTensor` loads `weights/spin-left-intuition-gate.csv`:
-  26 context banks (5 spin-left mission waypoints + 21 lesson phases),
+  26 context banks (5 spin-left mission skills + 21 lesson phases),
   50 inputs (EnergyTensor axes + normalized flight state + mission goal
   deltas), 3 continuous outputs: `expectedAnomaly`, `spinEstablished`,
   `spinCleared`. These gate signals are trained weights, not hard-coded
@@ -223,7 +223,7 @@
   weight. Intentional entry anomalies are ignored; an unwanted
   stall/spin during recovery modifies raw demand (push/add power for
   stall, opposite rudder/unload/idle for spin).
-- `SpinLeftMissionWaypointTensor` encodes fly north -> cause spin ->
+- `SpinLeftMissionSkillsTensor` encodes fly north -> cause spin ->
   recover -> reach 3000 ft -> fly west and advances on the trained
   `spinEstablished` / `spinCleared` outputs. Heading goals are computed
   from the aircraft's actual current heading against absolute NORTH /
@@ -239,7 +239,7 @@
   Retrained `stall_recovery`, `comprehensive` (clamped physical targets
   for boot e2e), and the Intuition gate weights.
 - Tests: `brain-mission-tensors.test.ts` covers trained gate loading,
-  phase and waypoint gate outputs, mission-script transitions, intuition
+  phase and skills gate outputs, mission-script transitions, intuition
   blending, stall recovery staying wings-level without departing into a
   spin, and all three recovery flights completing.
 

@@ -70,7 +70,7 @@ export interface ProfileInput {
   readonly fuzzySpeedErrorCentresMps?: readonly number[];
   readonly fuzzyVsErrorCentresMps?: readonly number[];
   readonly fuzzyIntegralCentres?: readonly number[];
-  // Fuzzy EnergyTensor stall classification: ASI vs BANK-dependent Vstall.
+  // Fuzzy InteroceptiveTensor stall classification: ASI vs BANK-dependent Vstall.
   readonly fuzzyStallSpeed1gMps?: number;
   readonly fuzzyStallSpeedRiskMargin?: number;
   readonly fuzzyStallMinCosBank?: number;

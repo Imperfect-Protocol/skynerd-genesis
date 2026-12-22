@@ -34,10 +34,10 @@ export class UnifiedMissionBrain implements PatternBrain {
               readonly profile: AircraftProfile = DEFAULT_PROFILE,
               readonly map: TensorMap = DEFAULT_TENSOR_MAP) {
     this.builder = new FuzzyFeatureBuilder(profile, {
-      inputSize: network.snapshot.energyInputSize,
-      outputCount: network.snapshot.energyOutputCount,
-      weights: network.snapshot.energyWeights,
-      biases: network.snapshot.energyBiases,
+      inputSize: network.snapshot.interoceptiveInputSize,
+      outputCount: network.snapshot.interoceptiveOutputCount,
+      weights: network.snapshot.interoceptiveWeights,
+      biases: network.snapshot.interoceptiveBiases,
     });
     this.throttleChannel = map.outputs.findIndex(
       (output) => output.channel === "throttle");
@@ -70,15 +70,15 @@ export class UnifiedMissionBrain implements PatternBrain {
     const features = this.builder.encode(frame, pattern);
     this.lastTick = tick;
     this.lastFeatures = features;
-    const waypoint = this.network.waypoint(this.missionIndex, cursor.index);
+    const skills = this.network.skills(this.missionIndex, cursor.index);
     const urgency = this.network.intuition(this.missionIndex,
       this.builder.intuitionBase(features),
-      waypoint.elementWeights, waypoint.expectedAnomaly);
-    const elementWeights = new Float64Array(waypoint.elementWeights.length);
+      skills.elementWeights, skills.expectedAnomaly);
+    const elementWeights = new Float64Array(skills.elementWeights.length);
     for (let index = 0; index < elementWeights.length; index++) {
-      elementWeights[index] = (waypoint.elementWeights[index] ?? 0.0)
+      elementWeights[index] = (skills.elementWeights[index] ?? 0.0)
         * (1.0 - urgency)
-        + (waypoint.emergencyWeights[index] ?? 0.0) * urgency;
+        + (skills.emergencyWeights[index] ?? 0.0) * urgency;
     }
     const normalized = this.network.execution(
       this.missionIndex, features, elementWeights);

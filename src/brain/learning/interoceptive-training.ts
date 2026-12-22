@@ -1,8 +1,8 @@
 /**
- * Shared EnergyTensor teacher labels and training rules.
+ * Shared InteroceptiveTensor teacher labels and training rules.
  *
  * The deterministic conditions below are SUPERVISION ONLY. The runtime
- * EnergyTensor is a tensor whose weights are trained from these labels;
+ * InteroceptiveTensor is a tensor whose weights are trained from these labels;
  * no rule is coded into its inference path.
  *
  * Inputs: ASI, VSI, BANK, TURNCOORD rate + slip/skid ball.
@@ -11,12 +11,12 @@
 import { type AircraftProfile } from "../config/profile.js";
 import { PatternPolicy } from "./pattern-policy.js";
 import {
-  energyInputFeatures, type EnergyTensorWeights,
+  interoceptiveInputFeatures, type InteroceptiveTensorWeights,
 } from "../tensors/fuzzy.js";
 
-export const ENERGY_TRAINING_OUTPUTS = 5;
+export const INTEROCEPTIVE_TRAINING_OUTPUTS = 5;
 
-export interface EnergyTeacherSample {
+export interface InteroceptiveTeacherSample {
   readonly asi: number;
   readonly vsi: number;
   readonly bank: number;
@@ -31,7 +31,7 @@ export interface EnergyTeacherSample {
  *  scales from 0 at VSI 0 to 1 at MIN_VSI (the C172 VSI full-scale).
  *  SPINLEFT/SPINRIGHT scale the same way with the turn coordinator
  *  toward MIN_TURN/MAX_TURN. */
-export function energyTeacherTargets(
+export function interoceptiveTeacherTargets(
   profile: AircraftProfile,
   asi: number,
   vsi: number,
@@ -58,11 +58,11 @@ export function energyTeacherTargets(
   ];
 }
 
-/** The shared EnergyTensor training set. Same grid for offline, pretrain,
+/** The shared InteroceptiveTensor training set. Same grid for offline, pretrain,
  *  and inflight learning. */
-export function energyTrainingSamples(
+export function interoceptiveTrainingSamples(
   profile: AircraftProfile,
-): readonly EnergyTeacherSample[] {
+): readonly InteroceptiveTeacherSample[] {
   const speeds = [
     0, 12, 18, 20, 22, 24, 26, 28, 30, 34, 42, 52, 66,
   ];
@@ -71,7 +71,7 @@ export function energyTrainingSamples(
     -profile.maxVsiMps * 0.5, profile.maxVsiMps * 0.5];
   const turns = profile.fuzzyTurnCentresStdRate.map((v) => v / 3.0);
   const slips = [-0.15, 0, 0.15];
-  const entries: EnergyTeacherSample[] = [];
+  const entries: InteroceptiveTeacherSample[] = [];
   for (const asi of speeds) {
     for (const vsi of vsis) {
       for (const bank of banks) {
@@ -79,9 +79,9 @@ export function energyTrainingSamples(
           for (const slipSkid of slips) {
             entries.push({
               asi, vsi, bank, turnCoord, slipSkid,
-              features: energyInputFeatures(
+              features: interoceptiveInputFeatures(
                 profile, asi, vsi, bank, turnCoord, slipSkid),
-              target: energyTeacherTargets(
+              target: interoceptiveTeacherTargets(
                 profile, asi, vsi, bank, turnCoord, slipSkid),
             });
           }
@@ -92,29 +92,29 @@ export function energyTrainingSamples(
   return entries;
 }
 
-/** Train the EnergyTensor weights with the same least-squares rule used
+/** Train the InteroceptiveTensor weights with the same least-squares rule used
  *  by the offline unified-network trainer. */
-export function trainEnergyWeights(
+export function trainInteroceptiveWeights(
   profile: AircraftProfile,
   ridge: number = 1e-4,
-): EnergyTensorWeights {
-  const entries = energyTrainingSamples(profile);
+): InteroceptiveTensorWeights {
+  const entries = interoceptiveTrainingSamples(profile);
   const inputSize = entries[0]?.features.length ?? 0;
   const policy = new PatternPolicy(
-    inputSize, ENERGY_TRAINING_OUTPUTS, 1, 7717);
+    inputSize, INTEROCEPTIVE_TRAINING_OUTPUTS, 1, 7717);
   policy.fitLeastSquares(entries.map((entry) => ({
     features: entry.features,
     elementId: 0,
     target: entry.target,
   })), ridge);
   const snap = policy.snapshot();
-  const weights = Array.from({ length: ENERGY_TRAINING_OUTPUTS }, (_, output) =>
+  const weights = Array.from({ length: INTEROCEPTIVE_TRAINING_OUTPUTS }, (_, output) =>
     Array.from(snap.weights[0].slice(output * inputSize,
       (output + 1) * inputSize)));
   const biases = Array.from(snap.biases[0]);
   return {
     inputSize,
-    outputCount: ENERGY_TRAINING_OUTPUTS,
+    outputCount: INTEROCEPTIVE_TRAINING_OUTPUTS,
     weights,
     biases,
   };

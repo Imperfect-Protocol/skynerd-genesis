@@ -34,7 +34,7 @@
     "train:spin_recovery_left": "npm run build:node && node tools/unified-network-record.mjs spin_recovery_left",
     "train:spin_recovery_right": "npm run build:node && node tools/unified-network-record.mjs spin_recovery_right",
     "train:comprehensive": "npm run build:node && node tools/unified-network-record.mjs comprehensive",
-    "train:energy": "npm run build:node && node tools/weights-tool.mjs energy",
+    "train:interoceptive": "npm run build:node && node tools/weights-tool.mjs interoceptive",
     "train:inspect": "npm run build:node && node tools/weights-tool.mjs inspect",
     "train:verify": "npm run build:node && node tools/weights-tool.mjs verify",
     "train:backup": "node tools/weights-tool.mjs backup"

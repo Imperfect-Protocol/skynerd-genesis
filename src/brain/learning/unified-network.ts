@@ -1,10 +1,10 @@
 /**
- * Unified mission -> waypoint -> execution -> intuition tensor network.
+ * Unified mission -> skills -> execution -> intuition tensor network.
  *
- * One combined network structure stores every mission's waypoint weights,
+ * One combined network structure stores every mission's skills weights,
  * one shared per-element ExecutionTensor, and the always-active
  * IntuitionTensor gate in a single CSV checkpoint. Mission selection is a
- * one-hot weight vector over the stacked mission dimension; waypoint
+ * one-hot weight vector over the stacked mission dimension; skills
  * selection is a weight vector over the shared element axis; anomaly
  * expectation is another weight dimension (0 = normal, 1 = expected).
  */
@@ -12,9 +12,9 @@ import { type AircraftProfile } from "../config/profile.js";
 import { type SensorFrame } from "../adapters/sensor-frame.js";
 import { type ElementPattern } from "../../learning/school.js";
 import {
-  ENERGY_CHANNELS, FuzzyControlsTensor, FuzzyEnergyTensor,
-  FuzzyFlightTensor, FuzzyLocationTensor, reluFuzzy, reluFuzzyCyclic,
-  type EnergyTensorWeights,
+  INTEROCEPTIVE_CHANNELS, FuzzyControlsTensor, FuzzyInteroceptiveTensor,
+  FuzzyInertialTensor, FuzzyNavigationTensor, reluFuzzy, reluFuzzyCyclic,
+  type InteroceptiveTensorWeights,
 } from "../tensors/fuzzy.js";
 
 export const UNIFIED_NETWORK_VERSION = "unified-network/1";
@@ -27,18 +27,18 @@ export interface UnifiedNetworkSnapshot {
   readonly featureCount: number;
   readonly outputCount: number;
   readonly intuitionInputSize: number;
-  readonly energyInputSize: number;
-  readonly energyOutputCount: number;
-  readonly energyWeights: readonly (readonly number[])[];
-  readonly energyBiases: readonly number[];
+  readonly interoceptiveInputSize: number;
+  readonly interoceptiveOutputCount: number;
+  readonly interoceptiveWeights: readonly (readonly number[])[];
+  readonly interoceptiveBiases: readonly number[];
   readonly executionWeights: readonly (
     readonly (readonly (readonly number[])[] | null)[])[];
   readonly executionBiases: readonly (
     readonly (readonly number[] | null)[])[];
   readonly missionWeights: readonly (readonly number[])[];
-  readonly waypointElements: readonly (readonly (readonly number[])[])[];
-  readonly waypointExpectedAnomaly: readonly (readonly number[])[];
-  readonly waypointEmergency: readonly (readonly number[])[];
+  readonly skillsElements: readonly (readonly (readonly number[])[])[];
+  readonly skillsExpectedAnomaly: readonly (readonly number[])[];
+  readonly skillsEmergency: readonly (readonly number[])[];
   readonly intuitionWeights: readonly (readonly number[])[];
   readonly intuitionBiases: readonly number[];
 }
@@ -52,9 +52,9 @@ function frameValue(frame: SensorFrame, name: string): number | null {
 /** Fuzzy class feature builder: current classes + temporal class delta +
  *  goal class delta. No exact physical value is exposed to the network. */
 export class FuzzyFeatureBuilder {
-  private readonly flight: FuzzyFlightTensor;
-  private readonly location: FuzzyLocationTensor;
-  private readonly energy: FuzzyEnergyTensor;
+  private readonly inertial: FuzzyInertialTensor;
+  private readonly navigation: FuzzyNavigationTensor;
+  private readonly interoceptive: FuzzyInteroceptiveTensor;
   private readonly controls: FuzzyControlsTensor;
   private previous: number[] | null = null;
   readonly currentSize: number;
@@ -63,30 +63,30 @@ export class FuzzyFeatureBuilder {
   readonly contextSize: number;
   readonly featureCount: number;
   readonly intuitionBaseSize: number;
-  private readonly flightSize: number;
-  private readonly locationSize: number;
-  private readonly energySize: number;
+  private readonly inertialSize: number;
+  private readonly navigationSize: number;
+  private readonly interoceptiveSize: number;
   private readonly controlsSize: number;
   private readonly internalStart: number;
 
   constructor(readonly profile: AircraftProfile,
-              energyWeights: EnergyTensorWeights | null = null) {
-    this.flight = new FuzzyFlightTensor(profile);
-    this.location = new FuzzyLocationTensor(profile);
-    this.energy = new FuzzyEnergyTensor(profile, energyWeights);
+              interoceptiveWeights: InteroceptiveTensorWeights | null = null) {
+    this.inertial = new FuzzyInertialTensor(profile);
+    this.navigation = new FuzzyNavigationTensor(profile);
+    this.interoceptive = new FuzzyInteroceptiveTensor(profile, interoceptiveWeights);
     this.controls = new FuzzyControlsTensor(profile);
-    this.flightSize = profile.fuzzySpeedCentresMps.length
+    this.inertialSize = profile.fuzzySpeedCentresMps.length
       + profile.fuzzyVerticalSpeedCentresMps.length
-      + profile.fuzzyHeadingSectors + profile.fuzzyPitchCentresRad.length
+      + profile.fuzzyPitchCentresRad.length
       + profile.fuzzyBankCentresRad.length
       + profile.fuzzyTurnCentresStdRate.length;
-    this.locationSize = profile.fuzzyAltitudeCentresFt.length
+    this.navigationSize = profile.fuzzyAltitudeCentresFt.length
       + profile.fuzzyHeadingSectors;
-    this.energySize = ENERGY_CHANNELS.length;
+    this.interoceptiveSize = INTEROCEPTIVE_CHANNELS.length;
     this.controlsSize = profile.fuzzyControlSurfaceCentres.length * 3
       + profile.fuzzyThrottleCentres.length;
-    this.currentSize = this.flightSize + this.locationSize
-      + this.energySize + this.controlsSize;
+    this.currentSize = this.inertialSize + this.navigationSize
+      + this.interoceptiveSize + this.controlsSize;
     this.internalDeltaSize = this.currentSize;
     this.internalStart = this.currentSize;
     this.goalDeltaSize = profile.fuzzySpeedCentresMps.length
@@ -101,13 +101,13 @@ export class FuzzyFeatureBuilder {
       + profile.fuzzyIntegralCentres.length + 1;
     this.featureCount = this.currentSize + this.internalDeltaSize
       + this.goalDeltaSize + this.contextSize;
-    this.intuitionBaseSize = this.flightSize + this.energySize
-      + this.controlsSize + this.flightSize + this.energySize
+    this.intuitionBaseSize = this.inertialSize + this.interoceptiveSize
+      + this.controlsSize + this.inertialSize + this.interoceptiveSize
       + this.controlsSize;
   }
 
-  /** Compact anomaly-relevant slice for the Intuition gate: Flight +
-   *  Energy + Controls current classes and their temporal deltas. */
+  /** Compact anomaly-relevant slice for the Intuition gate: Inertial +
+   *  Interoceptive + Controls current classes and their temporal deltas. */
   intuitionBase(features: readonly number[]): number[] {
     const slice = (start: number, length: number): number[] => {
       const out = new Array<number>(length).fill(0.0);
@@ -116,19 +116,19 @@ export class FuzzyFeatureBuilder {
       }
       return out;
     };
-    const flight = slice(0, this.flightSize);
-    const energy = slice(this.flightSize + this.locationSize,
-      this.energySize);
-    const controls = slice(this.flightSize + this.locationSize
-      + this.energySize, this.controlsSize);
-    const deltaFlight = slice(this.internalStart, this.flightSize);
-    const deltaEnergy = slice(this.internalStart + this.flightSize
-      + this.locationSize, this.energySize);
-    const deltaControls = slice(this.internalStart + this.flightSize
-      + this.locationSize + this.energySize, this.controlsSize);
+    const inertial = slice(0, this.inertialSize);
+    const interoceptive = slice(this.inertialSize + this.navigationSize,
+      this.interoceptiveSize);
+    const controls = slice(this.inertialSize + this.navigationSize
+      + this.interoceptiveSize, this.controlsSize);
+    const deltaInertial = slice(this.internalStart, this.inertialSize);
+    const deltaInteroceptive = slice(this.internalStart + this.inertialSize
+      + this.navigationSize, this.interoceptiveSize);
+    const deltaControls = slice(this.internalStart + this.inertialSize
+      + this.navigationSize + this.interoceptiveSize, this.controlsSize);
     return [
-      ...flight, ...energy, ...controls,
-      ...deltaFlight, ...deltaEnergy, ...deltaControls,
+      ...inertial, ...interoceptive, ...controls,
+      ...deltaInertial, ...deltaInteroceptive, ...deltaControls,
     ];
   }
 
@@ -137,12 +137,12 @@ export class FuzzyFeatureBuilder {
   }
 
   encode(frame: SensorFrame, pattern: ElementPattern): number[] {
-    const flight = this.flight.encode(frame);
-    const location = this.location.encode(frame);
-    const energy = this.energy.encode(frame);
+    const inertial = this.inertial.encode(frame);
+    const navigation = this.navigation.encode(frame);
+    const interoceptive = this.interoceptive.encode(frame);
     const controls = this.controls.encode(frame);
     const current = [
-      ...flight.vector, ...location.vector, ...energy.vector,
+      ...inertial.vector, ...navigation.vector, ...interoceptive.vector,
       ...controls.vector,
     ];
     const internalDelta = current.map((value, index) =>
@@ -173,15 +173,15 @@ export class FuzzyFeatureBuilder {
       : pitch + pattern.pitchError;
     const targetBank = pattern.bankError === null ? bank
       : bank + pattern.bankError;
-    addGoal(flight.channels["flight.asi"]!,
+    addGoal(inertial.channels["inertial.asi"]!,
       reluFuzzy(targetSpeed, this.profile.fuzzySpeedCentresMps));
-    addGoal(flight.channels["flight.vsi"]!,
+    addGoal(inertial.channels["inertial.vsi"]!,
       reluFuzzy(targetVsi, this.profile.fuzzyVerticalSpeedCentresMps));
-    addGoal(flight.channels["flight.head"]!,
+    addGoal(navigation.channels["navigation.head"]!,
       reluFuzzyCyclic(targetHeading, this.profile.fuzzyHeadingSectors));
-    addGoal(flight.channels["flight.pitch"]!,
+    addGoal(inertial.channels["inertial.pitch"]!,
       reluFuzzy(targetPitch, this.profile.fuzzyPitchCentresRad));
-    addGoal(flight.channels["flight.bank"]!,
+    addGoal(inertial.channels["inertial.bank"]!,
       reluFuzzy(targetBank, this.profile.fuzzyBankCentresRad));
     addGoal(controls.channels["controls.throttle"]!,
       reluFuzzy(pattern.throttleBase, this.profile.fuzzyThrottleCentres));
@@ -215,7 +215,7 @@ export class FuzzyFeatureBuilder {
   }
 }
 
-export interface WaypointSelection {
+export interface SkillsSelection {
   readonly elementWeights: Float64Array;
   readonly expectedAnomaly: number;
   readonly emergencyWeights: Float64Array;
@@ -271,20 +271,20 @@ export class UnifiedTensorNetwork {
     return out;
   }
 
-  waypoint(missionIndex: number, phaseIndex: number): WaypointSelection {
+  skills(missionIndex: number, phaseIndex: number): SkillsSelection {
     const elementCount = this.snapshot.elementNames.length;
     const normal = new Float64Array(elementCount);
     const emergency = new Float64Array(elementCount);
-    const phaseRows = this.snapshot.waypointElements[missionIndex];
+    const phaseRows = this.snapshot.skillsElements[missionIndex];
     const row = phaseRows?.[phaseIndex];
     if (row !== undefined) {
       normal.set(row);
     }
-    const emergencyRow = this.snapshot.waypointEmergency[missionIndex];
+    const emergencyRow = this.snapshot.skillsEmergency[missionIndex];
     if (emergencyRow !== undefined) {
       emergency.set(emergencyRow);
     }
-    const anomaly = this.snapshot.waypointExpectedAnomaly[missionIndex]?.[
+    const anomaly = this.snapshot.skillsExpectedAnomaly[missionIndex]?.[
       phaseIndex] ?? 0.0;
     return {
       elementWeights: normal,
@@ -421,8 +421,8 @@ export function serializeUnifiedNetworkCsv(
     `# featureCount=${snapshot.featureCount}`,
     `# outputCount=${snapshot.outputCount}`,
     `# intuitionInputSize=${snapshot.intuitionInputSize}`,
-    `# energyInputSize=${snapshot.energyInputSize}`,
-    `# energyOutputCount=${snapshot.energyOutputCount}`,
+    `# interoceptiveInputSize=${snapshot.interoceptiveInputSize}`,
+    `# interoceptiveOutputCount=${snapshot.interoceptiveOutputCount}`,
   ];
   snapshot.missionNames.forEach((name, index) => {
     lines.push(`# mission.${index}=${name}`);
@@ -440,34 +440,34 @@ export function serializeUnifiedNetworkCsv(
     lines.push(`${section},${mission},${phase},${element},${output},`
       + `${index},${numberText(value)}`);
   };
-  snapshot.energyWeights.forEach((weightsRow, output) => {
+  snapshot.interoceptiveWeights.forEach((weightsRow, output) => {
     weightsRow.forEach((value, index) => {
-      row("energy_weight", output, 0, 0, 0, index, value);
+      row("interoceptive_weight", output, 0, 0, 0, index, value);
     });
   });
-  snapshot.energyBiases.forEach((value, output) => {
-    row("energy_bias", output, 0, 0, 0, 0, value);
+  snapshot.interoceptiveBiases.forEach((value, output) => {
+    row("interoceptive_bias", output, 0, 0, 0, 0, value);
   });
   snapshot.missionWeights.forEach((row, mission) => {
     row.forEach((value, index) => {
       lines.push(`mission,${mission},0,0,0,${index},${numberText(value)}`);
     });
   });
-  snapshot.waypointElements.forEach((phases, mission) => {
+  snapshot.skillsElements.forEach((phases, mission) => {
     phases.forEach((elements, phase) => {
       elements.forEach((value, element) => {
-        row("waypoint_element", mission, phase, element, 0, 0, value);
+        row("skills_element", mission, phase, element, 0, 0, value);
       });
     });
   });
-  snapshot.waypointExpectedAnomaly.forEach((phases, mission) => {
+  snapshot.skillsExpectedAnomaly.forEach((phases, mission) => {
     phases.forEach((value, phase) => {
-      row("waypoint_anomaly", mission, phase, 0, 0, 0, value);
+      row("skills_anomaly", mission, phase, 0, 0, 0, value);
     });
   });
-  snapshot.waypointEmergency.forEach((elements, mission) => {
+  snapshot.skillsEmergency.forEach((elements, mission) => {
     elements.forEach((value, element) => {
-      row("waypoint_emergency", mission, 0, element, 0, 0, value);
+      row("skills_emergency", mission, 0, element, 0, 0, value);
     });
   });
   snapshot.executionWeights.forEach((missionElements, mission) => {
@@ -547,10 +547,10 @@ export function parseUnifiedNetworkCsv(text: string):
   const outputCount = parseInteger(meta.get("outputCount") ?? "", "outputCount");
   const intuitionInputSize = parseInteger(
     meta.get("intuitionInputSize") ?? "", "intuitionInputSize");
-  const energyInputSize = parseInteger(
-    meta.get("energyInputSize") ?? "0", "energyInputSize");
-  const energyOutputCount = parseInteger(
-    meta.get("energyOutputCount") ?? "0", "energyOutputCount");
+  const interoceptiveInputSize = parseInteger(
+    meta.get("interoceptiveInputSize") ?? "0", "interoceptiveInputSize");
+  const interoceptiveOutputCount = parseInteger(
+    meta.get("interoceptiveOutputCount") ?? "0", "interoceptiveOutputCount");
   const missionNames = Array.from({ length: missionCount }, (_, index) =>
     meta.get(`mission.${index}`) ?? "");
   const elementNames = Array.from({ length: elementCount }, (_, index) =>
@@ -563,19 +563,19 @@ export function parseUnifiedNetworkCsv(text: string):
     { length: missionCount }, () => new Array(elementCount).fill(null));
   const missionWeights = Array.from({ length: missionCount }, () =>
     new Array<number>(missionCount).fill(0.0));
-  const waypointElements = Array.from({ length: missionCount }, (_, mission) =>
+  const skillsElements = Array.from({ length: missionCount }, (_, mission) =>
     Array.from({ length: phaseCounts[mission] }, () =>
       new Array<number>(elementCount).fill(0.0)));
-  const waypointExpectedAnomaly = Array.from({ length: missionCount }, (_, mission) =>
+  const skillsExpectedAnomaly = Array.from({ length: missionCount }, (_, mission) =>
     new Array<number>(phaseCounts[mission]).fill(0.0));
-  const waypointEmergency = Array.from({ length: missionCount }, () =>
+  const skillsEmergency = Array.from({ length: missionCount }, () =>
     new Array<number>(elementCount).fill(0.0));
   const intuitionWeights = Array.from({ length: missionCount }, () =>
     new Array<number>(intuitionInputSize).fill(0.0));
   const intuitionBiases = new Array<number>(missionCount).fill(0.0);
-  const energyWeights = Array.from({ length: energyOutputCount }, () =>
-    new Array<number>(energyInputSize).fill(0.0));
-  const energyBiases = new Array<number>(energyOutputCount).fill(0.0);
+  const interoceptiveWeights = Array.from({ length: interoceptiveOutputCount }, () =>
+    new Array<number>(interoceptiveInputSize).fill(0.0));
+  const interoceptiveBiases = new Array<number>(interoceptiveOutputCount).fill(0.0);
   for (const line of rows) {
     const fields = line.split(",");
     if (fields.length !== 7) {
@@ -591,37 +591,37 @@ export function parseUnifiedNetworkCsv(text: string):
     if (!Number.isFinite(value)) {
       throw new Error("unified-network-csv: non-finite value");
     }
-    if (section === "energy_weight") {
-      if (mission >= energyOutputCount || index >= energyInputSize) {
-        throw new Error("unified-network-csv: energy weight out of bounds");
+    if (section === "interoceptive_weight") {
+      if (mission >= interoceptiveOutputCount || index >= interoceptiveInputSize) {
+        throw new Error("unified-network-csv: interoceptive weight out of bounds");
       }
-      energyWeights[mission][index] = value;
-    } else if (section === "energy_bias") {
-      if (mission >= energyOutputCount) {
-        throw new Error("unified-network-csv: energy bias out of bounds");
+      interoceptiveWeights[mission][index] = value;
+    } else if (section === "interoceptive_bias") {
+      if (mission >= interoceptiveOutputCount) {
+        throw new Error("unified-network-csv: interoceptive bias out of bounds");
       }
-      energyBiases[mission] = value;
+      interoceptiveBiases[mission] = value;
     } else if (section === "mission") {
       if (mission >= missionCount || index >= missionCount) {
         throw new Error("unified-network-csv: mission row out of bounds");
       }
       missionWeights[mission][index] = value;
-    } else if (section === "waypoint_element") {
+    } else if (section === "skills_element") {
       if (mission >= missionCount || phase >= phaseCounts[mission]
           || element >= elementCount) {
-        throw new Error("unified-network-csv: waypoint row out of bounds");
+        throw new Error("unified-network-csv: skills row out of bounds");
       }
-      waypointElements[mission][phase][element] = value;
-    } else if (section === "waypoint_anomaly") {
+      skillsElements[mission][phase][element] = value;
+    } else if (section === "skills_anomaly") {
       if (mission >= missionCount || phase >= phaseCounts[mission]) {
         throw new Error("unified-network-csv: anomaly row out of bounds");
       }
-      waypointExpectedAnomaly[mission][phase] = value;
-    } else if (section === "waypoint_emergency") {
+      skillsExpectedAnomaly[mission][phase] = value;
+    } else if (section === "skills_emergency") {
       if (mission >= missionCount || element >= elementCount) {
         throw new Error("unified-network-csv: emergency row out of bounds");
       }
-      waypointEmergency[mission][element] = value;
+      skillsEmergency[mission][element] = value;
     } else if (section === "execution_weight") {
       if (mission >= missionCount || element >= elementCount
           || output >= outputCount || index >= featureCount) {
@@ -665,16 +665,16 @@ export function parseUnifiedNetworkCsv(text: string):
     featureCount,
     outputCount,
     intuitionInputSize,
-    energyInputSize,
-    energyOutputCount,
-    energyWeights,
-    energyBiases,
+    interoceptiveInputSize,
+    interoceptiveOutputCount,
+    interoceptiveWeights,
+    interoceptiveBiases,
     executionWeights,
     executionBiases,
     missionWeights,
-    waypointElements,
-    waypointExpectedAnomaly,
-    waypointEmergency,
+    skillsElements,
+    skillsExpectedAnomaly,
+    skillsEmergency,
     intuitionWeights,
     intuitionBiases,
   };

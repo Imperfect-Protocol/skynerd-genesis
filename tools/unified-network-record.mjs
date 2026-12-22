@@ -1,7 +1,7 @@
-/** Train the one unified mission/waypoint/execution/intuition network.
+/** Train the one unified mission/skills/execution/intuition network.
  *
  * All instructor demonstrations are pooled by element for the shared
- * ExecutionTensor. Mission/waypoint/anomaly weights are derived from the
+ * ExecutionTensor. Mission/skills/anomaly weights are derived from the
  * demonstrated phase sequences, and the always-active Intuition gate is
  * trained from unexpected stall/spin states. On-policy self-run rounds
  * add the brain's own states with the instructor's expected raw controls
@@ -21,10 +21,9 @@ const {
 } = await import("../build/src/brain/learning/unified-network.js");
 const { PatternPolicy } = await import("../build/src/brain/learning/pattern-policy.js");
 const { ImpulseServo } = await import("../build/src/brain/learning/impulse-servo.js");
-const { makeSchool } = await import("../build/src/app/boot-curriculum.js");
 const {
-  ELEMENT_VOCABULARY, InstructorTwin, SCHOOL_DT, SYLLABUS, elementIdOf,
-  startCommandsFor, stepMachine,
+  ELEMENT_VOCABULARY, FlightSchool, InstructorTwin, SCHOOL_DT, SYLLABUS,
+  elementIdOf, startCommandsFor, stepMachine,
 } = await import("../build/src/learning/school.js");
 const { PhaseCursor } = await import("../build/src/learning/school.js");
 const {
@@ -37,9 +36,9 @@ const { Vec3 } = await import("../build/src/core/vec.js");
 const { NumpyPcg64 } = await import("../build/src/core/rng.js");
 const { Aircraft } = await import("../build/src/physics/aircraft.js");
 const { observeAircraft } = await import("../build/src/brain/adapters/simulator-adapter.js");
-const { episodeId, frameId, axisId } = await import("../build/src/brain/core/ids.js");
-const { EnergyTensor } = await import("../build/src/brain/tensors/energy.js");
-const { trainEnergyWeights } = await import("../build/src/brain/learning/energy-training.js");
+const { episodeId, frameId } = await import("../build/src/brain/core/ids.js");
+const { FuzzyInteroceptiveTensor } = await import("../build/src/brain/tensors/fuzzy.js");
+const { trainInteroceptiveWeights } = await import("../build/src/brain/learning/interoceptive-training.js");
 const { DEFAULT_PROFILE } = await import("../build/src/brain/config/profile.js");
 const { DEFAULT_TENSOR_MAP } = await import("../build/src/brain/tensors/tensor-map.js");
 const { unifiedExecutionTarget } = await import("../build/src/brain/learning/unified-training-rules.js");
@@ -112,13 +111,13 @@ function anomalyActiveFor(lessonName, phaseName, stallDominant, rateR) {
   return stallAnomaly || spinAnomaly;
 }
 
-const school = makeSchool();
+const school = new FlightSchool(new FlightInstruments(TRIM_SPEED));
 const lessonNames = [...school.lessons.keys()];
 const missionNames = [...lessonNames, SPIN_LEFT_MISSION, DRONE_ATTACK_MISSION];
 const elementNames = [...ELEMENT_VOCABULARY];
 const elementCount = elementNames.length;
-const energyWeights = trainEnergyWeights(DEFAULT_PROFILE);
-const builder = new FuzzyFeatureBuilder(DEFAULT_PROFILE, energyWeights);
+const interoceptiveWeights = trainInteroceptiveWeights(DEFAULT_PROFILE);
+const builder = new FuzzyFeatureBuilder(DEFAULT_PROFILE, interoceptiveWeights);
 const missionCount = missionNames.length;
 const featureCount = builder.featureCount;
 const outputCount = DEFAULT_TENSOR_MAP.outputs.length;
@@ -134,7 +133,7 @@ for (const lessonName of lessonNames) {
     throw new Error(`unknown lesson ${lessonName}`);
   }
   const twin = new InstructorTwin(lesson);
-  const energy = new EnergyTensor(DEFAULT_PROFILE);
+  const energy = new FuzzyInteroceptiveTensor(DEFAULT_PROFILE, interoceptiveWeights);
   builder.reset();
   const spinLesson = lessonName.includes("spin")
     || lessonName === "comprehensive";
@@ -152,11 +151,9 @@ for (const lessonName of lessonNames) {
     const readings = twin.cursor.readings(twin.aircraft.body);
     const pattern = phase.pattern(readings, twin.cursor);
     const features = builder.encode(frame, pattern);
-    const energyFrame = energy.observe(frame,
-      frameId(`unified-${lessonName}-${tick}:energy`));
-    const stall = energyFrame.activation(axisId("StallMargin"));
-    const stallDominant = stall.valid && !stall.isUnknown()
-      ? stall.dominant : -1;
+    const energyFrame = energy.encode(frame);
+    const stallValue = energyFrame.channels["interoceptive.stall"]?.[0] ?? 0;
+    const stallDominant = stallValue >= 0.5 ? 5 : -1;
     const expectedAnomaly = anomalyExpectedFor(lessonName, phase.name);
     const urgencyTarget = recoveryMission && expectedAnomaly < 0.5
       && anomalyActiveFor(lessonName, phase.name, stallDominant,
@@ -196,7 +193,7 @@ if ((ONLY_LESSON === null || ONLY_LESSON === DRONE_ATTACK_MISSION)
     && (SELF_RUN_LESSONS === null
       || SELF_RUN_LESSONS.includes(DRONE_ATTACK_MISSION))) {
   const mission = missionNames.indexOf(DRONE_ATTACK_MISSION);
-  const attackBuilder = new FuzzyFeatureBuilder(DEFAULT_PROFILE, energyWeights);
+  const attackBuilder = new FuzzyFeatureBuilder(DEFAULT_PROFILE, interoceptiveWeights);
   const instruments = new FlightInstruments(TRIM_SPEED);
   let maxTicks = 0;
   for (const flankSign of [-1.0, 1.0]) {
@@ -209,7 +206,7 @@ if ((ONLY_LESSON === null || ONLY_LESSON === DRONE_ATTACK_MISSION)
       mode: "instructor",
     });
     attackBuilder.reset();
-    const energy = new EnergyTensor(DEFAULT_PROFILE);
+    const energy = new FuzzyInteroceptiveTensor(DEFAULT_PROFILE, interoceptiveWeights);
     let tick = 0;
     let count = 0;
     while (!flight.missionFinished && tick < 80000) {
@@ -219,11 +216,9 @@ if ((ONLY_LESSON === null || ONLY_LESSON === DRONE_ATTACK_MISSION)
         tick, SCHOOL_DT, { syntheticAerodynamicChannels: true });
       const features = attackBuilder.encode(frame, flight.phasePattern);
       const rawControls = Array.from(flight.rawTargets);
-      const energyFrame = energy.observe(frame,
-        frameId(`unified-${DRONE_ATTACK_MISSION}-${flankSign}-${tick}:energy`));
-      const stall = energyFrame.activation(axisId("StallMargin"));
-      const stallDominant = stall.valid && !stall.isUnknown()
-        ? stall.dominant : -1;
+      const energyFrame = energy.encode(frame);
+      const stallValue = energyFrame.channels["interoceptive.stall"]?.[0] ?? 0;
+      const stallDominant = stallValue >= 0.5 ? 5 : -1;
       const phaseName = flight.phaseName;
       const expectedAnomaly = anomalyExpectedFor(
         DRONE_ATTACK_MISSION, phaseName);
@@ -276,7 +271,7 @@ const phaseCounts = missionNames.map((name) => {
 const missionWeights = Array.from({ length: missionCount }, (_, mission) =>
   Array.from({ length: missionCount }, (_, column) =>
     mission === column ? 1.0 : 0.0));
-const waypointElements = missionNames.map((name, mission) =>
+const skillsElements = missionNames.map((name, mission) =>
   Array.from({ length: phaseCounts[mission] }, (_, phaseIndex) => {
     const row = new Array(elementCount).fill(0.0);
     if (name === SPIN_LEFT_MISSION) {
@@ -295,7 +290,7 @@ const waypointElements = missionNames.map((name, mission) =>
     }
     return row;
   }));
-const waypointExpectedAnomaly = missionNames.map((name, mission) =>
+const skillsExpectedAnomaly = missionNames.map((name, mission) =>
   Array.from({ length: phaseCounts[mission] }, (_, phaseIndex) => {
     if (name === SPIN_LEFT_MISSION) {
       return SPIN_LEFT_PHASES[phaseIndex].expectedAnomaly;
@@ -315,7 +310,7 @@ const globalEmergencyTotal = globalEmergencyCounts.reduce(
   (sum, value) => sum + value, 0);
 const globalEmergency = globalEmergencyCounts.map((count) =>
   globalEmergencyTotal > 0 ? count / globalEmergencyTotal : 0.0);
-const waypointEmergency = missionNames.map((name) => {
+const skillsEmergency = missionNames.map((name) => {
   if (name === SPIN_LEFT_MISSION) {
     return [...globalEmergency];
   }
@@ -350,16 +345,16 @@ function buildSnapshot(executionData, intuitionPolicy) {
     featureCount,
     outputCount,
     intuitionInputSize,
-    energyInputSize: energyWeights.inputSize,
-    energyOutputCount: energyWeights.outputCount,
-    energyWeights: energyWeights.weights,
-    energyBiases: energyWeights.biases,
+    interoceptiveInputSize: interoceptiveWeights.inputSize,
+    interoceptiveOutputCount: interoceptiveWeights.outputCount,
+    interoceptiveWeights: interoceptiveWeights.weights,
+    interoceptiveBiases: interoceptiveWeights.biases,
     executionWeights: executionData.weights,
     executionBiases: executionData.biases,
     missionWeights,
-    waypointElements,
-    waypointExpectedAnomaly,
-    waypointEmergency,
+    skillsElements,
+    skillsExpectedAnomaly,
+    skillsEmergency,
     intuitionWeights: intuitionSnapshot.weights,
     intuitionBiases: intuitionSnapshot.biases.map((row) => row[0]),
   };
@@ -476,7 +471,7 @@ function runMissionSelf(lessonName, mission, network, collect) {
   const aircraft = new Aircraft(lesson.spawn());
   const cursor = new PhaseCursor(lesson.phases, aircraft.body);
   const twin = new InstructorTwin(lesson);
-  const runBuilder = new FuzzyFeatureBuilder(DEFAULT_PROFILE, energyWeights);
+  const runBuilder = new FuzzyFeatureBuilder(DEFAULT_PROFILE, interoceptiveWeights);
   const servo = new ImpulseServo({
     limits: DEFAULT_TENSOR_MAP.outputs.map((output, channel) =>
       output.limit ?? SURFACE_LIMITS[channel]),
@@ -506,7 +501,7 @@ function runMissionSelf(lessonName, mission, network, collect) {
     const phase = cursor.current;
     const pattern = phase.pattern(readings, cursor);
     const features = runBuilder.encode(frame, pattern);
-    const wp = network.waypoint(mission, cursor.index);
+    const wp = network.skills(mission, cursor.index);
     const urgency = network.intuition(mission,
       runBuilder.intuitionBase(features), wp.elementWeights,
       wp.expectedAnomaly);

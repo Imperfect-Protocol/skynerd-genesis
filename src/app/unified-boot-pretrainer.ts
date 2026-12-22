@@ -15,9 +15,36 @@ import {
 import { makeUnifiedLessonPatternBrain } from "./unified-brain.js";
 import { PretrainedBrain } from "../brain/learning/pretrained-brain.js";
 import { UNIFIED_TENSOR_SPECS } from "./unified-tensor-view.js";
-import type {
-  BootPretrainProgress, BootPretrainRow,
-} from "./boot-pretrain.js";
+
+export type BootRowStatus = "training" | "idle" | "done";
+
+export interface BootPretrainRow {
+  readonly group: number;
+  readonly groupLabel: string;
+  readonly kind: "tensor" | "lesson";
+  readonly label: string;
+  readonly iteration: number;
+  readonly target: number;
+  /** Current sample within the active epoch/pass, and its total. */
+  readonly sample: number;
+  readonly samples: number;
+  readonly accuracy: number | null;
+  readonly status: BootRowStatus;
+  /** Optional tensor-map detail (role / rank / dimensions). */
+  readonly detail?: string;
+}
+
+export interface BootPretrainProgress {
+  readonly rows: readonly BootPretrainRow[];
+  /** Mean accuracy over all scenario rows; uncomputed rows count as 0. */
+  readonly totalAccuracy: number;
+  /** The bar shows `totalAccuracy`: 100% only when every row is 100%. */
+  readonly fraction: number;
+  readonly done: boolean;
+  readonly lessonIterations: number;
+  /** Per-tensor cube fill (0..1). */
+  readonly activity: Readonly<Record<string, number>>;
+}
 
 interface LessonState {
   readonly name: string;

@@ -33,9 +33,9 @@ export const axisRefId = (id: string): AxisRefId => id as AxisRefId;
 
 /** Canonical tensor identifiers of the Astra architecture. */
 export const TENSOR_IDS = {
-  location: tensorId("LocationTensor"),
-  flight: tensorId("FlightTensor"),
-  energy: tensorId("EnergyTensor"),
+  location: tensorId("NavigationTensor"),
+  flight: tensorId("InertialTensor"),
+  energy: tensorId("InteroceptiveTensor"),
   controls: tensorId("ControlsTensor"),
   maneuver: tensorId("ManeuverTensor"),
   mission: tensorId("MissionTensor"),

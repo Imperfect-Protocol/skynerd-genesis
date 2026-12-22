@@ -432,7 +432,7 @@ section("PretrainedBrain attaches the GPU engine and matches CPU inference");
 {
   const { model, snapshot } = testModel();
   const brain = new PretrainedBrain([{
-    task: "PitchClass", tensorId: "FlightTensor",
+    task: "PitchClass", tensorId: "InertialTensor",
     axisId: "PitchClass", snapshot,
   }]);
   const engine = new GpuTensorEngine();

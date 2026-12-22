@@ -34,6 +34,18 @@ export const TENSOR_COLORS = [
   "#b48cff", "#ff80c5", "#ff6a7a", "#ffd666",
 ] as const;
 
+/** Darker version of a #rrggbb colour, for the class-value line. */
+function darkenColour(hex: string, factor: number = 0.45): string {
+  const value = hex.startsWith("#") ? hex.slice(1) : hex;
+  if (value.length !== 6) {
+    return hex;
+  }
+  const r = Math.round(parseInt(value.slice(0, 2), 16) * factor);
+  const g = Math.round(parseInt(value.slice(2, 4), 16) * factor);
+  const b = Math.round(parseInt(value.slice(4, 6), 16) * factor);
+  return `rgb(${r},${g},${b})`;
+}
+
 export interface ChartPoint {
   readonly x: number;
   readonly y: number;
@@ -237,16 +249,26 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
       ctx.lineTo(contentWidth, plotY + TENSOR_FACE_HEIGHT / 2);
       ctx.stroke();
       const points: ChartPoint[] = [];
+      const classPoints: ChartPoint[] = [];
       let latestValue = 0;
       for (let index = startIndex; index <= endIndex; index++) {
         const frame = frames[index]!;
-        const value = frame.outputs[group.id]?.[seriesIndex]?.value ?? 0;
+        const sample = frame.outputs[group.id]?.[seriesIndex];
+        const value = sample?.value ?? 0;
         latestValue = value;
+        const x = (index - startIndex) * CHART_SAMPLE_SPACING;
         points.push({
-          x: (index - startIndex) * CHART_SAMPLE_SPACING,
+          x,
           y: plotY + (1.0 - Math.max(0, Math.min(1, value)))
             * TENSOR_FACE_HEIGHT,
         });
+        if (sample?.classFraction !== undefined) {
+          classPoints.push({
+            x,
+            y: plotY + (1.0 - Math.max(0, Math.min(1, sample.classFraction)))
+              * TENSOR_FACE_HEIGHT,
+          });
+        }
       }
       if (points.length > 0) {
         ctx.beginPath();
@@ -256,6 +278,16 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
         ctx.closePath();
         ctx.fillStyle = `${color}1f`;
         ctx.fill();
+        if (classPoints.length > 1) {
+          ctx.beginPath();
+          ctx.moveTo(classPoints[0]!.x, classPoints[0]!.y);
+          for (let i = 1; i < classPoints.length; i++) {
+            ctx.lineTo(classPoints[i]!.x, classPoints[i]!.y);
+          }
+          ctx.lineWidth = 1.0;
+          ctx.strokeStyle = darkenColour(color);
+          ctx.stroke();
+        }
         ctx.beginPath();
         ctx.moveTo(points[0]!.x, points[0]!.y);
         for (let i = 1; i < points.length; i++) {

@@ -5,10 +5,10 @@
  * 1 radian field of view (the imperfect-graphics helpers).
  *
  * The nine unified tensors, in four rows:
- *   row 1 — inputs: FlightTensor, LocationTensor, EnergyTensor,
+ *   row 1 — inputs: InertialTensor, NavigationTensor, InteroceptiveTensor,
  *     ControlsTensor
- *   row 2 — DeltaTensor (fan-in from the inputs)
- *   row 3 — MissionTensor, IntuitionTensor, WaypointTensor
+ *   row 2 — TemporalTensor (fan-in from the inputs)
+ *   row 3 — MissionTensor, IntuitionTensor, SkillsTensor
  *   row 4 — ExecutionTensor
  */
 import { BoxGeometry, Camera, GpuDevice } from "imperfect-graphics";
@@ -90,21 +90,21 @@ const CUBE_FACE_WIRES: ReadonlyArray<CubeFaceWire> = (() => {
 })();
 
 const ROW_OF_TENSOR: Readonly<Record<string, number>> = {
-  FlightTensor: 0, LocationTensor: 0, EnergyTensor: 0, ControlsTensor: 0,
-  DeltaTensor: 1,
-  MissionTensor: 2, IntuitionTensor: 2, WaypointTensor: 2,
+  InertialTensor: 0, NavigationTensor: 0, InteroceptiveTensor: 0, ControlsTensor: 0,
+  TemporalTensor: 1,
+  MissionTensor: 2, IntuitionTensor: 2, SkillsTensor: 2,
   ExecutionTensor: 3,
 };
 const ROW_FY = [0.10, 0.34, 0.58, 0.82] as const;
 const COLUMN_FX = {
-  FlightTensor: 0.10,
-  LocationTensor: 0.3667,
-  EnergyTensor: 0.6333,
+  InertialTensor: 0.10,
+  NavigationTensor: 0.3667,
+  InteroceptiveTensor: 0.6333,
   ControlsTensor: 0.90,
-  DeltaTensor: 0.6333,       // vertically under EnergyTensor
+  TemporalTensor: 0.6333,       // vertically under InteroceptiveTensor
   MissionTensor: 0.10,
-  IntuitionTensor: 0.3667,   // vertically under LocationTensor
-  WaypointTensor: 0.6333,
+  IntuitionTensor: 0.3667,   // vertically under NavigationTensor
+  SkillsTensor: 0.6333,
   ExecutionTensor: 0.90,
 } as const;
 

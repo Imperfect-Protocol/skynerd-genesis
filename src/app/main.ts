@@ -44,8 +44,9 @@ import {
   AstraMonitor, type AstraSnapshot, type AstraTensorView,
 } from "./astra-monitor.js";
 import type { Aircraft } from "../physics/aircraft.js";
-import type { BootPretrainRow } from "./boot-pretrain.js";
-import { UnifiedBootPretrainer } from "./unified-boot-pretrainer.js";
+import {
+  UnifiedBootPretrainer, type BootPretrainRow,
+} from "./unified-boot-pretrainer.js";
 import { FlightSchool, elementNameOf, RNG0_STATE, RNG0_INC }
   from "../learning/school.js";
 import { NumpyPcg64 } from "../core/rng.js";
@@ -62,7 +63,7 @@ import { drawBrainView, setBrainGpuDevice } from "./boot-brain.js";
 import {
   UNIFIED_TENSOR_IDS, UNIFIED_TENSOR_SPECS,
 } from "./unified-tensor-view.js";
-import { preloadLessonWeights } from "./weights-store.js";
+import { preloadUnifiedNetwork } from "./weights-store.js";
 import { ServoPolicy } from "../learning/servo-tensor.js";
 import type { Scene, SceneAircraft } from "./scene.js";
 import { LandUse } from "./land.js";
@@ -779,11 +780,11 @@ function drawPanel(): void {
                   els.lightCanvas, focal, els.glareCanvas);
   const snapshot = astraSnapshotFor(aiSubject().subject);
   drawControlsView(els.controlsCanvas, view, snapshot === null ? null : {
-    climb: snapshot.energy.climb,
-    descend: snapshot.energy.descend,
-    stall: snapshot.energy.stall,
-    spinLeft: snapshot.energy.spinLeft,
-    spinRight: snapshot.energy.spinRight,
+    climb: snapshot.interoceptive.climb,
+    descend: snapshot.interoceptive.descend,
+    stall: snapshot.interoceptive.stall,
+    spinLeft: snapshot.interoceptive.spinLeft,
+    spinRight: snapshot.interoceptive.spinRight,
   });
   const centreW = els.cockpitCanvas.clientWidth;
   const sideW = els.worldCanvasL !== null
@@ -1028,7 +1029,7 @@ function astraTensorCell(tensor: AstraTensorView): string {
     rendered.push(html);
     highlighted.push(html !== esc(line));
   }
-  if (tensor.id === "EnergyTensor") {
+  if (tensor.id === "InteroceptiveTensor") {
     let maxIndex = -1;
     let maxValue = -1;
     lines.forEach((line, index) => {
@@ -1055,7 +1056,7 @@ function astraTensorCell(tensor: AstraTensorView): string {
       rendered[index] = highlightAfterColon(lines[index]!);
       highlighted[index] = true;
     }
-  } else if (tensor.id === "DeltaTensor") {
+  } else if (tensor.id === "TemporalTensor") {
     let maxIndex = -1;
     let maxToken = "";
     let maxValue = -1;
@@ -1740,8 +1741,8 @@ function unifiedBootRows(progress: {
   const maxOf = (rows: readonly BootPretrainRow[], key: "iteration" | "target" | "sample" | "samples"): number =>
     rows.reduce((max, row) => Math.max(max, row[key]), 0);
   const inputIds = new Set([
-    "FlightTensor", "LocationTensor", "EnergyTensor", "ControlsTensor",
-    "DeltaTensor",
+    "InertialTensor", "NavigationTensor", "InteroceptiveTensor", "ControlsTensor",
+    "TemporalTensor",
   ]);
   const unifiedRows: BootPretrainRow[] = UNIFIED_TENSOR_SPECS.map((spec) => {
     const input = inputIds.has(spec.id);
@@ -1917,7 +1918,7 @@ async function bootTraining(): Promise<void> {
 }
 
 async function boot(): Promise<void> {
-  await preloadLessonWeights();
+  await preloadUnifiedNetwork();
   const rngRef = await fetchJson("/reference/rng-ref.json");
   // The waves' master dice: the reference seed stream (seed 42).
   const seed42 = rngRef.seeds.find((s: { seed: number }) => s.seed === 42);

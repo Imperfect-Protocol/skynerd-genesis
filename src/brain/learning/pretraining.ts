@@ -1,24 +1,13 @@
 /**
- * Stage A supervised pretraining (gap closure for plan §5.1 / Appendix
- * B.9): a small deterministic MLP classifier trained with backprop on
- * labelled simulator episodes, split by COMPLETE EPISODE, with frozen
- * checkpoints and independent dataset/label/profile/model versioning.
+ * Frozen Stage A MLP classifier used by the pretrained brain.
  * Features come only from measured runtime sensor channels — never from
  * simulator truth fields.
  */
 import { rngFromSeed } from "../core/seeded-rng.js";
-import { hashStable } from "../core/hash.js";
-import { Quaternion } from "../../core/quaternion.js";
-import { type AircraftProfile } from "../config/profile.js";
 import { type SensorFrame } from "../adapters/sensor-frame.js";
-import { SimulatorPlant, TRIM_COMMAND }
-  from "../adapters/simulator-adapter.js";
-import { type EpisodeId, episodeId }
-  from "../core/ids.js";
 import {
   classificationMetrics, type ClassificationReport,
 } from "../evaluation/metrics.js";
-import { ELEMENT_VOCABULARY } from "../../learning/school.js";
 
 export const FEATURE_CHANNELS = [
   "pitch", "bank", "roll_rate", "pitch_rate", "yaw_rate", "airspeed",
@@ -31,44 +20,6 @@ export interface LabelledSample {
   readonly label: number;
 }
 
-export type PretrainTask =
-  | "PitchClass"
-  | "BankClass"
-  | "AltitudeBand"
-  | "StallMargin"
-  | "TactileClass"
-  | "GoalClass"
-  | "PhaseClass";
-
-export interface DatasetConfig {
-  readonly task: PretrainTask;
-  readonly episodes: number;
-  readonly ticksPerEpisode: number;
-  readonly seedBase: number;
-}
-
-export interface Dataset {
-  readonly version: string;
-  readonly labelVersion: string;
-  readonly profileVersion: string;
-  readonly task: string;
-  readonly labels: readonly string[];
-  readonly samples: readonly LabelledSample[];
-}
-
-function nearestCentre(value: number, centres: readonly number[]): number {
-  let best = 0;
-  let bestDistance = Infinity;
-  for (let i = 0; i < centres.length; i++) {
-    const distance = Math.abs(value - centres[i]);
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      best = i;
-    }
-  }
-  return best;
-}
-
 const FEATURE_SCALES: Record<string, number> = {
   pitch: 0.35, bank: 0.7, roll_rate: 2.0, pitch_rate: 1.0, yaw_rate: 1.0,
   airspeed: 40.0, vertical_speed: 8.0, altitude: 2000.0,
@@ -79,148 +30,6 @@ const FEATURE_SCALES: Record<string, number> = {
 export function featuresFromFrame(frame: SensorFrame): number[] {
   return FEATURE_CHANNELS.map((name) => frame.isValid(name)
     ? frame.value(name) / FEATURE_SCALES[name] : 0.0);
-}
-
-const TACTILE_DIRECTIONS = [
-  "pull", "push", "roll-left", "roll-right", "yaw-left", "yaw-right",
-] as const;
-const TACTILE_INTENSITIES = ["light", "moderate", "strong"] as const;
-const GOAL_VERTICALS = ["level", "climb", "descend"] as const;
-const GOAL_BANKS = [
-  "none", "left-light", "left-moderate", "left-steep",
-  "right-light", "right-moderate", "right-steep",
-] as const;
-const PHASE_BANDS = ["early", "mid", "late"] as const;
-
-export const TASK_LABELS: Readonly<Record<PretrainTask, readonly string[]>> = {
-  PitchClass: ["strong nose-down", "nose-down", "slight down", "level",
-    "slight up", "nose-up", "strong nose-up"],
-  BankClass: ["steep left", "moderate left", "shallow left", "wings level",
-    "shallow right", "moderate right", "steep right"],
-  AltitudeBand: ["under 500 ft", "500-1000 ft", "1000-2000 ft",
-    "2000-3000 ft", "3000-4000 ft", "4000-5000 ft", "5000-6000 ft",
-    "above 6000 ft"],
-  StallMargin: ["comfortable", "reducing", "caution", "warning", "critical",
-    "stalled"],
-  // 1 neutral + 6 directions × 3 intensity bands = 19 classes.
-  TactileClass: [
-    "neutral",
-    ...TACTILE_DIRECTIONS.flatMap((direction) =>
-      TACTILE_INTENSITIES.map((intensity) => `${direction}-${intensity}`)),
-  ],
-  // 3 vertical regimes × 7 bank regimes = 21 classes.
-  GoalClass: GOAL_VERTICALS.flatMap((vertical) =>
-    GOAL_BANKS.map((bank) => bank === "none"
-      ? vertical : `${vertical}-${bank}`)),
-  // 21 elements × 3 phase-progress bands = 63 classes.
-  PhaseClass: ELEMENT_VOCABULARY.flatMap((element) =>
-    PHASE_BANDS.map((band) => `${element}-${band}`)),
-};
-
-export const PHASE_BAND_TICKS = {
-  early: 10,   // < 0.1 s at 10 ms
-  mid: 100,    // < 1.0 s at 10 ms
-} as const;
-
-function taskLabel(task: PretrainTask, frame: SensorFrame,
-                   profile: AircraftProfile): number {
-  switch (task) {
-    case "PitchClass":
-      return nearestCentre(frame.value("pitch"), profile.pitchCentresRad);
-    case "BankClass":
-      return nearestCentre(frame.value("bank"), profile.bankCentresRad);
-    case "AltitudeBand": {
-      const feet = frame.value("altitude") * 3.28084;
-      const edges = profile.altitudeBandEdgesFt;
-      let band = 0;
-      while (band < edges.length && feet >= edges[band]) {
-        band += 1;
-      }
-      return band;
-    }
-    case "StallMargin":
-      // Simulator AoA truth is a LABEL ORACLE ONLY — never a feature.
-      return nearestCentre(frame.truth?.alphaRad ?? 0.0,
-        profile.stallMarginAoaCentresRad);
-    case "TactileClass":
-    case "GoalClass":
-    case "PhaseClass":
-      return 0;   // these tasks use lesson-demonstration datasets
-  }
-}
-
-/** Build a labelled dataset from complete deterministic episodes. */
-export function buildDataset(config: DatasetConfig,
-                            profile: AircraftProfile): Dataset {
-  const labels = TASK_LABELS[config.task];
-  const samples: LabelledSample[] = [];
-  for (let episode = 0; episode < config.episodes; episode++) {
-    const id = `dataset-ep-${episode}`;
-    const plant = SimulatorPlantSafe(episodeId(id),
-      config.seedBase + episode, episode);
-    for (let tick = 0; tick < config.ticksPerEpisode; tick++) {
-      const command = Float64Array.from(TRIM_COMMAND);
-      // Excite attitude across the class range deterministically.
-      const phase = episode * 0.7;
-      command[0] = 0.22 * Math.sin(tick * 0.02 + phase)
-        + 0.12 * Math.sin(tick * 0.009 + phase * 2.0);
-      command[1] = 0.02485 + 0.16 * Math.sin(tick * 0.013 + phase)
-        + 0.08 * Math.cos(tick * 0.031 + phase * 0.5);
-      command[3] = 0.55 + 0.35 * Math.sin(tick * 0.01 + phase);
-      const frame = plant.step(command).frame;
-      samples.push({
-        episode: id,
-        features: featuresFromFrame(frame),
-        label: taskLabel(config.task, frame, profile),
-      });
-    }
-  }
-  const version = hashStable({
-    task: config.task, episodes: config.episodes,
-    ticks: config.ticksPerEpisode, seedBase: config.seedBase,
-    profile: profile.version,
-  });
-  return {
-    version,
-    labelVersion: `${config.task}-teacher-v1`,
-    profileVersion: profile.version,
-    task: config.task,
-    labels,
-    samples,
-  };
-}
-
-
-
-function SimulatorPlantSafe(id: EpisodeId, seed: number, episode: number) {
-  // Episode 0 starts level; later episodes start with deterministic
-  // attitude perturbation so the dataset covers the class range.
-  const plant = new SimulatorPlant({ episodeId: id, seed, perturb: true });
-  if (episode > 0) {
-    const body = plant.aircraft.body;
-    const roll = ((episode % 5) - 2) * 0.18;
-    const pitch = (((episode * 3) % 5) - 2) * 0.06;
-    body.attitude = Quaternion.fromEuler(0, pitch, roll);
-  }
-  return plant;
-}
-
-/** Split samples by complete episode (never frame-level shuffling). */
-export function splitByEpisode(dataset: Dataset,
-                               trainEpisodes: number,
-                               valEpisodes: number):
-  { train: LabelledSample[]; validation: LabelledSample[];
-    test: LabelledSample[] } {
-  const episodes = [...new Set(dataset.samples.map((s) => s.episode))];
-  const trainSet = new Set(episodes.slice(0, trainEpisodes));
-  const valSet = new Set(episodes.slice(trainEpisodes,
-    trainEpisodes + valEpisodes));
-  return {
-    train: dataset.samples.filter((s) => trainSet.has(s.episode)),
-    validation: dataset.samples.filter((s) => valSet.has(s.episode)),
-    test: dataset.samples.filter((s) =>
-      !trainSet.has(s.episode) && !valSet.has(s.episode)),
-  };
 }
 
 /** Raw matrix storage. When all four views point into one
@@ -419,8 +228,7 @@ export class MlpClassifier {
   }
 
   /** Backprop from a downstream-supplied output error: this module keeps
-   *  its own local error AND receives the error arriving from after it
-   *  ("feed error both ways" in the boot curriculum). */
+   *  its own local error AND receives the error arriving from after it. */
   trainWithOutputError(dLogits: readonly number[], learningRate: number,
                        features: readonly number[]): void {
     if (this.frozen) {
@@ -500,40 +308,4 @@ export class MlpClassifier {
     model.freeze();
     return model;
   }
-}
-
-export function trainAndFreeze(dataset: Dataset,
-                              split: { train: readonly LabelledSample[];
-                                       validation: readonly LabelledSample[];
-                                       test: readonly LabelledSample[] },
-                              config: TrainConfig):
-  { model: MlpClassifier; validation: ClassificationReport;
-    test: ClassificationReport } {
-  const modelVersion = config.modelVersion
-    ?? `mlp-${dataset.task.toLowerCase()}-v1`;
-  const model = new MlpClassifier(FEATURE_CHANNELS.length,
-    config.hiddenSize, dataset.labels, {
-      datasetVersion: dataset.version,
-      labelVersion: dataset.labelVersion,
-      profileVersion: dataset.profileVersion,
-      modelVersion,
-    }, config.seed);
-  model.train(split.train, config);
-  model.freeze();
-  return {
-    model,
-    validation: model.evaluate(split.validation),
-    test: model.evaluate(split.test),
-  };
-}
-
-export function classifierMetadata(dataset: Dataset,
-                                   config: TrainConfig): MlpSnapshot["metadata"] {
-  return {
-    datasetVersion: dataset.version,
-    labelVersion: dataset.labelVersion,
-    profileVersion: dataset.profileVersion,
-    modelVersion: config.modelVersion
-      ?? `mlp-${dataset.task.toLowerCase()}-v1`,
-  };
 }
