@@ -136,9 +136,21 @@ function triggerMet(trigger: PlanTrigger, nav: NavigationObservation): boolean {
   }
 }
 
+export interface PlanExecutorOptions {
+  /** Alternative plan the IntuitionTensor can trigger on unexpected
+   *  events (urgency >= intuitionThreshold). */
+  readonly emergencyLegs?: readonly PlanLeg[];
+  readonly intuitionThreshold?: number;
+}
+
 export class PlanExecutor {
   readonly manoeuvreTensor: ManoeuvreTensor;
   readonly parameterSpace: ManoeuvreParameterSpace;
+  legs: readonly PlanLeg[];
+  private readonly nominalLegs: readonly PlanLeg[];
+  private readonly emergencyLegs: readonly PlanLeg[] | null;
+  private readonly intuitionThreshold: number;
+  private emergencyActive = false;
   private index = 0;
   private enteredTick: number | null = null;
   private holdCount = 0;
@@ -146,14 +158,26 @@ export class PlanExecutor {
 
   constructor(readonly profile: AircraftProfile,
               readonly manoeuvreNames: readonly string[],
-              readonly legs: readonly PlanLeg[]) {
+              legs: readonly PlanLeg[],
+              options: PlanExecutorOptions = {}) {
+    this.manoeuvreTensor = new ManoeuvreTensor(profile, manoeuvreNames);
+    this.parameterSpace = this.manoeuvreTensor.parameterSpace;
+    this.nominalLegs = legs;
+    this.legs = legs;
+    this.emergencyLegs = options.emergencyLegs ?? null;
+    this.intuitionThreshold = options.intuitionThreshold ?? 0.5;
+    this.validateLegs(legs);
+    if (this.emergencyLegs !== null) {
+      this.validateLegs(this.emergencyLegs);
+    }
+  }
+
+  private validateLegs(legs: readonly PlanLeg[]): void {
     if (legs.length === 0) {
       throw new Error("plan-executor: plan must contain at least one leg");
     }
-    this.manoeuvreTensor = new ManoeuvreTensor(profile, manoeuvreNames);
-    this.parameterSpace = this.manoeuvreTensor.parameterSpace;
     for (const leg of legs) {
-      if (!manoeuvreNames.includes(leg.manoeuvre)) {
+      if (!this.manoeuvreNames.includes(leg.manoeuvre)) {
         throw new Error(`plan-executor: unknown manoeuvre ${leg.manoeuvre}`);
       }
     }
@@ -180,16 +204,43 @@ export class PlanExecutor {
     return this.lastEncoding;
   }
 
-  reset(): void {
+  get activePlan(): "nominal" | "emergency" {
+    return this.emergencyActive ? "emergency" : "nominal";
+  }
+
+  /** Replace the active plan (used by Intuition-driven replanning). */
+  replan(legs: readonly PlanLeg[]): void {
+    this.validateLegs(legs);
+    this.legs = legs;
     this.index = 0;
     this.enteredTick = null;
     this.holdCount = 0;
     this.lastEncoding = null;
   }
 
-  /** Consume the NavigationTensor and emit the current ManoeuvreTensor. */
-  step(navigation: FuzzyTensorEncoding, tick: number):
-    ManoeuvreTensorEncoding {
+  reset(): void {
+    this.legs = this.nominalLegs;
+    this.emergencyActive = false;
+    this.index = 0;
+    this.enteredTick = null;
+    this.holdCount = 0;
+    this.lastEncoding = null;
+  }
+
+  /** Consume the NavigationTensor and emit the current ManoeuvreTensor.
+   *  IntuitionTensor urgency can switch the executor to its emergency
+   *  plan when unexpected events happen. */
+  step(navigation: FuzzyTensorEncoding, tick: number,
+       intuitionUrgency: number = 0): ManoeuvreTensorEncoding {
+    if (!this.emergencyActive && this.emergencyLegs !== null
+        && intuitionUrgency >= this.intuitionThreshold) {
+      this.legs = this.emergencyLegs;
+      this.emergencyActive = true;
+      this.index = 0;
+      this.enteredTick = tick;
+      this.holdCount = 0;
+      this.lastEncoding = null;
+    }
     const nav = decodeNavigation(this.profile, navigation);
     if (this.enteredTick === null) {
       this.enteredTick = tick;
@@ -230,8 +281,8 @@ export class PlanExecutor {
 
   /** Advance using a decoded NavigationTensor observation (useful in tests
    *  and tools that already hold the NavigationTensor channels). */
-  stepNavigation(navigation: NavigationObservation, tick: number):
-    ManoeuvreTensorEncoding {
+  stepNavigation(navigation: NavigationObservation, tick: number,
+                 intuitionUrgency: number = 0): ManoeuvreTensorEncoding {
     // Build a minimal NavigationTensor encoding from the decoded values so
     // the same fuzzy-class path is exercised as live inference.
     const heading = new Float64Array(this.profile.fuzzyHeadingSectors);
@@ -271,7 +322,7 @@ export class PlanExecutor {
         "navigation.alt": alt,
       },
       vector: [...heading, ...alt],
-    }, tick);
+    }, tick, intuitionUrgency);
   }
 }
 
@@ -354,24 +405,48 @@ export function comprehensivePlan(): readonly PlanLeg[] {
     }, { kind: "heading", headingRad: Math.PI, toleranceRad: 0.25 }, {
       phaseStart: 4,
     }),
+    leg("level flight checkpoint after turn left 180", "level_cruise", {
+      altitude_target: 3000, speed_target: 38, throttle_target: 0.8,
+    }, {
+      kind: "waypoint", headingRad: Math.PI, altitudeFt: 3000,
+      headingToleranceRad: 0.25, altitudeToleranceFt: 250,
+    }, { holdTicks: 150, phaseStart: 0 }),
     leg("turn right 180", "turn_right_180", {
       heading_delta: 180 * DEG, bank_target: 25 * DEG,
       speed_target: 38, throttle_target: 0.8,
     }, { kind: "heading", headingRad: 0, toleranceRad: 0.25 }, {
       phaseStart: 8,
     }),
+    leg("level flight checkpoint after turn right 180", "level_cruise", {
+      altitude_target: 3000, speed_target: 38, throttle_target: 0.8,
+    }, {
+      kind: "waypoint", headingRad: 0, altitudeFt: 3000,
+      headingToleranceRad: 0.25, altitudeToleranceFt: 250,
+    }, { holdTicks: 150, phaseStart: 0 }),
     leg("steep turn left 180", "steep_turn_left_180", {
       heading_delta: 180 * DEG, bank_target: 60 * DEG,
       speed_target: 48, throttle_target: 1.0,
     }, { kind: "heading", headingRad: Math.PI, toleranceRad: 0.3 }, {
       phaseStart: 12,
     }),
+    leg("level flight checkpoint after steep turn left 180", "level_cruise", {
+      altitude_target: 3000, speed_target: 38, throttle_target: 0.8,
+    }, {
+      kind: "waypoint", headingRad: Math.PI, altitudeFt: 3000,
+      headingToleranceRad: 0.3, altitudeToleranceFt: 250,
+    }, { holdTicks: 150, phaseStart: 0 }),
     leg("steep turn right 180", "steep_turn_right_180", {
       heading_delta: 180 * DEG, bank_target: 60 * DEG,
       speed_target: 48, throttle_target: 1.0,
     }, { kind: "heading", headingRad: 0, toleranceRad: 0.3 }, {
       phaseStart: 16,
     }),
+    leg("level flight checkpoint after steep turn right 180", "level_cruise", {
+      altitude_target: 3000, speed_target: 38, throttle_target: 0.8,
+    }, {
+      kind: "waypoint", headingRad: 0, altitudeFt: 3000,
+      headingToleranceRad: 0.3, altitudeToleranceFt: 250,
+    }, { holdTicks: 150, phaseStart: 0 }),
     leg("stall recovery", "stall_recovery", {
       altitude_target: 3000, speed_target: 30, pitch_target: 0,
       vs_target: 0,

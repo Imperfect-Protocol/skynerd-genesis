@@ -122,10 +122,10 @@ export class WavesShow {
    *  together, and its super-goal over the formation. */
   private readonly singularity = new SingularityTensor();
   private roundTick = 0;
-  /** Whose hands fly every NEW drone from the runway — the scenario's
-   *  default is the PAIR: the instructor flies, the AI suggests and
-   *  learns (the controls dropdown overrides it per drone, sticky). */
-  readonly defaultControlsMode: ControlMode = "both-suggest";
+  /** Whose hands fly every NEW drone from the runway — the scenario
+   *  starts in Solo: AI, like the classroom (the controls dropdown
+   *  overrides it per drone, sticky). */
+  readonly defaultControlsMode: ControlMode = "ai";
 
   constructor(seed: { state: string; inc: string },
               brain?: ServoPolicy) {

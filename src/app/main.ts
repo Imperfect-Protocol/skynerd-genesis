@@ -1097,7 +1097,11 @@ function astraTensorCell(tensor: AstraTensorView): string {
   if (lines.length > 0 && !highlighted.some(Boolean)) {
     rendered[0] = highlightAfterColon(lines[0]!);
   }
-  const html = rendered.map((line) => `<div>${line}</div>`).join("");
+  const html = rendered.map((line, index) => {
+    const wraps = tensor.id === "ManoeuvreTensor"
+      && (lines[index] ?? "").startsWith("parameters:");
+    return `<div${wraps ? ' class="wrap-line"' : ''}>${line}</div>`;
+  }).join("");
   return `<td title="${esc(tensor.shape)}">` +
     `<div class="cls">${esc(tensor.id)}</div>` +
     `<div class="dom">${html}</div></td>`;

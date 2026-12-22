@@ -243,6 +243,7 @@ section("one combined unified network CSV and weight dimensions");
     && network.manoeuvreIndex(DRONE_ATTACK_MISSION) < 0
     && comprehensivePlan().length > 1
     && droneAttackPlan(-1).length > 1
+    && comprehensivePlan().filter((leg) => leg.manoeuvre === "level_cruise").length === 4
     && comprehensivePlan().every((leg) =>
       snapshot!.manoeuvreNames.includes(leg.manoeuvre))
     && droneAttackPlan(-1).every((leg) =>
@@ -326,6 +327,26 @@ section("one combined unified network CSV and weight dimensions");
     && planAltitude.parameters["manoeuvre.heading_delta"]![headingClass90] === 1
     && planHeading.selected === network.manoeuvreIndex("level_cruise")
     && planExecutor.legIndex === 2);
+  const emergencyExecutor = new PlanExecutor(DEFAULT_PROFILE,
+    snapshot!.manoeuvreNames, [{
+      label: "nominal", manoeuvre: "takeoff", trigger: { kind: "none" },
+    }], {
+      emergencyLegs: [{
+        label: "intuition emergency", manoeuvre: "level_cruise",
+        trigger: { kind: "none" },
+      }],
+      intuitionThreshold: 0.5,
+    });
+  const nominalEncoding = emergencyExecutor.step(navTensor.encode(frameWith({
+    altitude: 0, heading: 0,
+  })), 0, 0);
+  const emergencyEncoding = emergencyExecutor.step(navTensor.encode(frameWith({
+    altitude: 0, heading: 0,
+  })), 10, 1);
+  check("IntuitionTensor urgency can replan PlanExecutor to emergency legs",
+    nominalEncoding.selected === network.manoeuvreIndex("takeoff")
+    && emergencyEncoding.selected === network.manoeuvreIndex("level_cruise")
+    && emergencyExecutor.activePlan === "emergency");
   const waypointLegs = waypointMissionPlan(DEFAULT_PROFILE);
   check("deterministic waypoint plan uses HEAD TO absolute heading skill",
     waypointLegs.length === 7

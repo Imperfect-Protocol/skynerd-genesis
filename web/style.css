@@ -480,6 +480,11 @@ label.cb input {
 #tabAi td .cls { color: var(--ink); font-weight: 600; }
 #tabAi td .dom { color: var(--dim); }
 #tabAi td .dom div { line-height: 1.3; }
+#tabAi td .dom div.wrap-line {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 table {
   border-collapse: collapse;
   width: 100%;

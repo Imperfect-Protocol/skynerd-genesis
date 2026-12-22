@@ -149,8 +149,8 @@ export const ARCHITECTURE_NODES: readonly ArchitectureNodeSpec[] = [
     id: "PlanExecutor", name: "PlanExecutor", kind: "plan", layer: 3,
     role: "plan executor", rank: 1, dims: "plan",
     label: "PlanExecutor",
-    inputs: "NavigationTensor + deterministic mission legs",
-    outputs: "ManoeuvreTensor selection + waypoint parameters",
+    inputs: "NavigationTensor + IntuitionTensor urgency + deterministic mission legs",
+    outputs: "ManoeuvreTensor selection + waypoint parameters / emergency replan",
   },
 
   // Layer 4 — FuzzyFeatureBuilder providers.
@@ -216,6 +216,7 @@ export const ARCHITECTURE_EDGES: readonly (readonly [string, string])[] = [
 
   // Perception tensors -> plan / feature builder.
   ["NavigationTensor", "PlanExecutor"],
+  ["IntuitionTensor", "PlanExecutor"],
   ["PlanExecutor", "ManoeuvreTensor"],
   ["InertialTensor", "FuzzyFeatureBuilder.encode()"],
   ["NavigationTensor", "FuzzyFeatureBuilder.encode()"],

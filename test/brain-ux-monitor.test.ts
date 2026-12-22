@@ -43,7 +43,8 @@ section("full-screen pretraining architecture graph");
     }));
   const pairs = ARCHITECTURE_EDGES.map(([from, to]) => `${from}->${to}`);
   check("synapses route Manoeuvre parameters through Intuition to Executive",
-    pairs.includes("NavigationTensor->ManoeuvreTensor")
+    pairs.includes("IntuitionTensor->PlanExecutor")
+    && pairs.includes("NavigationTensor->ManoeuvreTensor")
     && pairs.includes("ManoeuvreTensor->IntuitionTensor")
     && pairs.includes("IntuitionTensor->ExecutiveTensor")
     && pairs.includes("IntuitionTensor->SkillsTensor")
@@ -114,7 +115,7 @@ section("AstraMonitor shows every unified tensor live without touching controls"
       line.startsWith("goal delta:"))
     && byId.get("TemporalTensor")!.lines.some((line) =>
       line.startsWith("context delta:")));
-  check("ManoeuvreTensor shows plan leg, one-hot selection and parameters",
+  check("ManoeuvreTensor shows plan leg, one-hot selection and wrapped parameters",
     byId.get("ManoeuvreTensor")!.lines.some((line) =>
       line.startsWith("manoeuvre:"))
     && byId.get("ManoeuvreTensor")!.lines.some((line) =>
@@ -122,7 +123,9 @@ section("AstraMonitor shows every unified tensor live without touching controls"
     && byId.get("ManoeuvreTensor")!.lines.some((line) =>
       line.startsWith("one-hot index:"))
     && byId.get("ManoeuvreTensor")!.lines.some((line) =>
-      line.startsWith("parameters:")));
+      line.startsWith("resolved skill:"))
+    && byId.get("ManoeuvreTensor")!.lines.some((line) =>
+      line.startsWith(" \u00b7 ")));
   check("SkillsTensor shows normal/emergency elements and expected anomaly",
     byId.get("SkillsTensor")!.lines.some((line) =>
       line.startsWith("normal element:"))

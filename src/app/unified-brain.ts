@@ -33,6 +33,7 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
   private lastChoices: Int32Array | null = null;
   private lastPlanTick = -1;
   private lastManoeuvre: ManoeuvreTensorEncoding | null = null;
+  private lastUrgency = 0;
 
   /** The latest per-channel lever decisions (destination stops). */
   get choices(): Int32Array | null {
@@ -78,6 +79,7 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
     this.lastFeatures = null;
     this.lastPlanTick = -1;
     this.lastManoeuvre = null;
+    this.lastUrgency = 0;
   }
 
   private observeManoeuvre(frame: Parameters<typeof this.builder.encode>[0],
@@ -86,7 +88,7 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
       return this.lastManoeuvre;
     }
     const navigation = this.navigationTensor.encode(frame);
-    const encoding = this.plan.step(navigation, tick);
+    const encoding = this.plan.step(navigation, tick, this.lastUrgency);
     this.lastManoeuvre = encoding;
     this.lastPlanTick = tick;
     return encoding;
@@ -143,6 +145,7 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
       intuitionBase, skills.elementWeights, skills.expectedAnomaly,
       resolution.parameters);
     const urgency = intuition.urgency;
+    this.lastUrgency = urgency;
     const elementWeights = new Float64Array(skills.elementWeights.length);
     for (let index = 0; index < elementWeights.length; index++) {
       elementWeights[index] = (skills.elementWeights[index] ?? 0.0)

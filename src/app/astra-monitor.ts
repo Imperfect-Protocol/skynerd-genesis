@@ -150,8 +150,8 @@ function summary(values: readonly number[]): string {
   return `${active} active \u00b7 max ${max.toFixed(2)}`;
 }
 
-function parameterSummary(encoding: ManoeuvreTensorEncoding,
-                          profile: AircraftProfile): string {
+function parameterParts(encoding: ManoeuvreTensorEncoding,
+                        profile: AircraftProfile): string[] {
   const parts: string[] = [];
   for (const [channel, values] of Object.entries(encoding.parameters)) {
     const kind = channel.replace(/^manoeuvre\./, "");
@@ -191,6 +191,12 @@ function parameterSummary(encoding: ManoeuvreTensorEncoding,
     }
     parts.push(`${kind} ${label} ${Math.round(bestValue * 100)}%`);
   }
+  return parts;
+}
+
+function parameterSummary(encoding: ManoeuvreTensorEncoding,
+                          profile: AircraftProfile): string {
+  const parts = parameterParts(encoding, profile);
   return parts.length === 0 ? "none" : parts.join(" \u00b7 ");
 }
 
@@ -614,14 +620,16 @@ export class AstraMonitor {
       ? new Float64Array(4)
       : network.executive(resolvedManoeuvre, features, blendedElements,
         intuition.parameters);
+    const parameterLines = parameterParts(manoeuvreEncoding, profile)
+      .map((part) => ` \u00b7 ${part}`);
     const manoeuvreLines = [
       `manoeuvre: ${manoeuvreDisplay}`,
       `plan leg: ${plan.currentLeg.label} (${plan.legIndex + 1}/${plan.legs.length})`,
       `one-hot index: ${selectedManoeuvre} (weight 1)`,
       `manoeuvre classes: ${manoeuvreOneHot.length}`,
-      `parameters: ${parameterSummary(manoeuvreEncoding, profile)}`,
       `resolved skill: ${resolvedDisplay}${resolvedDisplay !== manoeuvreDisplay
         ? ` phase ${phase}` : ""}`,
+      ...(parameterLines.length > 0 ? parameterLines : [" \u00b7 none"]),
     ];
     const skillsLines = [
       `phase: ${phase}`,
@@ -638,10 +646,10 @@ export class AstraMonitor {
           : "mission passes"}`,
     ];
     const executiveLines = [
-      `element: ${topElements(blendedElements, elementNames)}`,
-      `parameters: ${parameterSummary(manoeuvreEncoding, profile)}`,
       `X ${(raw[0] ?? 0).toFixed(3)} \u00b7 Y ${(raw[1] ?? 0).toFixed(3)}`,
       `R ${(raw[2] ?? 0).toFixed(3)} \u00b7 T ${(raw[3] ?? 0).toFixed(3)}`,
+      `element: ${topElements(blendedElements, elementNames)}`,
+      ...(parameterLines.length > 0 ? parameterLines : [" \u00b7 none"]),
     ];
 
     const linesById: Record<string, readonly string[]> = {
