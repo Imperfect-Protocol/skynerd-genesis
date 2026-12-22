@@ -99,6 +99,25 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
     return Math.max(0, Math.min(phaseCount - 1, cursor.index - phaseStart));
   }
 
+  private patternFor(cursor: Parameters<PatternBrain["predict"]>[3],
+                     readings: ReturnType<Parameters<PatternBrain["predict"]>[3]["readings"]>,
+                     manoeuvre: ManoeuvreTensorEncoding) {
+    const base = cursor.current.pattern(readings, cursor);
+    if (this.network.manoeuvreNames[manoeuvre.selected] !== "head_to") {
+      return base;
+    }
+    const target = this.plan.currentLeg.parameters?.waypoint_bearing;
+    if (typeof target !== "number") return base;
+    const error = Math.atan2(Math.sin(target - readings.heading),
+      Math.cos(target - readings.heading));
+    return {
+      ...base,
+      headingError: error,
+      turnRemaining: error,
+      hasHeadingTarget: true,
+    };
+  }
+
   predict(tick: number, aircraft: Parameters<typeof observeAircraft>[0],
           world: Parameters<typeof observeAircraft>[1],
           cursor: Parameters<PatternBrain["predict"]>[3],
@@ -108,17 +127,22 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
       episodeId("unified-live"), frameId(`unified-live-${tick}`), tick, dt,
       { syntheticAerodynamicChannels: true });
     const readings = cursor.readings(aircraft.body);
-    const pattern = cursor.current.pattern(readings, cursor);
+    const manoeuvre = this.observeManoeuvre(frame, tick);
+    const pattern = this.patternFor(cursor, readings, manoeuvre);
     const features = this.builder.encode(frame, pattern);
     this.lastTick = tick;
     this.lastFeatures = features;
-    const manoeuvre = this.observeManoeuvre(frame, tick);
-    const selected = manoeuvre.selected;
-    const phase = this.phaseIndexFor(cursor, manoeuvre);
-    const skills = this.network.skills(selected, phase);
-    const urgency = this.network.intuition(selected,
-      this.builder.intuitionBase(features),
-      skills.elementWeights, skills.expectedAnomaly);
+    const intuitionBase = this.builder.intuitionBase(features);
+    const resolution = this.network.resolveManoeuvre(
+      manoeuvre.selected, intuitionBase, manoeuvre.parameterVector);
+    const activeManoeuvre = resolution.manoeuvreIndex;
+    const phase = resolution.phaseIndex !== null
+      ? resolution.phaseIndex : this.phaseIndexFor(cursor, manoeuvre);
+    const skills = this.network.skills(activeManoeuvre, phase);
+    const intuition = this.network.intuitionGate(activeManoeuvre,
+      intuitionBase, skills.elementWeights, skills.expectedAnomaly,
+      resolution.parameters);
+    const urgency = intuition.urgency;
     const elementWeights = new Float64Array(skills.elementWeights.length);
     for (let index = 0; index < elementWeights.length; index++) {
       elementWeights[index] = (skills.elementWeights[index] ?? 0.0)
@@ -126,7 +150,7 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
         + (skills.emergencyWeights[index] ?? 0.0) * urgency;
     }
     const normalized = this.network.executive(
-      selected, features, elementWeights, manoeuvre.parameterVector);
+      activeManoeuvre, features, elementWeights, intuition.parameters);
     const raw = new Float64Array(normalized.length);
     for (let channel = 0; channel < normalized.length; channel++) {
       const [low, high] = this.map.outputs[channel]?.limit
@@ -179,7 +203,8 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
         tick, dt, { syntheticAerodynamicChannels: true });
       if (this.lastTick !== tick || features === null) {
         const readings = cursor.readings(aircraft.body);
-        const pattern = cursor.current.pattern(readings, cursor);
+        const manoeuvre = this.observeManoeuvre(frame, tick);
+        const pattern = this.patternFor(cursor, readings, manoeuvre);
         features = this.builder.encode(frame, pattern);
       }
     }

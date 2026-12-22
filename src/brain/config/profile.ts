@@ -75,6 +75,9 @@ export interface ProfileInput {
   readonly fuzzyStallSpeedRiskMargin?: number;
   readonly fuzzyStallMinCosBank?: number;
   readonly fuzzyVerticalSignScaleMps?: number;
+  // Intuition expected-anomaly window and developed hazard override.
+  readonly interoceptiveIncipientThreshold?: number;
+  readonly interoceptiveDevelopedThreshold?: number;
   // C172 VSI full-scale indications: +2000 / -2000 ft/min.
   readonly maxVsiMps?: number;
   readonly minVsiMps?: number;
@@ -158,6 +161,8 @@ export class AircraftProfile {
   readonly fuzzyStallSpeedRiskMargin: number;
   readonly fuzzyStallMinCosBank: number;
   readonly fuzzyVerticalSignScaleMps: number;
+  readonly interoceptiveIncipientThreshold: number;
+  readonly interoceptiveDevelopedThreshold: number;
   readonly maxVsiMps: number;
   readonly minVsiMps: number;
   readonly maxTurnCoord: number;
@@ -280,6 +285,10 @@ export class AircraftProfile {
     this.fuzzyStallSpeedRiskMargin = input.fuzzyStallSpeedRiskMargin ?? 1.4;
     this.fuzzyStallMinCosBank = input.fuzzyStallMinCosBank ?? 0.2;
     this.fuzzyVerticalSignScaleMps = input.fuzzyVerticalSignScaleMps ?? 0.25;
+    this.interoceptiveIncipientThreshold =
+      input.interoceptiveIncipientThreshold ?? 0.5;
+    this.interoceptiveDevelopedThreshold =
+      input.interoceptiveDevelopedThreshold ?? 0.9;
     this.envelope = input.envelope ?? {
       maxBankRad: 50 * deg,       // guardian DANGER_BANK_RAD (synthetic)
       minPitchRad: -15 * deg,     // guardian DANGER_PITCH_RAD (synthetic)
@@ -366,6 +375,13 @@ export class AircraftProfile {
     }
     if (!(this.fuzzyVerticalSignScaleMps > 0)) {
       throw new ProfileError("fuzzyVerticalSignScaleMps must be positive");
+    }
+    if (!(this.interoceptiveIncipientThreshold > 0
+          && this.interoceptiveIncipientThreshold
+            < this.interoceptiveDevelopedThreshold
+          && this.interoceptiveDevelopedThreshold <= 1)) {
+      throw new ProfileError(
+        "interoceptive thresholds must satisfy 0 < incipient < developed <= 1");
     }
     if (!(this.maxVsiMps > 0) || !(this.minVsiMps < 0)
         || !(this.minVsiMps < this.maxVsiMps)) {

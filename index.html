@@ -16,7 +16,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ctext y='13' font-size='13'%3E%E2%9C%88%3C/text%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Michroma&family=Rajdhani:wght@500;600;700&family=Inter+Display:wght@400;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Michroma&family=Rajdhani:wght@500;600;700&family=Inter+Display:wght@400;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/web/style.css">
 </head>
 <body>
@@ -150,9 +150,14 @@
   </div>
 
   <div id="boot">
-    <div class="boot-dialog">
+    <div class="boot-page">
       <div class="boot-head">
         <h1>SKYNERD FLIGHT SCHOOL</h1>
+        <div class="boot-head-right">
+          <span class="boot-camera" id="bootCameraReadout">X=0.00 Y=0.00 Z=0.00 A=0.0&deg; T=0.0&deg; D=0.00</span>
+          <span class="boot-hint">wheel zoom &middot; drag pan &middot; Ctrl+drag rotate &middot; double-click reset</span>
+          <label class="boot-toggle"><input type="checkbox" id="bootBalloons" checked> Show balloons</label>
+        </div>
       </div>
       <div id="bootContent">
         <canvas id="bootBrain" width="760" height="440"></canvas>

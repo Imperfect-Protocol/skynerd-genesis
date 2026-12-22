@@ -369,9 +369,9 @@ function circleBin(radians: number): number {
 /** The turn coordinator reading: the compass turn rate against the
  *  standard rate (3 deg/s), clamped to the instrument's ±3x marks. */
 function turnCoordinatorReading(body: RigidBody): number {
-  // Aviation yaw rate: psi_dot = (q*sin(phi) + r*cos(phi)) / cos(theta).
-  const numerator = body.rateQ * Math.sin(body.bank)
-                  + body.rateR * Math.cos(body.bank);
+  // Body Z is up: yaw about world vertical is r*cos(phi) - q*sin(phi).
+  const numerator = body.rateR * Math.cos(body.bank)
+                  - body.rateQ * Math.sin(body.bank);
   const cosTheta = Math.max(0.2, Math.cos(body.deckPitch));
   const standardRate = Math.PI / 60.0;    // 3 deg/s in rad/s
   return Math.max(-1.0, Math.min(1.0, (numerator / cosTheta)

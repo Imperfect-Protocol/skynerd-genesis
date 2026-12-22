@@ -115,8 +115,25 @@ if (command === "inspect") {
       !== builder.featureCount + snapshot.manoeuvreParameterWidth) {
     errors.push(`featureCount ${snapshot.featureCount} != builder ${builder.featureCount} + parameters ${snapshot.manoeuvreParameterWidth}`);
   }
-  if (snapshot.intuitionInputSize !== builder.intuitionBaseSize + snapshot.elementNames.length + 1) {
+  if (snapshot.intuitionInputSize !== builder.intuitionBaseSize
+      + snapshot.elementNames.length + 1 + snapshot.manoeuvreParameterWidth) {
     errors.push("intuitionInputSize mismatch");
+  }
+  if (snapshot.intuitionInteroceptiveStart !== builder.intuitionInteroceptiveStart
+      || snapshot.intuitionInteroceptiveSize !== builder.intuitionInteroceptiveSize) {
+    errors.push("intuition interoceptive layout mismatch");
+  }
+  if (snapshot.intuitionNavigationStart !== builder.intuitionNavigationStart
+      || snapshot.intuitionNavigationSize !== builder.intuitionNavigationSize
+      || snapshot.intuitionNavigationAltitudeSize
+        !== builder.intuitionNavigationAltitudeSize) {
+    errors.push("intuition navigation layout mismatch");
+  }
+  if (snapshot.interoceptiveIncipientThreshold
+        !== DEFAULT_PROFILE.interoceptiveIncipientThreshold
+      || snapshot.interoceptiveDevelopedThreshold
+        !== DEFAULT_PROFILE.interoceptiveDevelopedThreshold) {
+    errors.push("interoceptive thresholds mismatch");
   }
   if (snapshot.manoeuvreNames.length !== snapshot.manoeuvreWeights.length) {
     errors.push("manoeuvre weight row count mismatch");

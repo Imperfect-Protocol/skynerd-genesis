@@ -166,8 +166,10 @@ export function observeAircraft(aircraft: Aircraft, world: World,
   const heading = Math.atan2(forward.y, forward.x);
   const groundTrack = speed > 1e-6
     ? Math.atan2(body.velocity.y, body.velocity.x) : heading;
-  const turnNumerator = body.rateQ * Math.sin(body.bank)
-    + body.rateR * Math.cos(body.bank);
+  // Body Z is up: the world-vertical component of body rates is
+  // r*cos(bank) - q*sin(bank), so positive = turning right.
+  const turnNumerator = body.rateR * Math.cos(body.bank)
+    - body.rateQ * Math.sin(body.bank);
   const turnCoordinator = Math.max(-1.0, Math.min(1.0,
     (turnNumerator / Math.max(0.2, Math.cos(body.deckPitch)))
     / (3.0 * Math.PI / 60.0)));

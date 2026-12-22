@@ -154,6 +154,15 @@ function parameterSummary(encoding: ManoeuvreTensorEncoding,
                           profile: AircraftProfile): string {
   const parts: string[] = [];
   for (const [channel, values] of Object.entries(encoding.parameters)) {
+    const kind = channel.replace(/^manoeuvre\./, "");
+    if (kind === "expected_interoceptive") {
+      const names = ["CLIMB", "DESCEND", "STALL", "SPINLEFT", "SPINRIGHT"];
+      const expected = Array.from(values)
+        .map((value, index) => value > 0.01 ? names[index] ?? String(index) : null)
+        .filter((name): name is string => name !== null);
+      parts.push(`expected_interoceptive ${expected.join("+") || "none"}`);
+      continue;
+    }
     let bestIndex = 0;
     let bestValue = 0;
     for (let index = 0; index < values.length; index++) {
@@ -164,7 +173,6 @@ function parameterSummary(encoding: ManoeuvreTensorEncoding,
       }
     }
     if (bestValue <= 0.01) continue;
-    const kind = channel.replace(/^manoeuvre\./, "");
     let label = String(bestIndex);
     if (kind === "heading_delta" || kind === "waypoint_bearing") {
       label = `${Math.round(bestIndex * 360 / profile.fuzzyHeadingSectors)}\u00b0`;
@@ -302,13 +310,18 @@ export class AstraMonitor {
     const observed = this.observeManoeuvre(this.chartPlans, frame, tick,
       missionName);
     const manoeuvreEncoding = observed.encoding;
+    const intuitionBase = this.chartBuilder.intuitionBase(features);
+    const resolution = network === null ? null
+      : network.resolveManoeuvre(manoeuvreEncoding.selected, intuitionBase,
+        manoeuvreEncoding.parameterVector);
     const resolvedManoeuvre = network === null
-      ? 0 : Math.min(manoeuvreEncoding.selected,
+      ? 0 : Math.min(resolution!.manoeuvreIndex,
         Math.max(0, network.manoeuvreNames.length - 1));
     const phaseStart = observed.plan.currentLeg.phaseStart ?? 0;
-    const phase = network === null ? 0 : Math.max(0, Math.min(
-      phaseIndex - phaseStart,
-      Math.max(0, (network.snapshot.phaseCounts[resolvedManoeuvre] ?? 1) - 1)));
+    const phase = network === null ? 0
+      : resolution!.phaseIndex !== null ? resolution!.phaseIndex
+      : Math.max(0, Math.min(phaseIndex - phaseStart,
+        Math.max(0, (network.snapshot.phaseCounts[resolvedManoeuvre] ?? 1) - 1)));
     const manoeuvreOneHot = network?.manoeuvreWeights(resolvedManoeuvre)
       ?? new Float64Array(0);
     const skills = network?.skills(resolvedManoeuvre, phase) ?? {
@@ -316,9 +329,12 @@ export class AstraMonitor {
       expectedAnomaly: 0,
       emergencyWeights: new Float64Array(0),
     };
-    const urgency = network === null ? 0 : network.intuition(resolvedManoeuvre,
-      this.chartBuilder.intuitionBase(features), skills.elementWeights,
-      skills.expectedAnomaly);
+    const intuition = network === null
+      ? { urgency: 0, parameters: new Float64Array(0) }
+      : network.intuitionGate(resolvedManoeuvre,
+        intuitionBase, skills.elementWeights,
+        skills.expectedAnomaly, resolution!.parameters);
+    const urgency = intuition.urgency;
     const blendedElements = new Float64Array(skills.elementWeights.length);
     for (let index = 0; index < blendedElements.length; index++) {
       blendedElements[index] = (skills.elementWeights[index] ?? 0)
@@ -327,7 +343,7 @@ export class AstraMonitor {
     const raw = network === null
       ? new Float64Array(4)
       : network.executive(resolvedManoeuvre, features, blendedElements,
-        manoeuvreEncoding.parameterVector);
+        intuition.parameters);
     const maxOf = (values: ArrayLike<number>): number => {
       let max = 0;
       for (let i = 0; i < values.length; i++) {
@@ -556,16 +572,26 @@ export class AstraMonitor {
       missionName);
     const manoeuvreEncoding = observed.encoding;
     const plan = observed.plan;
-    const resolvedManoeuvre = network === null
+    const intuitionBase = this.featureBuilder.intuitionBase(features);
+    const resolution = network === null ? null
+      : network.resolveManoeuvre(manoeuvreEncoding.selected, intuitionBase,
+        manoeuvreEncoding.parameterVector);
+    const selectedManoeuvre = network === null
       ? 0 : Math.min(manoeuvreEncoding.selected,
         Math.max(0, network.manoeuvreNames.length - 1));
-    const manoeuvreDisplay = network?.manoeuvreNames[resolvedManoeuvre]
+    const resolvedManoeuvre = network === null
+      ? 0 : Math.min(resolution!.manoeuvreIndex,
+        Math.max(0, network.manoeuvreNames.length - 1));
+    const manoeuvreDisplay = network?.manoeuvreNames[selectedManoeuvre]
       ?? missionName;
+    const resolvedDisplay = network?.manoeuvreNames[resolvedManoeuvre]
+      ?? manoeuvreDisplay;
     const phaseStart = plan.currentLeg.phaseStart ?? 0;
-    const phase = network === null ? 0 : Math.max(0, Math.min(
-      phaseIndex - phaseStart,
-      Math.max(0, (network.snapshot.phaseCounts[resolvedManoeuvre] ?? 1) - 1)));
-    const manoeuvreOneHot = network?.manoeuvreWeights(resolvedManoeuvre)
+    const phase = network === null ? 0
+      : resolution!.phaseIndex !== null ? resolution!.phaseIndex
+      : Math.max(0, Math.min(phaseIndex - phaseStart,
+        Math.max(0, (network.snapshot.phaseCounts[resolvedManoeuvre] ?? 1) - 1)));
+    const manoeuvreOneHot = network?.manoeuvreWeights(selectedManoeuvre)
       ?? new Float64Array(0);
     const skills = network?.skills(resolvedManoeuvre, phase) ?? {
       elementWeights: new Float64Array(0),
@@ -573,9 +599,12 @@ export class AstraMonitor {
       emergencyWeights: new Float64Array(0),
     };
     const elementNames = network?.snapshot.elementNames ?? [];
-    const urgency = network === null ? 0 : network.intuition(resolvedManoeuvre,
-      this.featureBuilder.intuitionBase(features), skills.elementWeights,
-      skills.expectedAnomaly);
+    const intuition = network === null
+      ? { urgency: 0, parameters: new Float64Array(0) }
+      : network.intuitionGate(resolvedManoeuvre,
+        intuitionBase, skills.elementWeights,
+        skills.expectedAnomaly, resolution!.parameters);
+    const urgency = intuition.urgency;
     const blendedElements = new Float64Array(skills.elementWeights.length);
     for (let index = 0; index < blendedElements.length; index++) {
       blendedElements[index] = (skills.elementWeights[index] ?? 0)
@@ -584,13 +613,15 @@ export class AstraMonitor {
     const raw = network === null
       ? new Float64Array(4)
       : network.executive(resolvedManoeuvre, features, blendedElements,
-        manoeuvreEncoding.parameterVector);
+        intuition.parameters);
     const manoeuvreLines = [
       `manoeuvre: ${manoeuvreDisplay}`,
       `plan leg: ${plan.currentLeg.label} (${plan.legIndex + 1}/${plan.legs.length})`,
-      `one-hot index: ${resolvedManoeuvre} (weight 1)`,
+      `one-hot index: ${selectedManoeuvre} (weight 1)`,
       `manoeuvre classes: ${manoeuvreOneHot.length}`,
       `parameters: ${parameterSummary(manoeuvreEncoding, profile)}`,
+      `resolved skill: ${resolvedDisplay}${resolvedDisplay !== manoeuvreDisplay
+        ? ` phase ${phase}` : ""}`,
     ];
     const skillsLines = [
       `phase: ${phase}`,

@@ -299,8 +299,8 @@ export function waypointMissionPlan(profile: AircraftProfile): readonly PlanLeg[
     }, { kind: "altitude", altitudeFt: 1000, toleranceFt: 120 }, {
       phaseStart: 0,
     }),
-    leg("turn to heading 090", "turn_right_180", {
-      heading_delta: 90 * DEG, bank_target: 25 * DEG,
+    leg("head to heading 090", "head_to", {
+      waypoint_bearing: 90 * DEG, bank_target: 25 * DEG,
       speed_target: 38, throttle_target: 0.8,
     }, { kind: "heading", headingRad: 90 * DEG, toleranceRad: 0.18 }, {
       phaseStart: 0,
@@ -311,8 +311,8 @@ export function waypointMissionPlan(profile: AircraftProfile): readonly PlanLeg[
       kind: "waypoint", headingRad: 90 * DEG, altitudeFt: 1000,
       headingToleranceRad: 0.18, altitudeToleranceFt: 200,
     }, { holdTicks: 300, phaseStart: 0 }),
-    leg("turn to heading 000", "turn_left_180", {
-      heading_delta: 90 * DEG, bank_target: 25 * DEG,
+    leg("head to heading 000", "head_to", {
+      waypoint_bearing: 0, bank_target: 25 * DEG,
       speed_target: 38, throttle_target: 0.8,
     }, { kind: "heading", headingRad: 0, toleranceRad: 0.18 }, {
       phaseStart: 0,
@@ -399,6 +399,12 @@ export function droneAttackPlan(flankSign: number = -1.0): readonly PlanLeg[] {
   const splitHeading = flank * 45 * DEG;
   const attackHeading = -flank * 45 * DEG;
   const rallyHeading = flank * 45 * DEG;
+  const climbingTurn = flank < 0
+    ? "climbing_turn_left_180" : "climbing_turn_right_180";
+  const attackTurn = flank < 0
+    ? "steep_descending_turn_right_180" : "steep_descending_turn_left_180";
+  const spinRecovery = flank < 0
+    ? "spin_recovery_left" : "spin_recovery_right";
   return [
     leg("takeoff", "takeoff", {
       altitude_target: 800, speed_target: 36, pitch_target: 15 * DEG,
@@ -406,7 +412,7 @@ export function droneAttackPlan(flankSign: number = -1.0): readonly PlanLeg[] {
     }, { kind: "altitude", altitudeFt: 800, toleranceFt: 120 }, {
       phaseStart: 0,
     }),
-    leg("split climb", "climbing_turn_left_180", {
+    leg("split climb", climbingTurn, {
       heading_delta: 45 * DEG, bank_target: 25 * DEG,
       speed_target: 36, throttle_target: 1.0,
     }, { kind: "heading", headingRad: splitHeading, toleranceRad: 0.2 }, {
@@ -418,21 +424,21 @@ export function droneAttackPlan(flankSign: number = -1.0): readonly PlanLeg[] {
     }, { kind: "altitude", altitudeFt: 3000, toleranceFt: 250 }, {
       phaseStart: 6,
     }),
-    leg("attack run", "steep_descending_turn_right_180", {
+    leg("attack run", attackTurn, {
       heading_delta: 90 * DEG, bank_target: 60 * DEG,
       speed_target: 38, throttle_target: 0.1, vs_target: -6,
     }, {
       kind: "waypoint", headingRad: attackHeading, altitudeFt: 500,
       headingToleranceRad: 0.25, altitudeToleranceFt: 200,
     }, { phaseStart: 10 }),
-    leg("rally climb", "climbing_turn_left_180", {
+    leg("rally climb", climbingTurn, {
       heading_delta: 135 * DEG, bank_target: 25 * DEG,
       speed_target: 36, throttle_target: 1.0, vs_target: 4,
     }, {
       kind: "waypoint", headingRad: rallyHeading, altitudeFt: 1500,
       headingToleranceRad: 0.25, altitudeToleranceFt: 200,
     }, { phaseStart: 14 }),
-    leg("spin recovery", "spin_recovery_left", {
+    leg("spin recovery", spinRecovery, {
       altitude_target: 1500, speed_target: 30, pitch_target: 0,
       vs_target: 0,
     }, { kind: "waypoint", altitudeFt: 1500, altitudeToleranceFt: 300 }, {
@@ -463,6 +469,6 @@ export function planForManoeuvre(
 }
 
 function defaultManoeuvreParametersFor(name: string,
-                                      profile: AircraftProfile): Record<string, number> {
+                                      profile: AircraftProfile): ManoeuvreParameterValues {
   return defaultManoeuvreParameters(name, profile);
 }

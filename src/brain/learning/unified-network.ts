@@ -30,6 +30,13 @@ export interface UnifiedNetworkSnapshot {
   readonly manoeuvreParameterWidth: number;
   readonly outputCount: number;
   readonly intuitionInputSize: number;
+  readonly intuitionInteroceptiveStart: number;
+  readonly intuitionInteroceptiveSize: number;
+  readonly intuitionNavigationStart: number;
+  readonly intuitionNavigationSize: number;
+  readonly intuitionNavigationAltitudeSize: number;
+  readonly interoceptiveIncipientThreshold: number;
+  readonly interoceptiveDevelopedThreshold: number;
   readonly interoceptiveInputSize: number;
   readonly interoceptiveOutputCount: number;
   readonly interoceptiveWeights: readonly (readonly number[])[];
@@ -66,6 +73,11 @@ export class FuzzyFeatureBuilder {
   readonly contextSize: number;
   readonly featureCount: number;
   readonly intuitionBaseSize: number;
+  readonly intuitionInteroceptiveStart: number;
+  readonly intuitionInteroceptiveSize: number;
+  readonly intuitionNavigationStart: number;
+  readonly intuitionNavigationSize: number;
+  readonly intuitionNavigationAltitudeSize: number;
   private readonly inertialSize: number;
   private readonly navigationSize: number;
   private readonly interoceptiveSize: number;
@@ -104,9 +116,16 @@ export class FuzzyFeatureBuilder {
       + profile.fuzzyIntegralCentres.length + 1;
     this.featureCount = this.currentSize + this.internalDeltaSize
       + this.goalDeltaSize + this.contextSize;
-    this.intuitionBaseSize = this.inertialSize + this.interoceptiveSize
-      + this.controlsSize + this.inertialSize + this.interoceptiveSize
-      + this.controlsSize;
+    this.intuitionBaseSize = this.inertialSize + this.navigationSize
+      + this.interoceptiveSize + this.controlsSize
+      + this.inertialSize + this.navigationSize
+      + this.interoceptiveSize + this.controlsSize;
+    this.intuitionNavigationStart = this.inertialSize;
+    this.intuitionNavigationSize = this.navigationSize;
+    this.intuitionNavigationAltitudeSize =
+      profile.fuzzyAltitudeCentresFt.length;
+    this.intuitionInteroceptiveStart = this.inertialSize + this.navigationSize;
+    this.intuitionInteroceptiveSize = this.interoceptiveSize;
   }
 
   /** Compact anomaly-relevant slice for the Intuition gate: Inertial +
@@ -120,18 +139,23 @@ export class FuzzyFeatureBuilder {
       return out;
     };
     const inertial = slice(0, this.inertialSize);
+    const navigation = slice(this.inertialSize, this.navigationSize);
     const interoceptive = slice(this.inertialSize + this.navigationSize,
       this.interoceptiveSize);
     const controls = slice(this.inertialSize + this.navigationSize
       + this.interoceptiveSize, this.controlsSize);
-    const deltaInertial = slice(this.internalStart, this.inertialSize);
-    const deltaInteroceptive = slice(this.internalStart + this.inertialSize
+    const deltaInertialStart = this.internalStart;
+    const deltaInertial = slice(deltaInertialStart, this.inertialSize);
+    const deltaNavigation = slice(deltaInertialStart + this.inertialSize,
+      this.navigationSize);
+    const deltaInteroceptive = slice(deltaInertialStart + this.inertialSize
       + this.navigationSize, this.interoceptiveSize);
-    const deltaControls = slice(this.internalStart + this.inertialSize
+    const deltaControls = slice(deltaInertialStart + this.inertialSize
       + this.navigationSize + this.interoceptiveSize, this.controlsSize);
     return [
-      ...inertial, ...interoceptive, ...controls,
-      ...deltaInertial, ...deltaInteroceptive, ...deltaControls,
+      ...inertial, ...navigation, ...interoceptive, ...controls,
+      ...deltaInertial, ...deltaNavigation, ...deltaInteroceptive,
+      ...deltaControls,
     ];
   }
 
@@ -222,6 +246,23 @@ export interface SkillsSelection {
   readonly elementWeights: Float64Array;
   readonly expectedAnomaly: number;
   readonly emergencyWeights: Float64Array;
+}
+
+export interface ManoeuvreResolution {
+  readonly manoeuvreIndex: number;
+  readonly parameters: Float64Array;
+  readonly phaseIndex: number | null;
+  readonly headTo: boolean;
+}
+
+export interface IntuitionGate {
+  readonly urgency: number;
+  /** ManoeuvreTensor parameters routed through Intuition to Executive. */
+  readonly parameters: Float64Array;
+  /** Skill selected after Intuition resolves HEAD TO into a relative turn. */
+  readonly manoeuvreIndex: number;
+  readonly phaseIndex: number | null;
+  readonly headTo: boolean;
 }
 
 function featureVector(features: readonly number[], size: number): number[] {
@@ -392,22 +433,97 @@ export class UnifiedTensorNetwork {
 
   intuitionFeatures(intuitionBase: readonly number[],
                     elementWeights: ArrayLike<number>,
-                    expectedAnomaly: number): number[] {
+                    expectedAnomaly: number,
+                    parameters?: ArrayLike<number> | null): number[] {
+    const parameterWidth = this.snapshot.manoeuvreParameterWidth;
     const baseSize = this.snapshot.intuitionInputSize
-      - elementWeights.length - 1;
+      - elementWeights.length - 1 - parameterWidth;
     const out = featureVector(intuitionBase, Math.max(0, baseSize));
     for (let index = 0; index < elementWeights.length; index++) {
       out.push(elementWeights[index] ?? 0.0);
     }
     out.push(expectedAnomalyScalar(expectedAnomaly));
+    for (let index = 0; index < parameterWidth; index++) {
+      out.push(parameters?.[index] ?? 0.0);
+    }
     return out;
+  }
+
+  /** Circuit-breaker hazard stage: EXPECTED only suppresses inside the
+   *  INCIPIENT -> DEVELOPED window; DEVELOPED always overrides; low-speed
+   *  ground roll is not an airborne stall. Returns null when no hazard
+   *  is active so the learned Intuition gate decides. */
+  private hazardGate(intuitionBase: readonly number[],
+                     parameters?: ArrayLike<number> | null): number | null {
+    const snap = this.snapshot;
+    const start = snap.intuitionInteroceptiveStart;
+    const size = snap.intuitionInteroceptiveSize;
+    if (size <= 0 || start < 0) return null;
+    const navStart = snap.intuitionNavigationStart;
+    const altSize = snap.intuitionNavigationAltitudeSize;
+    if (navStart >= 0 && altSize > 0) {
+      let altSum = 0.0;
+      let highAlt = 0.0;
+      let class500 = 0.0;
+      for (let index = 0; index < altSize; index++) {
+        const value = intuitionBase[navStart + index] ?? 0.0;
+        altSum += value;
+        if (index === 1) class500 = value;
+        if (index >= 2) highAlt += value;
+      }
+      if (altSum > 0.001 && highAlt <= 0.001 && class500 <= 0.5) {
+        return 0.0;
+      }
+    }
+    const channels = INTEROCEPTIVE_CHANNELS as readonly string[];
+    const indexOf = (channel: string): number =>
+      channels.indexOf(channel);
+    const actual = (channel: string): number => {
+      const index = indexOf(channel);
+      return index >= 0 && index < size
+        ? intuitionBase[start + index] ?? 0.0 : 0.0;
+    };
+    const expected = (channel: string): number => {
+      const index = indexOf(channel);
+      if (index < 0 || index >= size) return 0.0;
+      const offset = snap.manoeuvreParameterWidth - size;
+      if (offset < 0 || parameters === undefined || parameters === null) {
+        return 0.0;
+      }
+      return parameters[offset + index] ?? 0.0;
+    };
+    const incipient = snap.interoceptiveIncipientThreshold;
+    const developed = snap.interoceptiveDevelopedThreshold;
+    const stallValue = actual("interoceptive.stall");
+    const hazards = [
+      { channel: "interoceptive.stall", value: stallValue },
+      {
+        channel: "interoceptive.spin_left",
+        value: stallValue >= developed
+          ? actual("interoceptive.spin_left") : 0.0,
+      },
+      {
+        channel: "interoceptive.spin_right",
+        value: stallValue >= developed
+          ? actual("interoceptive.spin_right") : 0.0,
+      },
+    ];
+    if (hazards.some((hazard) => hazard.value >= developed)) return 1.0;
+    const incipientHazards = hazards.filter(
+      (hazard) => hazard.value >= incipient);
+    if (incipientHazards.length === 0) return null;
+    // EXPECTED may suppress only incipient hazards; unexpected incipient
+    // hazards are left to the learned Intuition gate.
+    return incipientHazards.every((hazard) =>
+      expected(hazard.channel) >= 0.5) ? 0.0 : null;
   }
 
   intuition(manoeuvreIndex: number, intuitionBase: readonly number[],
             elementWeights: ArrayLike<number>,
-            expectedAnomaly: number): number {
+            expectedAnomaly: number,
+            parameters?: ArrayLike<number> | null): number {
     const input = this.intuitionFeatures(intuitionBase, elementWeights,
-      expectedAnomaly);
+      expectedAnomaly, parameters);
     const weights = this.snapshot.intuitionWeights[manoeuvreIndex]
       ?? this.snapshot.intuitionWeights[0] ?? [];
     const bias = this.snapshot.intuitionBiases[manoeuvreIndex]
@@ -417,7 +533,53 @@ export class UnifiedTensorNetwork {
     for (let index = 0; index < count; index++) {
       sum += (weights[index] ?? 0.0) * input[index];
     }
-    return Math.max(0.0, Math.min(1.0, sum));
+    const urgency = Math.max(0.0, Math.min(1.0, sum));
+    const gated = this.hazardGate(intuitionBase, parameters);
+    return gated === null ? urgency : gated;
+  }
+
+  /** HEAD TO is itself a skill: its absolute destination stays in
+   *  `waypoint_bearing`, and the HeadTo skill's own phase law monitors
+   *  heading feedback until capture. Intuition routes the parameters to
+   *  Skills/Executive without translating HEAD TO into a relative turn. */
+  resolveManoeuvre(manoeuvreIndex: number,
+                   _intuitionBase: readonly number[],
+                   parameters?: ArrayLike<number> | null):
+    ManoeuvreResolution {
+    const snap = this.snapshot;
+    const passed = new Float64Array(snap.manoeuvreParameterWidth);
+    if (parameters !== undefined && parameters !== null) {
+      for (let index = 0; index < passed.length; index++) {
+        passed[index] = parameters[index] ?? 0.0;
+      }
+    }
+    const name = snap.manoeuvreNames[manoeuvreIndex] ?? "";
+    return {
+      manoeuvreIndex,
+      parameters: passed,
+      phaseIndex: null,
+      headTo: name === "head_to",
+    };
+  }
+
+  /** Intuition sees the ManoeuvreTensor parameters (including the
+   *  expected interoceptive classes) and routes them onward to Skills and
+   *  Executive. HEAD TO remains the selected skill. */
+  intuitionGate(manoeuvreIndex: number, intuitionBase: readonly number[],
+                elementWeights: ArrayLike<number>,
+                expectedAnomaly: number,
+                parameters?: ArrayLike<number> | null): IntuitionGate {
+    const resolved = this.resolveManoeuvre(manoeuvreIndex, intuitionBase,
+      parameters);
+    const urgency = this.intuition(resolved.manoeuvreIndex, intuitionBase,
+      elementWeights, expectedAnomaly, resolved.parameters);
+    return {
+      urgency,
+      parameters: resolved.parameters,
+      manoeuvreIndex: resolved.manoeuvreIndex,
+      phaseIndex: resolved.phaseIndex,
+      headTo: resolved.headTo,
+    };
   }
 }
 
@@ -446,6 +608,13 @@ export function serializeUnifiedNetworkCsv(
     `# manoeuvreParameterWidth=${snapshot.manoeuvreParameterWidth}`,
     `# outputCount=${snapshot.outputCount}`,
     `# intuitionInputSize=${snapshot.intuitionInputSize}`,
+    `# intuitionInteroceptiveStart=${snapshot.intuitionInteroceptiveStart}`,
+    `# intuitionInteroceptiveSize=${snapshot.intuitionInteroceptiveSize}`,
+    `# intuitionNavigationStart=${snapshot.intuitionNavigationStart}`,
+    `# intuitionNavigationSize=${snapshot.intuitionNavigationSize}`,
+    `# intuitionNavigationAltitudeSize=${snapshot.intuitionNavigationAltitudeSize}`,
+    `# interoceptiveIncipientThreshold=${snapshot.interoceptiveIncipientThreshold}`,
+    `# interoceptiveDevelopedThreshold=${snapshot.interoceptiveDevelopedThreshold}`,
     `# interoceptiveInputSize=${snapshot.interoceptiveInputSize}`,
     `# interoceptiveOutputCount=${snapshot.interoceptiveOutputCount}`,
   ];
@@ -574,6 +743,29 @@ export function parseUnifiedNetworkCsv(text: string):
   const outputCount = parseInteger(meta.get("outputCount") ?? "", "outputCount");
   const intuitionInputSize = parseInteger(
     meta.get("intuitionInputSize") ?? "", "intuitionInputSize");
+  const intuitionInteroceptiveStart = parseInteger(
+    meta.get("intuitionInteroceptiveStart") ?? "0",
+    "intuitionInteroceptiveStart");
+  const intuitionInteroceptiveSize = parseInteger(
+    meta.get("intuitionInteroceptiveSize") ?? "0",
+    "intuitionInteroceptiveSize");
+  const intuitionNavigationStart = parseInteger(
+    meta.get("intuitionNavigationStart") ?? "0",
+    "intuitionNavigationStart");
+  const intuitionNavigationSize = parseInteger(
+    meta.get("intuitionNavigationSize") ?? "0",
+    "intuitionNavigationSize");
+  const intuitionNavigationAltitudeSize = parseInteger(
+    meta.get("intuitionNavigationAltitudeSize") ?? "0",
+    "intuitionNavigationAltitudeSize");
+  const interoceptiveIncipientThreshold = Number(
+    meta.get("interoceptiveIncipientThreshold") ?? "0.5");
+  const interoceptiveDevelopedThreshold = Number(
+    meta.get("interoceptiveDevelopedThreshold") ?? "0.75");
+  if (!Number.isFinite(interoceptiveIncipientThreshold)
+      || !Number.isFinite(interoceptiveDevelopedThreshold)) {
+    throw new Error("unified-network-csv: invalid interoceptive thresholds");
+  }
   const interoceptiveInputSize = parseInteger(
     meta.get("interoceptiveInputSize") ?? "0", "interoceptiveInputSize");
   const interoceptiveOutputCount = parseInteger(
@@ -693,6 +885,13 @@ export function parseUnifiedNetworkCsv(text: string):
     manoeuvreParameterWidth,
     outputCount,
     intuitionInputSize,
+    intuitionInteroceptiveStart,
+    intuitionInteroceptiveSize,
+    intuitionNavigationStart,
+    intuitionNavigationSize,
+    intuitionNavigationAltitudeSize,
+    interoceptiveIncipientThreshold,
+    interoceptiveDevelopedThreshold,
     interoceptiveInputSize,
     interoceptiveOutputCount,
     interoceptiveWeights,

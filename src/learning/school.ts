@@ -1103,6 +1103,7 @@ export interface GoalSample {
   readonly pitch: number;
   readonly vsMps: number;
   readonly turned: number;
+  readonly heading: number;
   readonly alpha: number;
   readonly rateR: number;
 }
@@ -1115,7 +1116,7 @@ export class GoalTrace {
     this.samples.push({
       phaseIndex, airspeed: r.airspeed, altitudeM: r.altitudeM,
       bank: r.bank, pitch: r.pitch, vsMps: r.vsMps, turned: r.turned,
-      alpha: r.alpha, rateR: r.rateR,
+      heading: r.heading, alpha: r.alpha, rateR: r.rateR,
     });
   }
 
@@ -1420,6 +1421,32 @@ export class RollOutElement extends FlightElement {
   done(r: PhaseReadings): boolean {
     return Math.abs(wrapPi(Math.PI - Math.abs(r.turned))) <= 0.014
            && Math.abs(r.bank) <= 0.022;
+  }
+}
+
+/** HEAD TO: capture and hold an ABSOLUTE target heading. Unlike the
+ *  relative 180° turn lessons, this is a closed-loop heading skill: it
+ *  stays engaged with heading feedback until the target is reached and
+ *  the wings are level, then settles. */
+export class HeadToElement extends FlightElement {
+  readonly name: ElementName = "turn";
+  readonly stamp = true;
+
+  constructor(readonly targetHeading: number) {
+    super({ headingTo: () => targetHeading, vsTarget: 0.0,
+            speedTarget: SYLLABUS.cruiseSpeedMps,
+            rudder: 0.0, throttle: SYLLABUS.cruiseThrottle });
+    this.goals = [
+      GoalChecks.atPhaseEnd("capture the absolute target heading",
+        (s) => Math.abs(wrapPi(targetHeading - s.heading)) <= 0.03),
+      GoalChecks.hold("hold wings level on the target heading",
+        (s) => Math.abs(s.bank) <= GOAL_TOLERANCES.wingsLevel),
+    ];
+  }
+
+  done(r: PhaseReadings): boolean {
+    return Math.abs(wrapPi(this.targetHeading - r.heading)) <= 0.02
+      && Math.abs(r.bank) <= 0.03;
   }
 }
 
@@ -2271,6 +2298,16 @@ export class FlightSchool {
                   turnElements(S.bankTurn),
                   { startKind: "cruise1000",
                     goalId: nextGoalId(), targetBearing: Math.PI }]);
+
+    // --- HEAD TO: the absolute-heading skill. The classroom demonstrates
+    // it onto heading 090°; the unified network stores the target heading
+    // as the `waypoint_bearing` parameter so plans can request any
+    // absolute heading and keep the skill engaged until it is captured.
+    lessons.push(["head_to", DESIRE_LEVEL, [0.0, 0.0, 0.0], [
+      new HeadToElement(Math.PI / 2),
+      new SettleElement(),
+    ], { startKind: "cruise1000",
+         goalId: nextGoalId(), targetBearing: Math.PI / 2 }]);
 
     // --- CLIMBING TURNS: 180° at 25° bank WHILE CLIMBING at full power —
     // the vertical speed held on the elevator, the speed on the power.

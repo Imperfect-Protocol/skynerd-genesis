@@ -25,7 +25,10 @@ import { makeLessonPatternBrain } from "../src/app/takeoff-pattern-brain.js";
 import { UnifiedManoeuvreBrain } from "../src/app/unified-brain.js";
 import { SensorFrame } from "../src/brain/adapters/sensor-frame.js";
 import { episodeId, frameId } from "../src/brain/core/ids.js";
-import { FlightSchool } from "../src/learning/school.js";
+import {
+  FlightSchool, InstructorTwin, SCHOOL_DT,
+} from "../src/learning/school.js";
+import { observeAircraft } from "../src/brain/adapters/simulator-adapter.js";
 import { DRONE_ATTACK_MISSION } from "../src/learning/mission.js";
 import { FlightInstruments } from "../src/learning/instruments.js";
 import { TRIM_SPEED } from "../src/learning/flight.js";
@@ -163,6 +166,7 @@ section("ReLU fuzzy input tensors");
     && spinRight.channels["interoceptive.spin_right"]![0]! > 0.5
     && spinRight.channels["interoceptive.spin_left"]![0]! <= 0.05);
 
+
   const controls = new FuzzyControlsTensor(DEFAULT_PROFILE).encode(frameWith({
     aileron_position: -0.2, elevator_position: 0.05,
     rudder_position: 0.1, throttle_position: 0.6,
@@ -200,7 +204,8 @@ section("one combined unified network CSV and weight dimensions");
     snapshot !== null && snapshot.manoeuvreNames.join("|")
       === parsed.manoeuvreNames.join("|")
     && snapshot.elementNames.length === 21
-    && snapshot.manoeuvreNames.length === 20
+    && snapshot.manoeuvreNames.length === 21
+    && snapshot.manoeuvreNames.includes("head_to")
     && !snapshot.manoeuvreNames.includes("comprehensive")
     && !snapshot.manoeuvreNames.includes("drone_attack"));
   const parameterSpace = new ManoeuvreParameterSpace(DEFAULT_PROFILE,
@@ -268,6 +273,27 @@ section("one combined unified network CSV and weight dimensions");
       === snapshot!.featureCount
     && network.executiveInput(baseFeatures, turn90.parameterVector)
       .slice(-parameterSpace.width).some((value) => value > 0));
+  const headTo = network.manoeuvreIndex("head_to");
+  const headTo135 = manoeuvreTensor.encode(headTo, {
+    waypoint_bearing: 135 * Math.PI / 180,
+  });
+  const headToClass135 = Math.round(
+    135 / 360 * DEFAULT_PROFILE.fuzzyHeadingSectors);
+  check("HEAD TO is a trained skill with an absolute waypoint_bearing parameter",
+    headTo >= 0
+    && headTo135.parameters["manoeuvre.waypoint_bearing"]![headToClass135] === 1
+    && headTo135.parameters["manoeuvre.waypoint_bearing"]!.length
+      === DEFAULT_PROFILE.fuzzyHeadingSectors);
+  const stallEncoding = manoeuvreTensor.encode(stall);
+  const spinRightEncoding = manoeuvreTensor.encode(
+    network.manoeuvreIndex("spin_recovery_right"));
+  check("ManoeuvreTensor carries expected interoceptive classes",
+    stallEncoding.parameters["manoeuvre.expected_interoceptive"]![2] === 1
+    && stallEncoding.parameters["manoeuvre.expected_interoceptive"]![3] === 0
+    && stallEncoding.parameters["manoeuvre.expected_interoceptive"]![4] === 0
+    && spinRightEncoding.parameters["manoeuvre.expected_interoceptive"]![2] === 1
+    && spinRightEncoding.parameters["manoeuvre.expected_interoceptive"]![3] === 0
+    && spinRightEncoding.parameters["manoeuvre.expected_interoceptive"]![4] === 1);
 
   const planLegs: readonly PlanLeg[] = [
     { label: "takeoff", manoeuvre: "takeoff",
@@ -301,18 +327,22 @@ section("one combined unified network CSV and weight dimensions");
     && planHeading.selected === network.manoeuvreIndex("level_cruise")
     && planExecutor.legIndex === 2);
   const waypointLegs = waypointMissionPlan(DEFAULT_PROFILE);
-  check("deterministic waypoint plan chains turn/waypoint/steep legs",
+  check("deterministic waypoint plan uses HEAD TO absolute heading skill",
     waypointLegs.length === 7
     && waypointLegs[0]!.manoeuvre === "takeoff"
-    && waypointLegs[1]!.manoeuvre === "turn_right_180"
+    && waypointLegs[1]!.manoeuvre === "head_to"
+    && waypointLegs[1]!.parameters?.waypoint_bearing === 90 * Math.PI / 180
     && waypointLegs[2]!.label.includes("waypoint B")
+    && waypointLegs[3]!.manoeuvre === "head_to"
     && waypointLegs[5]!.manoeuvre === "steep_turn_right_180"
     && waypointLegs[6]!.label.includes("waypoint F")
-    && (waypointLegs[5]!.parameters?.heading_delta ?? 0) > 2.0);
+    && typeof waypointLegs[5]!.parameters?.heading_delta === "number"
+    && (waypointLegs[5]!.parameters!.heading_delta as number) > 2.0);
 
   const takeoffBrain = makeLessonPatternBrain("takeoff");
   check("every lesson uses the same unified manoeuvre brain structure",
     takeoffBrain instanceof UnifiedManoeuvreBrain
+    && makeLessonPatternBrain("head_to") instanceof UnifiedManoeuvreBrain
     && makeLessonPatternBrain("spin_recovery_left") instanceof UnifiedManoeuvreBrain
     && makeLessonPatternBrain("comprehensive") instanceof UnifiedManoeuvreBrain
     && makeLessonPatternBrain(DRONE_ATTACK_MISSION) instanceof UnifiedManoeuvreBrain);
@@ -334,15 +364,129 @@ section("one combined unified network CSV and weight dimensions");
   };
   const features = builder.encode(frame, pattern);
   const wp = network.skills(level, 0);
+  const levelEncoding = manoeuvreTensor.encode(level);
   const urgency = network.intuition(level, builder.intuitionBase(features),
-    wp.elementWeights, wp.expectedAnomaly);
+    wp.elementWeights, wp.expectedAnomaly, levelEncoding.parameterVector);
   check("Intuition gate sends zero for nominal expected-anomaly-off state",
     urgency === 0);
+  check("IntuitionTensor receives ManoeuvreTensor parameters",
+    network.intuitionFeatures(builder.intuitionBase(features),
+      wp.elementWeights, wp.expectedAnomaly, levelEncoding.parameterVector)
+        .length === snapshot!.intuitionInputSize
+    && network.intuitionFeatures(builder.intuitionBase(features),
+      wp.elementWeights, wp.expectedAnomaly, levelEncoding.parameterVector)
+      .slice(-parameterSpace.width).some((value) => value > 0)
+    && network.intuitionGate(level, builder.intuitionBase(features),
+      wp.elementWeights, wp.expectedAnomaly, levelEncoding.parameterVector)
+      .parameters.length === parameterSpace.width);
+  const headingFrame = frameWith({
+    airspeed: 35, vertical_speed: 0, heading: 270 * Math.PI / 180,
+    pitch: 0.05, bank: 0, turn_coordinator: 0, altitude: 3000 / 3.28084,
+    aileron_position: 0, elevator_position: 0.025,
+    rudder_position: 0, throttle_position: 0.8, aoa: 0.11,
+  });
+  const headingBase = builder.intuitionBase(
+    builder.encode(headingFrame, pattern));
+  const headTo320 = manoeuvreTensor.encode(headTo, {
+    waypoint_bearing: 320 * Math.PI / 180,
+  });
+  const resolvedHeadTo = network.resolveManoeuvre(headTo, headingBase,
+    headTo320.parameterVector);
+  const headToClass320 = Math.round(
+    320 / 360 * DEFAULT_PROFILE.fuzzyHeadingSectors);
+  check("HEAD TO remains a skill carrying the absolute heading parameter",
+    resolvedHeadTo.headTo
+    && resolvedHeadTo.manoeuvreIndex === headTo
+    && (resolvedHeadTo.parameters[headToClass320] ?? 0) > 0.5);
   const rawControls = network.executive(level, features,
-    wp.elementWeights, new Array(parameterSpace.width).fill(0));
+    wp.elementWeights, levelEncoding.parameterVector);
   check("ExecutiveTensor returns four finite control demands",
     rawControls.length === 4
     && [...rawControls].every((value) => Number.isFinite(value)));
+
+  const interoceptiveWeights = {
+    inputSize: snapshot!.interoceptiveInputSize,
+    outputCount: snapshot!.interoceptiveOutputCount,
+    weights: snapshot!.interoceptiveWeights,
+    biases: snapshot!.interoceptiveBiases,
+  };
+  const interoceptive = new FuzzyInteroceptiveTensor(
+    DEFAULT_PROFILE, interoceptiveWeights);
+  const weightedBuilder = new FuzzyFeatureBuilder(
+    DEFAULT_PROFILE, interoceptiveWeights);
+  const developedStall = interoceptive.encode(frameWith({
+    airspeed: 12, bank: 0, vertical_speed: 0, turn_coordinator: 0,
+    sideslip: 0,
+  }));
+  const developedStallFeatures = weightedBuilder.encode(frameWith({
+    airspeed: 12, bank: 0, vertical_speed: 0, turn_coordinator: 0,
+    sideslip: 0, altitude: 3000 / 3.28084, aileron_position: 0,
+    elevator_position: 0.025, rudder_position: 0, throttle_position: 0.8,
+  }), pattern);
+  const developedStallBase = weightedBuilder.intuitionBase(developedStallFeatures);
+  const developedUrgency = network.intuition(stall, developedStallBase,
+    wp.elementWeights, 1, stallEncoding.parameterVector);
+  check("DEVELOPED STALL overrides EXPECTED in IntuitionTensor",
+    developedStall.channels["interoceptive.stall"]![0]!
+      >= snapshot!.interoceptiveDevelopedThreshold
+    && developedUrgency === 1);
+  const developedSpin = interoceptive.encode(frameWith({
+    airspeed: 18, bank: 0, vertical_speed: 0,
+    turn_coordinator: 1.0, sideslip: 0.15,
+  }));
+  const developedSpinFeatures = weightedBuilder.encode(frameWith({
+    airspeed: 18, bank: 0, vertical_speed: 0, turn_coordinator: 1.0,
+    sideslip: 0.15, altitude: 3000 / 3.28084,
+    aileron_position: 0, elevator_position: 0.025,
+    rudder_position: 0, throttle_position: 0.8,
+  }), pattern);
+  const developedSpinBase = weightedBuilder.intuitionBase(developedSpinFeatures);
+  const spinUrgency = network.intuitionGate(stall, developedSpinBase,
+    wp.elementWeights, 1, stallEncoding.parameterVector);
+  check("DEVELOPED SPIN overrides EXPECTED and routes parameters",
+    developedSpin.channels["interoceptive.spin_right"]![0]!
+      >= snapshot!.interoceptiveDevelopedThreshold
+    && spinUrgency.urgency === 1
+    && spinUrgency.parameters.length === parameterSpace.width);
+}
+
+section("simulator turn coordinator sign matches spin direction");
+{
+  const school = new FlightSchool(new FlightInstruments(TRIM_SPEED));
+  const loaded = getUnifiedNetwork()!;
+  const interoceptive = new FuzzyInteroceptiveTensor(DEFAULT_PROFILE, {
+    inputSize: loaded.interoceptiveInputSize,
+    outputCount: loaded.interoceptiveOutputCount,
+    weights: loaded.interoceptiveWeights,
+    biases: loaded.interoceptiveBiases,
+  });
+  const spinSign = (lessonName: string): { left: number; right: number } => {
+    const lesson = school.lessons.get(lessonName)!;
+    const twin = new InstructorTwin(lesson);
+    let tick = 0;
+    while (twin.flying && tick < 30000) {
+      twin.observe();
+      if (twin.cursor.current.name === "spin" && twin.cursor.ticks > 100) {
+        const frame = observeAircraft(twin.aircraft, school.world,
+          episodeId("spin-sign"), frameId(`spin-sign-${tick}`),
+          tick, SCHOOL_DT, { syntheticAerodynamicChannels: true });
+        const encoded = interoceptive.encode(frame);
+        const left = encoded.channels["interoceptive.spin_left"]![0] ?? 0;
+        const right = encoded.channels["interoceptive.spin_right"]![0] ?? 0;
+        if (Math.max(left, right) > 0.5) {
+          return { left, right };
+        }
+      }
+      if (!twin.step(school)) break;
+      tick += 1;
+    }
+    return { left: 0, right: 0 };
+  };
+  const leftSpin = spinSign("spin_recovery_left");
+  const rightSpin = spinSign("spin_recovery_right");
+  check("clockwise spin_recovery_right classifies as SPINRIGHT",
+    rightSpin.right > 0.5 && rightSpin.left < 0.5
+    && leftSpin.left > 0.5 && leftSpin.right < 0.5);
 }
 
 function schoolPhaseIndex(lessonName: string, phaseName: string): number {

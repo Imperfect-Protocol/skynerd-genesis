@@ -9,35 +9,51 @@ import {
   ASTRA_CUBE_SPOTS, synapsesForUnified,
 } from "../src/app/boot-brain.js";
 import {
+  ARCHITECTURE_EDGES, ARCHITECTURE_NODES,
+} from "../src/app/architecture-graph.js";
+import {
   UNIFIED_TENSOR_IDS, UNIFIED_TENSOR_SPECS, UNIFIED_TENSOR_SYNAPSES,
 } from "../src/app/unified-tensor-view.js";
 import { SimulatorPlant, TRIM_COMMAND }
   from "../src/brain/adapters/simulator-adapter.js";
 import { episodeId } from "../src/brain/core/ids.js";
 
-section("boot dialog brain view reflects the unified tensors");
+section("full-screen pretraining architecture graph");
 {
-  check("boot brain layout has one cube per unified tensor",
-    ASTRA_CUBE_SPOTS.length === UNIFIED_TENSOR_SPECS.length
+  check("architecture graph has tensors, fuzzy components, specs and PlanExecutor",
+    ASTRA_CUBE_SPOTS.length === ARCHITECTURE_NODES.length
     && UNIFIED_TENSOR_IDS.every((id) =>
-      ASTRA_CUBE_SPOTS.some((spot) => spot.id === id)));
-  check("every boot cube shows its unified tensor shape",
+      ASTRA_CUBE_SPOTS.some((spot) => spot.id === id))
+    && ARCHITECTURE_NODES.some((node) =>
+      node.kind === "spec" && node.id === "fuzzySpeedCentresMps")
+    && ARCHITECTURE_NODES.some((node) =>
+      node.kind === "fuzzy" && node.id === "FuzzyFeatureBuilder.encode()")
+    && ARCHITECTURE_NODES.some((node) =>
+      node.kind === "plan" && node.id === "PlanExecutor")
+    && new Set(ARCHITECTURE_NODES.map((node) => node.layer)).size >= 5);
+  check("tensor cubes keep input-shape -> output-shape labels",
     ASTRA_CUBE_SPOTS.every((spot) => {
       const spec = UNIFIED_TENSOR_SPECS.find((entry) => entry.id === spot.id);
-      return spec !== undefined && spot.dims === spec.dims;
+      if (spec !== undefined) {
+        return spot.dims === spec.dims
+          && spot.label === `${spec.inputDims}->${spec.outputDims}`
+          && spot.label.includes("->");
+      }
+      return spot.label.length > 0 && spot.kind !== "tensor";
     }));
-  const pairs = UNIFIED_TENSOR_SYNAPSES.map(([from, to]) => `${from}->${to}`);
-  check("synapses show plan, Manoeuvre, Intuition, Skills and Executive",
+  const pairs = ARCHITECTURE_EDGES.map(([from, to]) => `${from}->${to}`);
+  check("synapses route Manoeuvre parameters through Intuition to Executive",
     pairs.includes("NavigationTensor->ManoeuvreTensor")
     && pairs.includes("ManoeuvreTensor->IntuitionTensor")
-    && pairs.includes("ManoeuvreTensor->ExecutiveTensor")
+    && pairs.includes("IntuitionTensor->ExecutiveTensor")
     && pairs.includes("IntuitionTensor->SkillsTensor")
     && pairs.includes("SkillsTensor->ExecutiveTensor")
     && pairs.includes("TemporalTensor->IntuitionTensor")
     && pairs.includes("TemporalTensor->ExecutiveTensor")
+    && !pairs.includes("ManoeuvreTensor->ExecutiveTensor")
     && !pairs.includes("ManoeuvreTensor->SkillsTensor")
     && !pairs.includes("SkillsTensor->IntuitionTensor")
-    && synapsesForUnified().length === UNIFIED_TENSOR_SYNAPSES.length);
+    && synapsesForUnified().length >= UNIFIED_TENSOR_SYNAPSES.length);
 }
 
 section("AstraMonitor shows every unified tensor live without touching controls");

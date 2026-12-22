@@ -580,44 +580,76 @@ td .na { color: var(--dim); }
   #splash { transition-duration: 0.15s; }
 }
 
-/* --- boot pre-learning dialog ----------------------------------------------
- * Black screen, the terminal dialog in the middle: the training log
- * streams while the bar fills left to right. Vanishes when the tensors
- * are trained. */
+/* --- full-screen pretraining page -----------------------------------------
+ * The architecture graph fills the page; the training log streams while
+ * the bar fills left to right. Vanishes when the tensors are trained. */
 #boot {
   position: fixed;
   inset: 0;
   z-index: 100;
   background: #000;
   display: flex;
-  align-items: center;
-  justify-content: center;
 }
 #boot.hidden { display: none; }
-.boot-dialog {
-  width: min(860px, 94vw);
-  height: min(660px, 88vh);
+.boot-page {
+  width: 100vw;
+  height: 100vh;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--line, #12293a);
+  border: none;
   background: #050910;
   border-radius: 0;
-  clip-path: var(--chamfer);
-  padding: 22px 24px 18px;
-  box-shadow: 0 0 60px rgba(0, 160, 255, 0.18);
+  padding: 14px 18px 12px;
+  box-shadow: none;
 }
-.boot-dialog h1 {
+.boot-page h1 {
   margin: 0;
   font: 400 14px var(--display);
   letter-spacing: 0.22em;
   color: #e0f2ff;
   text-transform: uppercase;
 }
-/* The head: the title alone — the dialog's face. The controls ride
- * the bottom edge (the foot), the way a mission briefing reads:
- * title up top, the ship's gauges below. */
+/* The head: the page title; the controls ride the bottom edge. */
 .boot-head {
-  margin-bottom: 12px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 10px;
+}
+.boot-head-right {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.boot-camera {
+  color: #8ec6e6;
+  font: 600 10px var(--mono);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.boot-hint {
+  color: #5c819a;
+  font: 500 10px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.boot-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #8ec6e6;
+  font: 700 10px "Inter Display", Rajdhani, sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.boot-toggle input {
+  accent-color: #35c8ff;
+  cursor: pointer;
 }
 .boot-bar {
   height: 8px;
@@ -662,6 +694,7 @@ td .na { color: var(--dim); }
 }
 /* The content: the cubes scale to fill the available panel. */
 #bootContent {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -776,9 +809,9 @@ td .na { color: var(--dim); }
   background: #0a1c2c;
 }
 /* EXPANDED: the log takes the content's place, the cubes step aside. */
-.boot-dialog.expanded #bootContent { display: none; }
-.boot-dialog.expanded #bootDetails { display: flex; flex: 1; }
-.boot-dialog.expanded #bootLog { height: auto; flex: 1; overflow-y: auto; }
+.boot-page.expanded #bootContent { display: none; }
+.boot-page.expanded #bootDetails { display: flex; flex: 1; }
+.boot-page.expanded #bootLog { height: auto; flex: 1; overflow-y: auto; }
 
 /* Hover balloon over the boot brain's tensor cubes: dark card, bright
  * type, inputs and outputs spelled out. */
@@ -793,14 +826,15 @@ td .na { color: var(--dim); }
   border-radius: 4px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
   color: #e8fbff;
-  font: 12px/1.35 Rajdhani, "SF Mono", monospace;
+  font: 500 12px/1.35 "Inter Display", Rajdhani, "SF Mono", monospace;
   text-align: left;
 }
 .brain-tooltip .bt-title {
   color: #7fe0a8;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-family: "Inter Display", Rajdhani, sans-serif;
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
   margin-bottom: 2px;
 }
 .brain-tooltip .bt-meta {

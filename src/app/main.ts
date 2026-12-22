@@ -59,7 +59,9 @@ import type { ControlMode } from "../learning/guardian.js";
 import { controlModeLabel } from "../learning/guardian.js";
 import { FlightInstruments } from "../learning/instruments.js";
 import { TRIM_SPEED } from "../learning/flight.js";
-import { drawBrainView, setBrainGpuDevice } from "./boot-brain.js";
+import {
+  ASTRA_CUBE_SPOTS, drawBrainView, setBrainGpuDevice,
+} from "./boot-brain.js";
 import {
   UNIFIED_TENSOR_IDS, UNIFIED_TENSOR_SPECS,
 } from "./unified-tensor-view.js";
@@ -1773,9 +1775,9 @@ function unifiedBootActivity(progress: {
     rows: progress.rows, fraction: progress.fraction, done: false,
   });
   const activity: Record<string, number> = {};
-  for (const spec of UNIFIED_TENSOR_SPECS) {
-    const row = rows.find((candidate) => candidate.label === spec.id);
-    activity[spec.id] = row?.accuracy ?? progress.fraction;
+  for (const spot of ASTRA_CUBE_SPOTS) {
+    const row = rows.find((candidate) => candidate.label === spot.id);
+    activity[spot.id] = row?.accuracy ?? progress.fraction;
   }
   return activity;
 }
@@ -1818,7 +1820,7 @@ function renderBootTable(rows: readonly BootPretrainRow[]): void {
     `<tbody>${body}</tbody>` +
     `</table>`;
   // shrunk mode: keep the LAST row in view — the classroom is there
-  if (!els.bootExpand.closest(".boot-dialog")?.classList.contains("expanded")) {
+  if (!els.bootExpand.closest(".boot-page")?.classList.contains("expanded")) {
     els.bootLog.scrollTop = els.bootLog.scrollHeight;
   }
 }
@@ -1826,8 +1828,8 @@ function renderBootTable(rows: readonly BootPretrainRow[]): void {
 /** The boot dialog's details button: the log drawer opens over the
  *  cubes' panel; pressing it again brings them back. */
 els.bootExpand.addEventListener("click", () => {
-  const dialog = els.bootExpand.closest(".boot-dialog")!;
-  const expanded = dialog.classList.toggle("expanded");
+  const page = els.bootExpand.closest(".boot-page")!;
+  const expanded = page.classList.toggle("expanded");
   els.bootExpand.textContent = expanded ? "HIDE DETAILS" : "SHOW DETAILS";
 });
 
@@ -1881,10 +1883,10 @@ async function bootTraining(): Promise<void> {
     els.bootFill.parentElement!.setAttribute("aria-label", accuracyLabel);
     // The unified tensor cubes fill from the live training progress.
     const unifiedActivity = unifiedBootActivity(progress);
-    for (const tensorId of UNIFIED_TENSOR_IDS) {
-      const previous = bootActivity[tensorId] ?? 0.0;
-      bootActivity[tensorId] = previous
-        + 0.05 * (unifiedActivity[tensorId] - previous);
+    for (const spot of ASTRA_CUBE_SPOTS) {
+      const previous = bootActivity[spot.id] ?? 0.0;
+      bootActivity[spot.id] = previous
+        + 0.05 * ((unifiedActivity[spot.id] ?? progress.fraction) - previous);
     }
     drawBrainView(els.bootBrain, (performance.now() - t0) / 1000.0,
                   bootActivity);
