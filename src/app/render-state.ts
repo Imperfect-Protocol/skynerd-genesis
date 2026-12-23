@@ -20,8 +20,8 @@ export const RENDER_STATE = {
   flare: "michaelbay" as LensFlare,
   /** The biome checkerboard (the GPU uniform's extras.x). */
   checker: false,
-  /** HDR brightness multiplier (toolbar slider, default -3 dB). */
-  brightness: 10 ** (-3 / 20),
+  /** HDR brightness multiplier (toolbar slider, default -6 dB). */
+  brightness: 10 ** (-6 / 20),
 };
 
 /** The dropdown changed: swap the mood. */
