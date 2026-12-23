@@ -30,7 +30,8 @@
 import { mphOf, vsHundredsOf, altFtOf, rpmOf } from "./units.js";
 import { Ground } from "./ground.js";
 import { Flora, hash01, SUN_DIR,
-         type TreeSpot, type HouseSpot, type CloudSpot } from "./land.js";
+         type TreeSpot, type HouseSpot, type CloudSpot,
+         type BoulderSpot } from "./land.js";
 import type { SceneAircraft } from "./scene.js";
 import { levelOf } from "../learning/instruments.js";
 import { SURFACE_LIMITS } from "../physics/surfaces.js";
@@ -569,6 +570,64 @@ function pushTree(objects: WorldObject[], cam: Camera, t: TreeSpot): void {
       } else {
         ctx.arc(canopyX, canopyY, cr, 0, 2 * Math.PI);
       }
+      ctx.fill();
+    },
+  });
+}
+
+/** One boulder: a faceted rock polygon projected on the terrain. */
+function pushBoulder(objects: WorldObject[], cam: Camera, b: BoulderSpot): void {
+  const bz = ground.heightAt(b.x, b.y);
+  const pB = projectPoint(cam, b.x, b.y, bz);
+  if (pB === null) {
+    return;
+  }
+  const depth = (b.x - cam.px) * cam.fx + (b.y - cam.py) * cam.fy
+              + (bz - cam.pz) * cam.fz;
+  if (depth < 3.0 || depth > 2000.0) {
+    return;
+  }
+  const rr = (b.r * cam.f) / depth;
+  if (rr < 0.7) {
+    return;
+  }
+  const hpx = (b.h * cam.f) / depth;
+  const extent = rr + hpx + 40.0;
+  if (pB[0] < -extent || pB[0] > cam.W + extent
+      || pB[1] < -extent || pB[1] > cam.H + extent) {
+    return;
+  }
+  const shade = 0.7 + 0.3 * b.shade;
+  const r = Math.round((80 + (158 - 80) * b.shade) * shade);
+  const g = Math.round((73 + (136 - 73) * b.shade) * shade);
+  const bl = Math.round((35 + (100 - 35) * b.shade) * shade);
+  const colour = `rgb(${r},${g},${bl})`;
+  const phase = b.kind * Math.PI * 2;
+  objects.push({
+    depth,
+    shadow: (ctx, cam2) => {
+      const pS = projectPoint(cam2, b.x + b.h * 0.4, b.y + b.h * 0.15,
+                              ground.heightAt(b.x + b.h * 0.4, b.y + b.h * 0.15));
+      if (pS === null) {
+        return;
+      }
+      ctx.fillStyle = "rgba(16,22,14,0.30)";
+      ctx.beginPath();
+      ctx.ellipse(pS[0], pS[1], rr * 0.9, rr * 0.35, 0, 0, 2 * Math.PI);
+      ctx.fill();
+    },
+    draw: (ctx) => {
+      ctx.fillStyle = colour;
+      ctx.beginPath();
+      for (let i = 0; i < 7; i++) {
+        const a = phase + (i / 7) * Math.PI * 2;
+        const k = 0.82 + 0.28 * Math.sin(i * 2.3 + b.pad * 9.0);
+        const px = pB[0] + Math.cos(a) * rr * k;
+        const py = pB[1] - hpx * 0.35 - Math.sin(a) * rr * k * 0.75;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
       ctx.fill();
     },
   });
@@ -1114,6 +1173,12 @@ function drawWorldObjects(ctx: CanvasRenderingContext2D, cam: Camera,
                     cam.px + 2000.0, cam.py + 2000.0, trees);
     for (const t of trees) {
       pushTree(objects, cam, t);
+    }
+    const boulders: BoulderSpot[] = [];
+    flora.bouldersNear(cam.px - 2000.0, cam.py - 2000.0,
+                       cam.px + 2000.0, cam.py + 2000.0, boulders);
+    for (const b of boulders) {
+      pushBoulder(objects, cam, b);
     }
   }
   const houses: HouseSpot[] = [];

@@ -82,6 +82,17 @@ export interface TreeSpot {
   shade: number;     // canopy tint variation
 }
 
+/** A boulder on the rocky terrain, in world metres. */
+export interface BoulderSpot {
+  x: number;
+  y: number;
+  h: number;
+  r: number;
+  shade: number;
+  kind: number;
+  pad: number;
+}
+
 /** A cloud, in world metres: the centre of its puff cluster. */
 export interface CloudSpot {
   x: number;
@@ -242,6 +253,24 @@ const SMOOTH: Uint8Array = new Uint8Array(TEX * TEX * 4);
           elev = LAND_MIN + (ramp - LAND_MIN) * dip;
         }
       }
+      // ROCKY PEAKS: ridged procedural detail + random extra height and
+      // per-texel jaggedness so the mountains read as sharp, craggy,
+      // unsmooth rock rather than smooth hills.
+      const rockMask = smoothstep(ROCK_LEVEL - 0.03, ROCK_LEVEL + 0.07, h);
+      if (rockMask > 0.0) {
+        const r1 = 1.0 - Math.abs(2.0 * vnoise(u, v, 47, 31) - 1.0);
+        const r2 = 1.0 - Math.abs(2.0 * vnoise(u, v, 89, 32) - 1.0);
+        const r3 = 1.0 - Math.abs(2.0 * vnoise(u, v, 151, 33) - 1.0);
+        const r4 = 1.0 - Math.abs(2.0 * vnoise(u, v, 197, 34) - 1.0);
+        const r5 = vnoise(u, v, 251, 35);
+        const jag = hash01(tx, ty, 36) - 0.5;
+        const peakWeight = rockMask * (0.4 + 0.6 * t);
+        elev += peakWeight * (18.0 * (r1 - 0.5) + 10.0 * (r2 - 0.5)
+                            + 5.0 * (r3 - 0.5) + 8.0 * (r4 - 0.5)
+                            + 22.0 * r1 * r1 + 18.0 * r5 * r5
+                            + 12.0 * jag);
+        elev = Math.max(LAND_MIN, Math.min(TERRAIN_MAX, elev));
+      }
       // the field's carve: the plateau at FIELD_ELEV (95 ft — the
       // runway's flat ground, the physics world's AIRFIELD), rimmed by
       // a smooth roll into the natural terrain
@@ -323,6 +352,33 @@ const SMOOTH: Uint8Array = new Uint8Array(TEX * TEX * 4);
       SMOOTH[si + 3] = Math.round(Math.min(1, Math.max(0, wForestOut)) * 255);
       MAP[ty * TEX + tx] = biome;
       HEIGHT[ty * TEX + tx] = elev;
+    }
+  }
+}
+
+// STEEP SLOPES: anything steeper than 27 degrees is a mix of rocky
+// and mud terrain (half rock, half mud over the land weight).
+const STEEP_SLOPE = Math.tan(27 * Math.PI / 180);
+for (let ty = 0; ty < TEX; ty++) {
+  for (let tx = 0; tx < TEX; tx++) {
+    const si = (ty * TEX + tx) * 4;
+    const water = SMOOTH[si]! / 255;
+    if (water >= 0.5) {
+      continue;                          // water texel
+    }
+    const hL = HEIGHT[ty * TEX + ((tx - 1) & TEX_MASK)]!;
+    const hR = HEIGHT[ty * TEX + ((tx + 1) & TEX_MASK)]!;
+    const hU = HEIGHT[((ty - 1) & TEX_MASK) * TEX + tx]!;
+    const hD = HEIGHT[((ty + 1) & TEX_MASK) * TEX + tx]!;
+    const slope = Math.hypot((hR - hL) / (2 * TEXEL),
+                             (hD - hU) / (2 * TEXEL));
+    if (slope > STEEP_SLOPE) {
+      const landW = 1 - water;
+      const half = Math.round(landW * 127.5);
+      SMOOTH[si + 1] = half;             // mud half
+      SMOOTH[si + 2] = half;             // rock half
+      SMOOTH[si + 3] = 0;                // forest off
+      MAP[ty * TEX + tx] = Biome.Rocky;
     }
   }
 }

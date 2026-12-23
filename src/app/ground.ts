@@ -51,12 +51,19 @@ type RGB = readonly [number, number, number];
  *  mean: the grassy green default, the dry yellow-brown, the grey rock,
  *  the deep forest, the lake water. */
 const PAIRS: Readonly<Record<Biome, readonly [RGB, RGB]>> = {
-  [Biome.Grass]: [[64, 83, 0], [91, 73, 0]],
+  [Biome.Grass]: [[32, 43, 0], [135, 145, 0]],
   [Biome.Dry]: [[38, 35, 9], [110, 78, 25]],
   [Biome.Rocky]: [[80, 73, 35], [158, 136, 100]],
   [Biome.Forest]: [[4, 5, 0], [16, 23, 3]],
   [Biome.Water]: [[30, 62, 92], [42, 84, 122]],
 };
+
+const GRASS_STOPS: readonly RGB[] = [
+  [32, 43, 0],    // #202b00
+  [64, 83, 0],    // #405300
+  [91, 73, 0],    // #5b4900
+  [135, 145, 0],  // #879100
+];
 
 /** The manual mip pyramid: 6 levels, each a copy of the base map,
  *  brightened a bit per level (x1.12) — gentle steps. */
@@ -425,14 +432,27 @@ export class Ground {
     const pair = PAIRS[biome];
     const qx = u / 19.0 + biome * 3;
     const qy = v / 19.0 + biome * 5;
+    const mul = biome === Biome.Forest ? 1 : 10;
     const o1 = Ground.waterPrimeRot(qx, qy, 3);
-    const w1 = Ground.waterValue(o1[0] * 3, o1[1] * 3, 901);
+    const w1 = Ground.waterValue(o1[0] * 3 * mul, o1[1] * 3 * mul, 901);
     const o2 = Ground.waterPrimeRot(qx, qy, 7);
-    const w2 = Ground.waterValue(o2[0] * 7, o2[1] * 7, 907);
+    const w2 = Ground.waterValue(o2[0] * 7 * mul, o2[1] * 7 * mul, 907);
     const m = (3 * w1 + 7 * w2) / 10;
     const noiseT = Math.max(0, Math.min(1, (m - 0.2) / 0.6));
     const strength = Math.max(0, Math.min(1, (2000 - dist) / 1800));
     const t = 1 + (noiseT - 1) * strength;
+    if (biome === Biome.Grass) {
+      const x = Math.max(0, Math.min(1, t)) * 3;
+      const i = Math.min(Math.floor(x), 2);
+      const f = x - i;
+      const lo = GRASS_STOPS[i]!;
+      const hi = GRASS_STOPS[i + 1]!;
+      return [
+        lo[0] + (hi[0] - lo[0]) * f,
+        lo[1] + (hi[1] - lo[1]) * f,
+        lo[2] + (hi[2] - lo[2]) * f,
+      ];
+    }
     return [
       pair[0][0] + (pair[1][0] - pair[0][0]) * t,
       pair[0][1] + (pair[1][1] - pair[0][1]) * t,
@@ -879,8 +899,13 @@ export class Ground {
               Math.min(255.0, colour[1] * f),
               Math.min(255.0, colour[2] * f)];
     if (groundRender.sunShadows) {
-      const shadowLevel = Math.max(0, Math.min(5, Math.round(level)));
-      const sh = this.shadowVisibility(u, v, sun, shadowLevel);
+      const shadowLevel = Math.max(0, Math.min(5, level));
+      const low = Math.floor(shadowLevel);
+      const high = Math.min(5, low + 1);
+      const blend = shadowLevel - low;
+      const shA = this.shadowVisibility(u, v, sun, low);
+      const shB = this.shadowVisibility(u, v, sun, high);
+      const sh = shA + (shB - shA) * blend;
       const sf = 0.38 + 0.62 * sh;
       colour = [colour[0] * sf, colour[1] * sf, colour[2] * sf];
     }
