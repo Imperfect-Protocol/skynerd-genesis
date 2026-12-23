@@ -42,7 +42,7 @@
  * as a height field (heightAt) with a marching intersectRay, and the
  * cockpit pipeline does not change.
  */
-import { Biome, FIELD, FIELD_ELEV, LandUse, MAXMIP_LEVELS, RUNWAY, SUN_DIR, TERRAIN_MAX } from "./land.js";
+import { Biome, FIELD, FIELD_ELEV, LandUse, MAXMIP_LEVELS, RUNWAY, SUN_DIR, TERRAIN_MAX, hash01 } from "./land.js";
 import { groundRender } from "./ground-render.js";
 
 type RGB = readonly [number, number, number];
@@ -51,10 +51,10 @@ type RGB = readonly [number, number, number];
  *  mean: the grassy green default, the dry yellow-brown, the grey rock,
  *  the deep forest, the lake water. */
 const PAIRS: Readonly<Record<Biome, readonly [RGB, RGB]>> = {
-  [Biome.Grass]: [[38, 58, 30], [54, 82, 42]],
-  [Biome.Dry]: [[52, 40, 28], [72, 56, 38]],
-  [Biome.Rocky]: [[96, 96, 90], [112, 112, 104]],
-  [Biome.Forest]: [[40, 66, 34], [52, 82, 42]],
+  [Biome.Grass]: [[64, 83, 0], [91, 73, 0]],
+  [Biome.Dry]: [[38, 35, 9], [110, 78, 25]],
+  [Biome.Rocky]: [[80, 73, 35], [158, 136, 100]],
+  [Biome.Forest]: [[4, 5, 0], [16, 23, 3]],
   [Biome.Water]: [[30, 62, 92], [42, 84, 122]],
 };
 
@@ -78,7 +78,7 @@ const MOTTLE_AMOUNT = 0.45;
 const MOTTLE_FADE_NEAR = 8.0;      // footprint, m — full detail below
 const MOTTLE_FADE_FAR = 58.0;      // footprint, m — fully faded beyond
 const MOTTLE_DARK: Readonly<Partial<Record<Biome, RGB>>> = {
-  [Biome.Forest]: [26, 48, 24],
+  [Biome.Forest]: [3, 5, 2],
   [Biome.Rocky]: [78, 78, 74],
 };
 
@@ -419,6 +419,27 @@ export class Ground {
     ];
   }
 
+  /** Noise-picked terrain colour within the biome's range. */
+  private static biomeColour(u: number, v: number, biome: Biome,
+                             dist: number): RGB {
+    const pair = PAIRS[biome];
+    const qx = u / 19.0 + biome * 3;
+    const qy = v / 19.0 + biome * 5;
+    const o1 = Ground.waterPrimeRot(qx, qy, 3);
+    const w1 = Ground.waterValue(o1[0] * 3, o1[1] * 3, 901);
+    const o2 = Ground.waterPrimeRot(qx, qy, 7);
+    const w2 = Ground.waterValue(o2[0] * 7, o2[1] * 7, 907);
+    const m = (3 * w1 + 7 * w2) / 10;
+    const noiseT = Math.max(0, Math.min(1, (m - 0.2) / 0.6));
+    const strength = Math.max(0, Math.min(1, (2000 - dist) / 1800));
+    const t = 1 + (noiseT - 1) * strength;
+    return [
+      pair[0][0] + (pair[1][0] - pair[0][0]) * t,
+      pair[0][1] + (pair[1][1] - pair[0][1]) * t,
+      pair[0][2] + (pair[1][2] - pair[0][2]) * t,
+    ];
+  }
+
   /** One smooth-colour tap: blend the biome palettes by the continuous
    *  render weights (the GPU smoothTex law). */
   private smoothTap(u: number, v: number, w: number,
@@ -439,26 +460,35 @@ export class Ground {
       if (weight <= 0.0001) {
         continue;
       }
-      let tap = this.checkerTap(u, v, w, level, biome);
-      if (biome === Biome.Forest || biome === Biome.Rocky) {
-        tap = this.mottleOver(tap, u, v, w, biome);
-      } else if (biome === Biome.Grass) {
-        const m = Ground.landMottle(u, v, distance);
-        tap = [tap[0] * m, tap[1] * m, tap[2] * m];
-      } else if (biome === Biome.Dry) {
-        const m = Ground.landMottle(u + 13, v + 17, distance);
-        tap = [tap[0] * m, tap[1] * m, tap[2] * m];
-      }
+      const tap = Ground.biomeColour(u, v, biome, distance);
       r += tap[0] * weight;
       g += tap[1] * weight;
       b += tap[2] * weight;
     }
+    // Terrain colour bands up to 1 km; beyond 4 km a single colour
+    // (the blend of all biome colours); interpolate between.
+    const landWeight = 1 - wWater;
+    const farBlend = Math.max(0, Math.min(1, (1000 - distance) / 3000));
+    r += (70.125 * landWeight - r) * farBlend;
+    g += (63.25 * landWeight - g) * farBlend;
+    b += (21.5 * landWeight - b) * farBlend;
     if (wWater > 0.0001) {
+      const depthM = this.land.waterDepthAt(u, v) * 10.0;
       const tap = Ground.waterColour(u, v, timeSeconds,
-        this.land.waterDepthAt(u, v) * 10.0, distance, footprint);
-      r += tap[0] * wWater;
-      g += tap[1] * wWater;
-      b += tap[2] * wWater;
+        depthM, distance, footprint);
+      const opacity = Math.max(0.0, Math.min(1.0, depthM / 5.0));
+      const mud = Ground.biomeColour(u, v, Biome.Dry, distance);
+      const under = [
+        (mud[0] / 255.0) * tap[0],
+        (mud[1] / 255.0) * tap[1],
+        (mud[2] / 255.0) * tap[2],
+      ];
+      const wr = under[0]! + (tap[0] - under[0]!) * opacity;
+      const wg = under[1]! + (tap[1] - under[1]!) * opacity;
+      const wb = under[2]! + (tap[2] - under[2]!) * opacity;
+      r += wr * wWater;
+      g += wg * wWater;
+      b += wb * wWater;
     }
     return [r, g, b];
   }
@@ -571,21 +601,48 @@ export class Ground {
       const dl = Math.hypot(sun[0], sun[1], sun[2]) || 1;
       const dx = sun[0] / dl, dy = sun[1] / dl, dz = sun[2] / dl;
       if (dz > 0) {
+        // orthonormal basis around the sun direction
+        const bl = Math.hypot(dy, -dx) || 1;
+        const bx = dy / bl, by = -dx / bl, bz = 0;
+        const cx = dy * bz - dz * by;
+        const cy = dz * bx - dx * bz;
+        const cz = dx * by - dy * bx;
+        const coneCos = Math.cos(30 * Math.PI / 180);
         for (let iy = 0; iy < size; iy++) {
           for (let ix = 0; ix < size; ix++) {
             const px = ix * stepCell;
             const py = iy * stepCell;
             const h = this.land.heightAt(px, py);
-            let visibility = 1.0;
-            let t = 8.0;
-            while (t < 1000.0) {
-              const qz = h + 0.25 + dz * t;
-              if (qz > TERRAIN_MAX) break;
-              if (qz < this.land.heightAt(px + dx * t, py + dy * t)) {
-                visibility = 0.0;
-                break;
+            let visibility = 0.0;
+            for (let j = 0; j < 5; j++) {
+              let rx = dx, ry = dy, rz = dz;
+              let weight = 0.5;
+              if (j > 0) {
+                const u = (j - 1 + hash01(ix, iy, 101 + j * 2)) / 4;
+                const phi = hash01(ix, iy, 102 + j * 2) * 2 * Math.PI;
+                const cosTheta = 1 - u * (1 - coneCos);
+                const sinTheta = Math.sqrt(Math.max(0, 1 - cosTheta * cosTheta));
+                const cp = Math.cos(phi), sp = Math.sin(phi);
+                rx = dx * cosTheta + (bx * cp + cx * sp) * sinTheta;
+                ry = dy * cosTheta + (by * cp + cy * sp) * sinTheta;
+                rz = dz * cosTheta + (bz * cp + cz * sp) * sinTheta;
+                const rl = Math.hypot(rx, ry, rz) || 1;
+                rx /= rl; ry /= rl; rz /= rl;
+                weight = 0.125;
               }
-              t += 16.0;
+              if (rz <= 0) continue;
+              let rayVis = 1.0;
+              let t = 8.0;
+              while (t < 2000.0) {
+                const qz = h + 0.25 + rz * t;
+                if (qz > TERRAIN_MAX) break;
+                if (qz < this.land.heightAt(px + rx * t, py + ry * t)) {
+                  rayVis = 0.0;
+                  break;
+                }
+                t += 16.0;
+              }
+              visibility += weight * rayVis;
             }
             values[iy * size + ix] = visibility;
           }
@@ -614,8 +671,16 @@ export class Ground {
     return a + (b - a) * fv;
   }
 
+  /** Rotate world coordinates into a wave's own frame. */
+  private static waterRot(u: number, v: number,
+                          angle: number): [number, number] {
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    return [u * c + v * s, -u * s + v * c];
+  }
+
   /** Irregular blotchy texture for grass and mud (GPU landMottle twin).
-   *  Rendered up to 1 km from the aircraft, then flat. */
+   *  Rendered up to 600 m from the aircraft, then flat. */
   private static landMottle(u: number, v: number, dist: number): number {
     const qx = u / 19.0;
     const qy = v / 19.0;
@@ -626,142 +691,69 @@ export class Ground {
     const o3 = Ground.waterPrimeRot(qx, qy, 47);
     const w3 = Ground.waterValue(o3[0] * 47, o3[1] * 47, 827);
     const m = (7 * w1 + 17 * w2 + 47 * w3) / 71;
-    const gate = Math.max(0.0, Math.min(1.0, (1000.0 - dist) / 19.0));
+    const gate = Math.max(0.0, Math.min(1.0, (600.0 - dist) / 19.0));
     return 1.0 + ((7 / 10) + m * (3 / 5) - 1.0) * gate;
   }
 
-  /** Procedural wavy water normal: prime-frequency travelling waves
-   *  (the GPU waterNormal's exact twin), each with its own phase. */
   private static waterNormal(u: number, v: number, t: number,
                              depthM: number, dist: number,
                              footprint: number): RGB {
-    // Many prime frequencies spanning 10 m (LF) to 5 cm (HF); every
-    // coefficient is a prime number. Frequencies fade with distance and
-    // with pixel footprint (Nyquist band-limit), preventing square moire.
+    // Exact six water wavelengths, angles and eye-distance ranges:
+    // 50cm @50m 0deg, 70cm @70m 11deg, 110cm @110m 23deg,
+    // 3m @300m 35deg, 5m @500m 47deg, 7m @700m 61deg.
+    const DEG = Math.PI / 180;
+    const TAU = Math.PI * 2;
     const d = Math.max(0.0, Math.min(1.0, depthM / 10.0));
-    const gate = Math.max(0.0, Math.min(1.0, (1000.0 - dist) / 19.0));
-    const m1 = Math.hypot(2, 3);
-    const ux1 = 2 / m1, uy1 = 3 / m1;
-    const k1x = ux1 * (2 / 3), k1y = uy1 * (2 / 3);
-    const m2 = Math.hypot(-5, 7);
-    const ux2 = -5 / m2, uy2 = 7 / m2;
-    const k2x = ux2 * (3 / 3), k2y = uy2 * (3 / 3);
-    const m3 = Math.hypot(11, -13);
-    const ux3 = 11 / m3, uy3 = -13 / m3;
-    const k3x = ux3 * (5 / 3), k3y = uy3 * (5 / 3);
-    const m4 = Math.hypot(17, 19);
-    const ux4 = 17 / m4, uy4 = 19 / m4;
-    const k4x = ux4 * (7 / 3), k4y = uy4 * (7 / 3);
-    const m5 = Math.hypot(-23, 29);
-    const ux5 = -23 / m5, uy5 = 29 / m5;
-    const k5x = ux5 * (11 / 3), k5y = uy5 * (11 / 3);
-    const m6 = Math.hypot(31, -37);
-    const ux6 = 31 / m6, uy6 = -37 / m6;
-    const k6x = ux6 * (17 / 3), k6y = uy6 * (17 / 3);
-    const m7 = Math.hypot(41, 43);
-    const ux7 = 41 / m7, uy7 = 43 / m7;
-    const k7x = ux7 * (29 / 3), k7y = uy7 * (29 / 3);
-    const m8 = Math.hypot(-53, 59);
-    const ux8 = -53 / m8, uy8 = 59 / m8;
-    const k8x = ux8 * (47 / 3), k8y = uy8 * (47 / 3);
-    const m9 = Math.hypot(61, -67);
-    const ux9 = 61 / m9, uy9 = -67 / m9;
-    const k9x = ux9 * (79 / 3), k9y = uy9 * (79 / 3);
-    const m10 = Math.hypot(71, 73);
-    const ux10 = 71 / m10, uy10 = 73 / m10;
-    const k10x = ux10 * (127 / 3), k10y = uy10 * (127 / 3);
-    const m11 = Math.hypot(-83, 89);
-    const ux11 = -83 / m11, uy11 = 89 / m11;
-    const k11x = ux11 * (197 / 3), k11y = uy11 * (197 / 3);
-    const m12 = Math.hypot(97, -101);
-    const ux12 = 97 / m12, uy12 = -101 / m12;
-    const k12x = ux12 * (263 / 3), k12y = uy12 * (263 / 3);
-    const m13 = Math.hypot(103, 107);
-    const ux13 = 103 / m13, uy13 = 107 / m13;
-    const k13x = ux13 * (349 / 3), k13y = uy13 * (349 / 3);
-    const m14 = Math.hypot(-109, 113);
-    const ux14 = -109 / m14, uy14 = 113 / m14;
-    const k14x = ux14 * (379 / 3), k14y = uy14 * (379 / 3);
+    const dx1 = Math.cos(0 * DEG), dy1 = Math.sin(0 * DEG);
+    const k1x = dx1 * (TAU / 0.5), k1y = dy1 * (TAU / 0.5);
+    const dx2 = Math.cos(11 * DEG), dy2 = Math.sin(11 * DEG);
+    const k2x = dx2 * (TAU / 0.7), k2y = dy2 * (TAU / 0.7);
+    const dx3 = Math.cos(23 * DEG), dy3 = Math.sin(23 * DEG);
+    const k3x = dx3 * (TAU / 1.1), k3y = dy3 * (TAU / 1.1);
+    const dx4 = Math.cos(35 * DEG), dy4 = Math.sin(35 * DEG);
+    const k4x = dx4 * (TAU / 3.0), k4y = dy4 * (TAU / 3.0);
+    const dx5 = Math.cos(47 * DEG), dy5 = Math.sin(47 * DEG);
+    const k5x = dx5 * (TAU / 5.0), k5y = dy5 * (TAU / 5.0);
+    const dx6 = Math.cos(61 * DEG), dy6 = Math.sin(61 * DEG);
+    const k6x = dx6 * (TAU / 7.0), k6y = dy6 * (TAU / 7.0);
     const c1 = Math.cos(u * k1x + v * k1y + t * 2 + 3);
     const c2 = Math.cos(u * k2x + v * k2y + t * 3 + 5);
     const c3 = Math.cos(u * k3x + v * k3y + t * 5 + 7);
     const c4 = Math.cos(u * k4x + v * k4y + t * 7 + 11);
     const c5 = Math.cos(u * k5x + v * k5y + t * 11 + 13);
     const c6 = Math.cos(u * k6x + v * k6y + t * 13 + 17);
-    const c7 = Math.cos(u * k7x + v * k7y + t * 17 + 19);
-    const c8 = Math.cos(u * k8x + v * k8y + t * 19 + 23);
-    const c9 = Math.cos(u * k9x + v * k9y + t * 23 + 29);
-    const c10 = Math.cos(u * k10x + v * k10y + t * 29 + 31);
-    const c11 = Math.cos(u * k11x + v * k11y + t * 31 + 37);
-    const c12 = Math.cos(u * k12x + v * k12y + t * 37 + 41);
-    const c13 = Math.cos(u * k13x + v * k13y + t * 41 + 43);
-    const c14 = Math.cos(u * k14x + v * k14y + t * 43 + 47);
-    const h1 = gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 2 * 2 / 19));
-    const h2 = gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 3 * 2 / 19));
-    const h3 = gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 5 * 2 / 19));
-    const h4 = gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 7 * 2 / 19));
-    const h5 = gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 11 * 2 / 19));
-    const h6 = gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 17 * 2 / 19));
-    const h7 = Math.max(0.0, Math.min(1.0, 1.0 - d * 29 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 29 * 2 / 19));
-    const h8 = Math.max(0.0, Math.min(1.0, 1.0 - d * 47 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 47 * 2 / 19));
-    const h9 = Math.max(0.0, Math.min(1.0, 1.0 - d * 79 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 79 * 2 / 19));
-    const h10 = Math.max(0.0, Math.min(1.0, 1.0 - d * 127 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 127 * 2 / 19));
-    const h11 = Math.max(0.0, Math.min(1.0, 1.0 - d * 197 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 197 * 2 / 19));
-    const h12 = Math.max(0.0, Math.min(1.0, 1.0 - d * 263 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 263 * 2 / 19));
-    const h13 = Math.max(0.0, Math.min(1.0, 1.0 - d * 349 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 349 * 2 / 19));
-    const h14 = Math.max(0.0, Math.min(1.0, 1.0 - d * 379 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 379 * 2 / 19));
-    const dx = ux1 * c1 * 53 * h1
-      + ux2 * c2 * 47 * h2
-      + ux3 * c3 * 43 * h3
-      + ux4 * c4 * 41 * h4
-      + ux5 * c5 * 37 * h5
-      + ux6 * c6 * 31 * h6
-      + ux7 * c7 * 29 * h7
-      + ux8 * c8 * 23 * h8
-      + ux9 * c9 * 19 * h9
-      + ux10 * c10 * 17 * h10
-      + ux11 * c11 * 13 * h11
-      + ux12 * c12 * 11 * h12
-      + ux13 * c13 * 7 * h13
-      + ux14 * c14 * 2 * h14;
-    const dy = uy1 * c1 * 53 * h1
-      + uy2 * c2 * 47 * h2
-      + uy3 * c3 * 43 * h3
-      + uy4 * c4 * 41 * h4
-      + uy5 * c5 * 37 * h5
-      + uy6 * c6 * 31 * h6
-      + uy7 * c7 * 29 * h7
-      + uy8 * c8 * 23 * h8
-      + uy9 * c9 * 19 * h9
-      + uy10 * c10 * 17 * h10
-      + uy11 * c11 * 13 * h11
-      + uy12 * c12 * 11 * h12
-      + uy13 * c13 * 7 * h13
-      + uy14 * c14 * 2 * h14;
-    const nx = -dx / 373;
-    const ny = -dy / 373;
+    const h1 = Math.max(0.0, Math.min(1.0, (100.0 - dist) / 10.0))
+      * Math.max(0.0, Math.min(1.0, 1.0 - d * 1.1 / 0.5))
+      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 2 / 0.5));
+    const h2 = Math.max(0.0, Math.min(1.0, (140.0 - dist) / 14.0))
+      * Math.max(0.0, Math.min(1.0, 1.0 - d * 1.1 / 0.7))
+      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 2 / 0.7));
+    const h3 = Math.max(0.0, Math.min(1.0, (220.0 - dist) / 22.0))
+      * Math.max(0.0, Math.min(1.0, 1.0 - d * 1.1 / 1.1))
+      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 2 / 1.1));
+    const h4 = Math.max(0.0, Math.min(1.0, (600.0 - dist) / 60.0))
+      * 1
+      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 2 / 3.0));
+    const h5 = Math.max(0.0, Math.min(1.0, (1000.0 - dist) / 100.0))
+      * 1
+      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 2 / 5.0));
+    const h6 = Math.max(0.0, Math.min(1.0, (1400.0 - dist) / 140.0))
+      * 1
+      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 2 / 7.0));
+    const dx = dx1 * c1 * 19 * h1
+      + dx2 * c2 * 17 * h2
+      + dx3 * c3 * 13 * h3
+      + dx4 * c4 * 11 * h4
+      + dx5 * c5 * 7 * h5
+      + dx6 * c6 * 5 * h6;
+    const dy = dy1 * c1 * 19 * h1
+      + dy2 * c2 * 17 * h2
+      + dy3 * c3 * 13 * h3
+      + dy4 * c4 * 11 * h4
+      + dy5 * c5 * 7 * h5
+      + dy6 * c6 * 5 * h6;
+    const nx = -dx / 72;
+    const ny = -dy / 72;
     const inv = 1.0 / Math.hypot(nx, ny, 1.0);
     return [nx * inv, ny * inv, inv];
   }
@@ -777,109 +769,51 @@ export class Ground {
   private static waterColour(u: number, v: number, t: number,
                              depthM: number, dist: number,
                              footprint: number): RGB {
+    const DEG = Math.PI / 180;
     const d = Math.max(0.0, Math.min(1.0, depthM / 10.0));
-    const gate = Math.max(0.0, Math.min(1.0, (1000.0 - dist) / 19.0));
-    const bu = u / 19.0;
-    const bv = v / 19.0;
-    const warpX = Ground.waterValue(bu * 3.0 + 2.0 + t / 11.0,
-      bv * 3.0 + 3.0 + t / 13.0, 701) - 0.5;
-    const warpY = Ground.waterValue(bu * 5.0 + 5.0 - t / 17.0,
-      bv * 5.0 + 7.0 + t / 19.0, 709) - 0.5;
-    const qu = bu + warpX / 7.0;
-    const qv = bv + warpY / 7.0;
-    const o1 = Ground.waterPrimeRot(qu, qv, 2);
-    const w1 = Ground.waterValue(o1[0] * 2 + 2 + t / 3,
-      o1[1] * 2 + 3 + t / 5, 719);
-    const o2 = Ground.waterPrimeRot(qu, qv, 3);
-    const w2 = Ground.waterValue(o2[0] * 3 + 3 + t / 5,
-      o2[1] * 3 + 5 + t / 7, 727);
-    const o3 = Ground.waterPrimeRot(qu, qv, 5);
-    const w3 = Ground.waterValue(o3[0] * 5 + 5 + t / 7,
-      o3[1] * 5 + 7 + t / 11, 733);
-    const o4 = Ground.waterPrimeRot(qu, qv, 7);
-    const w4 = Ground.waterValue(o4[0] * 7 + 7 + t / 11,
-      o4[1] * 7 + 11 + t / 13, 739);
-    const o5 = Ground.waterPrimeRot(qu, qv, 11);
-    const w5 = Ground.waterValue(o5[0] * 11 + 11 + t / 13,
-      o5[1] * 11 + 13 + t / 17, 743);
-    const o6 = Ground.waterPrimeRot(qu, qv, 17);
-    const w6 = Ground.waterValue(o6[0] * 17 + 13 + t / 17,
-      o6[1] * 17 + 17 + t / 19, 751);
-    const o7 = Ground.waterPrimeRot(qu, qv, 29);
-    const w7 = Ground.waterValue(o7[0] * 29 + 17 + t / 19,
-      o7[1] * 29 + 19 + t / 23, 757);
-    const o8 = Ground.waterPrimeRot(qu, qv, 47);
-    const w8 = Ground.waterValue(o8[0] * 47 + 19 + t / 23,
-      o8[1] * 47 + 23 + t / 29, 761);
-    const o9 = Ground.waterPrimeRot(qu, qv, 79);
-    const w9 = Ground.waterValue(o9[0] * 79 + 23 + t / 29,
-      o9[1] * 79 + 29 + t / 31, 769);
-    const o10 = Ground.waterPrimeRot(qu, qv, 127);
-    const w10 = Ground.waterValue(o10[0] * 127 + 29 + t / 31,
-      o10[1] * 127 + 31 + t / 37, 773);
-    const o11 = Ground.waterPrimeRot(qu, qv, 197);
-    const w11 = Ground.waterValue(o11[0] * 197 + 31 + t / 37,
-      o11[1] * 197 + 37 + t / 41, 787);
-    const o12 = Ground.waterPrimeRot(qu, qv, 263);
-    const w12 = Ground.waterValue(o12[0] * 263 + 37 + t / 41,
-      o12[1] * 263 + 41 + t / 43, 797);
-    const o13 = Ground.waterPrimeRot(qu, qv, 349);
-    const w13 = Ground.waterValue(o13[0] * 349 + 41 + t / 43,
-      o13[1] * 349 + 43 + t / 47, 809);
-    const o14 = Ground.waterPrimeRot(qu, qv, 379);
-    const w14 = Ground.waterValue(o14[0] * 379 + 43 + t / 47,
-      o14[1] * 379 + 47 + t / 53, 811);
-    const h1 = gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 2 * 2 / 19));
-    const h2 = gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 3 * 2 / 19));
-    const h3 = gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 5 * 2 / 19));
-    const h4 = gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 7 * 2 / 19));
-    const h5 = gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 11 * 2 / 19));
-    const h6 = gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 17 * 2 / 19));
-    const h7 = Math.max(0.0, Math.min(1.0, 1.0 - d * 29 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 29 * 2 / 19));
-    const h8 = Math.max(0.0, Math.min(1.0, 1.0 - d * 47 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 47 * 2 / 19));
-    const h9 = Math.max(0.0, Math.min(1.0, 1.0 - d * 79 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 79 * 2 / 19));
-    const h10 = Math.max(0.0, Math.min(1.0, 1.0 - d * 127 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 127 * 2 / 19));
-    const h11 = Math.max(0.0, Math.min(1.0, 1.0 - d * 197 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 197 * 2 / 19));
-    const h12 = Math.max(0.0, Math.min(1.0, 1.0 - d * 263 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 263 * 2 / 19));
-    const h13 = Math.max(0.0, Math.min(1.0, 1.0 - d * 349 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 349 * 2 / 19));
-    const h14 = Math.max(0.0, Math.min(1.0, 1.0 - d * 379 / 31))
-      * gate
-      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 379 * 2 / 19));
-    const total = 53 * h1 + 47 * h2 + 43 * h3 + 41 * h4 + 37 * h5 + 31 * h6 + 29 * h7 + 23 * h8 + 19 * h9 + 17 * h10 + 13 * h11 + 11 * h12 + 7 * h13 + 2 * h14;
-    const blend = (53 * h1 * w1
-      + 47 * h2 * w2
-      + 43 * h3 * w3
-      + 41 * h4 * w4
-      + 37 * h5 * w5
-      + 31 * h6 * w6
-      + 29 * h7 * w7
-      + 23 * h8 * w8
-      + 19 * h9 * w9
-      + 17 * h10 * w10
-      + 13 * h11 * w11
-      + 11 * h12 * w12
-      + 7 * h13 * w13
-      + 2 * h14 * w14) / Math.max(total, 2.0);
+    const q1 = Ground.waterRot(u, v, 0 * DEG);
+    const w1 = Ground.waterValue(q1[0] / 0.5 + 2 + t / 3,
+      q1[1] / 0.5 + 3 + t / 5, 719);
+    const q2 = Ground.waterRot(u, v, 11 * DEG);
+    const w2 = Ground.waterValue(q2[0] / 0.7 + 3 + t / 5,
+      q2[1] / 0.7 + 5 + t / 7, 727);
+    const q3 = Ground.waterRot(u, v, 23 * DEG);
+    const w3 = Ground.waterValue(q3[0] / 1.1 + 5 + t / 7,
+      q3[1] / 1.1 + 7 + t / 11, 733);
+    const q4 = Ground.waterRot(u, v, 35 * DEG);
+    const w4 = Ground.waterValue(q4[0] / 3.0 + 7 + t / 11,
+      q4[1] / 3.0 + 11 + t / 13, 739);
+    const q5 = Ground.waterRot(u, v, 47 * DEG);
+    const w5 = Ground.waterValue(q5[0] / 5.0 + 11 + t / 13,
+      q5[1] / 5.0 + 13 + t / 17, 743);
+    const q6 = Ground.waterRot(u, v, 61 * DEG);
+    const w6 = Ground.waterValue(q6[0] / 7.0 + 13 + t / 17,
+      q6[1] / 7.0 + 17 + t / 19, 751);
+    const h1 = Math.max(0.0, Math.min(1.0, (100.0 - dist) / 10.0))
+      * Math.max(0.0, Math.min(1.0, 1.0 - d * 1.1 / 0.5))
+      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 2 / 0.5));
+    const h2 = Math.max(0.0, Math.min(1.0, (140.0 - dist) / 14.0))
+      * Math.max(0.0, Math.min(1.0, 1.0 - d * 1.1 / 0.7))
+      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 2 / 0.7));
+    const h3 = Math.max(0.0, Math.min(1.0, (220.0 - dist) / 22.0))
+      * Math.max(0.0, Math.min(1.0, 1.0 - d * 1.1 / 1.1))
+      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 2 / 1.1));
+    const h4 = Math.max(0.0, Math.min(1.0, (600.0 - dist) / 60.0))
+      * 1
+      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 2 / 3.0));
+    const h5 = Math.max(0.0, Math.min(1.0, (1000.0 - dist) / 100.0))
+      * 1
+      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 2 / 5.0));
+    const h6 = Math.max(0.0, Math.min(1.0, (1400.0 - dist) / 140.0))
+      * 1
+      * Math.max(0.0, Math.min(1.0, 1.0 - footprint * 2 / 7.0));
+    const total = 19 * h1 + 17 * h2 + 13 * h3 + 11 * h4 + 7 * h5 + 5 * h6;
+    const blend = (19 * h1 * w1
+      + 17 * h2 * w2
+      + 13 * h3 * w3
+      + 11 * h4 * w4
+      + 7 * h5 * w5
+      + 5 * h6 * w6) / Math.max(total, 2);
     const k = Math.max(0.0, Math.min(1.0, blend));
     const shallowTint: RGB = [23, 53, 89];
     const deepTint: RGB = [13, 31, 59];
@@ -954,7 +888,7 @@ export class Ground {
     const waterMix = Math.max(0, Math.min(1,
       this.land.smoothWeightsAt(u, v)[0]));
     const waterDetail = waterMix
-      * Math.max(0, Math.min(1, (1000.0 - distance) / 19.0));
+      * Math.max(0, Math.min(1, (1400.0 - distance) / 140.0));
     if (waterMix > 0.001) {
       const waterDepthM = this.land.waterDepthAt(u, v) * 10.0;
       const footprint = Math.max(Math.hypot(stepXU, stepXV),

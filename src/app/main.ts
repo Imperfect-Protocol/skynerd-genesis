@@ -1661,6 +1661,7 @@ function setFullscreenMode(on: boolean): void {
   layoutSidebar();
 }
 function enterFullscreen(): void {
+  els.app.classList.remove("plots-closed");
   setFullscreenMode(true);
   if (typeof document.documentElement.requestFullscreen === "function") {
     void document.documentElement.requestFullscreen().catch(() => {});
@@ -1679,6 +1680,9 @@ els.fullscreen?.addEventListener("click", () => {
   } else {
     enterFullscreen();
   }
+});
+document.getElementById("plotsClose")?.addEventListener("click", () => {
+  els.app.classList.add("plots-closed");
 });
 document.addEventListener("fullscreenchange", () => {
   if (document.fullscreenElement === null && fullscreenMode) {

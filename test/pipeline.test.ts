@@ -229,9 +229,9 @@ section("pipeline: the world renderer's laws, headless");
     common.includes("if (waterWeightAt(p) > 0.02)")
     && common.includes("waterColour(p, time, waterDepth, distance, fp)")
     && common.includes("fn landMottle(p: vec2f, dist: f32) -> f32")
-    && common.includes("clamp((1000.0 - dist) / 19.0, 0.0, 1.0)")
-    && common.includes("53.0 * h1 * w1")
-    && common.includes("clamp(1.0 - footprint * 379.0 * 2.0 / 19.0, 0.0, 1.0)")
+    && common.includes("clamp((100.0 - dist) / 10.0, 0.0, 1.0)")
+    && common.includes("19.0 * h1 * w1")
+    && common.includes("clamp(1.0 - footprint * 2.0 / 0.5, 0.0, 1.0)")
     && common.includes("vec3f(23.0, 53.0, 89.0) / 255.0"));
 }
 
@@ -266,9 +266,10 @@ section("water is flat at level 0 and not a checkerboard");
   check("the water shader uses prime frequencies and animated phases",
     WGSL_COMMON.includes("fn waterHash")
     && WGSL_COMMON.includes("fn waterPrimeRot")
-    && WGSL_COMMON.includes("waterPrimeRot(q, 379.0) * 379.0")
-    && WGSL_COMMON.includes("waterPrimeRot(q, 127.0) * 127.0")
-    && WGSL_COMMON.includes("waterPrimeRot(q, 2.0) * 2.0")
+    && WGSL_COMMON.includes("waterRot(p, 0.0 * DEG) / 0.5")
+    && WGSL_COMMON.includes("waterRot(p, 23.0 * DEG) / 1.1")
+    && WGSL_COMMON.includes("waterRot(p, 61.0 * DEG) / 7.0")
+    && WGSL_COMMON.includes("clamp((1400.0 - dist) / 140.0, 0.0, 1.0)")
     && WGSL_COMMON.includes("waterWave(p, k1, 2.0, t, 3.0)"));
 }
 

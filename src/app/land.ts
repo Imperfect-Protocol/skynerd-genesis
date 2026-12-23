@@ -10,8 +10,8 @@
  * lattice hashes; deterministic: the same lake sits in the same place
  * in every flight, every frame, on every machine) decides what each
  * square IS — grass, dry, rocky, forest, WATER — and how HIGH it
- * stands: rivers and lakes at LEVEL 0, every land surface ABOVE
- * 10 ft (a bank at every waterline), rocky highlands rising to
+ * stands: rivers and lakes at LEVEL 0, land rising from the waterline,
+ * rocky highlands rising to
  * ~1000 ft. The AIRFIELD is carved to a flat plateau at 95 ft (the
  * runway — the physics world's AIRFIELD, one shared shape), rimmed
  * by a smooth blend into the natural terrain.
@@ -148,7 +148,6 @@ const WATER_LEVEL = 0.32;      // h below: lakes and seas
  *  close to the coastline stays shallow; away from the coast is deep. */
 const WATER_DEEP_MARGIN = 1.0 / 31.0;
 const RIVER_DEEP_MARGIN = 1.0 / 31.0;
-const SHORE_LEVEL = 0.365;     // h below (but above water): sandy shore
 const ROCK_LEVEL = 0.71;       // h above: rocky highlands
 const FOREST_M = 0.63;         // moist midlands grow forest
 const DRY_M = 0.40;            // dry uplands turn yellow
@@ -158,14 +157,24 @@ const RIVER_MAX_H = 0.60;      // rivers only through the lowlands
 const RIVER_VALLEY_W = 0.090;  // the river's valley, 3x the band: wide
                                // gentle banks (the water's own width +
                                // the land's roll down to it)
-/** The LAND's floor: every land surface stands above 10 ft — the bank
- *  at every waterline (water at 0, the land never lower than this). */
-const LAND_MIN = 3.2;
+/** The LAND's floor: land starts just above the waterline (0.1 m). */
+const LAND_MIN = 0.1;
+/** Coastline mud band by HEIGHTMAP elevation: 0.1 m to 2 m. On the
+ *  coastal ramp that height range spans roughly 5 m horizontally. */
+const MUD_LOW = 0.1;
+const MUD_HIGH = 2.0;
 
 /** Smoothstep helper for the continuous render weights. */
 function smoothstep(a: number, b: number, x: number): number {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
+}
+
+/** The land height noise field at normalized (u, v). */
+function landHeight(u: number, v: number): number {
+  return 0.55 * vnoise(u, v, 6, 21)
+       + 0.28 * vnoise(u, v, 13, 22)
+       + 0.17 * vnoise(u, v, 27, 23);
 }
 
 /** The world's tileable ground plan, one Biome per texel. */
@@ -187,9 +196,7 @@ const SMOOTH: Uint8Array = new Uint8Array(TEX * TEX * 4);
     for (let tx = 0; tx < TEX; tx++) {
       const u = (tx + 0.5) / TEX;
       // the land's height: broad swells + medium relief + fine detail
-      const h = 0.55 * vnoise(u, v, 6, 21)
-              + 0.28 * vnoise(u, v, 13, 22)
-              + 0.17 * vnoise(u, v, 27, 23);
+      const h = landHeight(u, v);
       // the river field: its midline crossings are the river's course;
       // the margin (0 at the midline, 1 at the band's edge) shapes the
       // valley — the water's width and its banks' gentle roll
@@ -200,8 +207,6 @@ const SMOOTH: Uint8Array = new Uint8Array(TEX * TEX * 4);
       let biome: Biome;
       if (h < WATER_LEVEL || (river && h < RIVER_MAX_H)) {
         biome = Biome.Water;
-      } else if (h < SHORE_LEVEL) {
-        biome = Biome.Dry;               // the sandy shore ring
       } else if (h > ROCK_LEVEL) {
         biome = Biome.Rocky;
       } else {
@@ -213,7 +218,7 @@ const SMOOTH: Uint8Array = new Uint8Array(TEX * TEX * 4);
       const wx = wxRaw > PERIOD / 2 ? wxRaw - PERIOD : wxRaw;
       // THE HEIGHT CHANNEL: WATER FLAT AT LEVEL 0 — lakes and rivers
       // alike, the whole water plane; the LAND ramping from its floor
-      // (LAND_MIN, just above 10 ft: the bank at every waterline)
+      // (LAND_MIN, just above the waterline)
       // through the low ground (t^1.6) to the rocky highlands at the
       // cap
       const t = Math.min(1.0, Math.max(0.0, (h - WATER_LEVEL) / 0.55));
@@ -257,6 +262,13 @@ const SMOOTH: Uint8Array = new Uint8Array(TEX * TEX * 4);
         }
         biome = Biome.Grass;             // the airfield's clearing + apron
       }
+      // Coastline mud band, selected from the HEIGHTMAP elevation: the
+      // 0.1-2 m above-floor range is roughly 5 m wide on the coast ramp.
+      const mud = smoothstep(MUD_LOW - 0.05, MUD_LOW + 0.05, elev)
+        * (1.0 - smoothstep(MUD_HIGH - 0.05, MUD_HIGH + 0.05, elev));
+      if (mud > 0.5 && biome !== Biome.Water) {
+        biome = Biome.Dry;
+      }
       // Smooth render weights: continuous thresholds on the same
       // noise fields (SyndiNERD's smoothstep colour transitions).
       const waterH = 1.0 - smoothstep(WATER_LEVEL - 0.006,
@@ -266,19 +278,21 @@ const SMOOTH: Uint8Array = new Uint8Array(TEX * TEX * 4);
                                          RIVER_MAX_H + 0.015, h);
       const wWater = Math.min(1.0, Math.max(0.0,
         Math.max(waterH, riverBand * riverGate)));
-      const wRock = smoothstep(ROCK_LEVEL - 0.010,
-                               ROCK_LEVEL + 0.010, h) * (1.0 - wWater);
-      const rem = (1.0 - wWater) * (1.0 - wRock);
-      const shore = smoothstep(WATER_LEVEL - 0.004,
-                               WATER_LEVEL + 0.006, h)
-        * (1.0 - smoothstep(SHORE_LEVEL - 0.008,
-                            SHORE_LEVEL + 0.008, h));
+      const land = 1.0 - wWater;
+      let wRock = smoothstep(ROCK_LEVEL - 0.010,
+                             ROCK_LEVEL + 0.010, h) * land;
+      const rem = land * (1.0 - wRock);
       const dryUp = (1.0 - smoothstep(DRY_M - 0.012, DRY_M + 0.012, m))
         * smoothstep(DRY_H - 0.010, DRY_H + 0.010, h);
-      const dryMix = Math.max(shore, dryUp);
-      let wDry = dryMix * rem;
+      let wDry = dryUp * rem;
       let wForest = smoothstep(FOREST_M - 0.012, FOREST_M + 0.012, m)
-        * rem * (1.0 - dryMix);
+        * rem * (1.0 - dryUp);
+      const mudTexel = mud > 0.5 && biome !== Biome.Water;
+      if (mudTexel) {
+        wDry = land;
+        wRock = 0.0;
+        wForest = 0.0;
+      }
       // the airfield clearing: its smooth plateau apron is grass
       const fieldMask = 1.0 - smoothstep(1.0, FIELD.rim, w);
       const keep = 1.0 - fieldMask;

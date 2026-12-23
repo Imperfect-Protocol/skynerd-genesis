@@ -232,6 +232,32 @@ label select { text-transform: none; }
   background: rgba(8, 19, 29, 0.78);
   backdrop-filter: blur(3px);
 }
+#app.fullscreen.plots-closed #leftPanel,
+#app.fullscreen.plots-closed #fullscreenControls { display: none; }
+.plots-close { display: none; }
+#app.fullscreen #leftPanel .plots-close {
+  display: flex;
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  font-size: 15px;
+  color: rgba(201, 228, 242, 0.85);
+  background: rgba(2, 7, 12, 0.45);
+  border: 1px solid rgba(120, 220, 255, 0.32);
+  cursor: pointer;
+}
+#app.fullscreen #leftPanel .plots-close:hover {
+  color: #fff;
+  border-color: var(--accent);
+  background: rgba(0, 183, 255, 0.18);
+}
 /* the lesson / restart / speed controls float transparently over the upper-left */
 #fullscreenControls {
   position: fixed;

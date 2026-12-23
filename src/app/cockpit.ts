@@ -451,7 +451,7 @@ function pushTower(objects: WorldObject[], cam: Camera): void {
   const TWz = ground.heightAt(TW.x, TW.y);  // planted on the terrain
   const centreDepth = (TW.x - cam.px) * cam.fx + (TW.y - cam.py) * cam.fy
     + (TWz - cam.pz) * cam.fz;
-  if (centreDepth < 30.0 || centreDepth > 1000.0) {
+  if (centreDepth < 30.0 || centreDepth > 2000.0) {
     return;                                  // behind, beside, or beyond 1 km
   }
   objects.push({
@@ -508,7 +508,7 @@ function pushTree(objects: WorldObject[], cam: Camera, t: TreeSpot): void {
   }
   const depth = (t.x - cam.px) * cam.fx + (t.y - cam.py) * cam.fy
               + (bz - cam.pz) * cam.fz;
-  if (depth < 3.0 || depth > 1000.0) {
+  if (depth < 3.0 || depth > 2000.0) {
     return;
   }
   const cr = (t.r * cam.f) / depth;          // the canopy's projected radius
@@ -532,7 +532,12 @@ function pushTree(objects: WorldObject[], cam: Camera, t: TreeSpot): void {
   const canopyX = pB[0] + (pT[0] - pB[0]) * 0.7;
   const canopyY = pB[1] + (pT[1] - pB[1]) * 0.7;
   const baseY = pB[1] + (pT[1] - pB[1]) * 0.3;
-  const green = t.shade < 0.5 ? "#2c4a22" : "#356030";
+  const treeStrength = Math.max(0, Math.min(1, (2000 - depth) / 1800));
+  const treeShade = 1 + (t.shade - 1) * treeStrength;
+  const treeR = Math.round(4 + (16 - 4) * treeShade);
+  const treeG = Math.round(5 + (23 - 5) * treeShade);
+  const treeB = Math.round(0 + (3 - 0) * treeShade);
+  const green = `rgb(${treeR},${treeG},${treeB})`;
   objects.push({
     depth,
     shadow: (ctx, cam2) => {
@@ -587,7 +592,7 @@ function pushHouse(objects: WorldObject[], cam: Camera, h: HouseSpot): void {
   const bz = ground.heightAt(h.x, h.y);
   const depth = (h.x - cam.px) * cam.fx + (h.y - cam.py) * cam.fy
               + (bz - cam.pz) * cam.fz;
-  if (depth < 8.0 || depth > 1000.0) {
+  if (depth < 8.0 || depth > 2000.0) {
     return;
   }
   const pC = projectPoint(cam, h.x, h.y, bz);
@@ -1055,7 +1060,7 @@ function pushCloud(objects: WorldObject[], cam: Camera, c: CloudSpot): void {
       || p[1] < -cr * 3.0 || p[1] > cam.H + cr * 3.0) {
     return;                                  // off the windshield
   }
-  const fade = Math.max(0.0, 1.0 - dist / 16000.0);   // melts into the haze
+  const fade = Math.max(0.0, 1.0 - dist / 32000.0);   // melts into the haze
   if (fade <= 0.02) {
     return;
   }
@@ -1105,15 +1110,15 @@ function drawWorldObjects(ctx: CanvasRenderingContext2D, cam: Camera,
   pushTower(objects, cam);
   if (withTrees) {
     const trees: TreeSpot[] = [];
-    flora.treesNear(cam.px - 1000.0, cam.py - 1000.0,
-                    cam.px + 1000.0, cam.py + 1000.0, trees);
+    flora.treesNear(cam.px - 2000.0, cam.py - 2000.0,
+                    cam.px + 2000.0, cam.py + 2000.0, trees);
     for (const t of trees) {
       pushTree(objects, cam, t);
     }
   }
   const houses: HouseSpot[] = [];
-  flora.housesNear(cam.px - 1000.0, cam.py - 1000.0,
-                   cam.px + 1000.0, cam.py + 1000.0, houses);
+  flora.housesNear(cam.px - 2000.0, cam.py - 2000.0,
+                   cam.px + 2000.0, cam.py + 2000.0, houses);
   for (const h of houses) {
     pushHouse(objects, cam, h);
   }
