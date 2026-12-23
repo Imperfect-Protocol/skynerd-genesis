@@ -15,7 +15,9 @@
 import { Vec3 } from "../core/vec.js";
 
 export const GUST_SURFACES = [
+  "left_wing",
   "left_aileron",
+  "right_wing",
   "right_aileron",
   "elevator",
   "stabilizer",
@@ -81,7 +83,9 @@ export interface LocalAirSample {
 }
 
 const ZERO_ALPHA: Readonly<Record<GustSurface, number>> = Object.freeze({
+  left_wing: 0,
   left_aileron: 0,
+  right_wing: 0,
   right_aileron: 0,
   elevator: 0,
   stabilizer: 0,
@@ -237,8 +241,8 @@ export class GustField {
     ), this.maxGustMps);
     const wind = clampMagnitude(this.baseWind.add(gust), this.maxWindMps);
     const surfaceAlpha: Record<GustSurface, number> = {
-      left_aileron: 0, right_aileron: 0, elevator: 0,
-      stabilizer: 0, vertical_stabilizer: 0,
+      left_wing: 0, left_aileron: 0, right_wing: 0, right_aileron: 0,
+      elevator: 0, stabilizer: 0, vertical_stabilizer: 0,
     };
     const slot = Math.max(0.1, this.slotSeconds);
     const current = Math.floor(t / slot);

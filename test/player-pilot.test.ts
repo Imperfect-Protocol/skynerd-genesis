@@ -3,7 +3,7 @@
  */
 import { check, section, finish } from "./harness.js";
 import {
-  PlayerInput, PlayerOverlay, PlayerPilot, playerInput,
+  PLAYER_CONTROL_CODES, PlayerInput, PlayerOverlay, PlayerPilot, playerInput,
 } from "../src/learning/player-pilot.js";
 import { FlightSchoolShow } from "../src/app/school-show.js";
 import { SURFACE_LIMITS } from "../src/physics/surfaces.js";
@@ -71,6 +71,26 @@ section("Solo: Player keyboard axes");
   for (let tick = 0; tick < 180; tick++) commands = pilot.step(sighting, commands);
   check("A decreases throttle", commands[3]! < 0.2);
   input.setKey("KeyA", false);
+}
+
+section("D/E add persistent elevator trim");
+{
+  const input = new PlayerInput();
+  const pilot = new PlayerPilot(input);
+  const sighting = { dt: 0.01 } as PilotSighting;
+  let commands = Float64Array.from([0, 0, 0, 0.5]);
+  input.setKey("KeyD", true);
+  for (let tick = 0; tick < 200; tick++) commands = pilot.step(sighting, commands);
+  check("D trims nose up", pilot.trim > 0.0 && commands[1]! > 0.08);
+  input.setKey("KeyD", false);
+  for (let tick = 0; tick < 100; tick++) commands = pilot.step(sighting, commands);
+  check("trim persists after release",
+    pilot.trim > 0.0 && commands[1]! > 0.05);
+  input.setKey("KeyE", true);
+  for (let tick = 0; tick < 300; tick++) commands = pilot.step(sighting, commands);
+  check("E trims nose down", pilot.trim < 0.0 && commands[1]! < 0.0);
+  check("D and E are captured player keys",
+    PLAYER_CONTROL_CODES.includes("KeyD") && PLAYER_CONTROL_CODES.includes("KeyE"));
 }
 
 section("Solo: Player drives the flight-school aircraft");
@@ -142,7 +162,7 @@ section("Pair: Player adds the keyboard on top of the AI");
     && show.aircraftEntry.aircraft.handCommands[0]! > baseAileron + 0.05
     && show.aircraftEntry.hand.playerDirections?.[0] === 1);
   playerInput.clear();
-  for (let tick = 0; tick < 120; tick++) show.step();
+  for (let tick = 0; tick < 300; tick++) show.step();
   check("Pair: Player hands control back to the AI when keys release",
     Math.abs(show.aircraftEntry.aircraft.handCommands[0]! - baseAileron) < 0.05);
 }

@@ -39,6 +39,7 @@ import {
 } from "./cockpit.js";
 import { FlightSchoolShow } from "./school-show.js";
 import { drawControlCharts } from "./control-chart.js";
+import { PlayRecorder } from "./play-recorder.js";
 import { WavesShow } from "./waves-show.js";
 import {
   AstraMonitor, type AstraSnapshot, type AstraTensorView,
@@ -192,11 +193,13 @@ const sideWorlds: GpuWorldRenderer[] = [];
       if (gpuWorld === null) {
         return;
       }
-      setBrainGpuDevice(gpuWorld.gpuDevice);
-      gpuTensorEngine = new GpuTensorEngine({
-        device: gpuWorld.gpuDevice.device as unknown as WgpuDeviceLike,
-      });
-      syncGpuPretrained();
+      if (!NO_AI) {
+        setBrainGpuDevice(gpuWorld.gpuDevice);
+        gpuTensorEngine = new GpuTensorEngine({
+          device: gpuWorld.gpuDevice.device as unknown as WgpuDeviceLike,
+        });
+        syncGpuPretrained();
+      }
       gpuWorld.setFeatures(renderFeatures);
       gpuWorld.setTimeOfDay(RENDER_STATE.tod);
       gpuWorld.setBrightness(RENDER_STATE.brightness);
@@ -940,7 +943,7 @@ function astraSnapshotFor(
   subject: { aircraft: Aircraft; tick: number; missionName?: string;
     phaseIndex?: number } | null,
 ): AstraSnapshot | null {
-  if (subject === null) {
+  if (NO_AI || subject === null) {
     return null;
   }
   let monitor = astraMonitors.get(subject.aircraft);
@@ -1161,6 +1164,17 @@ function renderTabs(): void {
         }).join("")}</ul>`;
     }
   }
+  if (NO_AI) {
+    // No AI/tensor logs, but the physics plots (controls + surface AoA) stay.
+    const trace = state.school?.controlTrace ?? null;
+    els.leftPanel.hidden = trace === null;
+    els.leftGrip.hidden = trace === null;
+    els.aiControlPanel.hidden = trace === null;
+    if (trace !== null) {
+      drawControlCharts(els.aiControlsChart, trace);
+    }
+    return;
+  }
   // TAB 2 — the live AI state log (all Astra tensors, read-only monitor).
   const subject = aiSubject();
   if (subject.key !== tabs.aiKey) {
@@ -1323,6 +1337,18 @@ function setScenario(id: string): void {
 const BOOT_SKIP =
   new URLSearchParams(location.search).get("boot") === "skip";
 
+/** The physics-only fast path: ?no_ai=1 — no weights, no training,
+ *  no tensors, no AI decisions; only the human pilot at the controls. */
+const NO_AI =
+  new URLSearchParams(location.search).get("no_ai") === "1";
+
+/** Play-session telemetry: auto-on for ?no_ai=1, opt-in with ?record=1. */
+const RECORD =
+  NO_AI || new URLSearchParams(location.search).get("record") === "1";
+const playRecorder: PlayRecorder | null = RECORD ? new PlayRecorder() : null;
+(window as unknown as { __skynerdPlay?: PlayRecorder }).__skynerdPlay
+  = playRecorder ?? undefined;
+
 /** THE SPLASH SCREEN: the poster's own moment — the page loads behind
  *  the full-bleed splash.png, it holds a beat, then fades out (the
  *  vite app's law). A click dismisses it at once; the developer's
@@ -1340,7 +1366,7 @@ const BOOT_SKIP =
     splash.classList.add("fading");
     setTimeout(() => { splash.classList.add("gone"); }, 900);
   };
-  if (BOOT_SKIP) { splash.classList.add("gone"); return; }
+  if (BOOT_SKIP || NO_AI) { splash.classList.add("gone"); return; }
   clock = setTimeout(dismiss, 2600);
   splash.addEventListener("click", dismiss);
 })();
@@ -1352,7 +1378,11 @@ function startUntrainedWorld(): void {
   state.brain = null;
   state.pretrained = null;
   state.golden = [];
-  state.school = new FlightSchoolShow(curriculum, new ServoPolicy());
+  state.school = new FlightSchoolShow(curriculum, new ServoPolicy(), !NO_AI,
+    playRecorder);
+  if (NO_AI) {
+    state.school.setControlsMode("player");
+  }
   populateScenarioDropdown([...curriculum.lessons.keys()]);
   els.boot.classList.add("hidden");
   setScenario(els.scenario.value || DEFAULT_SCENARIO);
@@ -1901,8 +1931,9 @@ async function bootTraining(): Promise<void> {
     ? Math.floor(parsedIterations) : null;
   // THE DONE BUTTON: freeze whatever the classifiers have become and
   // fly — the only way out of the endless classroom.
+  let requestedDone = false;
   els.bootDone.disabled = false;
-  els.bootDone.onclick = () => { trainer.finishNow(); };
+  els.bootDone.onclick = () => { requestedDone = true; trainer.finishNow(); };
   let done = false;
   let iterations = 0;
   const t0 = performance.now();
@@ -1911,6 +1942,7 @@ async function bootTraining(): Promise<void> {
     // Chunked: the browser keeps painting the dialog between chunks —
     // the cubes rotate and the synapses pulse while the tensors fill.
     await new Promise((resolve) => setTimeout(resolve, 0));
+    if (requestedDone) trainer.finishNow();
     const progress = await trainer.runChunk(14.0);
     renderBootTable(unifiedBootRows(progress));
     els.bootFill.style.width = `${(progress.fraction * 100.0).toFixed(1)}%`;
@@ -1929,9 +1961,10 @@ async function bootTraining(): Promise<void> {
                   bootActivity);
     iterations += 1;
     if (maxIterations !== null && iterations >= maxIterations) {
+      requestedDone = true;
       trainer.finishNow();
     }
-    done = progress.done;
+    done = progress.done || requestedDone;
   }
   // THE TRANSPLANT: the frozen Stage A classifiers initialise the
   // Astra perception tensors (live AI State table / monitor); the
@@ -1943,7 +1976,7 @@ async function bootTraining(): Promise<void> {
   brain.installPriors(0, new NumpyPcg64(RNG0_STATE, RNG0_INC));
   state.brain = brain;
   state.golden = [];
-  state.school = new FlightSchoolShow(trainer.school, brain);
+  state.school = new FlightSchoolShow(trainer.school, brain, true, playRecorder);
   populateScenarioDropdown([...trainer.school.lessons.keys()]);
   els.boot.classList.add("hidden");
   setScenario(els.scenario.value || DEFAULT_SCENARIO);
@@ -1956,7 +1989,29 @@ async function bootTraining(): Promise<void> {
   }
 }
 
+/** The ?no_ai=1 UI: only the human pilot, and no tensor panels. */
+function configureNoAiUi(): void {
+  els.controls.innerHTML = `<option value="player">Solo: Player</option>`;
+  els.controls.value = "player";
+  els.controls.disabled = true;
+  const aiTab = document.querySelector<HTMLButtonElement>(`.tab[data-tab="ai"]`);
+  if (aiTab !== null) {
+    aiTab.hidden = true;
+  }
+  tabs.active = "wiki";
+  els.tabWiki.hidden = false;
+  els.tabAi.hidden = true;
+  for (const button of tabButtons) {
+    button.classList.toggle("active", button.dataset.tab === "wiki");
+  }
+}
+
 async function boot(): Promise<void> {
+  if (NO_AI) {
+    configureNoAiUi();
+    startUntrainedWorld();
+    return;
+  }
   await preloadUnifiedNetwork();
   const rngRef = await fetchJson("/reference/rng-ref.json");
   // The waves' master dice: the reference seed stream (seed 42).

@@ -141,7 +141,7 @@ export function observeAircraft(aircraft: Aircraft, world: World,
   const evaluated = evaluateAero(body.velocity, forward, right, up,
     { positions: aircraft.surfacePositions }, body.tables, world.rho, agl,
     [body.rateP, body.rateQ, body.rateR], body.gusts, body.position,
-    body.simulationTime, body.stallState, 0.0);
+    body.simulationTime);
   const diag: AeroDiag = evaluated.diag;
   const truth: TruthFrame = {
     alphaRad: diag.alpha, sideslipRad: diag.beta, qDyn: diag.qDyn,

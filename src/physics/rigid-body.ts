@@ -19,10 +19,17 @@
 import { Vec3 } from "../core/vec.js";
 import { Quaternion } from "../core/quaternion.js";
 import {
-  AeroDiag, AeroTables, GRAVITY, RHO_SEA_LEVEL, StallState, evaluateAero,
+  AeroDiag, AeroTables, GRAVITY, RHO_SEA_LEVEL,
+  evaluateAero,
 } from "./aero.js";
 import { SurfacesState } from "./surfaces.js";
 import { GustField, STILL_AIR, type GustSample } from "./gusts.js";
+import {
+  DEFAULT_DISTRIBUTED_POINTS_CONFIG,
+  integratePhysicsModel,
+  type DistributedPointsConfig,
+  type PhysicsModelId,
+} from "./physics-model.js";
 
 export class RigidBody {
   position: Vec3;
@@ -31,26 +38,32 @@ export class RigidBody {
   rateP = 0.0;   // roll rate, rad/s, about body +X
   rateQ = 0.0;   // pitch rate, rad/s, about body +Y
   rateR = 0.0;   // yaw rate, rad/s, about body +Z
+  /** Body-frame angular momentum, integrated from torque impulses. */
+  angularMomentum = Vec3.zero();
   /** Seconds spent below stall speed (episode bookkeeping). */
   slowSeconds = 0.0;
   readonly tables: AeroTables;
   /** Deterministic gust stream attached to this body (null = still air). */
   readonly gusts: GustField | null;
-  /** Progressive per-surface separation state (lift loss lags AoA). */
-  readonly stallState = new StallState();
   /** Latest aerodynamic diagnostics (surface AoAs, stalls, forces). */
   lastDiag: AeroDiag | null = null;
   /** Simulation time in seconds, advanced once per physics tick. */
   simulationTime = 0.0;
+  /** Selectable physics integration model. */
+  physicsModel: PhysicsModelId = "rigid-sum";
+  /** Coefficients for distributed-points model (testable). */
+  distributedPointsConfig: DistributedPointsConfig = DEFAULT_DISTRIBUTED_POINTS_CONFIG;
 
   constructor(position: Vec3, velocity: Vec3, yaw = 0.0, pitch = 0.0, roll = 0.0,
               tables: AeroTables | null = null,
-              gusts: GustField | null = null) {
+              gusts: GustField | null = null,
+              physicsModel: PhysicsModelId = "rigid-sum") {
     this.position = position;
     this.velocity = velocity;
     this.attitude = Quaternion.fromEuler(yaw, pitch, roll);
     this.tables = tables ?? new AeroTables();
     this.gusts = gusts;
+    this.physicsModel = physicsModel;
   }
 
   get bodyAxes(): [Vec3, Vec3, Vec3] {
@@ -103,22 +116,57 @@ export class RigidBody {
     const [forward, right, up] = this.bodyAxes;
     const rates: [number, number, number] =
       [this.rateP, this.rateQ, this.rateR];
-    const { force, moment, diag } = evaluateAero(
+    const { force, moment, pointForces, diag } = evaluateAero(
       this.velocity, forward, right, up, servos, tables, rho, agl,
-      rates, this.gusts, this.position, this.simulationTime,
-      this.stallState, dt);
+      rates, this.gusts, this.position, this.simulationTime);
     this.lastDiag = diag;
-    this.velocity = this.velocity.add(
-      force.scale(1.0 / tables.mass).add(gravity).scale(dt));
-    this.position = this.position.add(this.velocity.scale(dt));
 
-    const [ix, iy, iz] = [tables.inertiaX, tables.inertiaY, tables.inertiaZ];
-    // Tiny numerical implicit damping only: aerodynamic damping is now
-    // produced by the distributed surface forces themselves.
-    const damping = 1.0 + 0.05 * dt;
-    this.rateP = (this.rateP + (moment.x / ix) * dt) / damping;
-    this.rateQ = (this.rateQ + (moment.y / iy) * dt) / damping;
-    this.rateR = (this.rateR + (moment.z / iz) * dt) / damping;
+    if (this.physicsModel === "distributed-points") {
+      // Distributed model (experimental): integrate per-point linear momentum buffers.
+      const gravityBody = new Vec3(
+        gravity.dot(forward), gravity.dot(right), gravity.dot(up));
+      const integrated = integratePhysicsModel(
+        this.physicsModel,
+        {
+          mass: tables.mass,
+          inertia: [tables.inertiaX, tables.inertiaY, tables.inertiaZ],
+          velocity: new Vec3(
+            this.velocity.dot(forward),
+            this.velocity.dot(right),
+            this.velocity.dot(up)),
+          angularMomentum: this.angularMomentum,
+          rateP: this.rateP, rateQ: this.rateQ, rateR: this.rateR,
+        },
+        pointForces,
+        gravityBody,
+        dt,
+        this.distributedPointsConfig,
+      );
+      // Convert integrated body-frame velocity back to world frame.
+      const vBody = integrated.velocity;
+      this.velocity = forward.scale(vBody.x).add(right.scale(vBody.y)).add(up.scale(vBody.z));
+      this.angularMomentum = integrated.angularMomentum;
+      this.rateP = integrated.rateP;
+      this.rateQ = integrated.rateQ;
+      this.rateR = integrated.rateR;
+    } else {
+      // Rigid-sum (default): linear impulse in world frame, angular in body frame.
+      const linearMomentum = this.velocity.scale(tables.mass);
+      const forceImpulse = force.add(gravity.scale(tables.mass)).scale(dt);
+      this.velocity = linearMomentum.add(forceImpulse).scale(1.0 / tables.mass);
+
+      const [ix, iy, iz] = [tables.inertiaX, tables.inertiaY, tables.inertiaZ];
+      const omega = new Vec3(this.rateP, this.rateQ, this.rateR);
+      const inertiaMomentum = new Vec3(omega.x * ix, omega.y * iy, omega.z * iz);
+      const torqueImpulse = moment.scale(dt);
+      this.angularMomentum = inertiaMomentum.add(torqueImpulse)
+        .sub(omega.cross(inertiaMomentum).scale(dt));
+      this.rateP = this.angularMomentum.x / ix;
+      this.rateQ = this.angularMomentum.y / iy;
+      this.rateR = this.angularMomentum.z / iz;
+    }
+    // Position integrates velocity over the frame.
+    this.position = this.position.add(this.velocity.scale(dt));
 
     this.attitude = this.attitude.integrateBodyRates(
       this.rateP, this.rateQ, this.rateR, dt);

@@ -74,6 +74,8 @@ export interface DroneView {
   handFresh: boolean;
   /** Player key directions (-1/0/+1) per channel; null unless Solo: Player. */
   playerDirections: readonly number[] | null;
+  /** Elevator trim, rad, as held by the player pilot. */
+  trim: number;
 }
 
 /**
@@ -101,6 +103,7 @@ export function droneViewOf(entry: SceneAircraft): DroneView {
       ? null : [choices[0], choices[1], choices[2], choices[3]],
     handFresh: entry.hand.fresh,
     playerDirections: entry.hand.playerDirections ?? null,
+    trim: entry.hand.trim ?? 0.0,
     alive: !entry.dead,
   };
 }
@@ -1950,6 +1953,24 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   ctx.fill();
   ctx.restore();
   ctx.lineCap = "butt";
+
+  // --- trim: a small horizontal trim scale + numeric readout ---------------
+  const trim = s.trim;
+  const trimX = W * 0.385;
+  const trimY = H - 30;
+  ctx.strokeStyle = "#233045";
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.moveTo(trimX - 20, trimY);
+  ctx.lineTo(trimX + 20, trimY);
+  ctx.stroke();
+  const trimMarker = trimX + (trim / 0.10) * 20;
+  ctx.fillStyle = Math.abs(trim) < 1e-9 ? "#3d5a70" : "#ffb84a";
+  ctx.fillRect(trimMarker - 1, trimY - 4, 2, 8);
+  ctx.fillStyle = "#9fb8c8";
+  ctx.font = "10px Rajdhani, 'SF Mono', monospace";
+  ctx.fillText("TRIM", trimX - 16, trimY - 7);
+  ctx.fillText(`${(trim * 180 / Math.PI).toFixed(1)}°`, trimX - 16, trimY + 16);
 
   // --- the direction grid: two rows of four boxes ---------------------------
   // RL ED RR TU

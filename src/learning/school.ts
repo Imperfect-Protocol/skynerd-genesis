@@ -1136,6 +1136,7 @@ export interface HandInputs {
   readonly fresh: boolean;
   /** Player key directions per channel (-1/0/+1) for AERT lights. */
   readonly playerDirections?: readonly number[] | null;
+  readonly trim?: number;
 }
 
 /** Shared tick machinery: phase advance, the pin, ground contact.
@@ -1992,7 +1993,8 @@ export class ExamFlight extends ClassroomFlight {
   protected lastChoices: Int32Array | null = null;
 
   constructor(school: FlightSchool, lesson: Lesson, policy: ServoPolicy,
-              protected readonly rng: NumpyPcg64, examCapSeconds?: number) {
+              protected readonly rng: NumpyPcg64, examCapSeconds?: number,
+              learnEnabled: boolean = true) {
     // THE REPEAT: the whole maneuver, from the SAME start the instructor
     // had — the lesson's spawn (level flight at 80 mph, trim controls;
     // the runway for takeoff) and the same neutral commands.
@@ -2000,7 +2002,9 @@ export class ExamFlight extends ClassroomFlight {
     this.savedEpsilon = policy.epsilon;
     policy.epsilon = REPEAT_EPSILON;   // fly what it remembers
     this.commandsNow = Float64Array.from(startCommandsFor(lesson.startKind));
-    this.spec = school.goalSpec(lesson);
+    this.spec = learnEnabled
+      ? school.goalSpec(lesson)
+      : { goals: [], phaseIndices: [], nominal: [] };
     this.chosenIndex = this.cursor.index;
     this.candidates = lesson.phases.filter((phase) => phase.stamp)
       .map((phase) => phase.elementId);
@@ -2262,7 +2266,8 @@ export class SoloFlight extends ExamFlight {
 
   constructor(school: FlightSchool, lesson: Lesson, ai: AiPilot,
               rng: NumpyPcg64, timeEpoch: number, mode: ControlMode,
-              twin?: InstructorTwin, patternBrain?: PatternBrain) {
+              twin?: InstructorTwin, patternBrain?: PatternBrain,
+              examCapSeconds?: number, learnEnabled: boolean = true) {
     // THE ATTEMPT CAP — the show's safety: an attempt that never
     // completes (an AI stuck on the runway, a cursor that cannot
     // advance) ends after 2.2x the demonstration's length, graded
@@ -2270,7 +2275,8 @@ export class SoloFlight extends ExamFlight {
     // inherited exam machinery (its own epsilon and network) is inert
     // here: the solo flight's brain is the AiPilot.
     super(school, lesson, new ServoPolicy(), rng,
-          school.demoSeconds(lesson) * 2.2 + 5.0);
+          examCapSeconds ?? school.demoSeconds(lesson) * 2.2 + 5.0,
+          learnEnabled);
     this.timeEpoch = timeEpoch;
     this.mode = mode;
     this.twin = twin ?? new InstructorTwin(lesson);
@@ -2356,12 +2362,14 @@ export class SoloFlight extends ExamFlight {
   override get handInputs(): HandInputs {
     if (this.mode === "player") {
       return { choices: null, fresh: false,
-               playerDirections: this.player.directions };
+               playerDirections: this.player.directions,
+               trim: this.player.trim };
     }
     if (this.mode === "both-player") {
       return { choices: this.patternBrain?.choices ?? this.ai.choices,
                fresh: this.tick % DECISION_EVERY < DECISION_EVERY / 2,
-               playerDirections: this.playerOverlay.directions };
+               playerDirections: this.playerOverlay.directions,
+               trim: this.playerOverlay.trim };
     }
     return this.controller.heldByInstructor
       ? { choices: null, fresh: false }

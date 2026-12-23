@@ -616,13 +616,15 @@ export class MissionFlight implements MachineHost {
   get handInputs(): HandDecisions {
     if (this.mode === "player") {
       return { choices: null, fresh: false,
-               playerDirections: this.player.directions };
+               playerDirections: this.player.directions,
+               trim: this.player.trim };
     }
     if (this.mode === "both-player") {
       return {
         choices: this.ai.choices,
         fresh: this.tick % this.decisionEvery < this.decisionEvery / 2,
         playerDirections: this.playerOverlay.directions,
+        trim: this.playerOverlay.trim,
       };
     }
     return this.controller.heldByInstructor

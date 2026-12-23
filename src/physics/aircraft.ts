@@ -48,6 +48,8 @@ export interface HandDecisions {
   /** Player key directions per channel (-1/0/+1) for the cockpit's
    *  AERT direction lights; null when no player is at the controls. */
   readonly playerDirections?: readonly number[] | null;
+  /** Current elevator trim (rad), when a player is at the controls. */
+  readonly trim?: number;
 }
 
 /** One aircraft — see the file header. */

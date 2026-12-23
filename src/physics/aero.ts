@@ -25,15 +25,23 @@
  */
 import { Vec3 } from "../core/vec.js";
 import { GustField, STILL_AIR, type GustSurface } from "./gusts.js";
+import type { PointForce } from "./physics-model.js";
 
 export const RHO_SEA_LEVEL = 1.225;
 export const GRAVITY = new Vec3(0.0, 0.0, -9.81);
 
 /** Airframe constants. One instance per airframe design. */
 export class AeroTables {
-  readonly mass: number = 1111.0;             // kg — the battle-Cessna (MTOW weight class)
-  readonly wingArea: number = 16.17;          // m² — C172 (174 sq ft)
+  readonly mass: number = 1111.0;             // kg — C172 MTOW
+  readonly wingArea: number = 16.17;          // m² — C172 gross wing (174 sq ft)
   readonly wingspan: number = 11.0;           // m — C172 (36 ft 1 in)
+  /** C172 ailerons total 18.3 sq ft = 1.70 m²; one per wing panel. */
+  readonly aileronArea: number = 0.85;
+  /** C172 tailplane 21.56 sq ft = 2.00 m²; elevators 14.53 sq ft = 1.35 m²;
+   *  fin 11.24 sq ft = 1.04 m². */
+  readonly tailplaneArea: number = 2.00;
+  readonly elevatorArea: number = 1.35;
+  readonly finArea: number = 1.04;
   readonly inertiaX: number = 1285.0;         // kg m² (roll)
   readonly inertiaY: number = 1825.0;         // kg m² (pitch)
   readonly inertiaZ: number = 2667.0;         // kg m² (yaw)
@@ -47,22 +55,10 @@ export class AeroTables {
   readonly alphaStall: number = 0.35;         // rad (~20 deg) at high ASI
   readonly clMin: number = -1.0;
   readonly clMax: number = 2.2;
-  /** Critical AoA depends on ASI: low speed lowers the separation angle. */
-  readonly criticalAoaLowSpeedFraction: number = 0.88;
-  readonly criticalAoaSpeedLowMps: number = 10.0;
-  readonly criticalAoaSpeedHighMps: number = 40.0;
-  /** Progressive separation: lift loss grows with (|AoA| - criticalAoA)
-   *  over this band, relaxes over time, and leaves residual lift. */
-  readonly stallLossRangeRad: number = 0.10;
-  readonly wingStallMaxLoss: number = 0.65;
-  readonly aileronStallMaxLoss: number = 0.75;
-  readonly stallLossLagSeconds: number = 0.15;
-  readonly stallRecoveryLagSeconds: number = 0.75;
-  /** Near the stall, aileron deflection partly moves the wing panel's
-   *  AoA; the aileron section itself sees a larger local AoA change
-   *  (deflection angle times surface effectiveness). */
-  readonly aileronWingCoupling: number = 0.85;
-  readonly aileronStallProximityStartRad: number = 0.18;
+  /** Post-stall separation band: normal force falls over this AoA excess. */
+  readonly stallLossRangeRad: number = 0.06;
+  readonly wingStallMaxLoss: number = 1.0;
+  /** Aileron deflection changes local AoA (radians per radian). */
   readonly aileronAoaEffectiveness: number = 0.35;
 
   // Drag: parasite + induced + alpha-dependent separation drag.
@@ -74,27 +70,27 @@ export class AeroTables {
   // Side force.
   readonly cyBeta: number = 0.15;
 
-  // Pitch/roll/yaw reference coefficients used by the school's control
-  // feedforward and by the legacy diagnostic helpers.
+  // Pitch/roll/yaw reference coefficients used to size tail surfaces
+  // and by diagnostic/control helpers.
   readonly cm0: number = -0.01;
   readonly cmAlpha: number = 0.35;
-  readonly cmDe: number = 0.9;
+  readonly cmDe: number = 0.30;
   readonly cmQ: number = 12.0;
   readonly clDa: number = 0.15;
   readonly clP: number = 0.45;
-  readonly cnDr: number = 0.20;
+  readonly cnDr: number = 0.50;
   readonly cnBeta: number = 0.12;
-  readonly cnR: number = 2.0;
+  readonly cnR: number = 20.0;
 
   // Propulsion: a fixed-pitch prop behind a Lycoming-class engine.
   readonly thrustMax: number = 3000.0;
   readonly propFalloffSpeed: number = 110.0;
   readonly propFloor: number = 0.30;
+  // Thrust application point (body frame, metres, relative to CG).
+  // Prop is ahead of CG; slight thrust-line offset creates a real
+  // pitch moment (Torque = r x F) so power changes pitch trim.
+  readonly thrustPosition: readonly [number, number, number] = [1.4, 0.0, -0.15];
 
-  // Ground effect: close to the ground the aircraft is a bit GLUED.
-  readonly groundEffectHeight: number = 30.48;
-  readonly groundEffectPull: number = 0.12;
-  readonly groundEffectPitch: number = 0.08;
 
   // Surface geometry.
   readonly tailLever: number;
@@ -103,11 +99,12 @@ export class AeroTables {
   constructor() {
     const chord = this.chord;
     this.tailLever = 2.5 * chord;
-    const halfSpanQuarter = this.wingspan * 0.25;
-    const tailArea = 0.15 * this.wingArea;
-    const stabilizerArea = 0.60 * tailArea;
-    const elevatorArea = 0.40 * tailArea;
-    const finArea = 0.08 * this.wingArea;
+    const wingPanelY = this.wingspan * 0.22;
+    const aileronY = this.wingspan * 0.36;
+    const tailArea = this.tailplaneArea;
+    const stabilizerArea = tailArea - this.elevatorArea;
+    const elevatorArea = this.elevatorArea;
+    const finArea = this.finArea;
     // Match the legacy pitch/yaw static margins with the distributed
     // tail/fin geometry:
     //   cmAlpha = tailLever * tailArea/(S*c) * clAlphaTail
@@ -123,22 +120,42 @@ export class AeroTables {
       / ((this.tailLever / chord) * (finArea / this.wingArea));
     this.liftingSurfaces = [
       {
+        name: "left_wing", kind: "horizontal",
+        area: this.wingArea * 0.5 - this.aileronArea,
+        position: [0.0, -wingPanelY, 0.0],
+        cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0.0,
+        control: "none", controlSign: 0.0,
+        controlAlpha: 0.0, clControl: 0.0,
+        rotationScale: 1.0,
+        cd0: this.cd0, kInduced: this.kInduced, cdAlpha: this.cdAlpha,
+      },
+      {
         name: "left_aileron", kind: "horizontal",
-        area: this.wingArea * 0.5,
-        position: [0.0, -halfSpanQuarter, 0.0],
+        area: this.aileronArea,
+        position: [0.0, -aileronY, 0.0],
         cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0.0,
         control: "aileron", controlSign: 1.0,
-        controlAlpha: 4.0 * this.clDa / this.clAlpha, clControl: 0.0,
+        controlAlpha: 0.0, clControl: 0.0,
+        rotationScale: 1.0,
+        cd0: this.cd0, kInduced: this.kInduced, cdAlpha: this.cdAlpha,
+      },
+      {
+        name: "right_wing", kind: "horizontal",
+        area: this.wingArea * 0.5 - this.aileronArea,
+        position: [0.0, wingPanelY, 0.0],
+        cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0.0,
+        control: "none", controlSign: 0.0,
+        controlAlpha: 0.0, clControl: 0.0,
         rotationScale: 1.0,
         cd0: this.cd0, kInduced: this.kInduced, cdAlpha: this.cdAlpha,
       },
       {
         name: "right_aileron", kind: "horizontal",
-        area: this.wingArea * 0.5,
-        position: [0.0, halfSpanQuarter, 0.0],
+        area: this.aileronArea,
+        position: [0.0, aileronY, 0.0],
         cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0.0,
         control: "aileron", controlSign: -1.0,
-        controlAlpha: -4.0 * this.clDa / this.clAlpha, clControl: 0.0,
+        controlAlpha: 0.0, clControl: 0.0,
         rotationScale: 1.0,
         cd0: this.cd0, kInduced: this.kInduced, cdAlpha: this.cdAlpha,
       },
@@ -178,15 +195,9 @@ export class AeroTables {
     return this.wingArea / this.wingspan;
   }
 
-  /** Critical angle of attack at the current ASI. Low airspeed lowers
-   *  the separation angle; at cruise it approaches alphaStall. */
-  criticalAoa(airspeed: number): number {
-    const span = this.criticalAoaSpeedHighMps - this.criticalAoaSpeedLowMps;
-    const t = Math.max(0, Math.min(1,
-      (airspeed - this.criticalAoaSpeedLowMps) / Math.max(1e-6, span)));
-    const fraction = this.criticalAoaLowSpeedFraction
-      + (1 - this.criticalAoaLowSpeedFraction) * t;
-    return this.alphaStall * fraction;
+  /** Critical angle of attack (geometric). */
+  criticalAoa(_airspeed: number): number {
+    return this.alphaStall;
   }
 }
 
@@ -209,43 +220,6 @@ export interface LiftingSurfaceSpec {
   readonly cd0: number;
   readonly kInduced: number;
   readonly cdAlpha: number;
-}
-
-/** Per-surface separation state: wing lift loss and aileron lift loss
- *  relax toward their AoA-proportional targets over time. */
-export interface SurfaceStallLevels {
-  readonly wing: number;
-  readonly aileron: number;
-}
-
-export class StallState {
-  private readonly levels = new Map<string, { wing: number; aileron: number }>();
-
-  reset(): void {
-    this.levels.clear();
-  }
-
-  /** Advance one surface's separation levels. `dt <= 0` peeks at the
-   *  current levels without changing them (read-only diagnostics). */
-  relax(name: string, targetWing: number, targetAileron: number,
-        dt: number, tables: AeroTables): SurfaceStallLevels {
-    let current = this.levels.get(name);
-    if (current === undefined) {
-      current = { wing: 0.0, aileron: 0.0 };
-      this.levels.set(name, current);
-    }
-    if (dt > 0.0) {
-      const wingTau = targetWing > current.wing
-        ? tables.stallLossLagSeconds : tables.stallRecoveryLagSeconds;
-      const aileronTau = targetAileron > current.aileron
-        ? tables.stallLossLagSeconds : tables.stallRecoveryLagSeconds;
-      current.wing += (targetWing - current.wing)
-        * (1.0 - Math.exp(-dt / wingTau));
-      current.aileron += (targetAileron - current.aileron)
-        * (1.0 - Math.exp(-dt / aileronTau));
-    }
-    return { wing: current.wing, aileron: current.aileron };
-  }
 }
 
 /** Diagnostics for one lifting surface. */
@@ -289,6 +263,7 @@ export interface SurfacePositions {
 export interface AeroEvaluation {
   readonly force: Vec3;
   readonly moment: Vec3;
+  readonly pointForces: readonly PointForce[];
   readonly diag: AeroDiag;
 }
 
@@ -307,19 +282,15 @@ export function evaluateAero(
   velocity: Vec3, forward: Vec3, right: Vec3, up: Vec3,
   servos: SurfacePositions, tables: AeroTables,
   rho: number = RHO_SEA_LEVEL,
-  agl: number = Number.POSITIVE_INFINITY,
+  _agl: number = Number.POSITIVE_INFINITY,
   rates: readonly [number, number, number] = [0, 0, 0],
   gustField: GustField | null = null,
   bodyPosition: Vec3 = Vec3.zero(),
   time: number = 0,
-  stallState: StallState | null = null,
-  dt: number = 0.0,
 ): AeroEvaluation {
   const speed = velocity.length();
   const throttle = servos.positions[3] ?? 0.0;
-  const geFactor = agl < tables.groundEffectHeight
-    ? ((tables.groundEffectHeight - agl) / tables.groundEffectHeight) ** 2
-    : 0.0;
+  const geFactor = 0.0;
   const power = throttle * throttle * throttle;
   const falloff = Math.max(tables.propFloor,
     1.0 - (speed / tables.propFalloffSpeed) ** 2);
@@ -348,6 +319,7 @@ export function evaluateAero(
   let momentBodyZ = 0.0;
   let totalLift = 0.0;
   let totalDrag = 0.0;
+  const pointForces: PointForce[] = [];
   const surfaceDiags: SurfaceAeroDiag[] = [];
 
   const [p, q, r] = rates;
@@ -380,6 +352,7 @@ export function evaluateAero(
         ? servos.positions[1] ?? 0.0
         : spec.control === "rudder"
           ? servos.positions[2] ?? 0.0 : 0.0;
+
     const beta = localBeta + (spec.kind === "vertical" ? gustAlpha : 0.0);
     const surfaceQ = 0.5 * rho * localSpeed * localSpeed;
     const ux = localSpeed > 1e-9 ? localVx / localSpeed : 1.0;
@@ -388,48 +361,24 @@ export function evaluateAero(
     const u = new Vec3(ux, uy, uz);
 
     const horizontal = spec.kind === "horizontal";
-    const isWingPanel = spec.control === "aileron";
+    const isAileron = spec.control === "aileron";
     const baseAlpha = horizontal ? localAlpha + gustAlpha : beta;
-    const aileronDeflection = isWingPanel
-      ? spec.controlAlpha * controlPosition : 0.0;
-    const aileronAoaDeflection = isWingPanel
-      ? spec.controlSign * tables.aileronAoaEffectiveness * controlPosition
-      : 0.0;
-    // Wing AoA and aileron AoA are separate. Normal flight sees the
-    // wing's geometric AoA; near the stall an aileron deflection partly
-    // moves the wing panel's effective AoA, while the aileron section
-    // sees its own local deflection (up to ~7 deg at full throw).
-    const proximity = clamp(
-      (Math.abs(baseAlpha) - tables.aileronStallProximityStartRad)
-        / Math.max(1e-6, criticalAlpha
-          - tables.aileronStallProximityStartRad), 0.0, 1.0);
-    const wingAlpha = baseAlpha
-      + tables.aileronWingCoupling * aileronDeflection * proximity;
-    const aileronAlpha = isWingPanel
-      ? baseAlpha + aileronAoaDeflection : baseAlpha;
-    const angle = horizontal ? aileronAlpha : beta;
-    const wingExcess = Math.max(0.0, Math.abs(wingAlpha) - criticalAlpha);
-    const aileronExcess = Math.max(0.0,
-      Math.abs(aileronAlpha) - criticalAlpha);
-    const wingStall = localSpeed > 0.05 && wingExcess > 0.0;
-    const aileronStall = localSpeed > 0.05 && isWingPanel
-      && aileronExcess > 0.0;
-    const stalled = wingStall || aileronStall;
-    const wingTargetLoss = clamp(
-      wingExcess / tables.stallLossRangeRad, 0.0, 1.0)
-      * tables.wingStallMaxLoss;
-    const aileronTargetLoss = isWingPanel
-      ? clamp(aileronExcess / tables.stallLossRangeRad, 0.0, 1.0)
-        * tables.aileronStallMaxLoss
-      : 0.0;
-    let wingLoss = wingTargetLoss;
-    let aileronLoss = aileronTargetLoss;
-    if (stallState !== null) {
-      const levels = stallState.relax(spec.name, wingTargetLoss,
-        aileronTargetLoss, dt, tables);
-      wingLoss = levels.wing;
-      aileronLoss = levels.aileron;
-    }
+    // AoA is computed from the LOCAL AIRFLOW, not from the body's pitch:
+    // it is the angle between the surface's chord plane and the air-relative
+    // velocity. A control surface's deflection changes its own local AoA.
+    const controlAoa = spec.control === "none" ? 0.0
+      : spec.controlSign * tables.aileronAoaEffectiveness * controlPosition;
+    const wingAlpha = baseAlpha;
+    const aileronAlpha = isAileron ? baseAlpha + controlAoa : baseAlpha;
+    const angle = aileronAlpha;
+    // Stall/separation from local airflow AoA only. Beyond critical AoA
+    // the surface loses its normal (lift) force and drag rises.
+    const excess = Math.max(0.0, Math.abs(angle) - criticalAlpha);
+    const stalled = localSpeed > 0.05 && excess > 0.0;
+    const wingStall = stalled && !isAileron;
+    const aileronStall = stalled && isAileron;
+    const wingLoss = wingStall ? 1.0 : 0.0;
+    const aileronLoss = aileronStall ? 1.0 : 0.0;
     let lift = 0.0;
     let drag = 0.0;
     let forceSurface = Vec3.zero();
@@ -440,23 +389,19 @@ export function evaluateAero(
         tables.clMin, tables.clMax);
       let cd = spec.cd0 + spec.kInduced * clWing * clWing
         + spec.cdAlpha * Math.abs(angle);
-      cd += tables.cdStall * (isWingPanel
-        ? wingLoss + 0.25 * aileronLoss : wingLoss);
+      if (stalled) {
+        cd += tables.cdStall * clamp(excess / tables.stallLossRangeRad, 0.0, 1.0);
+      }
       let cl: number;
-      if (isWingPanel) {
-        // Wing lift and the aileron's lift contribution stall on
-        // separate AoAs. A stalled aileron loses its own contribution;
-        // wing lift loss is proportional to the wing panel's excess
-        // AoA and keeps residual lift.
-        const clAileron = spec.clAlpha * spec.controlAlpha * controlPosition;
-        cl = clamp(clWing * (1.0 - wingLoss)
-          + clAileron * (1.0 - aileronLoss), tables.clMin, tables.clMax);
+      if (isAileron) {
+        cl = stalled ? 0.0
+          : clamp(spec.cl0 + spec.clAlpha * (aileronAlpha - spec.alphaZero),
+            tables.clMin, tables.clMax);
       } else {
         const clCommanded = spec.cl0
-          + spec.clAlpha * (wingAlpha - spec.alphaZero)
+          + spec.clAlpha * (baseAlpha - spec.alphaZero)
           + spec.controlSign * spec.clControl * controlPosition;
-        cl = clamp(clCommanded, tables.clMin, tables.clMax)
-          * (1.0 - wingLoss);
+        cl = stalled ? 0.0 : clamp(clCommanded, tables.clMin, tables.clMax);
       }
       lift = surfaceQ * spec.area * cl;
       const upBody = new Vec3(0.0, 0.0, 1.0);
@@ -500,6 +445,11 @@ export function evaluateAero(
       drag,
       forceBody: forceSurface,
     });
+    pointForces.push({
+      name: spec.name,
+      positionBody: new Vec3(rx, ry, rz),
+      forceBody: forceSurface,
+    });
     forceBodyX += forceSurface.x;
     forceBodyY += forceSurface.y;
     forceBodyZ += forceSurface.z;
@@ -509,15 +459,31 @@ export function evaluateAero(
     momentBodyZ += rx * forceSurface.y - ry * forceSurface.x;
   }
 
+  // Thrust is a force at the prop/thrust line (Torque = r x F).
+  const [tx, ty, tz] = tables.thrustPosition;
+  const thrustBody = new Vec3(thrust, 0.0, 0.0);
+  pointForces.push({
+    name: "thrust",
+    positionBody: new Vec3(tx, ty, tz),
+    forceBody: thrustBody,
+  });
+  // CG/aircraft-as-a-whole point: receives gravity in the integrator.
+  pointForces.push({
+    name: "cg",
+    positionBody: Vec3.zero(),
+    forceBody: Vec3.zero(),
+  });
+  forceBodyX += thrustBody.x;
+  forceBodyY += thrustBody.y;
+  forceBodyZ += thrustBody.z;
+  momentBodyX += ty * thrustBody.z - tz * thrustBody.y;
+  momentBodyY += tz * thrustBody.x - tx * thrustBody.z;
+  momentBodyZ += tx * thrustBody.y - ty * thrustBody.x;
+
   const surfaceForceWorld = forward.scale(forceBodyX)
     .add(right.scale(forceBodyY))
     .add(up.scale(forceBodyZ));
-  const glue = geFactor * tables.groundEffectPull * tables.mass * 9.81;
-  const force = surfaceForceWorld.add(thrustVec)
-    .add(new Vec3(0.0, 0.0, -glue));
-  // Ground effect also pushes the nose down near the ground.
-  momentBodyY += qDyn * tables.wingArea * tables.chord
-    * tables.groundEffectPitch * geFactor;
+  const force = surfaceForceWorld;
 
   const diag: AeroDiag = {
     airspeed, alpha: alphaBody, beta: betaBody, qDyn,
@@ -526,7 +492,12 @@ export function evaluateAero(
     groundEffect: geFactor,
     surfaces: surfaceDiags,
   };
-  return { force, moment: new Vec3(momentBodyX, momentBodyY, momentBodyZ), diag };
+  return {
+    force,
+    moment: new Vec3(momentBodyX, momentBodyY, momentBodyZ),
+    pointForces,
+    diag,
+  };
 }
 
 /** World-frame aerodynamic + propulsion force. Returns force and diagnostics. */
@@ -538,47 +509,6 @@ export function aeroForce(velocity: Vec3, forward: Vec3, right: Vec3, up: Vec3,
   const evaluated = evaluateAero(velocity, forward, right, up, servos,
     tables, rho, agl);
   return { force: evaluated.force, diag: evaluated.diag };
-}
-
-/** Legacy body-frame aerodynamic moment WITHOUT damping (retained for
- *  diagnostic tools; the rigid body uses distributed surface moments). */
-export function controlStabilityMoment(alpha: number, beta: number,
-                                       servos: SurfacePositions,
-                                       tables: AeroTables, qDyn: number): Vec3 {
-  const aileron = servos.positions[0];
-  const elevator = servos.positions[1];
-  const rudder = servos.positions[2];
-  const momentAlpha = Math.max(-2.0 * tables.alphaStall,
-                               Math.min(2.0 * tables.alphaStall, alpha));
-  const momentBeta = Math.max(-tables.alphaStall,
-                              Math.min(tables.alphaStall, beta));
-  const refMoment = qDyn * tables.wingArea * tables.chord;
-  const refRoll = qDyn * tables.wingArea * tables.wingspan;
-  const cx = refRoll * (-tables.clDa * aileron);
-  const cy = refMoment * (tables.cm0 + tables.cmAlpha * momentAlpha
-                          - tables.cmDe * elevator);
-  const cz = refMoment * (tables.cnDr * rudder + tables.cnBeta * momentBeta);
-  return new Vec3(cx, cy, cz);
-}
-
-/** Per-axis linear damping slopes (1/s) for implicit integration. */
-export function dampingSlopePerAxis(qDyn: number, airspeed: number,
-                                    tables: AeroTables,
-                                    rho: number = RHO_SEA_LEVEL):
-    [number, number, number] {
-  const refMoment = tables.chord;
-  const refRoll = tables.wingspan;
-  if (airspeed < 0.5) {
-    return [0.05, 0.05, 0.05];
-  }
-  const denom = 2.0 * airspeed;
-  const kx = qDyn * tables.wingArea * refRoll * refRoll * tables.clP
-    / denom / tables.inertiaX;
-  const ky = qDyn * tables.wingArea * refMoment * refMoment * tables.cmQ
-    / denom / tables.inertiaY;
-  const kz = qDyn * tables.wingArea * refMoment * refMoment * tables.cnR
-    / denom / tables.inertiaZ;
-  return [kx + 0.05, ky + 0.05, kz + 0.05];
 }
 
 export { liftCoefficient };
