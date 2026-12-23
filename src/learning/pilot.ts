@@ -9,6 +9,10 @@
 export { InstructorHand } from "./instructor-hand.js";
 export { InstructorPilot } from "./instructor-pilot.js";
 export { AiPilot } from "./ai-pilot.js";
+export {
+  PlayerInput, PlayerOverlay, PlayerPilot, playerInput,
+  PLAYER_CONTROL_CODES,
+} from "./player-pilot.js";
 export type {
   AiBrainState, AiPilotOptions, AiBrainCounts, AiIntent,
 } from "./ai-pilot.js";

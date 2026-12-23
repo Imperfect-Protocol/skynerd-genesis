@@ -16,6 +16,7 @@ import {
 import { makeUnifiedLessonPatternBrain } from "./unified-brain.js";
 import { PretrainedBrain } from "../brain/learning/pretrained-brain.js";
 import { UNIFIED_TENSOR_SPECS } from "./unified-tensor-view.js";
+import { getUnifiedNetwork } from "./weights-store.js";
 
 export type BootRowStatus = "training" | "idle" | "done";
 
@@ -59,7 +60,8 @@ interface LessonState {
 }
 
 export class UnifiedBootPretrainer {
-  readonly school = new FlightSchool(new FlightInstruments(TRIM_SPEED));
+  readonly school = new FlightSchool(new FlightInstruments(TRIM_SPEED),
+    undefined, { gustSeed: getUnifiedNetwork()?.trainingSeed ?? 0 });
   readonly names: readonly string[];
   private readonly lessonStates: LessonState[] = [];
   private lessonCursor = 0;

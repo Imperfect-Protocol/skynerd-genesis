@@ -14,7 +14,8 @@ import { Quaternion } from "../../core/quaternion.js";
 import { rngFromSeed } from "../core/seeded-rng.js";
 import { RigidBody } from "../../physics/rigid-body.js";
 import { Aircraft } from "../../physics/aircraft.js";
-import { AeroDiag } from "../../physics/aero.js";
+import { AeroDiag, evaluateAero } from "../../physics/aero.js";
+import { GustField } from "../../physics/gusts.js";
 import { type EpisodeId, type FrameId, frameId, episodeId } from "../core/ids.js";
 import { type SimTick } from "../core/sim-time.js";
 import { SensorFrame, type SensorFrameOptions, type TruthFrame }
@@ -60,7 +61,8 @@ export class SimulatorPlant {
       ?? new Vec3(0.0, 0.0, 50.0);
     const velocity = scenario.startVelocity
       ?? new Vec3(38.0, 0.0, 0.0);
-    const body = new RigidBody(position, velocity);
+    const body = new RigidBody(position, velocity, 0.0, 0.0, 0.0,
+      null, new GustField(scenario.seed));
     if (scenario.perturb === true) {
       body.velocity = new Vec3(
         38.0 + (rng.uniform() - 0.5) * 4.0,
@@ -132,32 +134,15 @@ export function observeAircraft(aircraft: Aircraft, world: World,
                                 options: SensorFrameOptions = {}):
   SensorFrame {
   const body = aircraft.body;
-  const diag: AeroDiag = {
-    airspeed: body.velocity.length(),
-    alpha: 0.0, beta: 0.0, qDyn: 0.0, liftCoefficient: 0.0,
-    lift: 0.0, drag: 0.0, thrust: 0.0, groundEffect: 0.0,
-  };
   const [forward, right, up] = body.bodyAxes;
   const speed = body.velocity.length();
-  if (speed >= 0.5) {
-    const vx = body.velocity.dot(forward);
-    const vy = body.velocity.dot(right);
-    const vz = body.velocity.dot(up);
-    diag.alpha = Math.atan2(-vz, Math.max(vx, 1e-6));
-    diag.beta = Math.atan2(vy, Math.hypot(vx, vz));
-    diag.qDyn = 0.5 * world.rho * speed * speed;
-    const tables = body.tables;
-    diag.liftCoefficient = Math.max(tables.clMin, Math.min(tables.clMax,
-      tables.cl0 + tables.clAlpha * diag.alpha));
-    diag.lift = diag.qDyn * tables.wingArea * diag.liftCoefficient;
-    diag.drag = diag.qDyn * tables.wingArea * (tables.cd0
-      + tables.kInduced * diag.liftCoefficient * diag.liftCoefficient
-      + tables.cdAlpha * Math.abs(diag.alpha));
-    const throttle = aircraft.surfacePositions[3];
-    diag.thrust = throttle * throttle * throttle * tables.thrustMax
-      * Math.max(tables.propFloor,
-        1.0 - (speed / tables.propFalloffSpeed) ** 2);
-  }
+  const agl = body.position.z
+    - world.terrainHeight(body.position.x, body.position.y);
+  const evaluated = evaluateAero(body.velocity, forward, right, up,
+    { positions: aircraft.surfacePositions }, body.tables, world.rho, agl,
+    [body.rateP, body.rateQ, body.rateR], body.gusts, body.position,
+    body.simulationTime, body.stallState, 0.0);
+  const diag: AeroDiag = evaluated.diag;
   const truth: TruthFrame = {
     alphaRad: diag.alpha, sideslipRad: diag.beta, qDyn: diag.qDyn,
     liftCoefficient: diag.liftCoefficient, liftN: diag.lift,
@@ -166,16 +151,17 @@ export function observeAircraft(aircraft: Aircraft, world: World,
   const heading = Math.atan2(forward.y, forward.x);
   const groundTrack = speed > 1e-6
     ? Math.atan2(body.velocity.y, body.velocity.x) : heading;
-  // Body Z is up: the world-vertical component of body rates is
-  // r*cos(bank) - q*sin(bank), so positive = turning right.
-  const turnNumerator = body.rateR * Math.cos(body.bank)
-    - body.rateQ * Math.sin(body.bank);
+  // Body yaw rate about the aircraft's vertical axis: positive = nose
+  // right / spin right, negative = left (holds through an inverted spin).
+  const turnNumerator = body.rateR;
   const turnCoordinator = Math.max(-1.0, Math.min(1.0,
     (turnNumerator / Math.max(0.2, Math.cos(body.deckPitch)))
     / (3.0 * Math.PI / 60.0)));
+  const air = body.airVelocity();
   return SensorFrame.fromPlant(episode, frame, tick, dt, {
     position: { x: body.position.x, y: body.position.y, z: body.position.z },
     velocity: { x: body.velocity.x, y: body.velocity.y, z: body.velocity.z },
+    airspeed: air.length(),
     headingRad: heading, groundTrackRad: groundTrack,
     pitchRad: body.deckPitch, bankRad: body.bank,
     rollRate: body.rateP, pitchRate: body.rateQ, yawRate: body.rateR,

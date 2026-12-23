@@ -14,11 +14,15 @@ export const RUDDER = 2;
 export const THROTTLE = 3;
 export const CHANNEL_NAMES = ["aileron", "elevator", "rudder", "throttle"] as const;
 
-/** Mechanical limits per channel: [min, max], radians for the three surfaces, [0, 1] for throttle. */
+/** Mechanical limits per channel: [min, max], radians for the three
+ *  surfaces, [0, 1] for throttle. C172 control-surface travel:
+ *  aileron 15 deg down (the smaller of up 20 / down 15), elevator
+ *  17 deg down (the smaller of up 23 / down 17), rudder 17 deg 44 min
+ *  (perpendicular to the hinge line). */
 export const SURFACE_LIMITS: readonly (readonly [number, number])[] = [
-  [-0.35, 0.35],
-  [-0.35, 0.35],
-  [-0.35, 0.35],
+  [-0.2618, 0.2618],   // aileron, 15 deg
+  [-0.2967, 0.2967],   // elevator, 17 deg
+  [-0.3095, 0.3095],   // rudder, 17 deg 44 min
   [0.0, 1.0],
 ];
 

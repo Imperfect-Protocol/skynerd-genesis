@@ -22,6 +22,8 @@ export const UNIFIED_NETWORK_VERSION = "unified-network/1";
 
 export interface UnifiedNetworkSnapshot {
   readonly version: typeof UNIFIED_NETWORK_VERSION;
+  /** Deterministic gust/training seed used to record this checkpoint. */
+  readonly trainingSeed: number;
   readonly manoeuvreNames: readonly string[];
   readonly elementNames: readonly string[];
   readonly phaseCounts: readonly number[];
@@ -602,6 +604,7 @@ export function serializeUnifiedNetworkCsv(
   }
   const lines: string[] = [
     `# version=${snapshot.version}`,
+    `# trainingSeed=${snapshot.trainingSeed}`,
     `# manoeuvreCount=${snapshot.manoeuvreNames.length}`,
     `# elementCount=${snapshot.elementNames.length}`,
     `# featureCount=${snapshot.featureCount}`,
@@ -734,6 +737,10 @@ export function parseUnifiedNetworkCsv(text: string):
   const version = meta.get("version") ?? UNIFIED_NETWORK_VERSION;
   if (version !== UNIFIED_NETWORK_VERSION) {
     throw new Error("unified-network-csv: unsupported version");
+  }
+  const trainingSeed = Number(meta.get("trainingSeed") ?? "0");
+  if (!Number.isSafeInteger(trainingSeed) || trainingSeed < 0) {
+    throw new Error("unified-network-csv: invalid trainingSeed");
   }
   const manoeuvreCount = parseInteger(meta.get("manoeuvreCount") ?? "", "manoeuvreCount");
   const elementCount = parseInteger(meta.get("elementCount") ?? "", "elementCount");
@@ -878,6 +885,7 @@ export function parseUnifiedNetworkCsv(text: string):
   }
   return {
     version: UNIFIED_NETWORK_VERSION,
+    trainingSeed,
     manoeuvreNames,
     elementNames,
     phaseCounts,

@@ -26,8 +26,10 @@ import { UnifiedManoeuvreBrain } from "../src/app/unified-brain.js";
 import { SensorFrame } from "../src/brain/adapters/sensor-frame.js";
 import { episodeId, frameId } from "../src/brain/core/ids.js";
 import {
-  FlightSchool, InstructorTwin, SCHOOL_DT,
+  FlightSchool, InstructorTwin, SCHOOL_DT, LEVEL_FLIGHT_SPEED_MPS,
+  LEVEL_FLIGHT_TOLERANCES, levelAttitudeRad,
 } from "../src/learning/school.js";
+import { EmergencyLatch } from "../src/brain/learning/emergency-latch.js";
 import { observeAircraft } from "../src/brain/adapters/simulator-adapter.js";
 import { DRONE_ATTACK_MISSION } from "../src/learning/mission.js";
 import { FlightInstruments } from "../src/learning/instruments.js";
@@ -469,6 +471,39 @@ section("one combined unified network CSV and weight dimensions");
       >= snapshot!.interoceptiveDevelopedThreshold
     && spinUrgency.urgency === 1
     && spinUrgency.parameters.length === parameterSpace.width);
+}
+
+section("IntuitionTensor emergency latch stays engaged until level flight");
+{
+  const levelPitch = levelAttitudeRad(LEVEL_FLIGHT_SPEED_MPS, 0);
+  const frameAt = (tick: number, readings: Record<string, number>):
+    SensorFrame => {
+    const map = new Map();
+    for (const [name, value] of Object.entries(readings)) {
+      map.set(name, { value, valid: true, unit: "", frame: "world",
+        confidence: 1, source: "test" });
+    }
+    return new SensorFrame(episodeId("latch-test"),
+      frameId(`latch-${tick}`), tick, 0.01, map, undefined);
+  };
+  const level = {
+    airspeed: LEVEL_FLIGHT_SPEED_MPS, vertical_speed: 0, bank: 0,
+    pitch: levelPitch, pitch_rate: 0, turn_coordinator: 0, altitude: 1000,
+  };
+  const hazard = { ...level, bank: 0.5 };
+  const latch = new EmergencyLatch();
+  const engaged = latch.update(0.8, frameAt(0, hazard));
+  const held = latch.update(0, frameAt(10, hazard));
+  let stillHeld = true;
+  for (let tick = 20; tick <= 1000; tick += 10) {
+    if (latch.update(0, frameAt(tick, level)) < 0.99) {
+      stillHeld = false;
+    }
+  }
+  const released = latch.update(0, frameAt(1010, level));
+  check("emergency stays engaged through non-level and 10 s level hold",
+    engaged === 1 && held === 1 && stillHeld
+    && released === 0 && !latch.active);
 }
 
 section("simulator turn coordinator sign matches spin direction");

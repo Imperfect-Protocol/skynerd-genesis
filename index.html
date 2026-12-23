@@ -33,9 +33,11 @@
         <label>controls
           <select id="controls">
             <option value="instructor">Solo: Instructor</option>
-            <option value="ai" selected>Solo: AI</option>
+            <option value="ai">Solo: AI</option>
+            <option value="player" title="Arrows yoke · Z/X rudder · Q/A throttle">Solo: Player</option>
             <option value="both-suggest">Pair: Instructor</option>
             <option value="both-guarded">Pair: AI</option>
+            <option value="both-player" selected title="AI flies; arrows/Z-X/Q-A add on top">Pair: Player</option>
           </select>
         </label>
         <button id="next" title="N — next maneuver">&#9654; next maneuver</button>
@@ -160,7 +162,9 @@
         </div>
       </div>
       <div id="bootContent">
+        <div id="bootBackground" aria-hidden="true"></div>
         <canvas id="bootBrain" width="760" height="440"></canvas>
+        <aside id="bootInfo" class="boot-info" hidden></aside>
       </div>
       <div id="bootDetails">
         <div id="bootLog"></div>

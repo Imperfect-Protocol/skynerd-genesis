@@ -4,11 +4,12 @@
  */
 import { check, section, finish } from "./harness.js";
 import {
-  CONTROL_CHANNELS, ControlTrace, TRACE_CAPACITY,
+  AOA_SURFACES, CONTROL_CHANNELS, ControlTrace, TRACE_CAPACITY,
   TRACE_SECONDS_PER_TICK, channelFraction,
 } from "../src/app/control-trace.js";
 import {
-  BAND_ALPHA, CHART_SAMPLE_SPACING, allControlChartFaces,
+  AOA_CHART_RANGE_DEG, AOA_FACE_HEIGHT, AOA_FACES, AOA_SECTION_HEADER,
+  BAND_ALPHA, CHART_SAMPLE_SPACING, allControlChartFaces, aoaChartRangeDeg,
   controlChartContentWidth, controlChartFace,
 } from "../src/app/control-chart.js";
 import { FlightSchoolShow } from "../src/app/school-show.js";
@@ -92,6 +93,22 @@ section("FlightSchoolShow records live instructor and AI samples");
     last !== undefined
     && last.ai.every((value, index) =>
       Number.isFinite(value) && value >= -0.35 && value <= 1.0));
+  check("every live frame carries a local AoA for each lifting surface",
+    frames.every((frame) => AOA_SURFACES.every((surface) =>
+      Number.isFinite(frame.surfaceAoA[surface.name])))
+    && AOA_SURFACES.length === 7);
+  check("the AoA section sits after Throttle with paired surface faces",
+    AOA_SECTION_HEADER === "SURFACE AoA (deg)"
+    && AOA_FACE_HEIGHT > 0
+    && AOA_FACES.length === 4
+    && AOA_FACES.map((face) => face.series.map((s) => s.name).join("+"))
+      .join("|") === "left_wing+left_aileron|right_wing+right_aileron"
+        + "|stabilizer+elevator|vertical_stabilizer"
+    && AOA_FACES[0]!.series[0]!.darker === true
+    && AOA_FACES[1]!.series[0]!.darker === true
+    && AOA_CHART_RANGE_DEG === 20
+    && aoaChartRangeDeg(show.controlTrace) === 20
+    && aoaChartRangeDeg(new ControlTrace()) === 20);
   show.flyLesson("level_cruise");
   check("a new attempt starts a fresh 10 ms trace",
     show.controlTrace.frames.length === 0);
@@ -101,7 +118,8 @@ section("takeoff AI line tracks the instructor Steering Y");
 {
   const show = FlightSchoolShow.withFreshPolicy();
   show.flyLesson("takeoff");
-  const thresholdRad = 0.001;
+  // 0.005 rad (~0.29 deg) tracking band with the 10 s restored-level hold.
+  const thresholdRad = 0.005;
   let errorSamples = 0;
   let frames = 0;
   let ticks = 0;

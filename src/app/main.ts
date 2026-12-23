@@ -57,11 +57,13 @@ import type { TensorStateView } from "../learning/servo-tensor.js";
 import type { HudDelta } from "./hud-delta.js";
 import type { ControlMode } from "../learning/guardian.js";
 import { controlModeLabel } from "../learning/guardian.js";
+import { PLAYER_CONTROL_CODES, playerInput } from "../learning/player-pilot.js";
 import { FlightInstruments } from "../learning/instruments.js";
 import { TRIM_SPEED } from "../learning/flight.js";
 import {
   ASTRA_CUBE_SPOTS, drawBrainView, setBrainGpuDevice,
 } from "./boot-brain.js";
+import { deltaWingBackgroundSvg } from "./delta-wing-art.js";
 import {
   UNIFIED_TENSOR_IDS, UNIFIED_TENSOR_SPECS,
 } from "./unified-tensor-view.js";
@@ -182,6 +184,7 @@ const sideWorlds: GpuWorldRenderer[] = [];
     heights: world.heightsOf(),
     biomes: world.biomesOf(),
     smooth: world.smoothWeightsOf(),
+    depths: world.waterDepthsOf(),
   };
   void GpuWorldRenderer.create(gpuCanvas(els.worldCanvas), textures)
     .then(async (renderer) => {
@@ -1451,6 +1454,7 @@ els.aircraft.addEventListener("change", () => {
  *  chosen for it; the dropdown shows the current one's own mode. */
 els.controls.addEventListener("change", () => {
   const mode = els.controls.value as ControlMode;
+  playerInput.clear();
   if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
     state.waves.setControlsMode(mode);
     return;
@@ -1703,7 +1707,19 @@ window.addEventListener("resize", () => {
   applyPanelWidths();
   layoutBottom();
 });
+function isEditableTarget(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement
+    && (target.tagName === "INPUT" || target.tagName === "SELECT"
+      || target.tagName === "TEXTAREA" || target.isContentEditable);
+}
+
 window.addEventListener("keydown", (event) => {
+  if (!isEditableTarget(event.target)
+      && PLAYER_CONTROL_CODES.includes(event.code)) {
+    playerInput.setKey(event.code, true);
+    event.preventDefault();
+    return;
+  }
   if (event.key === "Escape" && fullscreenMode) {
     event.preventDefault();
     exitFullscreen();
@@ -1716,6 +1732,15 @@ window.addEventListener("keydown", (event) => {
     els.next.click();
   }
 });
+window.addEventListener("keyup", (event) => {
+  if (PLAYER_CONTROL_CODES.includes(event.code)) {
+    playerInput.setKey(event.code, false);
+    if (!isEditableTarget(event.target)) {
+      event.preventDefault();
+    }
+  }
+});
+window.addEventListener("blur", () => playerInput.clear());
 
 // --- boot ------------------------------------------------------------------------------
 
@@ -1855,6 +1880,10 @@ let frameRunning = false;
  * test-only escape hatch: after N chunks it presses DONE automatically.
  */
 async function bootTraining(): Promise<void> {
+  const background = document.getElementById("bootBackground");
+  if (background !== null) {
+    background.innerHTML = deltaWingBackgroundSvg();
+  }
   els.bootLog.textContent =
     "skynerd genesis \u2014 Stage A supervised pretraining (backprop)\n";
   els.bootFill.style.width = "0%";

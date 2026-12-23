@@ -22,11 +22,13 @@ import { RigidBody } from "../physics/rigid-body.js";
 export type ControlMode =
   | "ai"
   | "instructor"
+  | "player"
   | "both-suggest"
-  | "both-guarded";
+  | "both-guarded"
+  | "both-player";
 
 export const CONTROL_MODES: readonly ControlMode[] = [
-  "ai", "instructor", "both-suggest", "both-guarded",
+  "ai", "instructor", "player", "both-suggest", "both-guarded", "both-player",
 ];
 
 /** The stick-and-rudder label of a mode (the UI's status line and the
@@ -38,8 +40,10 @@ export function controlModeLabel(mode: ControlMode): string {
   switch (mode) {
     case "ai": return "Solo: AI";
     case "instructor": return "Solo: Instructor";
+    case "player": return "Solo: Player";
     case "both-suggest": return "Pair: Instructor";
     case "both-guarded": return "Pair: AI";
+    case "both-player": return "Pair: Player";
   }
 }
 

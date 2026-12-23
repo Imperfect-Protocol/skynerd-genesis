@@ -12,7 +12,7 @@ import {
   CRASH_FLOOR_EYE_M, IsoCamera, BoxGeometry,
 } from "imperfect-graphics";
 import { hash01v, WGSL_CHECKER, WGSL_COMMON } from "imperfect-graphics/core/wgsl";
-import { hash01 } from "../src/app/land.js";
+import { Biome, LandUse, hash01 } from "../src/app/land.js";
 import { Camera } from "imperfect-graphics/scene/camera";
 import { Clump } from "imperfect-graphics/scene/clump";
 import { ConeGeometry } from "imperfect-graphics/geometries/cone";
@@ -207,6 +207,10 @@ section("pipeline: the world renderer's laws, headless");
     "fn hash01v",
     "fn heightAt",
     "fn normalAt",
+    "fn waterNormal",
+    "fn waterColour",
+    "fn waterWeightAt",
+    "fn waterDepthAt",
     "fn checkerMip",
     "fn checkerColour",
     "fn groundColour",
@@ -221,6 +225,51 @@ section("pipeline: the world renderer's laws, headless");
   check("the WGSL's braces balance",
         (common.match(/{/g) ?? []).length === (common.match(/}/g) ?? []).length,
         "unbalanced");
+  check("water is flat at level 0 and has a depth-dependent colour law",
+    common.includes("if (waterWeightAt(p) > 0.02)")
+    && common.includes("waterColour(p, time, waterDepth, distance, fp)")
+    && common.includes("fn landMottle(p: vec2f, dist: f32) -> f32")
+    && common.includes("clamp((1000.0 - dist) / 19.0, 0.0, 1.0)")
+    && common.includes("53.0 * h1 * w1")
+    && common.includes("clamp(1.0 - footprint * 379.0 * 2.0 / 19.0, 0.0, 1.0)")
+    && common.includes("vec3f(23.0, 53.0, 89.0) / 255.0"));
+}
+
+section("water is flat at level 0 and not a checkerboard");
+{
+  const land = new LandUse();
+  const biomes = land.biomesOf();
+  let waterIndex = -1;
+  for (let index = 0; index < biomes.length; index++) {
+    if (biomes[index] === Biome.Water) {
+      waterIndex = index;
+      break;
+    }
+  }
+  const tx = waterIndex % 512;
+  const ty = Math.floor(waterIndex / 512);
+  const wxRaw = (tx + 0.5) * 16;
+  const wx = wxRaw > 4096 ? wxRaw - 8192 : wxRaw;
+  const wyRaw = (ty + 0.5) * 16;
+  const wy = wyRaw > 4096 ? wyRaw - 8192 : wyRaw;
+  check("water texels and points sit at level 0",
+    waterIndex >= 0 && land.heightAt(wx, wy) === 0
+    && land.waterWeightAt(wx, wy) > 0.02);
+  const depths = land.waterDepthsOf();
+  let minDepth = 255, maxDepth = 0;
+  for (const depth of depths) {
+    minDepth = Math.min(minDepth, depth);
+    maxDepth = Math.max(maxDepth, depth);
+  }
+  check("water depth spans shallow to deep terrain",
+    depths.length === 512 * 512 && minDepth < 40 && maxDepth > 120);
+  check("the water shader uses prime frequencies and animated phases",
+    WGSL_COMMON.includes("fn waterHash")
+    && WGSL_COMMON.includes("fn waterPrimeRot")
+    && WGSL_COMMON.includes("waterPrimeRot(q, 379.0) * 379.0")
+    && WGSL_COMMON.includes("waterPrimeRot(q, 127.0) * 127.0")
+    && WGSL_COMMON.includes("waterPrimeRot(q, 2.0) * 2.0")
+    && WGSL_COMMON.includes("waterWave(p, k1, 2.0, t, 3.0)"));
 }
 
 finish("pipeline.test");

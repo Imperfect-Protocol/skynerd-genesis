@@ -143,6 +143,11 @@ function vnoise(u: number, v: number, freq: number, salt: number): number {
 
 /** The classifier's thresholds on the noise fields. */
 const WATER_LEVEL = 0.32;      // h below: lakes and seas
+/** Fixed deep-water margins: anything this far below the waterline is
+ *  fully deep (capped, not normalized to the deepest point). Water
+ *  close to the coastline stays shallow; away from the coast is deep. */
+const WATER_DEEP_MARGIN = 1.0 / 31.0;
+const RIVER_DEEP_MARGIN = 1.0 / 31.0;
 const SHORE_LEVEL = 0.365;     // h below (but above water): sandy shore
 const ROCK_LEVEL = 0.71;       // h above: rocky highlands
 const FOREST_M = 0.63;         // moist midlands grow forest
@@ -167,6 +172,8 @@ function smoothstep(a: number, b: number, x: number): number {
 const MAP: Uint8Array = new Uint8Array(TEX * TEX);
 /** The same map's HEIGHT channel, metres above level 0. */
 const HEIGHT: Float32Array = new Float32Array(TEX * TEX);
+/** Normalized water depth per texel (0 shallow shore, 1 deepest). */
+const WATER_DEPTH: Uint8Array = new Uint8Array(TEX * TEX);
 /** Smooth render weights per texel: RGBA = water, dry, rocky, forest;
  *  grass is the remainder. The GPU and CPU ground shaders blend the
  *  biome palettes continuously from these instead of snapping at hard
@@ -252,30 +259,46 @@ const SMOOTH: Uint8Array = new Uint8Array(TEX * TEX * 4);
       }
       // Smooth render weights: continuous thresholds on the same
       // noise fields (SyndiNERD's smoothstep colour transitions).
-      const waterH = 1.0 - smoothstep(WATER_LEVEL - 0.022,
-                                      WATER_LEVEL + 0.022, h);
-      const riverBand = 1.0 - smoothstep(0.75, 1.15, riverMargin);
-      const riverGate = 1.0 - smoothstep(RIVER_MAX_H - 0.05,
-                                         RIVER_MAX_H + 0.05, h);
+      const waterH = 1.0 - smoothstep(WATER_LEVEL - 0.006,
+                                      WATER_LEVEL + 0.006, h);
+      const riverBand = 1.0 - smoothstep(0.90, 1.05, riverMargin);
+      const riverGate = 1.0 - smoothstep(RIVER_MAX_H - 0.015,
+                                         RIVER_MAX_H + 0.015, h);
       const wWater = Math.min(1.0, Math.max(0.0,
         Math.max(waterH, riverBand * riverGate)));
-      const wRock = smoothstep(ROCK_LEVEL - 0.055,
-                               ROCK_LEVEL + 0.055, h) * (1.0 - wWater);
+      const wRock = smoothstep(ROCK_LEVEL - 0.010,
+                               ROCK_LEVEL + 0.010, h) * (1.0 - wWater);
       const rem = (1.0 - wWater) * (1.0 - wRock);
-      const shore = smoothstep(WATER_LEVEL - 0.015,
-                               WATER_LEVEL + 0.025, h)
-        * (1.0 - smoothstep(SHORE_LEVEL - 0.035,
-                            SHORE_LEVEL + 0.035, h));
-      const dryUp = (1.0 - smoothstep(DRY_M - 0.055, DRY_M + 0.055, m))
-        * smoothstep(DRY_H - 0.045, DRY_H + 0.045, h);
+      const shore = smoothstep(WATER_LEVEL - 0.004,
+                               WATER_LEVEL + 0.006, h)
+        * (1.0 - smoothstep(SHORE_LEVEL - 0.008,
+                            SHORE_LEVEL + 0.008, h));
+      const dryUp = (1.0 - smoothstep(DRY_M - 0.012, DRY_M + 0.012, m))
+        * smoothstep(DRY_H - 0.010, DRY_H + 0.010, h);
       const dryMix = Math.max(shore, dryUp);
       let wDry = dryMix * rem;
-      let wForest = smoothstep(FOREST_M - 0.055, FOREST_M + 0.055, m)
+      let wForest = smoothstep(FOREST_M - 0.012, FOREST_M + 0.012, m)
         * rem * (1.0 - dryMix);
       // the airfield clearing: its smooth plateau apron is grass
       const fieldMask = 1.0 - smoothstep(1.0, FIELD.rim, w);
       const keep = 1.0 - fieldMask;
       const wWaterOut = wWater * keep;
+      // Water is a flat plane at level 0 — every water-weighted texel
+      // sits exactly at z = 0 so the rendered water never climbs banks.
+      let waterDepth = 0.0;
+      if (wWaterOut > 0.0) {
+        elev = 0.0;
+        // Deep = anything below the fixed deep margin (capped), not
+        // the deepest point; shallow stays close to the coastline.
+        const lakeDepth = Math.max(0.0, Math.min(1.0,
+          (WATER_LEVEL - h) / WATER_DEEP_MARGIN));
+        const riverDepth = river && h < RIVER_MAX_H
+          ? Math.max(0.0, Math.min(1.0,
+            (1.0 - riverMargin) * (RIVER_MAX_H - h) / RIVER_DEEP_MARGIN))
+          : 0.0;
+        waterDepth = Math.max(lakeDepth, riverDepth);
+      }
+      WATER_DEPTH[ty * TEX + tx] = Math.round(waterDepth * 255);
       const wRockOut = wRock * keep;
       const wDryOut = wDry * keep;
       const wForestOut = wForest * keep;
@@ -375,6 +398,30 @@ export class LandUse {
     return SMOOTH;
   }
 
+  /** Normalized water-depth map, raw (0 shallow, 1 deep). */
+  waterDepthsOf(): Uint8Array {
+    return WATER_DEPTH;
+  }
+
+  /** Bilinear normalized water depth at a world point. */
+  waterDepthAt(x: number, y: number): number {
+    const gx = x / TEXEL - 0.5;
+    const gy = y / TEXEL - 0.5;
+    const ix = Math.floor(gx);
+    const iy = Math.floor(gy);
+    const sx = gx - ix;
+    const sy = gy - iy;
+    const x0 = ix & TEX_MASK;
+    const y0 = iy & TEX_MASK;
+    const x1 = (x0 + 1) & TEX_MASK;
+    const y1 = (y0 + 1) & TEX_MASK;
+    const sample = (xx: number, yy: number): number =>
+      WATER_DEPTH[yy * TEX + xx]! / 255;
+    const a = sample(x0, y0) + (sample(x1, y0) - sample(x0, y0)) * sx;
+    const b = sample(x0, y1) + (sample(x1, y1) - sample(x0, y1)) * sx;
+    return a + (b - a) * sy;
+  }
+
   /** Bilinear smooth render weights at a world point (CPU twin of the
    *  GPU's linear smoothTex sample). */
   smoothWeightsAt(x: number, y: number):
@@ -397,7 +444,17 @@ export class LandUse {
       const b = sample(x0, y1, c) + (sample(x1, y1, c) - sample(x0, y1, c)) * sx;
       out[c] = a + (b - a) * sy;
     }
-    return out;
+    // Sharpen biome borders: cube each weight (grass is the remainder)
+    // and renormalize, preserving the partition of unity while making
+    // the transition between textures crisp instead of blurry.
+    const grass = Math.max(0, 1 - out[0] - out[1] - out[2] - out[3]);
+    const p0 = out[0] * out[0] * out[0];
+    const p1 = out[1] * out[1] * out[1];
+    const p2 = out[2] * out[2] * out[2];
+    const p3 = out[3] * out[3] * out[3];
+    const pg = grass * grass * grass;
+    const total = Math.max(p0 + p1 + p2 + p3 + pg, 1e-6);
+    return [p0 / total, p1 / total, p2 / total, p3 / total];
   }
 
   /** The tallest terrain within the 2^lvl-texel block containing
@@ -409,10 +466,20 @@ export class LandUse {
     return MAXMIP[lvl - 1][(iy >> lvl) * size + (ix >> lvl)];
   }
 
+  /** Bilinear water weight at a world point (channel 0 of SMOOTH),
+   *  with the same border sharpening as smoothWeightsAt. */
+  waterWeightAt(x: number, y: number): number {
+    return this.smoothWeightsAt(x, y)[0];
+  }
+
   /** The terrain's height at a world point, metres above level 0 —
    *  hermite-interpolated off the height channel (smooth normals, no
-   *  grid faceting), seamlessly tileable with the map. */
+   *  grid faceting), seamlessly tileable with the map. Water is a
+   *  flat plane at level 0. */
   heightAt(x: number, y: number): number {
+    if (this.waterWeightAt(x, y) > 0.02) {
+      return 0.0;
+    }
     const gx = x / TEXEL - 0.5;
     const gy = y / TEXEL - 0.5;
     const ix = Math.floor(gx);

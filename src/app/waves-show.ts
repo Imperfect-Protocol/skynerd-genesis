@@ -34,6 +34,7 @@
  */
 import { NumpyPcg64 } from "../core/rng.js";
 import { Vec3 } from "../core/vec.js";
+import { deriveGustSeed } from "../physics/gusts.js";
 import { Flock } from "../learning/flock.js";
 import { FlightInstruments, EpisodeOutcome } from "../learning/instruments.js";
 import { TRIM_SPEED } from "../learning/flight.js";
@@ -51,7 +52,7 @@ import {
 } from "./hud-delta.js";
 import type { ControlMode } from "../learning/guardian.js";
 import { RUNWAY } from "./land.js";
-import { ControlTrace } from "./control-trace.js";
+import { ControlTrace, surfaceAoAsFromDiag } from "./control-trace.js";
 import { AstraMonitor } from "./astra-monitor.js";
 import { DEFAULT_PROFILE } from "../brain/config/profile.js";
 
@@ -123,9 +124,9 @@ export class WavesShow {
   private readonly singularity = new SingularityTensor();
   private roundTick = 0;
   /** Whose hands fly every NEW drone from the runway — the scenario
-   *  starts in Solo: AI, like the classroom (the controls dropdown
+   *  starts in Pair: Player, like the classroom (the controls dropdown
    *  overrides it per drone, sticky). */
-  readonly defaultControlsMode: ControlMode = "ai";
+  readonly defaultControlsMode: ControlMode = "both-player";
 
   constructor(seed: { state: string; inc: string },
               brain?: ServoPolicy) {
@@ -431,6 +432,8 @@ export class WavesShow {
         epsilonOverride: PAIR_EPSILON,
         mode: this.defaultControlsMode,
         worldHalfExtent: MISSION_AREA_M,
+        gustSeed: deriveGustSeed(pair + 1,
+          flankSign < 0 ? "drone-left" : "drone-right"),
       });
       const entry = this.scene.add({
         label: `Pair ${pair + 1} \u00b7 ${flankSign < 0.0 ? "left" : "right"}`,
@@ -489,7 +492,8 @@ export class WavesShow {
       drone.entry.aircraft, flight.tick, DRONE_ATTACK_MISSION,
       flight.phaseIndex);
     this.controlTrace.sample(flight.tick, flight.instructorControls,
-      flight.aiControls, outputs);
+      flight.aiControls, outputs,
+      surfaceAoAsFromDiag(drone.entry.aircraft.body.lastDiag));
   }
 
   /** The flying drone's truth onto its scene entry. */

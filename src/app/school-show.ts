@@ -23,10 +23,11 @@ import { Scene, type SceneAircraft } from "./scene.js";
 import { hudDelta, readoutOf, type HudDelta } from "./hud-delta.js";
 import type { ControlMode } from "../learning/guardian.js";
 import { controlModeLabel } from "../learning/guardian.js";
-import { ControlTrace } from "./control-trace.js";
+import { ControlTrace, surfaceAoAsFromDiag } from "./control-trace.js";
 import { makeLessonPatternBrain } from "./takeoff-pattern-brain.js";
 import { AstraMonitor } from "./astra-monitor.js";
 import { DEFAULT_PROFILE } from "../brain/config/profile.js";
+import { getUnifiedNetwork } from "./weights-store.js";
 
 const TRAIL_CAP = 1200;
 
@@ -149,7 +150,7 @@ export class FlightSchoolShow {
    *  carried across attempts. The classroom's default is SOLO: AI —
    *  the student flies alone while the instructor's ideal path stays
    *  invisible beside it for grading and the delta. */
-  controlsMode: ControlMode = "ai";
+  controlsMode: ControlMode = "both-player";
 
   /** THE CLASSROOM'S STUDENT — the ONE encapsulated tensor brain, its
    *  memory transplanted from the boot graduate and carried attempt to
@@ -176,7 +177,8 @@ export class FlightSchoolShow {
   }
 
   static withFreshPolicy(): FlightSchoolShow {
-    const school = new FlightSchool(new FlightInstruments(TRIM_SPEED));
+    const school = new FlightSchool(new FlightInstruments(TRIM_SPEED),
+      undefined, { gustSeed: getUnifiedNetwork()?.trainingSeed ?? 0 });
     return new FlightSchoolShow(school, new ServoPolicy());
   }
 
@@ -312,8 +314,12 @@ export class FlightSchoolShow {
     const element = this.flight !== null
       ? this.flight.chosenElement.name : "";
     const elementText = element === "" ? "" : ` \u2014 element: ${element}`;
-    const whoText = instructorHolds
-      ? "the instructor has the controls" : "the AI has the controls";
+    const whoText = mode === "player"
+      ? "the player has the controls"
+      : mode === "both-player"
+        ? "the AI and player have the controls"
+        : instructorHolds
+          ? "the instructor has the controls" : "the AI has the controls";
     let narration: string;
     if (finished) {
       const by = this.lastScoreByInstructor ? " (the instructor's hands)" : "";
@@ -360,7 +366,8 @@ export class FlightSchoolShow {
       const outputs = this.tensorMonitor.sampleSeries(flight.aircraft,
         flight.tick, this.lesson.name, flight.cursor.index);
       this.controlTrace.sample(flight.tick, flight.instructorControls,
-        flight.aiControls, outputs);
+        flight.aiControls, outputs,
+        surfaceAoAsFromDiag(flight.aircraft.body.lastDiag));
       if (!alive) {
         this.entry.flying = false;
         this.entry.dead = this.school.grounded(flight.aircraft.body);

@@ -1,28 +1,28 @@
 /**
  * 6-DOF rigid body flight at a fixed tick.
- * Ported 1:1 from `skynerd/physics/rigid_body.py` (Genesis Milestone 3).
  *
  * State: position, velocity (world frame, +Z up), attitude (quaternion,
  * body X forward / Y right / Z up), and body angular rates (p, q, r).
  *
  * Integration at each fixed dt:
- * 1. Aero + propulsion force from velocity, attitude, surfaces, tables.
+ * 1. Evaluate each lifting surface at its own local airflow velocity
+ *    (body velocity + omega x r), local AoA, ASI-dependent stall, and
+ *    surface force. Sum forces and r x F moments.
  * 2. Velocity += (force / mass + gravity) * dt; position += velocity * dt.
- * 3. Control/stability moment; angular rates get damping integrated
- *    IMPLICITLY (unconditionally stable at any dt), control explicitly.
- * 4. Attitude advances by body rates and renormalizes.
+ * 3. Angular rates += (moment / inertia) * dt (surface moments include
+ *    control, stability and aerodynamic damping); attitude advances by
+ *    body rates and renormalizes.
  *
- * Determinism: same state + same inputs + same dt => identical trajectory.
- * No randomness lives here; chaos enters the architecture at the tensor
- * pipeline, not in the physics.
+ * Determinism: same state + same inputs + same dt + same gust seed =>
+ * identical trajectory.
  */
 import { Vec3 } from "../core/vec.js";
 import { Quaternion } from "../core/quaternion.js";
 import {
-  AeroDiag, AeroTables, GRAVITY, RHO_SEA_LEVEL, aeroForce,
-  controlStabilityMoment, dampingSlopePerAxis,
+  AeroDiag, AeroTables, GRAVITY, RHO_SEA_LEVEL, StallState, evaluateAero,
 } from "./aero.js";
 import { SurfacesState } from "./surfaces.js";
+import { GustField, STILL_AIR, type GustSample } from "./gusts.js";
 
 export class RigidBody {
   position: Vec3;
@@ -31,16 +31,26 @@ export class RigidBody {
   rateP = 0.0;   // roll rate, rad/s, about body +X
   rateQ = 0.0;   // pitch rate, rad/s, about body +Y
   rateR = 0.0;   // yaw rate, rad/s, about body +Z
-  /** Seconds spent below stall speed (episode bookkeeping, like Python's dynamic attribute). */
+  /** Seconds spent below stall speed (episode bookkeeping). */
   slowSeconds = 0.0;
   readonly tables: AeroTables;
+  /** Deterministic gust stream attached to this body (null = still air). */
+  readonly gusts: GustField | null;
+  /** Progressive per-surface separation state (lift loss lags AoA). */
+  readonly stallState = new StallState();
+  /** Latest aerodynamic diagnostics (surface AoAs, stalls, forces). */
+  lastDiag: AeroDiag | null = null;
+  /** Simulation time in seconds, advanced once per physics tick. */
+  simulationTime = 0.0;
 
   constructor(position: Vec3, velocity: Vec3, yaw = 0.0, pitch = 0.0, roll = 0.0,
-              tables: AeroTables | null = null) {
+              tables: AeroTables | null = null,
+              gusts: GustField | null = null) {
     this.position = position;
     this.velocity = velocity;
     this.attitude = Quaternion.fromEuler(yaw, pitch, roll);
     this.tables = tables ?? new AeroTables();
+    this.gusts = gusts;
   }
 
   get bodyAxes(): [Vec3, Vec3, Vec3] {
@@ -63,6 +73,25 @@ export class RigidBody {
     return -Math.atan2(right.z, up.z);
   }
 
+  /** Current deterministic gust sample (still air when no gust field). */
+  gustSample(): GustSample {
+    return this.gusts === null ? STILL_AIR
+      : this.gusts.sample(this.simulationTime);
+  }
+
+  /** Velocity relative to the local air mass (world frame). */
+  airVelocity(): Vec3 {
+    if (this.gusts === null) {
+      return this.velocity;
+    }
+    return this.velocity.sub(this.gusts.sample(this.simulationTime).wind);
+  }
+
+  /** Indicated airspeed: speed through the air mass, not over ground. */
+  airAirspeed(): number {
+    return this.airVelocity().length();
+  }
+
   /** Advance one fixed physics tick. Returns aero diagnostics. */
   step(servos: SurfacesState, dt: number,
        gravity: Vec3 = GRAVITY, rho: number = RHO_SEA_LEVEL,
@@ -72,29 +101,28 @@ export class RigidBody {
     }
     const tables = this.tables;
     const [forward, right, up] = this.bodyAxes;
-
-    const { force, diag } = aeroForce(this.velocity, forward, right, up,
-                                      servos, tables, rho, agl);
+    const rates: [number, number, number] =
+      [this.rateP, this.rateQ, this.rateR];
+    const { force, moment, diag } = evaluateAero(
+      this.velocity, forward, right, up, servos, tables, rho, agl,
+      rates, this.gusts, this.position, this.simulationTime,
+      this.stallState, dt);
+    this.lastDiag = diag;
     this.velocity = this.velocity.add(
       force.scale(1.0 / tables.mass).add(gravity).scale(dt));
     this.position = this.position.add(this.velocity.scale(dt));
 
-    const [alpha, beta, qDyn] = [diag.alpha, diag.beta, diag.qDyn];
-    const moment = controlStabilityMoment(alpha, beta, servos, tables, qDyn);
-    // Ground effect also pushes the nose down near the ground (the glue
-    // tilts it); it eases off with height and is zero aloft.
-    const geMoment = qDyn * tables.wingArea * tables.chord
-      * tables.groundEffectPitch * diag.groundEffect;
-    const momentWithGlue = moment.add(new Vec3(0.0, geMoment, 0.0));
-    const [kx, ky, kz] = dampingSlopePerAxis(qDyn, diag.airspeed, tables, rho);
-    // Implicit damping: rate_new = (rate + explicit_rate_delta) / (1 + k*dt).
     const [ix, iy, iz] = [tables.inertiaX, tables.inertiaY, tables.inertiaZ];
-    this.rateP = (this.rateP + (momentWithGlue.x / ix) * dt) / (1.0 + kx * dt);
-    this.rateQ = (this.rateQ + (momentWithGlue.y / iy) * dt) / (1.0 + ky * dt);
-    this.rateR = (this.rateR + (momentWithGlue.z / iz) * dt) / (1.0 + kz * dt);
+    // Tiny numerical implicit damping only: aerodynamic damping is now
+    // produced by the distributed surface forces themselves.
+    const damping = 1.0 + 0.05 * dt;
+    this.rateP = (this.rateP + (moment.x / ix) * dt) / damping;
+    this.rateQ = (this.rateQ + (moment.y / iy) * dt) / damping;
+    this.rateR = (this.rateR + (moment.z / iz) * dt) / damping;
 
     this.attitude = this.attitude.integrateBodyRates(
       this.rateP, this.rateQ, this.rateR, dt);
+    this.simulationTime += dt;
     return diag;
   }
 }

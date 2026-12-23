@@ -30,6 +30,7 @@ export interface ArchitectureNodeSpec {
   readonly label: string;
   readonly inputs: string;
   readonly outputs: string;
+  readonly description: string;
 }
 
 const P = DEFAULT_PROFILE;
@@ -41,14 +42,18 @@ function specNode(id: string, layer: number, dims: string,
     rank: 1, dims, label: id,
     inputs: "AircraftProfile configuration",
     outputs,
+    description: `AircraftProfile specification provider: ${outputs}. It defines the fuzzy class centres/thresholds used by the perception and feature-building components.`,
   };
 }
 
 function fuzzyNode(id: string, layer: number, inputs: string,
-                   outputs: string, dims: string = "fuzzy"): ArchitectureNodeSpec {
+                   outputs: string, dims: string = "fuzzy",
+                   description?: string): ArchitectureNodeSpec {
   return {
     id, name: id, kind: "fuzzy", layer, role: "fuzzy logic",
     rank: 1, dims, label: id, inputs, outputs,
+    description: description
+      ?? `Fuzzy logic component: converts ${inputs} into ${outputs}.`,
   };
 }
 
@@ -71,6 +76,7 @@ function tensorNodes(): ArchitectureNodeSpec[] {
     label: `${spec.inputDims}->${spec.outputDims}`,
     inputs: spec.inputs,
     outputs: spec.outputs,
+    description: spec.description,
   }));
 }
 
@@ -132,16 +138,20 @@ export const ARCHITECTURE_NODES: readonly ArchitectureNodeSpec[] = [
   // Layer 2 — fuzzy encoders.
   fuzzyNode("FuzzyInertialTensor.encode()", 2,
     "AircraftProfile centres + SensorFrame",
-    "InertialTensor fuzzy classes"),
+    "InertialTensor fuzzy classes", "fuzzy",
+    "Encodes ASI, VSI, pitch, bank and turn-coordinator readings into ReLU fuzzy classes."),
   fuzzyNode("FuzzyNavigationTensor.encode()", 2,
     "AircraftProfile centres + SensorFrame",
-    "NavigationTensor fuzzy classes"),
+    "NavigationTensor fuzzy classes", "fuzzy",
+    "Encodes altitude and absolute heading into fuzzy classes; heading is cyclic over 24 sectors."),
   fuzzyNode("FuzzyInteroceptiveTensor.encode()", 2,
     "AircraftProfile centres + learned interoceptive weights + SensorFrame",
-    "InteroceptiveTensor classes"),
+    "InteroceptiveTensor classes", "fuzzy",
+    "Runs the learned five-output interoceptive linear map over fuzzy instrument features to produce CLIMB/DESCEND/STALL/SPINLEFT/SPINRIGHT."),
   fuzzyNode("FuzzyControlsTensor.encode()", 2,
     "AircraftProfile centres + SensorFrame",
-    "ControlsTensor fuzzy classes"),
+    "ControlsTensor fuzzy classes", "fuzzy",
+    "Encodes measured aileron, elevator, rudder and throttle positions into ReLU fuzzy classes."),
 
   // Layer 3 — perception tensors + deterministic plan executor.
   ...tensorNodes().filter((node) => node.layer === 3),
@@ -151,27 +161,35 @@ export const ARCHITECTURE_NODES: readonly ArchitectureNodeSpec[] = [
     label: "PlanExecutor",
     inputs: "NavigationTensor + IntuitionTensor urgency + deterministic mission legs",
     outputs: "ManoeuvreTensor selection + waypoint parameters / emergency replan",
+    description: "Deterministic mission plan runner. It monitors NavigationTensor waypoint/heading/altitude triggers, accepts IntuitionTensor urgency for emergency replanning, and emits ManoeuvreTensor selection plus parameters.",
   },
 
   // Layer 4 — FuzzyFeatureBuilder providers.
   fuzzyNode("FuzzyFeatureBuilder.encode()", 4,
     "perception tensors + ElementPattern",
-    "current classes, temporal delta, goal delta, context -> TemporalTensor"),
+    "current classes, temporal delta, goal delta, context -> TemporalTensor",
+    "fuzzy",
+    "Assembles the 480-value TemporalTensor: 142 current perception classes, 142 temporal deltas, 87 goal deltas and 109 context features."),
   fuzzyNode("FuzzyFeatureBuilder.current", 4,
     "Inertial/Navigation/Interoceptive/Controls current classes",
-    "current class block"),
+    "current class block", "fuzzy",
+    "Concatenates the current fuzzy class blocks from all four perception tensors."),
   fuzzyNode("FuzzyFeatureBuilder.temporalDelta", 4,
     "current - previous-frame current classes",
-    "temporal delta block"),
+    "temporal delta block", "fuzzy",
+    "Computes class-wise current minus previous-frame differences; the first frame compares against zero."),
   fuzzyNode("FuzzyFeatureBuilder.goalDelta", 4,
     "ElementPattern goals - current fuzzy classes",
-    "goal delta block"),
+    "goal delta block", "fuzzy",
+    "Computes target-minus-current fuzzy classes for speed, VSI, heading, pitch, bank and throttle."),
   fuzzyNode("FuzzyFeatureBuilder.context", 4,
     "ElementPattern rates, errors, integral, latches",
-    "context fuzzy classes"),
+    "context fuzzy classes", "fuzzy",
+    "Encodes rates, attitude/heading errors, speed/VSI errors, pitch integral, turn progress and capture latch."),
   fuzzyNode("FuzzyFeatureBuilder.intuitionBase()", 4,
     "perception current classes + temporal deltas",
-    "compact IntuitionTensor perception base"),
+    "compact IntuitionTensor perception base", "fuzzy",
+    "Slices current and delta perception classes into the compact feature base consumed by IntuitionTensor."),
 
   // Layers 5-7 — remaining tensors.
   ...tensorNodes().filter((node) => node.layer >= 5),

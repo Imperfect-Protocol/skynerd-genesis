@@ -19,6 +19,17 @@ export const CONTROL_CHANNELS = [
   { label: "Throttle", channel: 3 },
 ] as const;
 
+/** The lifting surfaces whose local AoA is plotted after Throttle. */
+export const AOA_SURFACES = [
+  { name: "left_wing", label: "Left wing AoA" },
+  { name: "right_wing", label: "Right wing AoA" },
+  { name: "left_aileron", label: "Left aileron AoA" },
+  { name: "right_aileron", label: "Right aileron AoA" },
+  { name: "stabilizer", label: "Stabilizer AoA" },
+  { name: "elevator", label: "Elevator AoA" },
+  { name: "vertical_stabilizer", label: "Vertical stabilizer AoA" },
+] as const;
+
 /** FlightSchool.dt — one vertex per 10 ms. */
 export const TRACE_SECONDS_PER_TICK = 0.01;
 /** Six seconds of history (600 vertices at 100 Hz). */
@@ -28,8 +39,31 @@ export interface ControlFrame {
   readonly tick: number;
   readonly instructor: readonly number[];
   readonly ai: readonly number[];
+  /** Local AoA of each lifting surface, radians, at this same tick. */
+  readonly surfaceAoA: Readonly<Record<string, number>>;
   /** Unified tensor output classes sampled at this same 10 ms tick. */
   readonly outputs: TensorSeriesOutputs;
+}
+
+/** Collect the latest surface AoAs from an aerodynamic diagnostic. */
+export function surfaceAoAsFromDiag(
+  diag: { readonly surfaces: readonly {
+    readonly name: string; readonly alpha: number;
+    readonly wingAlpha?: number;
+  }[] } | null | undefined,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const surface of diag?.surfaces ?? []) {
+    out[surface.name] = surface.alpha;
+    if (surface.name === "left_aileron"
+        && surface.wingAlpha !== undefined) {
+      out.left_wing = surface.wingAlpha;
+    } else if (surface.name === "right_aileron"
+        && surface.wingAlpha !== undefined) {
+      out.right_wing = surface.wingAlpha;
+    }
+  }
+  return out;
 }
 
 export class ControlTrace {
@@ -37,14 +71,16 @@ export class ControlTrace {
 
   constructor(readonly capacity: number = TRACE_CAPACITY) {}
 
-  /** Record both hands' four levers for this 10 ms tick. */
+  /** Record both hands' four levers and surface AoAs for this tick. */
   sample(tick: number, instructor: ArrayLike<number>,
          ai: ArrayLike<number>,
-         outputs: TensorSeriesOutputs = {}): void {
+         outputs: TensorSeriesOutputs = {},
+         surfaceAoA: Readonly<Record<string, number>> = {}): void {
     this.frames_.push({
       tick,
       instructor: Array.from(instructor),
       ai: Array.from(ai),
+      surfaceAoA: { ...surfaceAoA },
       outputs,
     });
     if (this.frames_.length > this.capacity) {

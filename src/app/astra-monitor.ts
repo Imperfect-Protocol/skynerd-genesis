@@ -28,6 +28,7 @@ import {
 } from "../brain/learning/plan-executor.js";
 import { type PretrainedBrain }
   from "../brain/learning/pretrained-brain.js";
+import { EmergencyLatch } from "../brain/learning/emergency-latch.js";
 import { getUnifiedNetwork } from "./weights-store.js";
 import {
   UNIFIED_TENSOR_SPECS, type UnifiedTensorSpec,
@@ -232,6 +233,10 @@ export class AstraMonitor {
   private snapshot: AstraSnapshot | null = null;
   private lastDecisionTick = -1;
   private decisionCount = 0;
+  private readonly emergencyLatch = new EmergencyLatch();
+  private readonly chartEmergencyLatch = new EmergencyLatch();
+  private liveMissionName: string | null = null;
+  private chartMissionName: string | null = null;
 
   constructor(profile: AircraftProfile = DEFAULT_PROFILE,
               _request?: unknown,
@@ -340,7 +345,11 @@ export class AstraMonitor {
       : network.intuitionGate(resolvedManoeuvre,
         intuitionBase, skills.elementWeights,
         skills.expectedAnomaly, resolution!.parameters);
-    const urgency = intuition.urgency;
+    if (this.chartMissionName !== missionName) {
+      this.chartMissionName = missionName;
+      this.chartEmergencyLatch.reset();
+    }
+    const urgency = this.chartEmergencyLatch.update(intuition.urgency, frame);
     const blendedElements = new Float64Array(skills.elementWeights.length);
     for (let index = 0; index < blendedElements.length; index++) {
       blendedElements[index] = (skills.elementWeights[index] ?? 0)
@@ -610,7 +619,11 @@ export class AstraMonitor {
       : network.intuitionGate(resolvedManoeuvre,
         intuitionBase, skills.elementWeights,
         skills.expectedAnomaly, resolution!.parameters);
-    const urgency = intuition.urgency;
+    if (this.liveMissionName !== missionName) {
+      this.liveMissionName = missionName;
+      this.emergencyLatch.reset();
+    }
+    const urgency = this.emergencyLatch.update(intuition.urgency, frame);
     const blendedElements = new Float64Array(skills.elementWeights.length);
     for (let index = 0; index < blendedElements.length; index++) {
       blendedElements[index] = (skills.elementWeights[index] ?? 0)

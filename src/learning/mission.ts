@@ -57,6 +57,7 @@ import { World } from "../core/world.js";
 import { NumpyPcg64 } from "../core/rng.js";
 import { Aircraft, HandDecisions } from "../physics/aircraft.js";
 import { RigidBody } from "../physics/rigid-body.js";
+import { GustField } from "../physics/gusts.js";
 import {
   FlightInstruments, DenseReward, EpisodeOutcome, classifyOutcome,
 } from "./instruments.js";
@@ -67,6 +68,7 @@ import { ControlMode } from "./guardian.js";
 import {
   AiPilot, InstructorPilot, type PilotSighting,
 } from "./pilot.js";
+import { PlayerOverlay, PlayerPilot } from "./player-pilot.js";
 import { AircraftController, controllerFor } from "./aircraft-controller.js";
 import { springStickTowardNeutral, TRIM_COMMAND } from "./flight.js";
 import {
@@ -471,6 +473,8 @@ export interface MissionOptions {
   readonly mode?: ControlMode;
   /** How far from the origin the mission's area reaches. */
   readonly worldHalfExtent?: number;
+  /** Deterministic gust seed for this drone's air texture. */
+  readonly gustSeed?: number;
 }
 
 /**
@@ -511,6 +515,8 @@ export class MissionFlight implements MachineHost {
    *  classes, never here). */
   private readonly ai: AiPilot;
   private readonly instructor: InstructorPilot;
+  private readonly player = new PlayerPilot();
+  private readonly playerOverlay = new PlayerOverlay();
   /** The WILL PHASE's free-flight instructor: the stabilizer whose
    *  observation keeps teaching the AI through its own flight (the
    *  swarm's LiveEpisode law). */
@@ -550,7 +556,8 @@ export class MissionFlight implements MachineHost {
     // THE RUNWAY SEAT: parked on the gear at 100 ft, wings level, still
     // — the takeoff roll is the mission's first element.
     this.aircraft = new Aircraft(new RigidBody(options.startPosition,
-      new Vec3(0.0, 0.0, 0.0)));
+      new Vec3(0.0, 0.0, 0.0), 0.0, 0.0, 0.0, null,
+      new GustField(options.gustSeed ?? 0)));
     const plan = missionPlan(options.flankSign, this.flankMark);
     this.phases = plan.phases;
     this.tokens = plan.tokens;
@@ -565,7 +572,7 @@ export class MissionFlight implements MachineHost {
     this.instructor = new InstructorPilot(startCommandsFor("runway"), false);
     this.mode = options.mode ?? "both-suggest";
     this.controller = controllerFor(this.aircraft, this.mode, this.ai,
-                                    this.instructor);
+                                    this.instructor, undefined, this.player);
     this.dense = new DenseReward(instruments, 5.0);
     this.dense.reset(this.aircraft.body);
     if (options.epsilonOverride !== undefined
@@ -591,11 +598,12 @@ export class MissionFlight implements MachineHost {
       return;
     }
     this.mode = mode;
+    this.playerOverlay.reset();
     const instructor = this.willPhase
       ? this.freeInstructor : this.instructor;
     this.controller = controllerFor(this.aircraft, mode, this.ai,
       instructor,
-      { commands: this.commands, body: this.aircraft.body });
+      { commands: this.commands, body: this.aircraft.body }, this.player);
   }
 
   /** Whether the instructor's hand is on the levers right now (the
@@ -606,6 +614,17 @@ export class MissionFlight implements MachineHost {
 
   /** The hand's decisions for the panel — the classroom's contract. */
   get handInputs(): HandDecisions {
+    if (this.mode === "player") {
+      return { choices: null, fresh: false,
+               playerDirections: this.player.directions };
+    }
+    if (this.mode === "both-player") {
+      return {
+        choices: this.ai.choices,
+        fresh: this.tick % this.decisionEvery < this.decisionEvery / 2,
+        playerDirections: this.playerOverlay.directions,
+      };
+    }
     return this.controller.heldByInstructor
       ? { choices: null, fresh: false }
       : {
@@ -653,7 +672,9 @@ export class MissionFlight implements MachineHost {
 
   /** The AI's proposed levers at this tick (control trace). */
   get aiControls(): Float64Array {
-    return this.ai.commandedControls;
+    return this.mode === "player" || this.mode === "both-player"
+      ? Float64Array.from(this.commands)
+      : this.ai.commandedControls;
   }
 
   /** The mission chain is complete (will phase) or the sortie has ended. */
@@ -788,6 +809,9 @@ export class MissionFlight implements MachineHost {
     const sighting = this.willPhase
       ? this.willSighting() : this.missionSighting();
     this.commands = this.controller.step(sighting, this.commands);
+    if (this.mode === "both-player") {
+      this.commands = this.playerOverlay.step(sighting, this.commands);
+    }
     if (this.willPhase) {
       // FREE FLIGHT — the will's own hands: no chain to advance, the
       // machine consumes the inputs and the outcome is the drone's own.

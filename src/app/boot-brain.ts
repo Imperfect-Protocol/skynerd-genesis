@@ -31,6 +31,7 @@ export interface CubeSpot {
   readonly label: string;
   readonly inputs: string;
   readonly outputs: string;
+  readonly description: string;
   readonly rgb: readonly [number, number, number];
   readonly fx: number;
   readonly fy: number;
@@ -145,6 +146,7 @@ export function unifiedCubeSpots(): readonly CubeSpot[] {
         id: node.id, name: node.name, kind: node.kind, layer: node.layer,
         role: node.role, rank: node.rank, dims: node.dims,
         label: node.label, inputs: node.inputs, outputs: node.outputs,
+        description: node.description,
         rgb: node.kind === "spec"
           ? SPEC_RGB : PALETTE[colour++ % PALETTE.length], fx, fy,
       });
@@ -191,6 +193,7 @@ interface BrainHover {
   projected: readonly ProjectedSpot[];
   readonly tooltip: HTMLDivElement;
   activeId: string | null;
+  hide: () => void;
 }
 
 const brainHovers = new Map<HTMLCanvasElement, BrainHover>();
@@ -321,6 +324,7 @@ function ensureBrainViewControls(canvas: HTMLCanvasElement): BrainViewState {
     canvas.style.cursor = "grab";
     try { canvas.releasePointerCapture(event.pointerId); } catch {}
     if (wasClick) {
+      brainHovers.get(canvas)?.hide();
       const hit = hitTestProjected(canvas, event.clientX, event.clientY);
       if (event.shiftKey) {
         if (hit !== null) {
@@ -334,6 +338,7 @@ function ensureBrainViewControls(canvas: HTMLCanvasElement): BrainViewState {
       } else {
         state.selectedIds = hit === null ? [] : [hit.spot.id];
       }
+      updateSelectionInfo(ASTRA_CUBE_SPOTS, state.selectedIds);
     }
   };
   canvas.addEventListener("pointerup", endDrag);
@@ -366,6 +371,31 @@ function displayLabelOf(spot: CubeSpot): string {
   return spot.kind === "tensor" ? spot.label : humanizeLabel(spot.label);
 }
 
+function updateSelectionInfo(spots: readonly CubeSpot[],
+                             selectedIds: readonly string[]): void {
+  const panel = document.getElementById("bootInfo");
+  if (panel === null) return;
+  const selectedId = selectedIds[selectedIds.length - 1];
+  const spot = selectedId === undefined
+    ? undefined : spots.find((candidate) => candidate.id === selectedId);
+  if (spot === undefined) {
+    panel.hidden = true;
+    panel.innerHTML = "";
+    return;
+  }
+  const more = selectedIds.length > 1
+    ? `<div class="bi-more">+${selectedIds.length - 1} more selected</div>` : "";
+  panel.innerHTML =
+    `<div class="bi-kicker">${escapeHtml(spot.kind)} &middot; ${escapeHtml(spot.role)}</div>` +
+    `<div class="bi-title">${escapeHtml(humanizeLabel(spot.name))}</div>` +
+    `<div class="bi-desc">${escapeHtml(spot.description)}</div>` +
+    `<div class="bi-meta">${escapeHtml(displayLabelOf(spot))} &middot; ${escapeHtml(spot.dims)}</div>` +
+    `<div class="bi-row"><span class="bi-key">Inputs</span> ${escapeHtml(spot.inputs)}</div>` +
+    `<div class="bi-row"><span class="bi-key">Outputs</span> ${escapeHtml(spot.outputs)}</div>` +
+    more;
+  panel.hidden = false;
+}
+
 /** Split a long label into at most two balanced word-wrapped lines. */
 function wrapIntoTwoLines(text: string, maxLength: number): string[] {
   if (text.length <= maxLength) return [text];
@@ -396,7 +426,9 @@ function ensureBrainHover(canvas: HTMLCanvasElement): BrainHover {
   tooltip.className = "brain-tooltip";
   tooltip.style.display = "none";
   host.appendChild(tooltip);
-  const hover: BrainHover = { projected: [], tooltip, activeId: null };
+  const hover: BrainHover = {
+    projected: [], tooltip, activeId: null, hide: () => {},
+  };
   let pendingTimer: number | null = null;
   let pendingId: string | null = null;
   let pendingHit: ProjectedSpot | null = null;
@@ -417,6 +449,7 @@ function ensureBrainHover(canvas: HTMLCanvasElement): BrainHover {
     hover.activeId = null;
     tooltip.style.display = "none";
   };
+  hover.hide = hide;
   if (balloonsToggle !== null) {
     balloonsToggle.addEventListener("change", () => {
       if (!balloonsToggle.checked) hide();
@@ -684,7 +717,7 @@ async function ensureBrainGpu(canvas: HTMLCanvasElement): Promise<any | null> {
   const context = canvas.getContext("webgpu") as unknown as GPUCanvasContext;
   if (context === null) return null;
   const format = gpuDevice.canvasFormat as unknown as GPUTextureFormat;
-  context.configure({ device: device as unknown as GPUDevice, format: format as GPUTextureFormat, alphaMode: "opaque" as GPUCanvasAlphaMode });
+  context.configure({ device: device as unknown as GPUDevice, format: format as GPUTextureFormat, alphaMode: "premultiplied" as GPUCanvasAlphaMode });
   const wgsl = `
 struct Uniforms { viewProj: mat4x4<f32>, viewport: vec4f };
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -722,8 +755,7 @@ struct LineOut { @builtin(position) position: vec4f, @location(0) color: vec4f, 
   o.color = i.color;
   return o;
 }
-@fragment fn fsLine(i: LineOut) -> @location(0) vec4f { return i.color; }
-struct ParticleIn { @location(0) center: vec3f, @location(1) size: f32, @location(2) color: vec4f, @location(3) glyph: f32 };
+@fragment fn fsLine(i: LineOut) -> @location(0) vec4f { return i.color; }struct ParticleIn { @location(0) center: vec3f, @location(1) size: f32, @location(2) color: vec4f, @location(3) glyph: f32 };
 struct ParticleOut { @builtin(position) position: vec4f, @location(0) color: vec4f, @location(1) uv: vec2f, @location(2) glyph: f32 };
 @vertex fn vsParticle(@builtin(vertex_index) vi: u32, i: ParticleIn) -> ParticleOut {
   var corners = array<vec2f, 6>(
@@ -921,7 +953,7 @@ function renderBrainWebGpu(state: any, time: number, activity: AstraBrainActivit
     try {
       (state.context as GPUCanvasContext).configure({
         device: state.device, format: state.format,
-        alphaMode: "opaque" as GPUCanvasAlphaMode,
+        alphaMode: "premultiplied" as GPUCanvasAlphaMode,
       });
     } catch {}
   }
@@ -1240,7 +1272,7 @@ function renderBrainWebGpu(state: any, time: number, activity: AstraBrainActivit
   const encoder = (state.device as unknown as GPUDevice).createCommandEncoder();
   const tex = state.context.getCurrentTexture();
   const pass = encoder.beginRenderPass({
-    colorAttachments: [{ view: tex.createView(), clearValue: { r: 0.02, g: 0.04, b: 0.10, a: 1 }, loadOp: "clear", storeOp: "store" }],
+    colorAttachments: [{ view: tex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: "clear", storeOp: "store" }],
     depthStencilAttachment: { view: state.depthView, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "store" },
   });
   pass.setBindGroup(0, state.uniformBindGroup);

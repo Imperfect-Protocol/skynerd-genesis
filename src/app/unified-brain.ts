@@ -5,6 +5,10 @@ import {
   FuzzyFeatureBuilder, UnifiedTensorNetwork, cloneUnifiedSnapshot,
 } from "../brain/learning/unified-network.js";
 import { ImpulseServo } from "../brain/learning/impulse-servo.js";
+import { EmergencyLatch } from "../brain/learning/emergency-latch.js";
+import {
+  GENTLE_CONTROL_RATES, applyGentleControlLimits, gentleServoForce,
+} from "../brain/learning/gentle-guard.js";
 import { observeAircraft } from "../brain/adapters/simulator-adapter.js";
 import { episodeId, frameId } from "../brain/core/ids.js";
 import { DEFAULT_TENSOR_MAP, type TensorMap }
@@ -22,6 +26,10 @@ import { levelOf } from "../learning/instruments.js";
 import { ACTION_HOLD } from "../learning/servo-tensor.js";
 import type { PatternBrain } from "../learning/school.js";
 
+const RECOVERY_PHASE_NAMES = new Set([
+  "push", "opposite rudder", "dive", "climb", "level off",
+]);
+
 export class UnifiedManoeuvreBrain implements PatternBrain {
   private readonly builder: FuzzyFeatureBuilder;
   private readonly navigationTensor: FuzzyNavigationTensor;
@@ -34,6 +42,7 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
   private lastPlanTick = -1;
   private lastManoeuvre: ManoeuvreTensorEncoding | null = null;
   private lastUrgency = 0;
+  private readonly emergencyLatch = new EmergencyLatch();
 
   /** The latest per-channel lever decisions (destination stops). */
   get choices(): Int32Array | null {
@@ -64,7 +73,7 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
     this.servo = new ImpulseServo({
       limits: map.outputs.map((output, channel) =>
         output.limit ?? SURFACE_LIMITS[channel] ?? [-1, 1]),
-      maxSurfaceRateRadS: map.actuator.maxSurfaceRateRadS,
+      maxSurfaceRateRadS: GENTLE_CONTROL_RATES.surfaceMax,
       maxThrottleRatePerS: map.actuator.maxThrottleRatePerS,
       throttleChannel: this.throttleChannel >= 0
         ? this.throttleChannel : undefined,
@@ -80,6 +89,7 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
     this.lastPlanTick = -1;
     this.lastManoeuvre = null;
     this.lastUrgency = 0;
+    this.emergencyLatch.reset();
   }
 
   private observeManoeuvre(frame: Parameters<typeof this.builder.encode>[0],
@@ -144,13 +154,18 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
     const intuition = this.network.intuitionGate(activeManoeuvre,
       intuitionBase, skills.elementWeights, skills.expectedAnomaly,
       resolution.parameters);
-    const urgency = intuition.urgency;
+    const rawUrgency = intuition.urgency;
+    // IntuitionTensor emergency stays latched until level flight has
+    // been restored for the full 10 simulated seconds.
+    const urgency = this.emergencyLatch.update(rawUrgency, frame);
     this.lastUrgency = urgency;
+    const controlUrgency = RECOVERY_PHASE_NAMES.has(cursor.current.name)
+      ? rawUrgency : urgency;
     const elementWeights = new Float64Array(skills.elementWeights.length);
     for (let index = 0; index < elementWeights.length; index++) {
       elementWeights[index] = (skills.elementWeights[index] ?? 0.0)
-        * (1.0 - urgency)
-        + (skills.emergencyWeights[index] ?? 0.0) * urgency;
+        * (1.0 - controlUrgency)
+        + (skills.emergencyWeights[index] ?? 0.0) * controlUrgency;
     }
     const normalized = this.network.executive(
       activeManoeuvre, features, elementWeights, intuition.parameters);
@@ -162,15 +177,10 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
         normalized[channel] ?? 0.0));
       raw[channel] = low + (target + 1.0) / 2.0 * (high - low);
     }
-    const force = new Float64Array(raw.length);
+    applyGentleControlLimits(raw, readings, cursor);
+    const force = gentleServoForce(raw, this.servo, dt);
     const actions = new Int32Array(4).fill(ACTION_HOLD);
     for (let channel = 0; channel < raw.length; channel++) {
-      const rate = channel === this.throttleChannel
-        ? this.map.actuator.maxThrottleRatePerS
-        : this.map.actuator.maxSurfaceRateRadS;
-      const maxDelta = rate * dt;
-      force[channel] = maxDelta > 0
-        ? (raw[channel] - this.servo.position(channel)) / maxDelta : 0.0;
       const destination = levelOf(channel, raw[channel]);
       if (destination !== levelOf(channel, this.servo.position(channel))) {
         actions[channel] = destination;

@@ -39,6 +39,7 @@ import {
 } from "./guardian.js";
 import type { Pilot, PilotSighting } from "./pilot.js";
 import { InstructorPilot, AiPilot } from "./pilot.js";
+import { PlayerPilot } from "./player-pilot.js";
 
 /**
  * THE SOCKET — the machine's own controller. Subclasses decide who
@@ -194,16 +195,22 @@ export function controllerFor(aircraft: Aircraft, mode: ControlMode,
                               ai: AiPilot,
                               instructor: InstructorPilot,
                               reseat?: {
-    commands: Float64Array; body: RigidBody }): AircraftController {
+    commands: Float64Array; body: RigidBody },
+                              player?: PlayerPilot): AircraftController {
   if (reseat !== undefined) {
     instructor.reseat(reseat.commands, reseat.body);
+    player?.reseat(reseat.commands);
   }
   switch (mode) {
     case "ai": return new SoloController(aircraft, ai);
     case "instructor": return new SoloController(aircraft, instructor);
+    case "player":
+      return new SoloController(aircraft, player ?? new PlayerPilot());
     case "both-suggest":
       return new PairController(aircraft, ai, instructor, false);
     case "both-guarded":
       return new PairController(aircraft, ai, instructor, true);
+    case "both-player":
+      return new SoloController(aircraft, ai);
   }
 }

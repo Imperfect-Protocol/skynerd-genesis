@@ -73,6 +73,7 @@ if (command === "inspect") {
   console.log(JSON.stringify({
     file: FILE,
     version: snapshot.version,
+    trainingSeed: snapshot.trainingSeed,
     manoeuvreCount: snapshot.manoeuvreNames.length,
     elementCount: snapshot.elementNames.length,
     featureCount: snapshot.featureCount,

@@ -1,6 +1,9 @@
 /**
  * THE AI STATE CONTROL CHARTS — four stacked faces in the left side panel:
- * Steering X, Steering Y, Rudder, Throttle. Each face carries the
+ * Steering X, Steering Y, Rudder, Throttle, followed by a SURFACE AoA
+ * section with paired faces: left wing + left aileron (wing darker),
+ * right wing + right aileron (wing darker), stabilizer + elevator, and
+ * vertical stabilizer. Control faces carry the
  * instructor's line, the AI's line, and a translucent 25% band between
  * them. Vertices are the ControlTrace's 10 ms frames drawn every 1 px,
  * newest at the right edge.
@@ -11,6 +14,7 @@
 import {
   CONTROL_CHANNELS, channelFraction, type ControlTrace,
 } from "./control-trace.js";
+
 import { UNIFIED_TENSOR_IDS } from "./unified-tensor-view.js";
 
 /** The area between the two hands is filled at 25% opacity. */
@@ -23,9 +27,57 @@ export const CHART_FACE_HEIGHT = 64;
 /** Gap between faces so the panel background shows between plots. */
 export const CHART_FACE_GAP = 4;
 export const TENSOR_FACE_HEIGHT = 36;
+export const AOA_FACE_HEIGHT = 44;
 export const CHART_GROUP_HEADER_HEIGHT = 20;
 export const CHART_GROUP_GAP = 10;
 export const CHART_SECTION_GAP = 10;
+export const AOA_SECTION_HEADER = "SURFACE AoA (deg)";
+export const AOA_COLORS = [
+  "#57d9a3", "#3c82ff", "#ffb84a", "#b48cff",
+] as const;
+export const AOA_FACES = [
+  {
+    label: "Left wing / aileron AoA",
+    color: AOA_COLORS[0],
+    series: [
+      { name: "left_wing", darker: true },
+      { name: "left_aileron", darker: false },
+    ],
+  },
+  {
+    label: "Right wing / aileron AoA",
+    color: AOA_COLORS[1],
+    series: [
+      { name: "right_wing", darker: true },
+      { name: "right_aileron", darker: false },
+    ],
+  },
+  {
+    label: "Stabilizer / elevator AoA",
+    color: AOA_COLORS[2],
+    series: [
+      { name: "stabilizer", darker: true },
+      { name: "elevator", darker: false },
+    ],
+  },
+  {
+    label: "Vertical stabilizer AoA",
+    color: AOA_COLORS[3],
+    series: [
+      { name: "vertical_stabilizer", darker: false },
+    ],
+  },
+] as const;
+const DEG_PER_RAD = 180.0 / Math.PI;
+/** Fixed symmetric AoA chart scale: -20° .. +20°. */
+export const AOA_CHART_RANGE_DEG = 20;
+
+/** Shared symmetric degree range for the surface-AoA faces. */
+export function aoaChartRangeDeg(_trace: ControlTrace,
+                                 _startIndex: number = 0,
+                                 _endIndex: number = 0): number {
+  return AOA_CHART_RANGE_DEG;
+}
 export const INSTRUCTOR_COLOR = "#35c8ff";
 export const AI_COLOR = "#ff9f45";
 export const BAND_COLOR = "#ff9f45";
@@ -163,7 +215,10 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
     })).filter((group) => group.series.length > 0);
   let cssHeight = CHART_GROUP_HEADER_HEIGHT
     + faceHeight * CONTROL_CHANNELS.length
-    + gap * (CONTROL_CHANNELS.length - 1);
+    + gap * (CONTROL_CHANNELS.length - 1)
+    + CHART_SECTION_GAP + CHART_GROUP_HEADER_HEIGHT
+    + AOA_FACES.length * AOA_FACE_HEIGHT
+    + Math.max(0, AOA_FACES.length - 1) * gap;
   if (tensorGroups.length > 0) {
     cssHeight += CHART_SECTION_GAP;
     tensorGroups.forEach((group, groupIndex) => {
@@ -224,6 +279,100 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
   });
   let y = CHART_GROUP_HEADER_HEIGHT + faceHeight * CONTROL_CHANNELS.length
     + gap * (CONTROL_CHANNELS.length - 1);
+  // SURFACE AoA: one face per lifting surface, immediately after Throttle.
+  y += CHART_SECTION_GAP;
+  ctx.fillStyle = AOA_COLORS[0]!;
+  ctx.font = "600 10px monospace";
+  ctx.textBaseline = "middle";
+  ctx.fillText(AOA_SECTION_HEADER, 4, y + CHART_GROUP_HEADER_HEIGHT / 2);
+  const aoaRangeDeg = aoaChartRangeDeg(trace, startIndex, endIndex);
+  ctx.fillStyle = "#45606e";
+  ctx.textAlign = "right";
+  ctx.fillText(`-${aoaRangeDeg}\u00b0..+${aoaRangeDeg}\u00b0`,
+    contentWidth - 4, y + CHART_GROUP_HEADER_HEIGHT / 2);
+  ctx.textAlign = "left";
+  ctx.strokeStyle = "rgba(53, 200, 255, 0.22)";
+  ctx.beginPath();
+  ctx.moveTo(4, y + CHART_GROUP_HEADER_HEIGHT - 2);
+  ctx.lineTo(contentWidth - 4, y + CHART_GROUP_HEADER_HEIGHT - 2);
+  ctx.stroke();
+  y += CHART_GROUP_HEADER_HEIGHT;
+  const aoaRangeRad = aoaRangeDeg / DEG_PER_RAD;
+  ctx.font = "9px monospace";
+  ctx.textBaseline = "top";
+  AOA_FACES.forEach((face, faceIndex) => {
+    const plotY = y + faceIndex * (AOA_FACE_HEIGHT + gap);
+    ctx.fillStyle = faceIndex % 2 === 0 ? "#02060a" : "#04090f";
+    ctx.fillRect(0, plotY, contentWidth, AOA_FACE_HEIGHT);
+    ctx.strokeStyle = "rgba(53, 200, 255, 0.10)";
+    ctx.beginPath();
+    ctx.moveTo(0, plotY + AOA_FACE_HEIGHT / 2);
+    ctx.lineTo(contentWidth, plotY + AOA_FACE_HEIGHT / 2);
+    ctx.stroke();
+    const latestValues: number[] = [];
+    const seriesPoints: ChartPoint[][] = [];
+    face.series.forEach((series) => {
+      const points: ChartPoint[] = [];
+      let latestValue = 0;
+      for (let index = startIndex; index <= endIndex; index++) {
+        const frame = frames[index]!;
+        const value = frame.surfaceAoA[series.name] ?? 0;
+        latestValue = value;
+        const clamped = Math.max(-aoaRangeRad,
+          Math.min(aoaRangeRad, value));
+        points.push({
+          x: (index - startIndex) * CHART_SAMPLE_SPACING,
+          y: plotY + (0.5 - clamped / (2 * aoaRangeRad))
+            * AOA_FACE_HEIGHT,
+        });
+      }
+      latestValues.push(latestValue);
+      seriesPoints.push(points);
+    });
+    // Paint the area between the main surface and its control surface.
+    const mainPoints = seriesPoints[0];
+    const controlPoints = seriesPoints[1];
+    if (mainPoints !== undefined && controlPoints !== undefined
+        && mainPoints.length > 1 && controlPoints.length > 1) {
+      ctx.beginPath();
+      ctx.moveTo(mainPoints[0]!.x, mainPoints[0]!.y);
+      for (let index = 1; index < mainPoints.length; index++) {
+        ctx.lineTo(mainPoints[index]!.x, mainPoints[index]!.y);
+      }
+      for (let index = controlPoints.length - 1; index >= 0; index--) {
+        ctx.lineTo(controlPoints[index]!.x, controlPoints[index]!.y);
+      }
+      ctx.closePath();
+      ctx.save();
+      ctx.globalAlpha = BAND_ALPHA;
+      ctx.fillStyle = face.color;
+      ctx.fill();
+      ctx.restore();
+    }
+    seriesPoints.forEach((points, seriesIndex) => {
+      if (points.length > 1) {
+        ctx.beginPath();
+        ctx.moveTo(points[0]!.x, points[0]!.y);
+        for (let index = 1; index < points.length; index++) {
+          ctx.lineTo(points[index]!.x, points[index]!.y);
+        }
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = face.series[seriesIndex]!.darker
+          ? darkenColour(face.color, 0.5) : face.color;
+        ctx.stroke();
+      }
+    });
+    ctx.fillStyle = "#c9e4f2";
+    ctx.fillText(face.label, 6, plotY + 3);
+    ctx.fillStyle = "#45606e";
+    ctx.textAlign = "right";
+    ctx.fillText(latestValues.map((value) =>
+      `${(value * DEG_PER_RAD).toFixed(1)}\u00b0`).join(" / "),
+      contentWidth - 4, plotY + 3);
+    ctx.textAlign = "left";
+  });
+  y += AOA_FACES.length * AOA_FACE_HEIGHT
+    + Math.max(0, AOA_FACES.length - 1) * gap;
   if (tensorGroups.length > 0) y += CHART_SECTION_GAP;
   tensorGroups.forEach((group, groupIndex) => {
     const color = TENSOR_COLORS[groupIndex % TENSOR_COLORS.length]!;

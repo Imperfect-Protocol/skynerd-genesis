@@ -4,6 +4,7 @@ import "./rng.test.js";
 import "./physics.test.js";
 import "./units.test.js";
 import "./school.test.js";
+import "./player-pilot.test.js";
 import "./pipeline.test.js";
 import "./brain-ux-monitor.test.js";
 import "./brain-control-chart.test.js";

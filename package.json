@@ -37,6 +37,7 @@
     "train:interoceptive": "npm run build:node && node tools/weights-tool.mjs interoceptive",
     "train:inspect": "npm run build:node && node tools/weights-tool.mjs inspect",
     "train:verify": "npm run build:node && node tools/weights-tool.mjs verify",
+    "verify:scenarios": "npm run build:node && node tools/verify-training-scenarios.mjs",
     "train:backup": "node tools/weights-tool.mjs backup"
   },
   "devDependencies": {

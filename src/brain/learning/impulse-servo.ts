@@ -53,15 +53,22 @@ export class ImpulseServo {
     return this.positions[channel] ?? 0.0;
   }
 
-  private rateOf(channel: number): number {
-    return channel === this.throttleChannel
-      ? this.config.maxThrottleRatePerS
-      : this.config.maxSurfaceRateRadS;
+  private rateOf(channel: number,
+                 rates?: { readonly surface?: number;
+                           readonly throttle?: number }): number {
+    if (channel === this.throttleChannel) {
+      return rates?.throttle ?? this.config.maxThrottleRatePerS;
+    }
+    return rates?.surface ?? this.config.maxSurfaceRateRadS;
   }
 
   /** Apply a force demand in [-1, 1] for `dt` seconds. Zero force is a
-   *  hold: the lever stays exactly where it is. */
-  step(force: ArrayLike<number>, dt: number): Float64Array {
+   *  hold: the lever stays exactly where it is. Optional per-call rates
+   *  let a phase (e.g. an untaught entry) use the same hand speed as the
+   *  instructor demonstration. */
+  step(force: ArrayLike<number>, dt: number,
+       rates?: { readonly surface?: number;
+                 readonly throttle?: number }): Float64Array {
     if (!(dt > 0) || !Number.isFinite(dt)) {
       throw new Error("impulse-servo: dt must be positive");
     }
@@ -70,7 +77,7 @@ export class ImpulseServo {
       if (demand === 0.0) {
         continue;
       }
-      const delta = demand * this.rateOf(channel) * dt;
+      const delta = demand * this.rateOf(channel, rates) * dt;
       this.setChannel(channel, this.positions[channel] + delta);
     }
     return Float64Array.from(this.positions);

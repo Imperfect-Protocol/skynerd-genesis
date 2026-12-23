@@ -21,6 +21,7 @@ const {
 } = await import("../build/src/brain/learning/unified-network.js");
 const { PatternPolicy } = await import("../build/src/brain/learning/pattern-policy.js");
 const { ImpulseServo } = await import("../build/src/brain/learning/impulse-servo.js");
+const { applyGentleControlLimits, GENTLE_CONTROL_RATES, gentleServoForce } = await import("../build/src/brain/learning/gentle-guard.js");
 const {
   ELEMENT_VOCABULARY, FlightSchool, InstructorTwin, SCHOOL_DT, Lesson,
   DESIRE_LEVEL, HeadToElement, SettleElement,
@@ -42,13 +43,20 @@ const { trainInteroceptiveWeights } = await import("../build/src/brain/learning/
 const { DEFAULT_PROFILE } = await import("../build/src/brain/config/profile.js");
 const { DEFAULT_TENSOR_MAP } = await import("../build/src/brain/tensors/tensor-map.js");
 const { unifiedExecutiveTarget } = await import("../build/src/brain/learning/unified-training-rules.js");
+const {
+  deriveGustSeed, nextTrainingSeed,
+} = await import("../build/src/physics/gusts.js");
+const {
+  conditionsForLesson, windScenarioForCondition, scenarioGustSeed,
+} = await import("../build/src/learning/training-scenarios.js");
 function roundsFor(lessonName) {
   if (SELF_RUN_ROUNDS !== null) return SELF_RUN_ROUNDS;
   if (lessonName === "turn_left_180" || lessonName === "turn_right_180") {
     return 3;
   }
+  if (lessonName === "takeoff") return 4;
   return lessonName.includes("stall") || lessonName.includes("spin")
-    ? 3 : 2;
+    ? 6 : 2;
 }
 
 function targetCapFor(lessonName) {
@@ -131,7 +139,25 @@ function urgencyTargetFor(manoeuvreName, energyFrame, frame) {
   return 0.0;
 }
 
-const school = new FlightSchool(new FlightInstruments(TRIM_SPEED));
+let previousSnapshot = null;
+try {
+  previousSnapshot = parseUnifiedNetworkCsv(
+    readFileSync("weights/unified-tensor-network.csv", "utf8"));
+} catch {
+  previousSnapshot = null;
+}
+const TRAIN_SEED = process.env.TRAIN_SEED !== undefined
+  ? Number(process.env.TRAIN_SEED)
+  : ONLY_LESSON !== null && previousSnapshot !== null
+    ? previousSnapshot.trainingSeed
+    : nextTrainingSeed(previousSnapshot?.trainingSeed ?? 0);
+if (!Number.isSafeInteger(TRAIN_SEED) || TRAIN_SEED < 0) {
+  throw new Error(`invalid TRAIN_SEED: ${process.env.TRAIN_SEED}`);
+}
+console.log("training seed", TRAIN_SEED,
+  "(set TRAIN_SEED=<seed> to replay this exact run)");
+const school = new FlightSchool(new FlightInstruments(TRIM_SPEED), undefined,
+  { gustSeed: TRAIN_SEED });
 // Comprehensive and Drone Attack are deterministic PlanExecutor missions,
 // not trained manoeuvre/skill rows in the unified network.
 const lessonNames = [...school.lessons.keys()]
@@ -162,7 +188,12 @@ const baseIntuitionSamples = [];
 const globalEmergencyCounts = new Array(elementCount).fill(0);
 const instructorTicks = new Map();
 
-for (const lessonName of lessonNames) {
+// Deterministic well-known C172-bounded conditions demonstrated by the
+// instructor in addition to calm air: crosswind takeoff, steady winds,
+// gusts, and air-gap downdrafts. All within 20 kt total / 9 kt gust.
+
+function collectLessonSamples(lessonName, label = lessonName,
+                              weight = 1, sampleStride = 1) {
   const lesson = school.lessons.get(lessonName);
   if (lesson === undefined) {
     throw new Error(`unknown lesson ${lessonName}`);
@@ -182,8 +213,8 @@ for (const lessonName of lessonNames) {
     twin.observe();
     const rawControls = Array.from(twin.rawTargets ?? twin.hand.commands);
     const frame = observeAircraft(twin.aircraft, school.world,
-      episodeId(`unified-${lessonName}`),
-      frameId(`unified-${lessonName}-${tick}`), tick, SCHOOL_DT,
+      episodeId(`unified-${label}`),
+      frameId(`unified-${label}-${tick}`), tick, SCHOOL_DT,
       { syntheticAerodynamicChannels: true });
     const readings = twin.cursor.readings(twin.aircraft.body);
     const pattern = phase.pattern(readings, twin.cursor);
@@ -193,36 +224,53 @@ for (const lessonName of lessonNames) {
     const expectedAnomaly = anomalyExpectedFor(lessonName, phase.name);
     const urgencyTarget = urgencyTargetFor(lessonName, energyFrame, frame);
     const mission = manoeuvreNames.indexOf(lessonName);
-    samples.push({
-      mission,
-      phaseIndex: twin.cursor.index,
-      elementId: phase.elementId,
-      features: f32(features),
-      target: executionTarget(rawControls, lessonName),
-      expectedAnomaly,
-      urgencyTarget,
-    });
-    baseIntuitionSamples.push({
-      mission,
-      elementId: phase.elementId,
-      intuitionBase: f32(builder.intuitionBase(baseFeatures)),
-      expectedAnomaly,
-      parameters: f32(parameterVectorFor(lessonName)),
-      urgencyTarget,
-    });
-    if (emergencyElement !== null && ENTRY_PHASES.has(phase.name)
+    const keepSample = tick % sampleStride === 0;
+    const featureSample = keepSample ? f32(features) : null;
+    const targetSample = keepSample
+      ? executionTarget(rawControls, lessonName) : null;
+    const intuitionSample = keepSample
+      ? f32(builder.intuitionBase(baseFeatures)) : null;
+    const parameterSample = keepSample
+      ? f32(parameterVectorFor(lessonName)) : null;
+    if (keepSample) {
+      for (let copy = 0; copy < weight; copy++) {
+        samples.push({
+          mission,
+          phaseIndex: twin.cursor.index,
+          elementId: phase.elementId,
+          features: featureSample,
+          target: targetSample,
+          expectedAnomaly,
+          urgencyTarget,
+        });
+        baseIntuitionSamples.push({
+          mission,
+          elementId: phase.elementId,
+          intuitionBase: intuitionSample,
+          expectedAnomaly,
+          parameters: parameterSample,
+          urgencyTarget,
+        });
+      }
+    }
+    if (keepSample && emergencyElement !== null
+        && ENTRY_PHASES.has(phase.name)
         && emergencyElement.elementId !== phase.elementId) {
       const emergencyRaw = emergencyElement.targets(
         readings, twin.cursor, false);
-      samples.push({
-        mission,
-        phaseIndex: twin.cursor.index,
-        elementId: emergencyElement.elementId,
-        features: f32(features),
-        target: executionTarget(Array.from(emergencyRaw), lessonName),
-        expectedAnomaly,
-        urgencyTarget,
-      });
+      const emergencyTarget = executionTarget(
+        Array.from(emergencyRaw), lessonName);
+      for (let copy = 0; copy < weight; copy++) {
+        samples.push({
+          mission,
+          phaseIndex: twin.cursor.index,
+          elementId: emergencyElement.elementId,
+          features: featureSample,
+          target: emergencyTarget,
+          expectedAnomaly,
+          urgencyTarget,
+        });
+      }
     }
     if (recoveryMission && RECOVERY_ELEMENTS.has(phase.name)) {
       globalEmergencyCounts[phase.elementId] += 1;
@@ -233,8 +281,30 @@ for (const lessonName of lessonNames) {
     }
     tick += 1;
   }
-  instructorTicks.set(lessonName, count);
-  console.log(lessonName, "samples", count, "phases", lesson.phases.length);
+  instructorTicks.set(lessonName,
+    Math.max(instructorTicks.get(lessonName) ?? 0, count));
+  console.log(label, "samples", count, "finished", twin.cursor.finished,
+    "phase", twin.cursor.index + "/" + lesson.phases.length);
+  return { count, finished: twin.cursor.finished };
+}
+
+for (const lessonName of lessonNames) {
+  const lesson = school.lessons.get(lessonName);
+  if (lesson === undefined) {
+    throw new Error(`unknown lesson ${lessonName}`);
+  }
+  const baseSeed = lesson.gustSeed;
+  const baseScenario = lesson.windScenario;
+  collectLessonSamples(lessonName);
+  for (const condition of conditionsForLesson(lessonName)) {
+    lesson.gustSeed = scenarioGustSeed(TRAIN_SEED, lessonName,
+      condition.name);
+    lesson.windScenario = windScenarioForCondition(condition);
+    collectLessonSamples(lessonName,
+      `${lessonName}[${condition.name}]`, 1, 8);
+  }
+  lesson.gustSeed = baseSeed;
+  lesson.windScenario = baseScenario;
 }
 
 // --- TURN LEFT/RIGHT: train the relative heading-delta parameter across
@@ -253,7 +323,8 @@ for (const lessonName of lessonNames) {
       const target = skill.sign * degrees * Math.PI / 180;
       const lesson = new Lesson("head_to", DESIRE_LEVEL, [0.0, 0.0, 0.0], [
         new HeadToElement(target), new SettleElement(),
-      ], { startKind: "cruise1000", targetBearing: target });
+      ], { startKind: "cruise1000", targetBearing: target,
+           gustSeed: deriveGustSeed(TRAIN_SEED, `${skill.name}-${degrees}`) });
       const twin = new InstructorTwin(lesson);
       const energy = new FuzzyInteroceptiveTensor(DEFAULT_PROFILE, interoceptiveWeights);
       const values = { heading_delta: degrees * Math.PI / 180 };
@@ -311,7 +382,8 @@ for (const lessonName of lessonNames) {
       const target = degrees * Math.PI / 180;
       const lesson = new Lesson("head_to", DESIRE_LEVEL, [0.0, 0.0, 0.0], [
         new HeadToElement(target), new SettleElement(),
-      ], { startKind: "cruise1000", targetBearing: target });
+      ], { startKind: "cruise1000", targetBearing: target,
+           gustSeed: deriveGustSeed(TRAIN_SEED, `head_to-${degrees}`) });
       const twin = new InstructorTwin(lesson);
       const energy = new FuzzyInteroceptiveTensor(DEFAULT_PROFILE, interoceptiveWeights);
       const values = { waypoint_bearing: target };
@@ -415,6 +487,7 @@ function buildSnapshot(executionData, intuitionPolicy) {
   const intuitionSnapshot = intuitionPolicy.snapshot();
   return {
     version: UNIFIED_NETWORK_VERSION,
+    trainingSeed: TRAIN_SEED,
     manoeuvreNames,
     elementNames,
     phaseCounts,
@@ -563,7 +636,7 @@ function runMissionSelf(lessonName, mission, network, collect) {
   const servo = new ImpulseServo({
     limits: DEFAULT_TENSOR_MAP.outputs.map((output, channel) =>
       output.limit ?? SURFACE_LIMITS[channel]),
-    maxSurfaceRateRadS: DEFAULT_TENSOR_MAP.actuator.maxSurfaceRateRadS,
+    maxSurfaceRateRadS: GENTLE_CONTROL_RATES.surfaceMax,
     maxThrottleRatePerS: DEFAULT_TENSOR_MAP.actuator.maxThrottleRatePerS,
     throttleChannel: 3,
   });
@@ -608,14 +681,8 @@ function runMissionSelf(lessonName, mission, network, collect) {
         normalized[channel] ?? 0.0));
       raw[channel] = low + (target + 1.0) / 2.0 * (high - low);
     }
-    const force = new Float64Array(raw.length);
-    for (let channel = 0; channel < raw.length; channel++) {
-      const rate = channel === 3
-        ? DEFAULT_TENSOR_MAP.actuator.maxThrottleRatePerS
-        : DEFAULT_TENSOR_MAP.actuator.maxSurfaceRateRadS;
-      force[channel] = (raw[channel] - servo.position(channel))
-        / (rate * SCHOOL_DT);
-    }
+    applyGentleControlLimits(raw, readings, cursor);
+    const force = gentleServoForce(raw, servo, SCHOOL_DT);
     const next = servo.step(force, SCHOOL_DT);
     twin.observe();
     twinAlive = twin.step(school);

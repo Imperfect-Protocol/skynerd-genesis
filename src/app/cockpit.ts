@@ -33,6 +33,7 @@ import { Flora, hash01, SUN_DIR,
          type TreeSpot, type HouseSpot, type CloudSpot } from "./land.js";
 import type { SceneAircraft } from "./scene.js";
 import { levelOf } from "../learning/instruments.js";
+import { SURFACE_LIMITS } from "../physics/surfaces.js";
 import type { WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { RENDER_STATE } from "./render-state.js";
@@ -70,6 +71,8 @@ export interface DroneView {
    */
   handChoices: readonly number[] | null;
   handFresh: boolean;
+  /** Player key directions (-1/0/+1) per channel; null unless Solo: Player. */
+  playerDirections: readonly number[] | null;
 }
 
 /**
@@ -96,6 +99,7 @@ export function droneViewOf(entry: SceneAircraft): DroneView {
     handChoices: choices === null
       ? null : [choices[0], choices[1], choices[2], choices[3]],
     handFresh: entry.hand.fresh,
+    playerDirections: entry.hand.playerDirections ?? null,
     alive: !entry.dead,
   };
 }
@@ -447,8 +451,8 @@ function pushTower(objects: WorldObject[], cam: Camera): void {
   const TWz = ground.heightAt(TW.x, TW.y);  // planted on the terrain
   const centreDepth = (TW.x - cam.px) * cam.fx + (TW.y - cam.py) * cam.fy
     + (TWz - cam.pz) * cam.fz;
-  if (centreDepth < 30.0) {
-    return;                                  // behind or beside us
+  if (centreDepth < 30.0 || centreDepth > 1000.0) {
+    return;                                  // behind, beside, or beyond 1 km
   }
   objects.push({
     depth: centreDepth,
@@ -504,7 +508,7 @@ function pushTree(objects: WorldObject[], cam: Camera, t: TreeSpot): void {
   }
   const depth = (t.x - cam.px) * cam.fx + (t.y - cam.py) * cam.fy
               + (bz - cam.pz) * cam.fz;
-  if (depth < 3.0) {
+  if (depth < 3.0 || depth > 1000.0) {
     return;
   }
   const cr = (t.r * cam.f) / depth;          // the canopy's projected radius
@@ -583,7 +587,7 @@ function pushHouse(objects: WorldObject[], cam: Camera, h: HouseSpot): void {
   const bz = ground.heightAt(h.x, h.y);
   const depth = (h.x - cam.px) * cam.fx + (h.y - cam.py) * cam.fy
               + (bz - cam.pz) * cam.fz;
-  if (depth < 8.0) {
+  if (depth < 8.0 || depth > 1000.0) {
     return;
   }
   const pC = projectPoint(cam, h.x, h.y, bz);
@@ -659,7 +663,7 @@ function pushHouse(objects: WorldObject[], cam: Camera, h: HouseSpot): void {
 }
 
 /** Collect and draw the landscape's objects: the tower, the trees within
- *  700 m, the hamlet houses within 2.5 km — shadows first (ground
+ *  1 km, the hamlet houses within 1 km — shadows first (ground
  *  decals), then far to near. */
 /** THE PILOT'S EYE — the HDR iris: facing the sun the eye TIGHTENS
  *  and the whole world — sky, ground, sun, glare — dims by the
@@ -1101,15 +1105,15 @@ function drawWorldObjects(ctx: CanvasRenderingContext2D, cam: Camera,
   pushTower(objects, cam);
   if (withTrees) {
     const trees: TreeSpot[] = [];
-    flora.treesNear(cam.px - 700.0, cam.py - 700.0,
-                    cam.px + 700.0, cam.py + 700.0, trees);
+    flora.treesNear(cam.px - 1000.0, cam.py - 1000.0,
+                    cam.px + 1000.0, cam.py + 1000.0, trees);
     for (const t of trees) {
       pushTree(objects, cam, t);
     }
   }
   const houses: HouseSpot[] = [];
-  flora.housesNear(cam.px - 2500.0, cam.py - 2500.0,
-                   cam.px + 2500.0, cam.py + 2500.0, houses);
+  flora.housesNear(cam.px - 1000.0, cam.py - 1000.0,
+                   cam.px + 1000.0, cam.py + 1000.0, houses);
   for (const h of houses) {
     pushHouse(objects, cam, h);
   }
@@ -1777,7 +1781,9 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   ctx.fillStyle = body;
   ctx.fillRect(0.0, 0.0, W, H);
   const s = view;
-  const SURF_MAX = 0.35;    // mechanical limit, rad
+  const AIL_MAX = SURFACE_LIMITS[0][1];
+  const ELEV_MAX = SURFACE_LIMITS[1][1];
+  const RUD_MAX = SURFACE_LIMITS[2][1];
 
   // the controls as the SELECTED AIRCRAFT actually holds them — the
   // machine's own state, read through its sealed getters
@@ -1799,10 +1805,10 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   ctx.font = "11px Rajdhani, 'SF Mono', monospace";
 
   // --- the rudder pedals: left of the yoke, right of the yoke --------------
-  const press = (inRud / SURF_MAX) * H * 0.10;   // one forward, one back
+  const press = Math.abs(inRud / RUD_MAX) * H * 0.10;   // one forward, one back
   const pedalH = H * 0.34;
   // the active pedal's brightness follows the rudder force, not just on/off
-  const rudderForce = Math.min(1.0, Math.abs(inRud) / SURF_MAX);
+  const rudderForce = Math.min(1.0, Math.abs(inRud) / RUD_MAX);
   const pedalLit = [
     Math.round(0x14 + (0xff - 0x14) * rudderForce),
     Math.round(0x28 + (0x8c - 0x28) * rudderForce),
@@ -1828,8 +1834,8 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   }
 
   // --- the yoke: aileron rotates the wheel, elevator pushes/pulls it ------
-  const pull = (inElev / SURF_MAX) * H * 0.08;    // nose up = pull = toward pilot
-  const wheelAngle = (inAil / SURF_MAX) * 1.15;   // rad of visual rotation
+  const pull = (inElev / ELEV_MAX) * H * 0.08;    // nose up = pull = toward pilot
+  const wheelAngle = (inAil / AIL_MAX) * 1.15;   // rad of visual rotation
   const hw = Math.min(30.0, H * 0.26);            // the horn half-spacing
   const hornUp = Math.min(18.0, H * 0.16);
   const dip = Math.min(9.0, H * 0.08);           // the lower bar's depth
@@ -1879,17 +1885,16 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   // RL ED RR TU
   // AL EU AR TD
   // the active direction lights up; the other directions stay dark.
-  const ORANGE = [255, 140, 58] as const;
-  const BLUE = [159, 216, 255] as const;
+  const AMBER = [255, 184, 74] as const;
   const ACTIONS = [
-    { channel: 2, dir: -1, glyph: "\u25cf", rgb: ORANGE },
-    { channel: 1, dir: -1, glyph: "\u25b2", rgb: ORANGE },
-    { channel: 2, dir: 1, glyph: "\u25cf", rgb: BLUE },
-    { channel: 3, dir: 1, glyph: "\u25a0", rgb: ORANGE },
-    { channel: 0, dir: -1, glyph: "\u25c0", rgb: ORANGE },
-    { channel: 1, dir: 1, glyph: "\u25bc", rgb: BLUE },
-    { channel: 0, dir: 1, glyph: "\u25b6", rgb: BLUE },
-    { channel: 3, dir: -1, glyph: "\u25a0", rgb: BLUE },
+    { channel: 2, dir: -1, glyph: "\u25cf", rgb: AMBER },
+    { channel: 1, dir: -1, glyph: "\u25b2", rgb: AMBER },
+    { channel: 2, dir: 1, glyph: "\u25cf", rgb: AMBER },
+    { channel: 3, dir: 1, glyph: "\u25a0", rgb: AMBER },
+    { channel: 0, dir: -1, glyph: "\u25c0", rgb: AMBER },
+    { channel: 1, dir: 1, glyph: "\u25bc", rgb: AMBER },
+    { channel: 0, dir: 1, glyph: "\u25b6", rgb: AMBER },
+    { channel: 3, dir: -1, glyph: "\u25a0", rgb: AMBER },
   ] as const;
   const rgbMix = (a: readonly number[], b: readonly number[],
                   t: number): string => {
@@ -1900,9 +1905,9 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
     return `rgb(${r},${g},${bl})`;
   };
   const force = [
-    Math.min(1.0, Math.abs(inAil) / SURF_MAX),
-    Math.min(1.0, Math.abs(inElev) / SURF_MAX),
-    Math.min(1.0, Math.abs(inRud) / SURF_MAX),
+    Math.min(1.0, Math.abs(inAil) / AIL_MAX),
+    Math.min(1.0, Math.abs(inElev) / ELEV_MAX),
+    Math.min(1.0, Math.abs(inRud) / RUD_MAX),
     inThr,
   ];
   const BOX_W = Math.max(22.0, Math.min(28.0, H * 0.22));
@@ -1913,10 +1918,19 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   const gridH = 2 * BOX_H + ROW_GAP;
   const gridTop = midY - gridH / 2;
   const activeDir = [0, 0, 0, 0];
+  const playerDir = s.playerDirections;
   const choice = s.handChoices;
+  if (playerDir !== null) {
+    for (let channel = 0; channel < 4; channel++) {
+      activeDir[channel] = playerDir[channel] ?? 0;
+    }
+  }
   if (choice !== null) {
     const now = [inAil, inElev, inRud, inThr];
     for (let channel = 0; channel < 4; channel++) {
+      if (playerDir !== null && (playerDir[channel] ?? 0) !== 0) {
+        continue;
+      }
       const level = choice[channel];
       if (level >= 0) {
         const nowLevel = levelOf(channel, now[channel]!);
@@ -1938,7 +1952,10 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
     const bx = aert0 + col * (BOX_W + COL_GAP);
     const by = gridTop + row * (BOX_H + ROW_GAP);
     const active = activeDir[action.channel] === action.dir;
-    const strength = active ? force[action.channel]! : 0.0;
+    const playerActive = active && playerDir !== null
+      && (playerDir[action.channel] ?? 0) === action.dir;
+    const strength = active
+      ? (playerActive ? 1.0 : force[action.channel]!) : 0.0;
     const colour = active
       ? rgbMix([0x3d, 0x5a, 0x70], action.rgb, strength) : "#3d5a70";
     ctx.lineWidth = active && strength > 0.05 ? 1.5 : 1;
@@ -1969,7 +1986,6 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   const GREEN = [53, 208, 127] as const;
   const DESCEND_BLUE = [80, 160, 255] as const;
   const RED = [255, 80, 57] as const;
-  const AMBER = [255, 184, 74] as const;
   const value = (v: number | undefined): number =>
     Math.max(0, Math.min(1, v ?? 0));
   const lights = [
