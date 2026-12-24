@@ -107,11 +107,12 @@ section("lifting-surface stall and deterministic procedural gusts");
     && Math.abs(left.criticalAlpha - tables.criticalAoa(speed)) < 1e-12);
   check("a stalled left aileron loses lift and drops the left wing",
     left.stalled && !rightPanel.stalled
-    && left.lift === 0.0 && rightPanel.lift > 0.0
+    && left.wingLoss > rightPanel.wingLoss && left.lift < rightPanel.lift
     && evaluation.moment.x < 0);
   check("wing and aileron are separate surfaces with separate AoA",
     left.wingAlpha !== left.aileronAlpha
-    && Math.abs(left.aileronAlpha - (left.wingAlpha + 0.35 * 0.35)) < 1e-9
+    && Math.abs(left.aileronAlpha
+      - (left.wingAlpha + tables.aileronAoaEffectiveness * 0.35)) < 1e-9
     && left.wingAlpha === leftWing.alpha);
   check("a stalled right aileron loses lift and drops the right wing",
     (() => {
@@ -122,18 +123,20 @@ section("lifting-surface stall and deterministic procedural gusts");
         forward, leftAxis, up, { positions: [-0.2618, 0.0, 0.0, 0.5] }, tables);
       const leftA = e.diag.surfaces.find((s) => s.name === "left_aileron")!;
       const rightA = e.diag.surfaces.find((s) => s.name === "right_aileron")!;
-      return rightA.stalled && rightA.lift === 0.0
-        && leftA.lift > 0.0 && e.moment.x > 0.0;
+      return rightA.stalled && rightA.wingLoss > leftA.wingLoss
+        && rightA.lift < leftA.lift && leftA.lift > 0.0 && e.moment.x > 0.0;
     })());
-  check("exceeding critical AoA removes the aileron's lift force",
+  check("exceeding critical AoA progressively sheds the aileron's lift",
     (() => {
       const at = (a: number) => evaluateAero(
         new Vec3(speed * Math.cos(a), 0.0, -speed * Math.sin(a)),
         forward, leftAxis, up, { positions: [0.0, 0.1, 0.0, 0.1] }, tables);
       const below = at(0.2).diag.surfaces.find((s) => s.name === "left_aileron")!;
-      const above = at(0.36).diag.surfaces.find((s) => s.name === "left_aileron")!;
-      return below.lift > 0.0 && above.lift === 0.0
-        && above.drag > below.drag;
+      const onset = at(0.32).diag.surfaces.find((s) => s.name === "left_aileron")!;
+      const deep = at(0.40).diag.surfaces.find((s) => s.name === "left_aileron")!;
+      return below.lift > 0.0 && onset.stalled && onset.wingLoss < deep.wingLoss
+        && deep.lift < onset.lift && deep.lift > 0.0
+        && onset.drag > below.drag && deep.drag > onset.drag;
     })());
   check("stall is determined by local airflow AoA (no hidden latch)",
     (() => {
@@ -145,8 +148,8 @@ section("lifting-surface stall and deterministic procedural gusts");
         forward, leftAxis, up, { positions: [0.0, 0.1, 0.0, 0.1] },
         tables, 1.225, 1000, [0, 0, 0], null, Vec3.zero(), 0);
       const leftRecovered = recovered.diag.surfaces.find((s) => s.name === "left_aileron")!;
-      return leftStalled.stalled && leftStalled.lift === 0.0
-        && !leftRecovered.stalled && leftRecovered.lift > 0.0;
+      return leftStalled.stalled && leftStalled.wingLoss > 0.0
+        && !leftRecovered.stalled && leftRecovered.lift > leftStalled.lift;
     })());
   check("stalled aileron loses orthogonal force and creates roll/yaw torque",
     (() => {
@@ -160,7 +163,7 @@ section("lifting-surface stall and deterministic procedural gusts");
       const rightA = e.diag.surfaces.find((s) => s.name === "right_aileron")!;
       const leftWingS = e.diag.surfaces.find((s) => s.name === "left_wing")!;
       return leftA.stalled && !rightA.stalled && !leftWingS.stalled
-        && leftA.lift === 0.0 && rightA.lift !== 0.0
+        && leftA.wingLoss > 0.0 && rightA.lift !== 0.0
         && e.moment.x < 0.0 && Math.abs(e.moment.z) > 0.0;
     })());
   check("critical AoA is a geometric property",

@@ -43,9 +43,11 @@ export class AeroTables {
   readonly tailplaneArea: number = 2.00;
   readonly elevatorArea: number = 1.35;
   readonly finArea: number = 1.04;
-  readonly inertiaX: number = 1285.0;         // kg m² (roll)
-  readonly inertiaY: number = 1825.0;         // kg m² (pitch)
-  readonly inertiaZ: number = 2667.0;         // kg m² (yaw)
+  // Effective moments of inertia: angular momentum builds slowly enough
+  // that a stall shows a wing drop before it can snap into a spin.
+  readonly inertiaX: number = 2200.0;         // kg m² (roll)
+  readonly inertiaY: number = 3000.0;         // kg m² (pitch)
+  readonly inertiaZ: number = 4200.0;         // kg m² (yaw)
 
   // Lift. CL is clipped to [clMin, clMax]; beyond the critical AoA the
   // lifting surface separates and loses its lift component.
@@ -55,18 +57,21 @@ export class AeroTables {
   readonly alphaStall: number = 0.2967;       // rad (~17 deg), clean NACA 2412
   readonly clMin: number = -1.0;
   readonly clMax: number = 1.50;
-  /** Post-stall separation band: normal force falls over this AoA excess. */
-  readonly stallLossRangeRad: number = 0.06;
-  readonly wingStallMaxLoss: number = 1.0;
-  /** Aileron deflection changes local AoA (radians per radian). */
-  readonly aileronAoaEffectiveness: number = 0.35;
+  /** Post-stall separation band: lift fades over this AoA excess, leaving
+   *  residual lift so one wing drops progressively before the spin takes over. */
+  readonly stallLossRangeRad: number = 0.14;
+  readonly wingStallMaxLoss: number = 0.85;
+  /** Aileron deflection changes local AoA (radians per radian), sized to
+   *  match the design clDa = 0.15 with clAlpha = 5. */
+  readonly aileronAoaEffectiveness: number = 0.80;
 
   // Drag: parasite + induced + alpha-dependent separation drag.
-  // Whole-airframe C172 drag (struts, fixed gear, cowling, rivets).
-  readonly cd0: number = 0.045;
+  // Whole-airframe C172 drag (struts, fixed gear, cowling, rivets); the
+  // elevated parasite and alpha drag damp the phugoid and cap cruise speed.
+  readonly cd0: number = 0.065;
   readonly kInduced: number = 0.0545;         // Oswald e = 0.78
-  readonly cdAlpha: number = 0.12;
-  readonly cdStall: number = 0.65;
+  readonly cdAlpha: number = 0.22;
+  readonly cdStall: number = 0.85;
 
   // Side force.
   readonly cyBeta: number = 0.15;
@@ -380,8 +385,13 @@ export function evaluateAero(
     const stalled = localSpeed > 0.05 && excess > 0.0;
     const wingStall = stalled && !isAileron;
     const aileronStall = stalled && isAileron;
-    const wingLoss = wingStall ? 1.0 : 0.0;
-    const aileronLoss = aileronStall ? 1.0 : 0.0;
+    // Separation grows over the stall band: a surface that just passed its
+    // critical AoA keeps most of its lift, and drops the wing gradually
+    // instead of snapping straight into a spin.
+    const stallFraction = clamp(excess / tables.stallLossRangeRad, 0.0, 1.0);
+    const liftLoss = tables.wingStallMaxLoss * stallFraction;
+    const wingLoss = wingStall ? liftLoss : 0.0;
+    const aileronLoss = aileronStall ? liftLoss : 0.0;
     let lift = 0.0;
     let drag = 0.0;
     let forceSurface = Vec3.zero();
@@ -393,19 +403,15 @@ export function evaluateAero(
       let cd = spec.cd0 + spec.kInduced * clWing * clWing
         + spec.cdAlpha * Math.abs(angle);
       if (stalled) {
-        cd += tables.cdStall * clamp(excess / tables.stallLossRangeRad, 0.0, 1.0);
+        cd += tables.cdStall * stallFraction;
       }
-      let cl: number;
-      if (isAileron) {
-        cl = stalled ? 0.0
-          : clamp(spec.cl0 + spec.clAlpha * (aileronAlpha - spec.alphaZero),
-            tables.clMin, tables.clMax);
-      } else {
-        const clCommanded = spec.cl0
-          + spec.clAlpha * (baseAlpha - spec.alphaZero)
-          + spec.controlSign * spec.clControl * controlPosition;
-        cl = stalled ? 0.0 : clamp(clCommanded, tables.clMin, tables.clMax);
-      }
+      const clAttached = isAileron
+        ? clamp(spec.cl0 + spec.clAlpha * (aileronAlpha - spec.alphaZero),
+          tables.clMin, tables.clMax)
+        : clamp(spec.cl0 + spec.clAlpha * (baseAlpha - spec.alphaZero)
+          + spec.controlSign * spec.clControl * controlPosition,
+          tables.clMin, tables.clMax);
+      const cl = clAttached * (1.0 - liftLoss);
       lift = surfaceQ * spec.area * cl;
       const upBody = new Vec3(0.0, 0.0, 1.0);
       const leftBody = new Vec3(0.0, 1.0, 0.0);
