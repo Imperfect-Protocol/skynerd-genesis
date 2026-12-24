@@ -27,6 +27,95 @@ function rotateAroundAxis(v: Vec3, axis: Vec3, angle: number): Vec3 {
     .add(axis.scale(axis.dot(v) * (1.0 - c)));
 }
 
+/** Biot-Savart velocity induced by one finite straight vortex filament. */
+function vortexSegmentVelocity(
+  point: Vec3, start: Vec3, end: Vec3, circulation: number,
+  coreRadius = 0.12,
+): Vec3 {
+  const r1 = point.sub(start);
+  const r2 = point.sub(end);
+  const segment = end.sub(start);
+  const cross = r1.cross(r2);
+  const cross2 = cross.dot(cross);
+  const segment2 = segment.dot(segment);
+  const r1Length = r1.length();
+  const r2Length = r2.length();
+  if (r1Length < 1e-8 || r2Length < 1e-8 || segment2 < 1e-12) return Vec3.zero();
+  const axial = segment.dot(r1.scale(1.0 / r1Length).sub(r2.scale(1.0 / r2Length)));
+  const denominator = cross2 + coreRadius * coreRadius * segment2;
+  if (denominator < 1e-18) return Vec3.zero();
+  return cross.scale(circulation * axial / (4.0 * Math.PI * denominator));
+}
+
+/**
+ * First-order wing-wake model using a pair of finite-span trailing filaments.
+ * Their strength is the equivalent circulation inferred from the current
+ * integrated wing lift. The real pair generates downwash; its reflected image
+ * pair satisfies the flat-ground no-penetration condition and partially
+ * cancels that downwash near the runway. Both are returned as air-velocity
+ * vectors, so every surface recalculates incidence from its own local flow.
+ *
+ * This is a compact lifting-line approximation (one equivalent tip-vortex
+ * pair), not a CFD/spanwise-wake solver. `groundZ` is world-frame runway height.
+ */
+function wingWakeVelocity(
+  pointWorld: Vec3,
+  bodyPosition: Vec3,
+  leftAxis: Vec3,
+  wakeDirectionWorld: Vec3,
+  groundZ: number,
+  circulation: number,
+  span: number,
+  coreRadius: number,
+  includeGroundImage: boolean,
+): { total: Vec3; groundImage: Vec3 } {
+  if (Math.abs(circulation) < 1e-8) {
+    return { total: Vec3.zero(), groundImage: Vec3.zero() };
+  }
+  const wakeLength = Math.max(100.0, span * 30.0);
+  const halfSpan = span * 0.5;
+  const realTip = (side: number): Vec3 =>
+    bodyPosition.add(leftAxis.scale(side * halfSpan));
+  const realLeft = realTip(1.0);
+  const realRight = realTip(-1.0);
+  const realLeftEnd = realLeft.add(wakeDirectionWorld.scale(wakeLength));
+  const realRightEnd = realRight.add(wakeDirectionWorld.scale(wakeLength));
+
+  // For positive wing lift, the two real trailing legs generate downwash.
+  const realWake = vortexSegmentVelocity(
+    pointWorld, realLeft, realLeftEnd, -circulation, coreRadius,
+  ).add(vortexSegmentVelocity(
+    pointWorld, realRight, realRightEnd, circulation, coreRadius,
+  ));
+  if (!includeGroundImage || !Number.isFinite(groundZ)) {
+    return { total: realWake, groundImage: Vec3.zero() };
+  }
+
+  const reflectedDirection = new Vec3(
+    wakeDirectionWorld.x, wakeDirectionWorld.y, -wakeDirectionWorld.z,
+  );
+  const reflectTip = (tip: Vec3): Vec3 =>
+    new Vec3(tip.x, tip.y, 2.0 * groundZ - tip.z);
+  const imageLeft = reflectTip(realLeft);
+  const imageRight = reflectTip(realRight);
+  let imageWake = Vec3.zero();
+  // Image vortices are opposite to their corresponding real filaments.
+  // Only reflect a tip that is physically above the ground plane.
+  if (realLeft.z > groundZ + 0.03) {
+    imageWake = imageWake.add(vortexSegmentVelocity(
+      pointWorld, imageLeft, imageLeft.add(reflectedDirection.scale(wakeLength)),
+      circulation, coreRadius,
+    ));
+  }
+  if (realRight.z > groundZ + 0.03) {
+    imageWake = imageWake.add(vortexSegmentVelocity(
+      pointWorld, imageRight, imageRight.add(reflectedDirection.scale(wakeLength)),
+      -circulation, coreRadius,
+    ));
+  }
+  return { total: realWake.add(imageWake), groundImage: imageWake };
+}
+
 // C172S type-certificate elevator travel, relative to the stabilizer.
 // Positive geometric deflection is elevator UP in this model's FLU convention.
 const ELEVATOR_MIN_DEFLECTION = -23.0 * Math.PI / 180.0;
@@ -63,6 +152,8 @@ export class AeroTables {
   readonly cdAlpha = 0.22;
   readonly cdControl = 0.20;
   readonly cdStall = 0.85;
+  /** Vortex-core radius used to regularize the finite-filament Biot-Savart field. */
+  readonly wingWakeCoreRadius = 0.12;
 
   // Retained reference derivatives for diagnostics and compatibility.
   readonly cm0 = -0.01;
@@ -248,7 +339,10 @@ export interface AeroDiag {
   lift: number;
   drag: number;
   thrust: number;
+  /** Mean image-wake induced-flow speed divided by freestream speed (dimensionless). */
   groundEffect: number;
+  /** Mean world-frame induced velocity from the reflected wing wake. */
+  readonly groundInducedVelocity?: Vec3;
   readonly surfaces: readonly SurfaceAeroDiag[];
 }
 
@@ -265,6 +359,12 @@ export function liftCoefficient(alpha: number, tables: AeroTables): number {
   return clamp(tables.cl0 + tables.clAlpha * alpha, tables.clMin, tables.clMax);
 }
 
+function diagnosticNameIsWing(spec: LiftingSurfaceSpec): boolean {
+  const name = spec.diagnosticName ?? spec.name;
+  return name === "left_wing" || name === "right_wing"
+    || name === "left_aileron" || name === "right_aileron";
+}
+
 /**
  * `velocity` and forward/left/up use the same inertial coordinate frame.
  * Surface forces and lever arms returned in pointForces are body-axis values.
@@ -273,7 +373,7 @@ export function evaluateAero(
   velocity: Vec3, forward: Vec3, left: Vec3, up: Vec3,
   servos: SurfacePositions, tables: AeroTables,
   rho: number = RHO_SEA_LEVEL,
-  _agl: number = Number.POSITIVE_INFINITY,
+  agl: number = Number.POSITIVE_INFINITY,
   rates: readonly [number, number, number] = [0, 0, 0],
   gustField: GustField | null = null,
   bodyPosition: Vec3 = Vec3.zero(),
@@ -289,13 +389,65 @@ export function evaluateAero(
   const betaBody = airspeed > 0.5
     ? Math.atan2(-vy, Math.hypot(vx, vz)) : 0.0;
   const qDyn = 0.5 * rho * airspeed * airspeed;
+  const [p, q, r] = rates;
+
+  // Estimate total wing circulation using the same local airflow/surface-frame
+  // calculation as the force pass, but without its own wake. This avoids deriving
+  // circulation from a body/global AoA when the wing is sideslipping, rotating,
+  // gusting or banked.
+  const wakeEnabled = airspeed > 0.5;
+  const groundEnabled = Number.isFinite(agl) && agl > 0.0 && wakeEnabled;
+  const groundZ = groundEnabled ? bodyPosition.z - agl : Number.NaN;
+  let estimatedWingLift = 0.0;
+  for (const spec of tables.liftingSurfaces) {
+    const name = spec.diagnosticName ?? spec.name;
+    if (name !== "left_wing" && name !== "right_wing"
+        && name !== "left_aileron" && name !== "right_aileron") continue;
+    const position = vec(spec.position);
+    const worldPosition = bodyPosition.add(forward.scale(position.x))
+      .add(left.scale(position.y)).add(up.scale(position.z));
+    const localAir = gustField === null
+      ? { wind: Vec3.zero(), alphaBias: 0.0 }
+      : gustField.localAir(worldPosition, time, spec.name);
+    const localV = new Vec3(
+      vx + q * position.z - r * position.y - localAir.wind.dot(forward),
+      vy + r * position.x - p * position.z - localAir.wind.dot(left),
+      vz + p * position.y - q * position.x - localAir.wind.dot(up),
+    );
+    const localSpeed = localV.length();
+    if (localSpeed <= 0.05) continue;
+    const controlPosition = spec.control === "aileron"
+      ? (servos.positions[0] ?? 0.0) : 0.0;
+    const deflection = spec.controlSign * spec.controlEffectiveness * controlPosition;
+    const span = vec(spec.spanDirection).normalized();
+    const chord = rotateAroundAxis(vec(spec.chordDirection), span, deflection).normalized();
+    const normal = rotateAroundAxis(vec(spec.normalDirection), span, deflection).normalized();
+    const flow = localV.scale(1.0 / localSpeed);
+    const inPlane = flow.sub(span.scale(flow.dot(span)));
+    const chordFlow = inPlane.length() > 1e-9 ? inPlane.normalized() : chord;
+    const alpha = Math.atan2(-chordFlow.dot(normal), chordFlow.dot(chord));
+    const effectiveAlpha = alpha - spec.alphaZero;
+    const cl = clamp(spec.cl0 + spec.clAlpha * effectiveAlpha, tables.clMin, tables.clMax);
+    const excess = Math.max(0.0, Math.abs(effectiveAlpha) - tables.criticalAoa(localSpeed));
+    const stallFraction = clamp(excess / tables.stallLossRangeRad, 0.0, 1.0);
+    const retainedLift = cl * (1.0 - tables.wingStallMaxLoss * stallFraction);
+    estimatedWingLift += 0.5 * rho * localSpeed * localSpeed * spec.area * retainedLift;
+  }
+  const wingCirculation = wakeEnabled && rho > 0.0 && tables.wingspan > 0.0
+    ? estimatedWingLift / (rho * Math.max(airspeed, 0.5) * tables.wingspan)
+    : 0.0;
+  const wakeDirectionWorld = airspeed > 1e-9
+    ? velocity.sub(wind).scale(-1.0 / airspeed)
+    : Vec3.zero();
+  let groundVelocitySum = Vec3.zero();
+  let groundVelocityMagnitudeSum = 0.0;
+  let groundVelocityCount = 0;
 
   const power = engineThrottleFromInput(servos.positions[3] ?? 0.0);
   const propFalloff = Math.max(tables.propFloor,
     1.0 - (airspeed / tables.propFalloffSpeed) ** 2);
   const thrust = power * tables.thrustMax * propFalloff;
 
-  const [p, q, r] = rates;
   const forceStations = new Map<string, { position: Vec3; force: Vec3 }>();
   const surfaces: SurfaceAeroDiag[] = [];
   let totalLift = 0.0;
@@ -311,11 +463,28 @@ export function evaluateAero(
     const localAir = gustField === null
       ? { wind: Vec3.zero(), alphaBias: 0.0 }
       : gustField.localAir(worldPosition, time, spec.name);
+    const wake = wakeEnabled
+      ? wingWakeVelocity(
+        worldPosition, bodyPosition, left, wakeDirectionWorld,
+        groundZ, wingCirculation, tables.wingspan,
+        tables.wingWakeCoreRadius, groundEnabled,
+      )
+      : { total: Vec3.zero(), groundImage: Vec3.zero() };
+    groundVelocitySum = groundVelocitySum.add(wake.groundImage);
+    groundVelocityMagnitudeSum += wake.groundImage.length();
+    groundVelocityCount++;
 
+    // The local flow contains ambient wind, free-air wing downwash and its
+    // ground-reflected counterpart. Project the complete vector into this
+    // surface's body axes before computing incidence and aerodynamic forces.
+    const inducedWorld = wake.total;
     const localV = new Vec3(
-      vx + q * position.z - r * position.y - localAir.wind.dot(forward),
-      vy + r * position.x - p * position.z - localAir.wind.dot(left),
-      vz + p * position.y - q * position.x - localAir.wind.dot(up),
+      vx + q * position.z - r * position.y
+        - localAir.wind.dot(forward) - inducedWorld.dot(forward),
+      vy + r * position.x - p * position.z
+        - localAir.wind.dot(left) - inducedWorld.dot(left),
+      vz + p * position.y - q * position.x
+        - localAir.wind.dot(up) - inducedWorld.dot(up),
     );
     const localSpeed = localV.length();
     const surfaceQ = 0.5 * rho * localSpeed * localSpeed;
@@ -363,7 +532,9 @@ export function evaluateAero(
       );
       const cl = clAttached * (1.0 - liftLoss);
       const controlDrag = tables.cdControl * controlDeflection * controlDeflection;
-      let cd = spec.cd0 + spec.kInduced * clAttached * clAttached
+      const isWingPlanform = diagnosticNameIsWing(spec);
+      let cd = spec.cd0
+        + (isWingPlanform ? 0.0 : spec.kInduced * clAttached * clAttached)
         + spec.cdAlpha * Math.abs(effectiveAlpha) + controlDrag;
       if (stalled) cd += tables.cdStall * stallFraction;
 
@@ -441,7 +612,10 @@ export function evaluateAero(
       airspeed, alpha: alphaBody, beta: betaBody, qDyn,
       liftCoefficient: qDyn > 1e-9 ? totalLift / (qDyn * tables.wingArea) : 0.0,
       lift: totalLift, drag: totalDrag, thrust,
-      groundEffect: 1.0,
+      groundEffect: airspeed > 1e-6 && groundVelocityCount > 0
+        ? groundVelocityMagnitudeSum / (groundVelocityCount * airspeed) : 0.0,
+      groundInducedVelocity: groundVelocityCount > 0
+        ? groundVelocitySum.scale(1.0 / groundVelocityCount) : Vec3.zero(),
       surfaces,
     },
   };

@@ -23,7 +23,6 @@ export function stepMachine(host: MachineHost, aircraft: Aircraft,
     - host.world.terrainHeight(aircraft.body.position.x,
                                aircraft.body.position.y);
   aircraft.step(host.dt, agl);
-  GEAR.apply(aircraft.body, agl, host.dt);
   const phase = cursor.current;
   if (phase.pin === true) {
     // The runway: hold the aircraft at 100 ft while it cannot fly (vz
