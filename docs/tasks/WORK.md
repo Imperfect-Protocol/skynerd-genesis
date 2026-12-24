@@ -123,3 +123,12 @@
 - **Completed:** 2026-12-24
 - **Details:** [docs/tasks/right-handed-flu-frame.md](right-handed-flu-frame.md)
 - **Summary:** Standardized the simulation on right-handed FLU (`+X` forward, `+Y` left, `+Z` up, `X × Y = +Z`): swapped `left_wing`/`left_aileron` to `+Y` and `right_wing`/`right_aileron` to `-Y` in `aero.ts`, normalized `chordwise` before projecting `liftDir`, updated `RigidBody.bank` to `atan2(left.z, up.z)`, aligned top-down `sx(y)` in `main.ts`, updated `test/physics.test.ts` roll-moment sign assertions, and regenerated `reference/c172-physics-frozen.json` and `weights/instructor-phase-ticks.json`. Verified 50 mph right-yoke stall-spin produces `p < 0`, `bank < 0`, `r > 0` (CCW/left), `hdg > 0`, and `dY > 0` (falling left). All 212 checks through `brain-ux-monitor.test` pass; only pre-existing `brain-control-chart.test` AI tracking check fails pending retraining.
+
+## tune-c172-drag-cow
+
+- **Who:** Antigravity (Gemini Helium)
+- **Started:** 2026-12-24
+- **Status:** Done
+- **Completed:** 2026-12-24
+- **Details:** [docs/tasks/tune-c172-drag-cow.md](tune-c172-drag-cow.md)
+- **Summary:** Raised whole-airframe C172 drag and steepened fixed-pitch prop falloff in `src/physics/aero.ts` (`cd0 = 0.045`, `cdAlpha = 0.12`, `thrustMax = 2600 N`, `propFalloffSpeed = 88 m/s`, `propFloor = 0.25`). Peak climb $V_y$ now lands at `80–85 mph` (`531 fpm`), full-throttle level top speed caps at `~121 mph`, and 140 mph hits `-705 fpm`. Regenerated `reference/c172-physics-frozen.json` (6/6 bit-exact) and `weights/instructor-phase-ticks.json` (`9` lessons now complete cleanly including `level_cruise`, `climb_to_5000`, `descend_to_1000`, `stall_recovery`, and `spin_recovery_left`).

@@ -62,9 +62,10 @@ export class AeroTables {
   readonly aileronAoaEffectiveness: number = 0.35;
 
   // Drag: parasite + induced + alpha-dependent separation drag.
-  readonly cd0: number = 0.030;               // clean C172 parasitic drag
+  // Whole-airframe C172 drag (struts, fixed gear, cowling, rivets).
+  readonly cd0: number = 0.045;
   readonly kInduced: number = 0.0545;         // Oswald e = 0.78
-  readonly cdAlpha: number = 0.10;
+  readonly cdAlpha: number = 0.12;
   readonly cdStall: number = 0.65;
 
   // Side force.
@@ -83,9 +84,10 @@ export class AeroTables {
   readonly cnR: number = 20.0;
 
   // Propulsion: a fixed-pitch prop behind a 180 hp Lycoming IO-360-L2A.
-  readonly thrustMax: number = 2450.0;        // N (~551 lbf static thrust)
-  readonly propFalloffSpeed: number = 110.0;
-  readonly propFloor: number = 0.30;
+  // Steep falloff puts Vy at ~80-85 mph and keeps top level speed realistic.
+  readonly thrustMax: number = 2600.0;        // N (~585 lbf static thrust)
+  readonly propFalloffSpeed: number = 88.0;   // m/s (~197 mph)
+  readonly propFloor: number = 0.25;
   // Thrust application point (body frame, metres, relative to CG).
   // Prop is ahead of CG; slight thrust-line offset creates a real
   // pitch moment (Torque = r x F) so power changes pitch trim.
