@@ -131,6 +131,7 @@ export class RigidBody {
         {
           mass: tables.mass,
           inertia: [tables.inertiaX, tables.inertiaY, tables.inertiaZ],
+          inertiaProducts: tables.inertiaProducts,
           velocity: new Vec3(
             this.velocity.dot(forward),
             this.velocity.dot(left),
