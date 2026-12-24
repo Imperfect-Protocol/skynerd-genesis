@@ -108,7 +108,7 @@ section("lifting-surface stall and deterministic procedural gusts");
   check("a stalled left aileron loses lift and drops the left wing",
     left.stalled && !rightPanel.stalled
     && left.lift === 0.0 && rightPanel.lift > 0.0
-    && evaluation.moment.x > 0);
+    && evaluation.moment.x < 0);
   check("wing and aileron are separate surfaces with separate AoA",
     left.wingAlpha !== left.aileronAlpha
     && Math.abs(left.aileronAlpha - (left.wingAlpha + 0.35 * 0.35)) < 1e-9
@@ -123,7 +123,7 @@ section("lifting-surface stall and deterministic procedural gusts");
       const leftA = e.diag.surfaces.find((s) => s.name === "left_aileron")!;
       const rightA = e.diag.surfaces.find((s) => s.name === "right_aileron")!;
       return rightA.stalled && rightA.lift === 0.0
-        && leftA.lift > 0.0 && e.moment.x < 0.0;
+        && leftA.lift > 0.0 && e.moment.x > 0.0;
     })());
   check("exceeding critical AoA removes the aileron's lift force",
     (() => {
@@ -151,7 +151,7 @@ section("lifting-surface stall and deterministic procedural gusts");
   check("stalled aileron loses orthogonal force and creates roll/yaw torque",
     (() => {
       // Wing below stall, left aileron deflection pushes local AoA past critical.
-      const alphaNear = 0.33;
+      const alphaNear = 0.27;
       const speedNear = 24.0;
       const e = evaluateAero(
         new Vec3(speedNear * Math.cos(alphaNear), 0.0, -speedNear * Math.sin(alphaNear)),
@@ -161,7 +161,7 @@ section("lifting-surface stall and deterministic procedural gusts");
       const leftWingS = e.diag.surfaces.find((s) => s.name === "left_wing")!;
       return leftA.stalled && !rightA.stalled && !leftWingS.stalled
         && leftA.lift === 0.0 && rightA.lift !== 0.0
-        && e.moment.x > 0.0 && Math.abs(e.moment.z) > 0.0;
+        && e.moment.x < 0.0 && Math.abs(e.moment.z) > 0.0;
     })());
   check("critical AoA is a geometric property",
     Math.abs(tables.criticalAoa(40) - tables.criticalAoa(20)) < 1e-12
@@ -188,12 +188,12 @@ section("lifting-surface stall and deterministic procedural gusts");
   const bankUp = new Vec3(0, Math.sin(bank), Math.cos(bank));
   const bankedYaw = evaluateAero(new Vec3(36, 0, 0), bankForward,
     bankRight, bankUp, { positions: [0, 0, 0, 0.6] }, tables, 1.225, 1000,
-    [0, 0, 0.5], null, Vec3.zero(), 0);
+    [0, 0, 0.35], null, Vec3.zero(), 0);
   const bankedFin = bankedYaw.diag.surfaces
     .find((s) => s.name === "vertical_stabilizer")!;
   const levelBankFin = evaluateAero(new Vec3(36, 0, 0), forward, right, up,
     { positions: [0, 0, 0, 0.6] }, tables, 1.225, 1000,
-    [0, 0, 0.5], null, Vec3.zero(), 0).diag.surfaces
+    [0, 0, 0.35], null, Vec3.zero(), 0).diag.surfaces
     .find((s) => s.name === "vertical_stabilizer")!;
   check("banked vertical stabiliser lift tilts into the vertical axis",
     Math.abs(bankedFin.lift) > 1

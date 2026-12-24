@@ -6,6 +6,13 @@
  * limits. Deflections teleport nowhere: a servo moves at a bounded slew rate
  * toward its target and clamps at its mechanical limits. These are airframe
  * properties, not control logic.
+ *
+ * C172S Maintenance Manual mechanical limits:
+ *   - Aileron:  up 20° / down 15° (differential)
+ *   - Elevator: up 28° / down 23° (relative to stabilizer)
+ *   - Rudder:   ±17°44' (perpendicular to hinge line)
+ *   - Trim tab: up 22° / down 19°
+ *   - Throttle: input 0.0 (knob fully out) calibrates to 0.1 engine idle
  */
 
 export const AILERON = 0;
@@ -14,20 +21,55 @@ export const RUDDER = 2;
 export const THROTTLE = 3;
 export const CHANNEL_NAMES = ["aileron", "elevator", "rudder", "throttle"] as const;
 
+const DEG = Math.PI / 180.0;
+
+/** C172S Maintenance Manual mechanical deflection limits (radians). */
+export const AILERON_UP_RAD = 20.0 * DEG;
+export const AILERON_DOWN_RAD = 15.0 * DEG;
+export const ELEVATOR_UP_RAD = 28.0 * DEG;
+export const ELEVATOR_DOWN_RAD = 23.0 * DEG;
+export const RUDDER_LIMIT_RAD = (17.0 + 44.0 / 60.0) * DEG;
+export const TRIM_TAB_UP_RAD = 22.0 * DEG;
+export const TRIM_TAB_DOWN_RAD = 19.0 * DEG;
+/** Internal engine idle floor when throttle knob input is 0.0 (fully out). */
+export const THROTTLE_IDLE_CALIBRATION = 0.1;
+
 /** Mechanical limits per channel: [min, max], radians for the three
- *  surfaces, [0, 1] for throttle. C172 control-surface travel:
- *  aileron 15 deg down (the smaller of up 20 / down 15), elevator
- *  17 deg down (the smaller of up 23 / down 17), rudder 17 deg 44 min
- *  (perpendicular to the hinge line). */
+ *  surfaces, [0, 1] for throttle. */
 export const SURFACE_LIMITS: readonly (readonly [number, number])[] = [
-  [-0.2618, 0.2618],   // aileron, 15 deg
-  [-0.2967, 0.2967],   // elevator, 17 deg
-  [-0.3095, 0.3095],   // rudder, 17 deg 44 min
+  [-AILERON_UP_RAD, AILERON_DOWN_RAD],
+  [-ELEVATOR_DOWN_RAD, ELEVATOR_UP_RAD],
+  [-RUDDER_LIMIT_RAD, RUDDER_LIMIT_RAD],
   [0.0, 1.0],
 ];
 
 /** Slew rate: rad/s for surfaces, full range per second for throttle. */
 export const SURFACE_SLEW_RATE = 6.0;
+
+/** Map throttle knob input [0, 1] to engine throttle [0.1, 1.0]. */
+export function engineThrottleFromInput(input: number): number {
+  const clamped = Math.max(0.0, Math.min(1.0, input));
+  return THROTTLE_IDLE_CALIBRATION
+    + (1.0 - THROTTLE_IDLE_CALIBRATION) * clamped;
+}
+
+/** Map normalized trim input [-1, 1] to C172S elevator trim tab radians. */
+export function trimTabDeflectionRad(normalized: number): number {
+  const clamped = Math.max(-1.0, Math.min(1.0, normalized));
+  return clamped >= 0.0
+    ? clamped * TRIM_TAB_UP_RAD
+    : clamped * TRIM_TAB_DOWN_RAD;
+}
+
+/** Map normalized control input ([-1, 1] signed or [0, 1] throttle) to physical C172S units. */
+export function surfaceDeflectionRad(channel: number, normalized: number): number {
+  const [low, high] = SURFACE_LIMITS[channel] ?? [-1.0, 1.0];
+  if (channel === THROTTLE) {
+    return Math.max(0.0, Math.min(1.0, normalized));
+  }
+  const clamped = Math.max(-1.0, Math.min(1.0, normalized));
+  return clamped >= 0.0 ? clamped * high : -clamped * low;
+}
 
 /** Physical surface positions. Owned by the airframe, updated per tick. */
 export class SurfacesState {

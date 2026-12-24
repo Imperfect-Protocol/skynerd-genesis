@@ -1,9 +1,9 @@
 /**
  * Unit quaternion for attitude. Ported 1:1 from `skynerd/vec.py`.
  *
- * Body convention: X forward, Y right, Z up. Positive rotation about +Y
- * pitches the nose DOWN (right-handed axes with Z up), positive about +Z
- * yaws the nose right (+X toward +Y), positive about +X rolls left. Control
+ * Body convention (right-handed FLU): X forward, Y left, Z up.
+ * X × Y = +Z. Positive rotation about +X is roll RIGHT (right wing down),
+ * about +Y is pitch DOWN, about +Z is yaw LEFT (CCW from above). Control
  * surfaces are defined in the learner-friendly convention (positive elevator
  * = nose up) and the physics layer translates.
  */

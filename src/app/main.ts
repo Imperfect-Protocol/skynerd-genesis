@@ -648,7 +648,8 @@ function drawSky(): void {
   const span = state.span;                    // metres across the canvas (zoom)
   const scale = W / span;
   const halfY = H / 2 / scale;
-  const sx = (y: number) => W / 2 + (y - cy) * scale;
+  // Right-handed FLU top-down projection: +X (forward) up, +Y (left) left.
+  const sx = (y: number) => W / 2 - (y - cy) * scale;
   const sy = (x: number) => H / 2 - (x - cx) * scale;
 
   // world grid, fixed to the ground

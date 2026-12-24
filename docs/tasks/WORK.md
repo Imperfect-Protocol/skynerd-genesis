@@ -110,7 +110,16 @@
 
 - **Who:** Antigravity (Gemini Helium)
 - **Started:** 2026-12-24
-- **Status:** Reverted
+- **Status:** Done
 - **Completed:** 2026-12-24
 - **Details:** [docs/tasks/tune-c172s-physics-and-controls.md](tune-c172s-physics-and-controls.md)
-- **Summary:** Reverted at user request (`aero.ts`, `surfaces.ts`, `player-pilot.ts`, `test/physics.test.ts`, `reference/c172-physics-frozen.json`, and `SYLLABUS.idleThrottle` in `school.ts`). Regenerated `weights/instructor-phase-ticks.json` and rebuilt `build:node` / `build:web`.
+- **Summary:** Reapplied C172S POH tuning: `aero.ts` (`mass = 1157 kg`, `alphaStall = 17°`, `clMax = 1.50`, `cd0 = 0.030`, `kInduced = 0.0545`, `thrustMax = 2450 N`, linear `engineThrottleFromInput` mapping `0.0 → 0.1` idle), `surfaces.ts` (asymmetric C172S deflection limits and normalized helpers), `school.ts` (`idleThrottle = 0.0`), `player-pilot.ts` (normalized trim `-1..0..1` mapped to full C172S trim tab `-19°..+22°`), `test/physics.test.ts`, `reference/c172-physics-frozen.json`, and `weights/instructor-phase-ticks.json`.
+
+## right-handed-flu-frame
+
+- **Who:** Antigravity (Gemini Helium)
+- **Started:** 2026-12-24
+- **Status:** Done
+- **Completed:** 2026-12-24
+- **Details:** [docs/tasks/right-handed-flu-frame.md](right-handed-flu-frame.md)
+- **Summary:** Standardized the simulation on right-handed FLU (`+X` forward, `+Y` left, `+Z` up, `X × Y = +Z`): swapped `left_wing`/`left_aileron` to `+Y` and `right_wing`/`right_aileron` to `-Y` in `aero.ts`, normalized `chordwise` before projecting `liftDir`, updated `RigidBody.bank` to `atan2(left.z, up.z)`, aligned top-down `sx(y)` in `main.ts`, updated `test/physics.test.ts` roll-moment sign assertions, and regenerated `reference/c172-physics-frozen.json` and `weights/instructor-phase-ticks.json`. Verified 50 mph right-yoke stall-spin produces `p < 0`, `bank < 0`, `r > 0` (CCW/left), `hdg > 0`, and `dY > 0` (falling left). All 212 checks through `brain-ux-monitor.test` pass; only pre-existing `brain-control-chart.test` AI tracking check fails pending retraining.

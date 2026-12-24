@@ -14,11 +14,11 @@
  * and residual lift remains. Asymmetric wing/aileron stall therefore
  * drops a wing and drives a spin without an instantaneous full loss.
  *
- * Sign conventions (body frame X forward, Y right, Z up):
+ * Sign conventions (right-handed FLU: X forward, Y left, Z up, X × Y = +Z):
  * - alpha (angle of attack) > 0: relative wind from below the nose.
- * - beta (sideslip) > 0: relative wind from the right.
- * - Positive rotation about +Y is nose DOWN; about +Z is nose RIGHT; about +X
- *   is roll LEFT.
+ * - beta (sideslip) > 0: relative wind from the right (air moving toward +Y left).
+ * - Positive rotation about +X is roll RIGHT (right wing down); about +Y is
+ *   nose DOWN; about +Z is yaw LEFT (CCW from above).
  * - Surface channels: [aileron, elevator, rudder, throttle], with
  *   learner-friendly signs: positive aileron = roll right, positive elevator
  *   = nose up, positive rudder = nose right, throttle in [0, 1].
@@ -26,13 +26,14 @@
 import { Vec3 } from "../core/vec.js";
 import { GustField, STILL_AIR, type GustSurface } from "./gusts.js";
 import type { PointForce } from "./physics-model.js";
+import { engineThrottleFromInput } from "./surfaces.js";
 
 export const RHO_SEA_LEVEL = 1.225;
 export const GRAVITY = new Vec3(0.0, 0.0, -9.81);
 
 /** Airframe constants. One instance per airframe design. */
 export class AeroTables {
-  readonly mass: number = 1111.0;             // kg — C172 MTOW
+  readonly mass: number = 1157.0;             // kg — C172S MTOW (2,550 lb)
   readonly wingArea: number = 16.17;          // m² — C172 gross wing (174 sq ft)
   readonly wingspan: number = 11.0;           // m — C172 (36 ft 1 in)
   /** C172 ailerons total 18.3 sq ft = 1.70 m²; one per wing panel. */
@@ -48,13 +49,12 @@ export class AeroTables {
 
   // Lift. CL is clipped to [clMin, clMax]; beyond the critical AoA the
   // lifting surface separates and loses its lift component.
-  // clMax 2.2 puts the 1 g stall at ~50 mph at this wing loading — the
-  // POH-style slow-speed end of the C172 envelope.
+  // clMax 1.50 puts the clean 1 g stall at ~53.7 kt (C172S POH: 53 KCAS / 48 KIAS).
   readonly cl0: number = 0.30;
   readonly clAlpha: number = 5.0;             // per rad
-  readonly alphaStall: number = 0.35;         // rad (~20 deg) at high ASI
+  readonly alphaStall: number = 0.2967;       // rad (~17 deg), clean NACA 2412
   readonly clMin: number = -1.0;
-  readonly clMax: number = 2.2;
+  readonly clMax: number = 1.50;
   /** Post-stall separation band: normal force falls over this AoA excess. */
   readonly stallLossRangeRad: number = 0.06;
   readonly wingStallMaxLoss: number = 1.0;
@@ -62,8 +62,8 @@ export class AeroTables {
   readonly aileronAoaEffectiveness: number = 0.35;
 
   // Drag: parasite + induced + alpha-dependent separation drag.
-  readonly cd0: number = 0.047;
-  readonly kInduced: number = 0.053;
+  readonly cd0: number = 0.030;               // clean C172 parasitic drag
+  readonly kInduced: number = 0.0545;         // Oswald e = 0.78
   readonly cdAlpha: number = 0.10;
   readonly cdStall: number = 0.65;
 
@@ -82,8 +82,8 @@ export class AeroTables {
   readonly cnBeta: number = 0.12;
   readonly cnR: number = 20.0;
 
-  // Propulsion: a fixed-pitch prop behind a Lycoming-class engine.
-  readonly thrustMax: number = 3000.0;
+  // Propulsion: a fixed-pitch prop behind a 180 hp Lycoming IO-360-L2A.
+  readonly thrustMax: number = 2450.0;        // N (~551 lbf static thrust)
   readonly propFalloffSpeed: number = 110.0;
   readonly propFloor: number = 0.30;
   // Thrust application point (body frame, metres, relative to CG).
@@ -122,7 +122,7 @@ export class AeroTables {
       {
         name: "left_wing", kind: "horizontal",
         area: this.wingArea * 0.5 - this.aileronArea,
-        position: [0.0, -wingPanelY, 0.0],
+        position: [0.0, wingPanelY, 0.0],
         cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0.0,
         control: "none", controlSign: 0.0,
         controlAlpha: 0.0, clControl: 0.0,
@@ -132,7 +132,7 @@ export class AeroTables {
       {
         name: "left_aileron", kind: "horizontal",
         area: this.aileronArea,
-        position: [0.0, -aileronY, 0.0],
+        position: [0.0, aileronY, 0.0],
         cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0.0,
         control: "aileron", controlSign: 1.0,
         controlAlpha: 0.0, clControl: 0.0,
@@ -142,7 +142,7 @@ export class AeroTables {
       {
         name: "right_wing", kind: "horizontal",
         area: this.wingArea * 0.5 - this.aileronArea,
-        position: [0.0, wingPanelY, 0.0],
+        position: [0.0, -wingPanelY, 0.0],
         cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0.0,
         control: "none", controlSign: 0.0,
         controlAlpha: 0.0, clControl: 0.0,
@@ -152,7 +152,7 @@ export class AeroTables {
       {
         name: "right_aileron", kind: "horizontal",
         area: this.aileronArea,
-        position: [0.0, aileronY, 0.0],
+        position: [0.0, -aileronY, 0.0],
         cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0.0,
         control: "aileron", controlSign: -1.0,
         controlAlpha: 0.0, clControl: 0.0,
@@ -291,7 +291,8 @@ export function evaluateAero(
   const speed = velocity.length();
   const throttle = servos.positions[3] ?? 0.0;
   const geFactor = 0.0;
-  const power = throttle * throttle * throttle;
+  // Knob fully out (0.0) calibrates to 0.1 engine idle internally.
+  const power = engineThrottleFromInput(throttle);
   const falloff = Math.max(tables.propFloor,
     1.0 - (speed / tables.propFalloffSpeed) ** 2);
   const thrust = power * tables.thrustMax * falloff;
@@ -413,7 +414,9 @@ export function evaluateAero(
       // force into the world vertical axis exactly like the airframe.
       const span = horizontal ? rightBody : upBody;
       const normal = horizontal ? upBody : rightBody;
-      const chordwise = u.sub(span.scale(u.dot(span)));
+      const rawChordwise = u.sub(span.scale(u.dot(span)));
+      const chordwise = rawChordwise.length() > 1e-9
+        ? rawChordwise.normalized() : new Vec3(1.0, 0.0, 0.0);
       let liftDir = normal.sub(chordwise.scale(normal.dot(chordwise)));
       liftDir = liftDir.length() > 1e-9 ? liftDir.normalized() : normal;
       if (horizontal) {

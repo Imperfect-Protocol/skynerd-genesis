@@ -12,7 +12,9 @@
  * Throttle stays where it is left. The machine still consumes commands
  * through its own sealed Aircraft.command path.
  */
-import { SURFACE_LIMITS } from "../physics/surfaces.js";
+import {
+  SURFACE_LIMITS, surfaceDeflectionRad, trimTabDeflectionRad,
+} from "../physics/surfaces.js";
 import type { Pilot, PilotSighting } from "./pilot-contracts.js";
 
 export class PlayerInput {
@@ -56,8 +58,14 @@ export const PLAYER_CONTROL_CODES: readonly string[] = [
 
 const SURFACE_RATE_RAD_S = 0.8;
 const THROTTLE_RATE_PER_S = 0.6;
-const TRIM_RATE_RAD_S = 0.05;
-const TRIM_LIMIT = 0.10;
+/** Normalized trim rate (-1..0..1 covering C172S trim tab -19°..0°..+22°). */
+const TRIM_RATE_PER_S = 0.25;
+const TRIM_LIMIT = 1.0;
+
+/** Scale full C172S trim tab deflection (-19°..+22°) into elevator bias. */
+function trimElevatorBias(normalizedTrim: number): number {
+  return trimTabDeflectionRad(normalizedTrim);
+}
 
 function approach(current: number, target: number, maxStep: number): number {
   const delta = target - current;
@@ -99,26 +107,29 @@ export class PlayerPilot implements Pilot {
     const dt = sighting.dt;
     const maxSurfaceStep = SURFACE_RATE_RAD_S * dt;
     const maxThrottleStep = THROTTLE_RATE_PER_S * dt;
-    const aileronLimit = SURFACE_LIMITS[0]![1];
-    const elevatorLimit = SURFACE_LIMITS[1]![1];
-    const rudderLimit = SURFACE_LIMITS[2]![1];
+    const [ailMin, ailMax] = SURFACE_LIMITS[0]!;
+    const [elevMin, elevMax] = SURFACE_LIMITS[1]!;
+    const [rudMin, rudMax] = SURFACE_LIMITS[2]!;
 
-    const aileronTarget = (this.input.right ? 1 : 0)
-      - (this.input.left ? 1 : 0);
+    const aileronDir = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
+    const aileronTarget = Math.max(ailMin, Math.min(ailMax,
+      surfaceDeflectionRad(0, aileronDir)));
     this.trimValue = Math.max(-TRIM_LIMIT, Math.min(TRIM_LIMIT,
       this.trimValue + ((this.input.trimPull ? 1 : 0)
-        - (this.input.trimPush ? 1 : 0)) * TRIM_RATE_RAD_S * dt));
-    const elevatorTarget = Math.max(-elevatorLimit, Math.min(elevatorLimit,
-      ((this.input.down ? 1 : 0) - (this.input.up ? 1 : 0)) * elevatorLimit
-      + this.trimValue));
-    const rudderTarget = (this.input.rudderRight ? 1 : 0)
+        - (this.input.trimPush ? 1 : 0)) * TRIM_RATE_PER_S * dt));
+    const elevatorDir = (this.input.down ? 1 : 0) - (this.input.up ? 1 : 0);
+    const elevatorTarget = Math.max(elevMin, Math.min(elevMax,
+      surfaceDeflectionRad(1, elevatorDir) + trimElevatorBias(this.trimValue)));
+    const rudderDir = (this.input.rudderRight ? 1 : 0)
       - (this.input.rudderLeft ? 1 : 0);
+    const rudderTarget = Math.max(rudMin, Math.min(rudMax,
+      surfaceDeflectionRad(2, rudderDir)));
 
-    this.levers[0] = approach(this.levers[0]!, aileronTarget * aileronLimit,
+    this.levers[0] = approach(this.levers[0]!, aileronTarget,
       maxSurfaceStep);
     this.levers[1] = approach(this.levers[1]!, elevatorTarget,
       maxSurfaceStep);
-    this.levers[2] = approach(this.levers[2]!, rudderTarget * rudderLimit,
+    this.levers[2] = approach(this.levers[2]!, rudderTarget,
       maxSurfaceStep);
     if (this.input.throttleUp) {
       this.levers[3] = approach(this.levers[3]!, 1.0, maxThrottleStep);
@@ -170,19 +181,16 @@ export class PlayerOverlay {
     const dt = sighting.dt;
     const surfaceStep = SURFACE_RATE_RAD_S * dt;
     const throttleStep = THROTTLE_RATE_PER_S * dt;
-    const aileronLimit = SURFACE_LIMITS[0]![1];
-    const elevatorLimit = SURFACE_LIMITS[1]![1];
-    const rudderLimit = SURFACE_LIMITS[2]![1];
+    const [ailMin, ailMax] = SURFACE_LIMITS[0]!;
+    const [elevMin, elevMax] = SURFACE_LIMITS[1]!;
+    const [rudMin, rudMax] = SURFACE_LIMITS[2]!;
     this.trimValue = Math.max(-TRIM_LIMIT, Math.min(TRIM_LIMIT,
       this.trimValue + ((this.input.trimPull ? 1 : 0)
-        - (this.input.trimPush ? 1 : 0)) * TRIM_RATE_RAD_S * dt));
+        - (this.input.trimPush ? 1 : 0)) * TRIM_RATE_PER_S * dt));
     const targets = [
-      ((this.input.right ? 1 : 0) - (this.input.left ? 1 : 0))
-        * aileronLimit,
-      ((this.input.down ? 1 : 0) - (this.input.up ? 1 : 0))
-        * elevatorLimit,
-      ((this.input.rudderRight ? 1 : 0) - (this.input.rudderLeft ? 1 : 0))
-        * rudderLimit,
+      surfaceDeflectionRad(0, (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0)),
+      surfaceDeflectionRad(1, (this.input.down ? 1 : 0) - (this.input.up ? 1 : 0)),
+      surfaceDeflectionRad(2, (this.input.rudderRight ? 1 : 0) - (this.input.rudderLeft ? 1 : 0)),
     ];
     for (let channel = 0; channel < 3; channel++) {
       this.offsets[channel] = approach(this.offsets[channel]!,
@@ -196,11 +204,11 @@ export class PlayerOverlay {
         this.offsets[3]! - throttleStep);
     }
     return Float64Array.of(
-      Math.max(-aileronLimit, Math.min(aileronLimit,
+      Math.max(ailMin, Math.min(ailMax,
         (base[0] ?? 0.0) + this.offsets[0]!)),
-      Math.max(-elevatorLimit, Math.min(elevatorLimit,
-        (base[1] ?? 0.0) + this.offsets[1]! + this.trimValue)),
-      Math.max(-rudderLimit, Math.min(rudderLimit,
+      Math.max(elevMin, Math.min(elevMax,
+        (base[1] ?? 0.0) + this.offsets[1]! + trimElevatorBias(this.trimValue))),
+      Math.max(rudMin, Math.min(rudMax,
         (base[2] ?? 0.0) + this.offsets[2]!)),
       Math.max(0.0, Math.min(1.0,
         (base[3] ?? 0.0) + this.offsets[3]!)),

@@ -315,7 +315,7 @@ export const SYLLABUS = {
   climbSpeedMps: 36.0,             // ~80 mph — what the 15° climb holds at full power
   exerciseStartMps: 80.0 / 2.23694,  // 80 mph — EVERY exercise start except takeoff
   cruiseThrottle: 0.8,               // 2300 RPM
-  idleThrottle: 0.1,
+  idleThrottle: 0.0,                 // knob fully out (engine calibrates to 0.1 idle)
 } as const;
 
 // numpy.random.default_rng(0) PCG64 state, frozen: the classroom's dice.

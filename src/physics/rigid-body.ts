@@ -77,13 +77,13 @@ export class RigidBody {
   }
 
   /**
-   * Bank (rad, positive = right wing down), independent of pitch: the
-   * atan2 form stays true while the deck pitch moves, where asin(right.z)
-   * would read a pitch change as a bank change.
+   * Bank (rad, positive = right wing down), independent of pitch.
+   * In right-handed FLU (X forward, Y left, Z up), the second body axis is
+   * `left`, so positive `left.z` means the left wing is up (right wing down).
    */
   get bank(): number {
-    const [, right, up] = this.bodyAxes;
-    return -Math.atan2(right.z, up.z);
+    const [, left, up] = this.bodyAxes;
+    return Math.atan2(left.z, up.z);
   }
 
   /** Current deterministic gust sample (still air when no gust field). */

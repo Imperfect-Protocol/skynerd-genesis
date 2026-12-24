@@ -2,9 +2,9 @@
 
 - **Who:** Antigravity (Gemini Helium)
 - **Started:** 2026-12-24
-- **Status:** Reverted
+- **Status:** Done
 - **Completed:** 2026-12-24
-- **Summary:** Reverted at user request (`aero.ts`, `surfaces.ts`, `player-pilot.ts`, `test/physics.test.ts`, `reference/c172-physics-frozen.json`, and `SYLLABUS.idleThrottle` in `school.ts`). Regenerated `weights/instructor-phase-ticks.json` and rebuilt `build:node` / `build:web`.
+- **Summary:** Reapplied C172S POH tuning across all 7 files (`aero.ts`, `surfaces.ts`, `player-pilot.ts`, `school.ts`, `test/physics.test.ts`, `reference/c172-physics-frozen.json`, and `weights/instructor-phase-ticks.json`).
 
 ## Goal
 
