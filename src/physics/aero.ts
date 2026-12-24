@@ -2,9 +2,11 @@
  * C172 lifting-surface aerodynamic model.
  *
  * Every aerodynamic load is derived from local air-relative velocity and the
- * orientation of the surface. There are no bank-angle thresholds or control
- * substitutions. Control deflection rotates the surface frame about its span
- * axis; lift and drag follow from that rotated frame and the local airflow.
+ * orientation/aerodynamic polar of the surface. There are no bank-angle
+ * thresholds or control substitutions. Ailerons/rudder are represented as
+ * deflected panels; the elevator is a hinged flap on the complete tail section,
+ * so its hinge deflection changes section circulation rather than rotating the
+ * entire horizontal-tail chord through the hinge angle.
  *
  * Body axes: right-handed FLU (X forward, Y left, Z up).
  */
@@ -185,9 +187,15 @@ export class AeroTables {
     const tailClAlpha = this.cmAlpha
       / ((this.tailLever / chord) * (this.tailplaneArea / this.wingArea));
     const tailAlphaZero = -this.cm0 / this.cmAlpha;
-    // Elevator input is a physical hinge deflection in radians. Its actual
-    // aerodynamic effect is calculated from the rotated surface frame; do not
-    // multiply the geometry by a coefficient-derived effectiveness factor.
+    // The elevator is a hinged flap on the horizontal-tail section, not an
+    // isolated panel whose entire chord rotates through the full hinge angle.
+    // Use the existing aircraft elevator derivative cmDe to obtain the flap
+    // lift increment per radian, referenced to the actual elevator force arm.
+    // Positive servo command is elevator-up in this FLU model and therefore
+    // produces negative (downward) tail lift.
+    const elevatorArm = this.tailLever + 0.15;
+    const elevatorClPerRad = this.cmDe * this.wingArea * chord
+      / (this.elevatorArea * elevatorArm);
     // The fin and rudder use the same section lift slope. Their actual
     // directional stability/control moments emerge from q, area, incidence,
     // and the physical tail lever arm rather than a separately injected Cn.
@@ -251,6 +259,7 @@ export class AeroTables {
         cl0: 0, clAlpha: tailClAlpha, alphaZero: tailAlphaZero,
         control: "elevator", controlSign: 1,
         controlEffectiveness: 1.0,
+        controlClPerRad: -elevatorClPerRad,
         cd0: 0.012, kInduced: this.kInduced * 0.3,
         cdAlpha: this.cdAlpha * 0.4,
       },
@@ -293,9 +302,12 @@ export interface LiftingSurfaceSpec {
   readonly clAlpha: number;
   readonly alphaZero: number;
   readonly control: "aileron" | "elevator" | "rudder" | "none";
-  /** Signed geometric rotation about the local span axis per radian input. */
+  /** Signed mapping from the servo channel into the control's physical deflection. */
   readonly controlSign: number;
+  /** Maps servo input to panel rotation or hinged-flap deflection, as appropriate. */
   readonly controlEffectiveness: number;
+  /** Incremental section CL per radian of hinge deflection (signed). */
+  readonly controlClPerRad?: number;
   readonly cd0: number;
   readonly kInduced: number;
   readonly cdAlpha: number;
@@ -309,8 +321,12 @@ export interface SurfaceAeroDiag {
   readonly name: string;
   /** Geometric angle between local chord and local airflow. */
   readonly alpha: number;
-  /** Angle relative to zero-lift incidence; used for CL and stall. */
+  /** Local-flow angle relative to the fixed surface zero-lift incidence. */
   readonly effectiveAlpha: number;
+  /** Parent-section incidence used for separation; flap hinge angle does not rotate it. */
+  readonly stallEffectiveAlpha: number;
+  /** Incremental section CL contributed by a hinged control surface. */
+  readonly controlDeltaCl: number;
   /** Actual geometric control deflection after mechanical stops. */
   readonly controlDeflection: number;
   readonly wingAlpha: number;
@@ -502,8 +518,17 @@ export function evaluateAero(
       : requestedDeflection;
 
     const span = vec(spec.spanDirection).normalized();
-    const chord = rotateAroundAxis(vec(spec.chordDirection), span, controlDeflection).normalized();
-    const normal = rotateAroundAxis(vec(spec.normalDirection), span, controlDeflection).normalized();
+    const isElevator = spec.control === "elevator";
+    // Aileron/rudder surfaces are represented as their own deflected panels.
+    // The elevator, however, is a flap on the complete horizontal-tail airfoil:
+    // its hinge angle changes section circulation, not the incidence of the
+    // entire tail chord. Keep the parent tail reference frame for local AoA.
+    const chord = isElevator
+      ? vec(spec.chordDirection).normalized()
+      : rotateAroundAxis(vec(spec.chordDirection), span, controlDeflection).normalized();
+    const normal = isElevator
+      ? vec(spec.normalDirection).normalized()
+      : rotateAroundAxis(vec(spec.normalDirection), span, controlDeflection).normalized();
     const flowDirection = localSpeed > 1e-9
       ? localV.scale(1.0 / localSpeed) : new Vec3(1.0, 0.0, 0.0);
     const inPlaneFlow = flowDirection.sub(span.scale(flowDirection.dot(span)));
@@ -514,10 +539,24 @@ export function evaluateAero(
     // Same angle-of-attack equation for horizontal and vertical surfaces.
     const alpha = localSpeed > 0.05
       ? Math.atan2(-chordwiseFlow.dot(normal), chordwiseFlow.dot(chord)) : 0.0;
-    // alphaZero is already the zero-lift incidence in the lift polar. Stall
-    // must use the same effective angle rather than raw geometric alpha.
+    // alphaZero is the zero-lift incidence of the fixed parent surface.
     const effectiveAlpha = alpha - spec.alphaZero;
-    const excess = Math.max(0.0, Math.abs(effectiveAlpha) - criticalAlpha);
+    // A hinged elevator changes the tail section's circulation. The calibrated
+    // flap increment is applied to CL; it is NOT misinterpreted as rotating the
+    // complete tail chord by the full mechanical hinge angle.
+    const controlDeltaCl = isElevator
+      ? (spec.controlClPerRad ?? 0.0) * controlDeflection
+      : 0.0;
+    // The hinge deflection changes circulation through the flap derivative
+    // above; it does not rotate the parent tail-section chord. Stall onset is
+    // therefore evaluated from the actual local airflow against the fixed
+    // parent tail-section orientation. Do not convert the flap CL increment
+    // back into an artificial whole-section AoA: that was making a large but
+    // mechanically valid pull-up command look like a 29-degree tail incidence.
+    // A nonlinear flap-separation polar would need section-specific wind-tunnel
+    // data; until then the parent-section stall polar remains the honest model.
+    const stallEffectiveAlpha = effectiveAlpha;
+    const excess = Math.max(0.0, Math.abs(stallEffectiveAlpha) - criticalAlpha);
     const stalled = localSpeed > 0.05 && excess > 0.0;
     const stallFraction = clamp(excess / tables.stallLossRangeRad, 0.0, 1.0);
     const liftLoss = tables.wingStallMaxLoss * stallFraction;
@@ -527,7 +566,7 @@ export function evaluateAero(
     let forceSurface = Vec3.zero();
     if (localSpeed > 0.05) {
       const clAttached = clamp(
-        spec.cl0 + spec.clAlpha * effectiveAlpha,
+        spec.cl0 + spec.clAlpha * effectiveAlpha + controlDeltaCl,
         tables.clMin, tables.clMax,
       );
       const cl = clAttached * (1.0 - liftLoss);
@@ -535,7 +574,7 @@ export function evaluateAero(
       const isWingPlanform = diagnosticNameIsWing(spec);
       let cd = spec.cd0
         + (isWingPlanform ? 0.0 : spec.kInduced * clAttached * clAttached)
-        + spec.cdAlpha * Math.abs(effectiveAlpha) + controlDrag;
+        + spec.cdAlpha * Math.abs(stallEffectiveAlpha) + controlDrag;
       if (stalled) cd += tables.cdStall * stallFraction;
 
       let liftDirection = normal.sub(chordwiseFlow.scale(normal.dot(chordwiseFlow)));
@@ -558,6 +597,8 @@ export function evaluateAero(
       name: diagnosticName,
       alpha,
       effectiveAlpha,
+      stallEffectiveAlpha,
+      controlDeltaCl,
       controlDeflection,
       wingAlpha: isWing ? alpha : 0.0,
       aileronAlpha: isAileron ? alpha : 0.0,
