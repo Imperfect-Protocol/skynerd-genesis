@@ -42,12 +42,16 @@ export class AeroTables {
    *  fin 11.24 sq ft = 1.04 m². */
   readonly tailplaneArea: number = 2.00;
   readonly elevatorArea: number = 1.35;
-  readonly finArea: number = 1.04;
+  readonly finArea: number = 1.73; // TODO: this should be split into fin+rudder
+  // TODO: readonly finArea: number = 1.04;
+  // TODO: readonly rudderArea: number = 0.69; 
+  // TODO: readonly veticalTailArea: number = 1.73;
   // Effective moments of inertia: angular momentum builds slowly enough
   // that a stall shows a wing drop before it can snap into a spin.
-  readonly inertiaX: number = 2200.0;         // kg m² (roll)
-  readonly inertiaY: number = 3000.0;         // kg m² (pitch)
-  readonly inertiaZ: number = 4200.0;         // kg m² (yaw)
+  readonly inertiaX: number = 2424.2;         // kg m² (roll)
+  readonly inertiaY: number = 2427.3;         // kg m² (pitch)
+  readonly inertiaZ: number = 4372.5;         // kg m² (yaw)
+  // TODO: readonly productOfInertia: number = -161.15 // kg m² (Product of inertia measures how asymmetrically an object's mass is distributed relative to two perpendicular axes, telling you whether spinning the object around one axis will cause it to wobble or twist toward another.)
 
   // Lift. CL is clipped to [clMin, clMax]; beyond the critical AoA the
   // lifting surface separates and loses its lift component.
@@ -297,7 +301,7 @@ export function evaluateAero(
 ): AeroEvaluation {
   const speed = velocity.length();
   const throttle = servos.positions[3] ?? 0.0;
-  const geFactor = 0.0;
+  const geFactor = 1.0;
   // Knob fully out (0.0) calibrates to 0.1 engine idle internally.
   const power = engineThrottleFromInput(throttle);
   const falloff = Math.max(tables.propFloor,

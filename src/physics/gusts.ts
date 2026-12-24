@@ -27,7 +27,7 @@ export type GustSurface = typeof GUST_SURFACES[number];
 
 /** C172 wind envelope used by every deterministic training condition. */
 export const KNOTS_TO_MPS = 0.514444;
-export const C172_MAX_WIND_KTS = 20;
+export const C172_MAX_WIND_KTS = 10;
 export const C172_MAX_GUST_KTS = 9;
 export const C172_MAX_WIND_MPS = C172_MAX_WIND_KTS * KNOTS_TO_MPS;
 export const C172_MAX_GUST_MPS = C172_MAX_GUST_KTS * KNOTS_TO_MPS;
