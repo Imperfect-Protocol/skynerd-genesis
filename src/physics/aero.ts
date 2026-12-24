@@ -281,7 +281,7 @@ function liftCoefficient(alpha: number, tables: AeroTables): number {
 /** Full lifting-surface evaluation: local AoA per surface, stall,
  *  force at each surface, and the resulting body moment. */
 export function evaluateAero(
-  velocity: Vec3, forward: Vec3, right: Vec3, up: Vec3,
+  velocity: Vec3, forward: Vec3, left: Vec3, up: Vec3,
   servos: SurfacePositions, tables: AeroTables,
   rho: number = RHO_SEA_LEVEL,
   _agl: number = Number.POSITIVE_INFINITY,
@@ -303,10 +303,10 @@ export function evaluateAero(
   const globalGust = gustField === null ? STILL_AIR : gustField.sample(time);
   const wind = globalGust.wind;
   const bodyVx = velocity.dot(forward);
-  const bodyVy = velocity.dot(right);
+  const bodyVy = velocity.dot(left);
   const bodyVz = velocity.dot(up);
   const vx = bodyVx - wind.dot(forward);
-  const vy = bodyVy - wind.dot(right);
+  const vy = bodyVy - wind.dot(left);
   const vz = bodyVz - wind.dot(up);
   const airspeed = Math.hypot(vx, vy, vz);
   const alphaBody = airspeed > 0.5 ? Math.atan2(-vz, Math.max(vx, 1e-6)) : 0.0;
@@ -330,12 +330,12 @@ export function evaluateAero(
     const [rx, ry, rz] = spec.position;
     // Sample the procedural air texture at this surface's world position.
     const surfaceWorld = bodyPosition
-      .add(forward.scale(rx)).add(right.scale(ry)).add(up.scale(rz));
+      .add(forward.scale(rx)).add(left.scale(ry)).add(up.scale(rz));
     const localAir = gustField === null
       ? { wind: Vec3.zero(), alphaBias: 0 }
       : gustField.localAir(surfaceWorld, time, spec.name);
     const localWindBodyX = localAir.wind.dot(forward);
-    const localWindBodyY = localAir.wind.dot(right);
+    const localWindBodyY = localAir.wind.dot(left);
     const localWindBodyZ = localAir.wind.dot(up);
     // Local air-relative velocity: CoM velocity + omega x r - local wind.
     const rot = spec.rotationScale;
@@ -408,14 +408,14 @@ export function evaluateAero(
       }
       lift = surfaceQ * spec.area * cl;
       const upBody = new Vec3(0.0, 0.0, 1.0);
-      const rightBody = new Vec3(0.0, 1.0, 0.0);
+      const leftBody = new Vec3(0.0, 1.0, 0.0);
       // A lifting surface's lift is perpendicular to its span and to the
       // chordwise airflow. Project the spanwise component out so the
       // force stays in the surface's own plane: X-Z for wings/tail,
       // X-Y for the vertical fin. Banking then tilts the fin's side
       // force into the world vertical axis exactly like the airframe.
-      const span = horizontal ? rightBody : upBody;
-      const normal = horizontal ? upBody : rightBody;
+      const span = horizontal ? leftBody : upBody;
+      const normal = horizontal ? upBody : leftBody;
       const rawChordwise = u.sub(span.scale(u.dot(span)));
       const chordwise = rawChordwise.length() > 1e-9
         ? rawChordwise.normalized() : new Vec3(1.0, 0.0, 0.0);
@@ -425,8 +425,10 @@ export function evaluateAero(
         forceSurface = forceSurface.add(liftDir.scale(lift));
         totalLift += lift;
       } else {
-        // Positive beta/rudder pushes the tail left (force -Y).
-        forceSurface = forceSurface.add(liftDir.scale(-lift));
+        // In right-handed FLU +Y is left: positive beta (wind from the
+        // right) or positive rudder (nose right) pushes the tail LEFT
+        // (force +Y), yawing the nose right into the relative wind.
+        forceSurface = forceSurface.add(liftDir.scale(lift));
         totalLift += Math.abs(lift) * 0.0;
       }
       drag = surfaceQ * spec.area * cd;
@@ -486,7 +488,7 @@ export function evaluateAero(
   momentBodyZ += tx * thrustBody.y - ty * thrustBody.x;
 
   const surfaceForceWorld = forward.scale(forceBodyX)
-    .add(right.scale(forceBodyY))
+    .add(left.scale(forceBodyY))
     .add(up.scale(forceBodyZ));
   const force = surfaceForceWorld;
 
@@ -506,12 +508,12 @@ export function evaluateAero(
 }
 
 /** World-frame aerodynamic + propulsion force. Returns force and diagnostics. */
-export function aeroForce(velocity: Vec3, forward: Vec3, right: Vec3, up: Vec3,
+export function aeroForce(velocity: Vec3, forward: Vec3, left: Vec3, up: Vec3,
                           servos: SurfacePositions, tables: AeroTables,
                           rho: number = RHO_SEA_LEVEL,
                           agl: number = Number.POSITIVE_INFINITY):
     { force: Vec3; diag: AeroDiag } {
-  const evaluated = evaluateAero(velocity, forward, right, up, servos,
+  const evaluated = evaluateAero(velocity, forward, left, up, servos,
     tables, rho, agl);
   return { force: evaluated.force, diag: evaluated.diag };
 }

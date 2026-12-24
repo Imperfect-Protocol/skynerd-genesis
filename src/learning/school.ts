@@ -416,11 +416,11 @@ export interface PhaseReadings {
   /** True deck-pitch rate, rad/s, positive nose up (independent of bank). */
   deckPitchRate: number;
   vsMps: number;
-  /** Heading change since this phase started, rad (positive = right turn). */
+  /** Heading change since this phase started, rad (positive = left turn in FLU). */
   turned: number;
-  /** The aircraft's heading (HSI), rad — 0 toward +x, +π/2 toward +y. */
+  /** Heading, rad CCW from +x toward +y (left) in right-handed FLU. */
   heading: number;
-  /** Heading rate, rad/s (positive = turning right). */
+  /** Heading rate, rad/s (positive = turning left in FLU). */
   headingRate: number;
   /** Ticks (10 ms) spent in this phase. */
   ticks: number;
@@ -606,7 +606,7 @@ export abstract class FlightElement {
    */
   pattern(r: PhaseReadings, cursor: PhaseCursor): ElementPattern {
     const headingBankTarget = (error: number): number =>
-      clamp(1.2 * error - 2.0 * r.headingRate, AILERON_LIMIT);
+      clamp(-1.2 * error + 2.0 * r.headingRate, AILERON_LIMIT);
     const bankTarget = this.law.headingTo !== undefined
       ? headingBankTarget(wrapPi(this.law.headingTo() - r.heading))
       : this.law.headingHold === true
@@ -728,7 +728,7 @@ export abstract class FlightElement {
     // The bank being held: the element's, or — in a heading-hold
     // roll-out — the bank that closes the remaining turn onto ±180°.
     const headingBankTarget = (error: number): number =>
-      clamp(1.2 * error - 2.0 * r.headingRate, AILERON_LIMIT);
+      clamp(-1.2 * error + 2.0 * r.headingRate, AILERON_LIMIT);
     const bankTarget = this.law.headingTo !== undefined
       ? headingBankTarget(wrapPi(this.law.headingTo() - r.heading))
       : this.law.headingHold === true
@@ -752,19 +752,22 @@ export abstract class FlightElement {
       // huge aileron, so the plain bank-hold flies the roll there.
       const bankGain = this.law.levelHold === true ? 1.2 : 0.8;
       const rateGain = this.law.levelHold === true ? 0.4 : 0.9;
+      // Right-handed FLU: p > 0 and positive aileron both roll RIGHT, so
+      // roll-rate feedback is negative damping (rateP above target demands
+      // left aileron).
       if (r.airspeed < 20.0 || Math.abs(r.alpha) > 0.25) {
-        aileron = bankGain * (bankTarget - r.bank) + rateGain * r.rateP;
+        aileron = bankGain * (bankTarget - r.bank) - rateGain * r.rateP;
       } else {
         const qDyn = 0.5 * RHO_SEA_LEVEL * r.airspeed * r.airspeed;
         const kx = qDyn * SCHOOL_TABLES.wingArea * SCHOOL_TABLES.wingspan
           * SCHOOL_TABLES.wingspan * SCHOOL_TABLES.clP
           / (2.0 * r.airspeed * SCHOOL_TABLES.inertiaX) + 0.05;
         const requiredP = r.headingRate * Math.sin(r.pitch);  // ψ̇·sin(pitch)
-        const rollFF = -requiredP * SCHOOL_TABLES.inertiaX * kx
+        const rollFF = requiredP * SCHOOL_TABLES.inertiaX * kx
           / (qDyn * SCHOOL_TABLES.wingArea * SCHOOL_TABLES.wingspan
              * SCHOOL_TABLES.clDa);
         aileron = bankGain * (bankTarget - r.bank)
-          + rateGain * (r.rateP - requiredP) + rollFF;
+          - rateGain * (r.rateP - requiredP) + rollFF;
       }
     }
     // Near or past the critical AoA, ailerons are neutral unless this
@@ -863,11 +866,13 @@ export abstract class FlightElement {
       rudder = this.law.bankTarget === undefined ? 0.0
         : -Math.sign(this.law.bankTarget) * 0.05;
     } else if (this.law.rudder === "antiSpin") {
-      rudder = clamp(-0.5 * r.rateR,
+      // Right-handed FLU: r > 0 is a LEFT spin, so anti-spin is RIGHT
+      // rudder (positive command) for a positive rateR.
+      rudder = clamp(0.5 * r.rateR,
         this.law.allowStall === true ? 0.20 : RUDDER_LIMIT);
     } else if (this.law.levelHold === true && this.law.rudder === 0.0) {
       // Turn coordinator zero: gently damp residual yaw in the level hold.
-      rudder = clamp(-1.2 * r.rateR, 0.28);
+      rudder = clamp(1.2 * r.rateR, 0.28);
     } else if (this.law.rudder === "proSpin") {
       // Full rudder WITH the spin's rotation: left spin = left rudder,
       // right spin = right rudder.
@@ -905,7 +910,8 @@ export class PhaseCursor {
   pitchIntegral = 0.0;   // residual only — the stick feedforward carries the trim
   /** One-way latch: a pitch-capture element has handed off to normal hold. */
   captureDone = false;
-  /** Turn direction while a heading-hold roll-out is flying (+1 right, −1 left). */
+  /** Turn direction while a heading-hold roll-out is flying (+1 left, −1 right,
+   *  matching right-handed CCW heading). */
   turnDirection = 1;
   private lastHeading = 0.0;
   /** Consecutive level-flight ticks in the current phase. */
@@ -992,9 +998,9 @@ export class PhaseCursor {
     const alpha = speed > 0.5 ? Math.atan2(-vUp, Math.max(vFwd, 1e-6)) : 0.0;
     const heading = Math.atan2(forward.y, forward.x);
     // Actual heading rate from the body rotation: df/dt = omega x forward.
-    const [, right, upBody] = body.bodyAxes;
+    const [, left, upBody] = body.bodyAxes;
     const omega = forward.scale(body.rateP)
-      .add(right.scale(body.rateQ)).add(upBody.scale(body.rateR));
+      .add(left.scale(body.rateQ)).add(upBody.scale(body.rateR));
     const df = omega.cross(forward);
     const horizontal2 = forward.x * forward.x + forward.y * forward.y;
     const turnRate = horizontal2 > 1e-6
@@ -1002,8 +1008,9 @@ export class PhaseCursor {
       : 0.0;
     const deckPitchRate = df.z / Math.max(0.2, Math.sqrt(Math.max(
       0.0, 1.0 - forward.z * forward.z)));
+    // Turn coordinator reads positive for a right turn; FLU rateR > 0 is left.
     const turnCoordinator = Math.max(-1.0, Math.min(1.0,
-      (body.rateR / Math.max(0.2, Math.cos(body.deckPitch)))
+      (-body.rateR / Math.max(0.2, Math.cos(body.deckPitch)))
       / (3.0 * Math.PI / 60.0)));
     return {
       airspeed: speed,
@@ -1894,7 +1901,8 @@ export class DropWingElement extends FlightElement {
   }
 
   done(r: PhaseReadings): boolean {
-    return this.spinSign * r.rateR >= 0.6 || r.ticks >= 400;
+    // spinSign −1 = left spin (rateR > 0 in right-handed FLU).
+    return -this.spinSign * r.rateR >= 0.6 || r.ticks >= 400;
   }
 }
 

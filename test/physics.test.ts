@@ -88,13 +88,13 @@ section("lifting-surface stall and deterministic procedural gusts");
 {
   const tables = new AeroTables();
   const forward = new Vec3(1, 0, 0);
-  const right = new Vec3(0, 1, 0);
+  const leftAxis = new Vec3(0, 1, 0);
   const up = new Vec3(0, 0, 1);
   const speed = 24.0;
   const alpha = 0.36;
   const velocity = new Vec3(speed * Math.cos(alpha), 0.0,
     -speed * Math.sin(alpha));
-  const evaluation = evaluateAero(velocity, forward, right, up,
+  const evaluation = evaluateAero(velocity, forward, leftAxis, up,
     { positions: [0.35, 0.1, 0.0, 0.1] }, tables);
   const leftWing = evaluation.diag.surfaces.find((s) => s.name === "left_wing")!;
   const left = evaluation.diag.surfaces.find((s) => s.name === "left_aileron")!;
@@ -119,7 +119,7 @@ section("lifting-surface stall and deterministic procedural gusts");
       const speedR = 36.0;
       const e = evaluateAero(
         new Vec3(speedR * Math.cos(alphaR), 0.0, -speedR * Math.sin(alphaR)),
-        forward, right, up, { positions: [-0.2618, 0.0, 0.0, 0.5] }, tables);
+        forward, leftAxis, up, { positions: [-0.2618, 0.0, 0.0, 0.5] }, tables);
       const leftA = e.diag.surfaces.find((s) => s.name === "left_aileron")!;
       const rightA = e.diag.surfaces.find((s) => s.name === "right_aileron")!;
       return rightA.stalled && rightA.lift === 0.0
@@ -129,7 +129,7 @@ section("lifting-surface stall and deterministic procedural gusts");
     (() => {
       const at = (a: number) => evaluateAero(
         new Vec3(speed * Math.cos(a), 0.0, -speed * Math.sin(a)),
-        forward, right, up, { positions: [0.0, 0.1, 0.0, 0.1] }, tables);
+        forward, leftAxis, up, { positions: [0.0, 0.1, 0.0, 0.1] }, tables);
       const below = at(0.2).diag.surfaces.find((s) => s.name === "left_aileron")!;
       const above = at(0.36).diag.surfaces.find((s) => s.name === "left_aileron")!;
       return below.lift > 0.0 && above.lift === 0.0
@@ -138,11 +138,11 @@ section("lifting-surface stall and deterministic procedural gusts");
   check("stall is determined by local airflow AoA (no hidden latch)",
     (() => {
       const servos = { positions: [0.35, 0.1, 0.0, 0.1] };
-      const stalledEval = evaluateAero(velocity, forward, right, up, servos, tables,
+      const stalledEval = evaluateAero(velocity, forward, leftAxis, up, servos, tables,
         1.225, 1000, [0, 0, 0], null, Vec3.zero(), 0);
       const leftStalled = stalledEval.diag.surfaces.find((s) => s.name === "left_aileron")!;
       const recovered = evaluateAero(new Vec3(speed, 0.0, 0.0),
-        forward, right, up, { positions: [0.0, 0.1, 0.0, 0.1] },
+        forward, leftAxis, up, { positions: [0.0, 0.1, 0.0, 0.1] },
         tables, 1.225, 1000, [0, 0, 0], null, Vec3.zero(), 0);
       const leftRecovered = recovered.diag.surfaces.find((s) => s.name === "left_aileron")!;
       return leftStalled.stalled && leftStalled.lift === 0.0
@@ -155,7 +155,7 @@ section("lifting-surface stall and deterministic procedural gusts");
       const speedNear = 24.0;
       const e = evaluateAero(
         new Vec3(speedNear * Math.cos(alphaNear), 0.0, -speedNear * Math.sin(alphaNear)),
-        forward, right, up, { positions: [0.35, 0.0, 0.0, 0.5] }, tables);
+        forward, leftAxis, up, { positions: [0.35, 0.0, 0.0, 0.5] }, tables);
       const leftA = e.diag.surfaces.find((s) => s.name === "left_aileron")!;
       const rightA = e.diag.surfaces.find((s) => s.name === "right_aileron")!;
       const leftWingS = e.diag.surfaces.find((s) => s.name === "left_wing")!;
@@ -170,12 +170,12 @@ section("lifting-surface stall and deterministic procedural gusts");
   // Vertical stabiliser: yaw torque raises its local AoA even wings-level,
   // and in a steep bank its side force has a real world-vertical component.
   const yawRate = 1.2;
-  const levelYaw = evaluateAero(new Vec3(36, 0, 0), forward, right, up,
+  const levelYaw = evaluateAero(new Vec3(36, 0, 0), forward, leftAxis, up,
     { positions: [0, 0, 0, 0.6] }, tables, 1.225, 1000,
     [0, 0, yawRate], null, Vec3.zero(), 0);
   const levelFin = levelYaw.diag.surfaces
     .find((s) => s.name === "vertical_stabilizer")!;
-  const noYawFin = evaluateAero(new Vec3(36, 0, 0), forward, right, up,
+  const noYawFin = evaluateAero(new Vec3(36, 0, 0), forward, leftAxis, up,
     { positions: [0, 0, 0, 0.6] }, tables, 1.225, 1000,
     [0, 0, 0], null, Vec3.zero(), 0).diag.surfaces
     .find((s) => s.name === "vertical_stabilizer")!;
@@ -184,22 +184,23 @@ section("lifting-surface stall and deterministic procedural gusts");
     && !noYawFin.stalled);
   const bank = 60 * Math.PI / 180;
   const bankForward = new Vec3(1, 0, 0);
-  const bankRight = new Vec3(0, Math.cos(bank), -Math.sin(bank));
-  const bankUp = new Vec3(0, Math.sin(bank), Math.cos(bank));
+  // Positive right bank in FLU: the +Y (left) axis tips UP.
+  const bankLeft = new Vec3(0, Math.cos(bank), Math.sin(bank));
+  const bankUp = new Vec3(0, -Math.sin(bank), Math.cos(bank));
   const bankedYaw = evaluateAero(new Vec3(36, 0, 0), bankForward,
-    bankRight, bankUp, { positions: [0, 0, 0, 0.6] }, tables, 1.225, 1000,
+    bankLeft, bankUp, { positions: [0, 0, 0, 0.6] }, tables, 1.225, 1000,
     [0, 0, 0.35], null, Vec3.zero(), 0);
   const bankedFin = bankedYaw.diag.surfaces
     .find((s) => s.name === "vertical_stabilizer")!;
-  const levelBankFin = evaluateAero(new Vec3(36, 0, 0), forward, right, up,
+  const levelBankFin = evaluateAero(new Vec3(36, 0, 0), forward, leftAxis, up,
     { positions: [0, 0, 0, 0.6] }, tables, 1.225, 1000,
     [0, 0, 0.35], null, Vec3.zero(), 0).diag.surfaces
     .find((s) => s.name === "vertical_stabilizer")!;
   check("banked vertical stabiliser lift tilts into the vertical axis",
     Math.abs(bankedFin.lift) > 1
     && Math.abs(bankedFin.forceBody.y) > 1
-    && Math.abs(bankRight.z * bankedFin.forceBody.y) > 1
-    && Math.abs(right.z * levelBankFin.forceBody.y) < 1e-9);
+    && Math.abs(bankLeft.z * bankedFin.forceBody.y) > 1
+    && Math.abs(leftAxis.z * levelBankFin.forceBody.y) < 1e-9);
 
   const gustA = new GustField(77);
   const gustB = new GustField(77);

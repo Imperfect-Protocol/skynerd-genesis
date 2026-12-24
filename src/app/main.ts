@@ -609,9 +609,10 @@ function drawDroneTriangle(ctx: CanvasRenderingContext2D, px: number, py: number
                            heading: number, size: number, fill: string): void {
   ctx.save();
   ctx.translate(px, py);
-  // From-sky top view: heading 0 (+X, north) points UP, so the triangle
-  // (drawn pointing screen-right) rotates by heading − 90°.
-  ctx.rotate(heading - Math.PI / 2);
+  // Right-handed FLU top view: +X (north) points UP, +Y (left/west) points
+  // LEFT. Heading is CCW, so the triangle (drawn pointing screen-right)
+  // rotates by −heading − 90° (Canvas positive rotation is clockwise).
+  ctx.rotate(-heading - Math.PI / 2);
   ctx.fillStyle = fill;
   ctx.beginPath();
   ctx.moveTo(size * 1.6, 0);
@@ -636,7 +637,7 @@ function drawSky(): void {
     return;
   }
   // follow camera: the selected aircraft stays centred. FROM-SKY top view:
-  // north (+X) points up the screen, east (+Y) points right.
+  // north (+X) points up the screen, +Y (left/west) points left.
   // While tracking, the camera rides the action; once a two-finger drag
   // pans the view, it stays where you put it until the view is reset.
   if (state.camera.tracking && focus !== null) {
@@ -1532,7 +1533,7 @@ els.sky.addEventListener("click", (event) => {
   let bestDist = 16;                       // pick radius, px
   for (const entry of world.aircraft) {
     const p = entry.aircraft.body.position;
-    const sxp = W / 2 + (p.y - cy) * scale;
+    const sxp = W / 2 - (p.y - cy) * scale;
     const syp = H / 2 - (p.x - cx) * scale;
     const d = Math.hypot(sxp - px, syp - py);
     if (d < bestDist) {
@@ -1558,7 +1559,7 @@ els.sky.addEventListener("wheel", (event) => {
   const scale = els.sky.clientWidth / state.span;    // px per metre
   state.camera.tracking = false;
   state.camera.x -= event.deltaY / scale;
-  state.camera.y += event.deltaX / scale;
+  state.camera.y -= event.deltaX / scale;
 }, { passive: false });
 els.zoomIn.addEventListener("click", () => {
   state.span = Math.max(60.0, state.span / 1.3);

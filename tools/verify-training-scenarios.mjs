@@ -105,8 +105,8 @@ function verifyRun(lessonName, label, twin, lesson) {
       trace.record(index, cursor.readings(twin.aircraft.body));
     }
     const body = twin.aircraft.body;
-    const [forward, right, up] = body.bodyAxes;
-    const diag = evaluateAero(body.velocity, forward, right, up,
+    const [forward, left, up] = body.bodyAxes;
+    const diag = evaluateAero(body.velocity, forward, left, up,
       { positions: twin.aircraft.surfacePositions }, body.tables,
       1.225, 1000, [body.rateP, body.rateQ, body.rateR],
       body.gusts, body.position, body.simulationTime,

@@ -2,7 +2,8 @@
  * 6-DOF rigid body flight at a fixed tick.
  *
  * State: position, velocity (world frame, +Z up), attitude (quaternion,
- * body X forward / Y right / Z up), and body angular rates (p, q, r).
+ * right-handed body X forward / Y left / Z up), and body angular rates
+ * (p > 0 roll right, q > 0 pitch down, r > 0 yaw left).
  *
  * Integration at each fixed dt:
  * 1. Evaluate each lifting surface at its own local airflow velocity
@@ -113,18 +114,18 @@ export class RigidBody {
       throw new Error("dt must be positive");
     }
     const tables = this.tables;
-    const [forward, right, up] = this.bodyAxes;
+    const [forward, left, up] = this.bodyAxes;
     const rates: [number, number, number] =
       [this.rateP, this.rateQ, this.rateR];
     const { force, moment, pointForces, diag } = evaluateAero(
-      this.velocity, forward, right, up, servos, tables, rho, agl,
+      this.velocity, forward, left, up, servos, tables, rho, agl,
       rates, this.gusts, this.position, this.simulationTime);
     this.lastDiag = diag;
 
     if (this.physicsModel === "distributed-points") {
       // Distributed model (experimental): integrate per-point linear momentum buffers.
       const gravityBody = new Vec3(
-        gravity.dot(forward), gravity.dot(right), gravity.dot(up));
+        gravity.dot(forward), gravity.dot(left), gravity.dot(up));
       const integrated = integratePhysicsModel(
         this.physicsModel,
         {
@@ -132,7 +133,7 @@ export class RigidBody {
           inertia: [tables.inertiaX, tables.inertiaY, tables.inertiaZ],
           velocity: new Vec3(
             this.velocity.dot(forward),
-            this.velocity.dot(right),
+            this.velocity.dot(left),
             this.velocity.dot(up)),
           angularMomentum: this.angularMomentum,
           rateP: this.rateP, rateQ: this.rateQ, rateR: this.rateR,
@@ -144,7 +145,7 @@ export class RigidBody {
       );
       // Convert integrated body-frame velocity back to world frame.
       const vBody = integrated.velocity;
-      this.velocity = forward.scale(vBody.x).add(right.scale(vBody.y)).add(up.scale(vBody.z));
+      this.velocity = forward.scale(vBody.x).add(left.scale(vBody.y)).add(up.scale(vBody.z));
       this.angularMomentum = integrated.angularMomentum;
       this.rateP = integrated.rateP;
       this.rateQ = integrated.rateQ;

@@ -132,3 +132,12 @@
 - **Completed:** 2026-12-24
 - **Details:** [docs/tasks/tune-c172-drag-cow.md](tune-c172-drag-cow.md)
 - **Summary:** Raised whole-airframe C172 drag and steepened fixed-pitch prop falloff in `src/physics/aero.ts` (`cd0 = 0.045`, `cdAlpha = 0.12`, `thrustMax = 2600 N`, `propFalloffSpeed = 88 m/s`, `propFloor = 0.25`). Peak climb $V_y$ now lands at `80–85 mph` (`531 fpm`), full-throttle level top speed caps at `~121 mph`, and 140 mph hits `-705 fpm`. Regenerated `reference/c172-physics-frozen.json` (6/6 bit-exact) and `weights/instructor-phase-ticks.json` (`9` lessons now complete cleanly including `level_cruise`, `climb_to_5000`, `descend_to_1000`, `stall_recovery`, and `spin_recovery_left`).
+
+## complete-right-handed-flu
+
+- **Who:** Nexus Auto (opencode)
+- **Started:** 2026-12-24
+- **Status:** Done
+- **Completed:** 2026-12-24
+- **Details:** [docs/tasks/complete-right-handed-flu.md](complete-right-handed-flu.md)
+- **Summary:** Finished the right-handed FLU migration (+X forward, +Y left, +Z up) across physics, cockpit/GPU camera, HUD, instruments, flight-school control laws, guardian, mission/plan headings, adapters, tests, and fixtures. Flipped the vertical-fin side force in `src/physics/aero.ts` (fixing rudder direction and weathercock stability), corrected the cockpit's screen-right axis and compass/pitch-ladder/heading-tape orientation, aligned heading/bank/rate signs in `school.ts`, `instruments.ts`, `simulator-adapter.ts`, `guardian.ts`, `plan-executor.ts`, and `main.ts`, and renamed the second axis `left` throughout. Regenerated `reference/c172-physics-frozen.json` and `weights/instructor-phase-ticks.json`. Right rudder now turns right, right yoke banks right, elevator pulls nose up, and a 60° bank elevator pull stays smooth (p/q/r ≤ 46°/s, no all-surface stall spin). Builds pass; `node tools/test-run.mjs` reaches 212/213 checks with only the pre-existing `brain-control-chart.test` AI tracking failure.

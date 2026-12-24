@@ -124,7 +124,7 @@ export class Aircraft {
     return this.body.position.z;
   }
 
-  /** Heading, rad from north (+X), turning right positive. */
+  /** Heading, rad CCW from north (+X) toward +Y (left) in FLU. */
   get heading(): number {
     const [forward] = this.body.bodyAxes;
     return Math.atan2(forward.y, forward.x);

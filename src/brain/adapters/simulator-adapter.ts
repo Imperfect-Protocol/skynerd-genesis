@@ -134,11 +134,11 @@ export function observeAircraft(aircraft: Aircraft, world: World,
                                 options: SensorFrameOptions = {}):
   SensorFrame {
   const body = aircraft.body;
-  const [forward, right, up] = body.bodyAxes;
+  const [forward, left, up] = body.bodyAxes;
   const speed = body.velocity.length();
   const agl = body.position.z
     - world.terrainHeight(body.position.x, body.position.y);
-  const evaluated = evaluateAero(body.velocity, forward, right, up,
+  const evaluated = evaluateAero(body.velocity, forward, left, up,
     { positions: aircraft.surfacePositions }, body.tables, world.rho, agl,
     [body.rateP, body.rateQ, body.rateR], body.gusts, body.position,
     body.simulationTime);
@@ -151,9 +151,10 @@ export function observeAircraft(aircraft: Aircraft, world: World,
   const heading = Math.atan2(forward.y, forward.x);
   const groundTrack = speed > 1e-6
     ? Math.atan2(body.velocity.y, body.velocity.x) : heading;
-  // Body yaw rate about the aircraft's vertical axis: positive = nose
-  // right / spin right, negative = left (holds through an inverted spin).
-  const turnNumerator = body.rateR;
+  // Turn coordinator reads positive for a RIGHT turn/spin. In right-handed
+  // FLU, body yaw rate r > 0 is a LEFT turn, so negate it here (the raw
+  // `yawRate` sensor stays right-handed) — holds through an inverted spin.
+  const turnNumerator = -body.rateR;
   const turnCoordinator = Math.max(-1.0, Math.min(1.0,
     (turnNumerator / Math.max(0.2, Math.cos(body.deckPitch)))
     / (3.0 * Math.PI / 60.0)));

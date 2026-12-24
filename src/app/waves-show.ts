@@ -424,8 +424,9 @@ export class WavesShow {
       // THE PAIR SEAT: both drones ON the runway — the lane split into
       // two halves, each seat at the centre of its own half, both at
       // the same threshold (the launch interval is the trail).
+      // Right-handed FLU: +Y is left, so the left seat (−1) lies at +Y.
       const position = new Vec3(LAUNCH_X,
-        flankSign * RUNWAY.half * PAIR_SEAT_Y, SYLLABUS.runwayM);
+        -flankSign * RUNWAY.half * PAIR_SEAT_Y, SYLLABUS.runwayM);
       const flight = new MissionFlight(pilot, this.instruments, pair, {
         flankSign,
         startPosition: position,

@@ -174,9 +174,10 @@ function cameraOf(s: DroneView, W: number, H: number): Camera {
   const st = Math.sin(s.pitch);
   const cb = Math.cos(s.bank);
   const sb = Math.sin(s.bank);
-  // the levelled axes, then the roll about the forward axis (positive
-  // bank = right wing down: the right axis tips below the horizon)
-  const rl = { x: -sh, y: ch, z: 0.0 };
+  // Right-handed FLU: +X forward, +Y left, +Z up. Screen-right is -Y
+  // (world right), so at heading 0 the levelled right axis is (0, -1, 0).
+  // Positive bank = right wing down: the right axis tips below the horizon.
+  const rl = { x: sh, y: -ch, z: 0.0 };
   const ul = { x: -st * ch, y: -st * sh, z: ct };
   return {
     px: s.x, py: s.y, pz: s.z,
@@ -1520,8 +1521,8 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   const horizon = (elev: number, spread: number):
       [number, number, number, number] | null => {
     const ce = Math.cos(elev);
-    const azL = heading - spread;
-    const azR = heading + spread;
+    const azL = heading + spread;   // CCW (+heading) is left in FLU
+    const azR = heading - spread;
     const pl = projectDir(cam, ce * Math.cos(azL), ce * Math.sin(azL), Math.sin(elev));
     const pr = projectDir(cam, ce * Math.cos(azR), ce * Math.sin(azR), Math.sin(elev));
     if (pl === null || pr === null) {
@@ -1681,7 +1682,9 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   // --- MFD-style HUD: tapes over the world --------------------------------
   // ASI ladder on the left edge, ALT ladder on the right edge with the
   // VSI segment beside it, HDG tape across the top.
-  drawHeadingTape(ctx, W, heading);
+  // The compass tape reads clockwise from north (+X); body heading is the
+  // right-handed CCW angle toward +Y (left/west).
+  drawHeadingTape(ctx, W, -heading);
   drawSpeedTape(ctx, W, H, mphOf(s.speed));
   drawAltTape(ctx, W, H, altFtOf(s.z), vsHundredsOf(s.vs));
 

@@ -471,9 +471,11 @@ export function comprehensivePlan(): readonly PlanLeg[] {
 /** Drone Attack sortie as a deterministic flank-mirrored plan. */
 export function droneAttackPlan(flankSign: number = -1.0): readonly PlanLeg[] {
   const flank = flankSign < 0 ? -1 : 1;
-  const splitHeading = flank * 45 * DEG;
-  const attackHeading = -flank * 45 * DEG;
-  const rallyHeading = flank * 45 * DEG;
+  // Right-handed FLU heading is CCW toward +Y (left), so the left flank's
+  // headings carry the opposite sign to the old compass (clockwise) convention.
+  const splitHeading = -flank * 45 * DEG;
+  const attackHeading = flank * 45 * DEG;
+  const rallyHeading = -flank * 45 * DEG;
   const climbingTurn = flank < 0
     ? "climbing_turn_left_180" : "climbing_turn_right_180";
   const attackTurn = flank < 0

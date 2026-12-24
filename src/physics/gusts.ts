@@ -34,7 +34,7 @@ export const C172_MAX_GUST_MPS = C172_MAX_GUST_KTS * KNOTS_TO_MPS;
 
 export interface WindScenario {
   readonly name: string;
-  /** Steady air velocity in world axes, knots: [x forward, y right, z up]. */
+  /** Steady air velocity in world axes, knots: [x forward, y left, z up]. */
   readonly baseWindKts: readonly [number, number, number];
   /** Gust amplitude in knots (clamped to C172 max gust 9 kt). */
   readonly gustKts: number;
