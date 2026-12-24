@@ -188,6 +188,11 @@ import {
 import { PlayerOverlay, PlayerPilot } from "./player-pilot.js";
 import { AircraftController, controllerFor } from "./aircraft-controller.js";
 import { TRIM_SPEED, TRIM_COMMAND, springStickTowardNeutral } from "./flight.js";
+import {
+  DEMO_MAX_TICKS, INSTRUCTOR_IDLE_LIMIT_S, hasInstructorMoved,
+  getInstructorData, loadInstructorDataFromFile,
+  type InstructorDataFile,
+} from "./instructor-data.js";
 
 // Desire slots the school names in the will. After a lesson, waking that
 // desire means wanting that maneuver.
@@ -1784,17 +1789,16 @@ export class DescendingTurnElement extends FlightElement {
   }
 }
 
-/** STALL ENTRY: idle, yoke FULL AFT — pull it to the stop and hold it
- *  there until the wing gives up. Shown only. */
+/** STALL ENTRY: idle, yoke straight (aileron strictly neutral), pitch up
+ *  into the C172 stall-training attitude (~18° nose-up) until near stall.
+ *  Shown only. */
 export class StallEntryElement extends FlightElement {
   readonly name: ElementName = "stall entry";
   readonly stamp = false;
 
   constructor() {
-    // Idle and hold altitude: the nose rises as the wing slows until the
-    // critical AoA is reached at the stall speed (not an accelerated
-    // full-aft break at cruise speed).
-    super({ vsTarget: 0.0, bankTarget: 0.0, rudder: 0.0,
+    super({ pitchTarget: 18.0 * Math.PI / 180.0,
+            aileronOverride: 0.0, rudder: 0.0,
             throttle: SYLLABUS.idleThrottle, allowStall: true });
   }
 
@@ -1803,7 +1807,7 @@ export class StallEntryElement extends FlightElement {
   }
 }
 
-/** WAIT: hold it into the break. Shown only. */
+/** WAIT: hold it into the break with yoke straight. Shown only. */
 export class StallWaitElement extends FlightElement {
   readonly name: ElementName = "wait";
   readonly stamp = false;
@@ -1815,7 +1819,7 @@ export class StallWaitElement extends FlightElement {
       vsTarget: aftElevator === undefined ? 0.0 : undefined,
       elevatorOverride: aftElevator,
       aileronOverride: 0.0,
-      bankTarget: 0.0, rudder: 0.0,
+      rudder: 0.0,
       throttle: SYLLABUS.idleThrottle, allowStall: true,
     });
     this.alphaThreshold = alphaThreshold;
@@ -1872,7 +1876,9 @@ export class PushElement extends FlightElement {
   }
 }
 
-/** DROP WING: the spin entry's stalled, dropping wing. Shown only. */
+/** DROP WING: the spin entry's stalled, dropping wing. Yoke opposite the
+ *  spin (max right for left spin, max left for right spin), NO rudder.
+ *  Shown only. */
 export class DropWingElement extends FlightElement {
   readonly name: ElementName = "drop wing";
   readonly stamp = false;
@@ -1883,7 +1889,7 @@ export class DropWingElement extends FlightElement {
     // stalls and drops (left spin); a left yoke drops the right aileron.
     super({ aileronOverride: -spinSign * AILERON_LIMIT,
             elevatorOverride: 0.15, allowStall: true,
-            rudder: "proSpin", spinSign,
+            rudder: 0.0, spinSign,
             throttle: SYLLABUS.idleThrottle });
   }
 
@@ -1892,33 +1898,34 @@ export class DropWingElement extends FlightElement {
   }
 }
 
-/** SPIN: the developed, self-sustaining rotation. Shown only. */
+/** SPIN: hold until the spin develops and rotates 180°. Shown only. */
 export class SpinElement extends FlightElement {
   readonly name: ElementName = "spin";
   readonly stamp = false;
 
   constructor(private readonly spinSign: number = -1.0) {
-    super({ aileronOverride: -spinSign * 0.2, elevatorOverride: 0.15,
-            allowStall: true,
-            rudder: "proSpin", spinSign,
+    super({ aileronOverride: -spinSign * AILERON_LIMIT,
+            elevatorOverride: 0.15, allowStall: true,
+            rudder: 0.0, spinSign,
             throttle: SYLLABUS.idleThrottle });
   }
 
   done(r: PhaseReadings): boolean {
-    return r.ticks >= 200;
+    return Math.abs(r.turned) >= Math.PI || r.ticks >= 1200;
   }
 }
 
 /**
  * OPPOSITE RUDDER: full anti-spin rudder and HOLD it until the rotation
- * stops.
+ * stops. Yoke MUST stay strictly neutral (aileron 0, elevator 0).
  */
 export class OppositeRudderElement extends FlightElement {
   readonly name: ElementName = "opposite rudder";
   readonly stamp = true;
 
   constructor() {
-    super({ elevatorOverride: 0.0, rudder: "antiSpin",
+    super({ elevatorOverride: 0.0, aileronOverride: 0.0,
+            rudder: "antiSpin",
             throttle: SYLLABUS.idleThrottle });
   }
 
@@ -1931,30 +1938,27 @@ export class OppositeRudderElement extends FlightElement {
   }
 }
 
-/** DIVE: gently establish the recovery glide, wings level, until 70 mph. */
+/** DIVE: rotation stopped, nose going down — keep yoke and rudder neutral
+ *  at idle while airspeed builds to 70-80 mph before gently pulling up. */
 export class DiveElement extends FlightElement {
   readonly name: ElementName = "dive";
   readonly stamp = true;
 
   constructor() {
-    super({ pitchTarget: SYLLABUS.recoveryGlidePitch, gentlePitch: true,
-            glideSpeedMps: SYLLABUS.recoverySpeedMps,
-            bankTarget: 0.0, rudder: "antiSpin",
+    super({ elevatorOverride: 0.0, aileronOverride: 0.0,
+            rudder: 0.0,
             throttle: SYLLABUS.idleThrottle, allowStall: true });
   }
 
   readonly goals = [
-    GoalChecks.hold("glide down slowly at 70 mph, wings level",
-      (s) => Math.abs(s.bank) <= 0.2 && s.vsMps < -1.0),
-    GoalChecks.atPhaseEnd("glide down to 70 mph",
+    GoalChecks.hold("let the nose drop at idle, wings/yoke neutral",
+      (s) => s.vsMps < -1.0),
+    GoalChecks.atPhaseEnd("build speed to 70-80 mph",
       (s) => s.airspeed >= 0.95 * SYLLABUS.recoverySpeedMps),
   ];
 
   done(r: PhaseReadings): boolean {
-    return r.airspeed >= SYLLABUS.recoverySpeedMps
-      && r.airspeed <= SYLLABUS.recoverySpeedMps * 1.05
-      && Math.abs(r.pitch - SYLLABUS.recoveryGlidePitch) <= 0.05
-      && Math.abs(r.bank) <= 0.35 && r.alpha < 0.25;
+    return r.airspeed >= SYLLABUS.recoverySpeedMps;
   }
 }
 
@@ -2499,13 +2503,35 @@ export class FlightSchool {
   private readonly goalSpecs = new Map<string, LessonGoalSpec>();
 
   constructor(instruments: FlightInstruments, world?: World,
-              options: { readonly gustSeed?: number } = {}) {
+              options: {
+                readonly gustSeed?: number;
+                readonly instructorData?: InstructorDataFile | null;
+                readonly instructorPath?: string;
+              } = {}) {
     this.instruments = instruments;
     this.world = world ?? new World({ halfExtent: 800.0 });
     this.gustSeed = options.gustSeed ?? 0;
     this.defineCurriculum();
     for (const [name, lesson] of this.lessons) {
       lesson.gustSeed = deriveGustSeed(this.gustSeed, name);
+    }
+    const instructorData = options.instructorData !== undefined
+      ? options.instructorData
+      : options.instructorPath !== undefined
+        ? loadInstructorDataFromFile(options.instructorPath)
+        : getInstructorData();
+    if (instructorData !== null) {
+      this.loadInstructorData(instructorData);
+    }
+  }
+
+  /** Seed cached per-lesson `phaseTicks` from precomputed instructor data. */
+  loadInstructorData(data: InstructorDataFile): void {
+    for (const [name, record] of Object.entries(data.lessons)) {
+      const lesson = this.lessons.get(name);
+      if (lesson !== undefined && record.phaseTicks.length === lesson.phases.length) {
+        this.prepared.set(name, { phaseTicks: [...record.phaseTicks] });
+      }
     }
   }
 
@@ -2897,7 +2923,19 @@ export class FlightSchool {
     }
     const flight = new DemoFlight(this, lesson, new ServoPolicy());
     const phaseTicks = lesson.phases.map(() => 0);
-    while (flight.step()) {
+    const idleLimitTicks = Math.round(INSTRUCTOR_IDLE_LIMIT_S / this.dt);
+    let prevCommands: Float64Array | null = null;
+    let idleTicks = 0;
+    let ticks = 0;
+    while (ticks < DEMO_MAX_TICKS && idleTicks < idleLimitTicks && flight.step()) {
+      ticks += 1;
+      const cmds = flight.hand.commands;
+      if (hasInstructorMoved(prevCommands, cmds)) {
+        prevCommands = Float64Array.from(cmds);
+        idleTicks = 0;
+      } else {
+        idleTicks += 1;
+      }
       if (flight.tick % DECISION_EVERY === 0) {
         const index = Math.min(flight.cursor.index, lesson.phases.length - 1);
         phaseTicks[index] += 1;

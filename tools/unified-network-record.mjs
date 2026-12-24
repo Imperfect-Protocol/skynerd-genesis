@@ -49,6 +49,7 @@ const {
 const {
   conditionsForLesson, windScenarioForCondition, scenarioGustSeed,
 } = await import("../build/src/learning/training-scenarios.js");
+const { INSTRUCTOR_DATA_FILE } = await import("../build/src/learning/instructor-data.js");
 function roundsFor(lessonName) {
   if (SELF_RUN_ROUNDS !== null) return SELF_RUN_ROUNDS;
   if (lessonName === "turn_left_180" || lessonName === "turn_right_180") {
@@ -156,8 +157,10 @@ if (!Number.isSafeInteger(TRAIN_SEED) || TRAIN_SEED < 0) {
 }
 console.log("training seed", TRAIN_SEED,
   "(set TRAIN_SEED=<seed> to replay this exact run)");
+const INSTRUCTOR_PATH = process.env.INSTRUCTOR_PATH
+  ?? `weights/${INSTRUCTOR_DATA_FILE}`;
 const school = new FlightSchool(new FlightInstruments(TRIM_SPEED), undefined,
-  { gustSeed: TRAIN_SEED });
+  { gustSeed: TRAIN_SEED, instructorPath: INSTRUCTOR_PATH });
 // Comprehensive and Drone Attack are deterministic PlanExecutor missions,
 // not trained manoeuvre/skill rows in the unified network.
 const lessonNames = [...school.lessons.keys()]

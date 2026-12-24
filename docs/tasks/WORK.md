@@ -87,3 +87,30 @@
 - **Started:** 2026-12-23
 - **Status:** In progress
 - **Details:** [docs/tasks/paired-control-surface-aoa-plots.md](paired-control-surface-aoa-plots.md)
+
+## create-instructor-phase-ticks
+
+- **Who:** Antigravity (Gemini Helium)
+- **Started:** 2026-12-24
+- **Status:** Done
+- **Completed:** 2026-12-24
+- **Details:** [docs/tasks/create-instructor-phase-ticks.md](create-instructor-phase-ticks.md)
+- **Summary:** Added `src/learning/instructor-data.ts`, `tools/create-instructor.mjs` (`npm run create:instructor`), generated `weights/instructor-phase-ticks.json` (21 lessons, 12 capped at `100_000` ticks), added 10 simulated seconds idle exit + `DEMO_MAX_TICKS` safety cap to `prepareLesson()`, and wired loading into both the browser app and `tools/unified-network-record.mjs`. All 21 lessons now load in ~2 ms; `build:node` and `build:web` pass; `school.test` passes (130 checks); pre-existing `player-pilot.test` AI tracking failure remains.
+
+## spin-recovery-instructor
+
+- **Who:** Antigravity (Gemini Helium)
+- **Started:** 2026-12-24
+- **Status:** Done
+- **Completed:** 2026-12-24
+- **Details:** [docs/tasks/spin-recovery-instructor.md](spin-recovery-instructor.md)
+- **Summary:** Updated `StallEntryElement`, `StallWaitElement`, `DropWingElement`, `SpinElement`, `OppositeRudderElement`, and `DiveElement` in `src/learning/school.ts` (no weight retraining): neutral yoke (`aileronOverride: 0.0`) through stall entry at `18°` pitch, opposite aileron with `rudder: 0.0` for spin entry, `SpinElement` waits for `180°` rotation (`Math.abs(r.turned) >= Math.PI`), `OppositeRudderElement` forces strictly neutral yoke (`aileronOverride: 0.0`, `elevatorOverride: 0.0`), and `DiveElement` stays neutral at idle until 70 mph before pulling up at `10°` to 3000 ft. Rebuilt `build:node` and `build:web`, regenerated `weights/instructor-phase-ticks.json`, and traced both spin lessons.
+
+## tune-c172s-physics-and-controls
+
+- **Who:** Antigravity (Gemini Helium)
+- **Started:** 2026-12-24
+- **Status:** Reverted
+- **Completed:** 2026-12-24
+- **Details:** [docs/tasks/tune-c172s-physics-and-controls.md](tune-c172s-physics-and-controls.md)
+- **Summary:** Reverted at user request (`aero.ts`, `surfaces.ts`, `player-pilot.ts`, `test/physics.test.ts`, `reference/c172-physics-frozen.json`, and `SYLLABUS.idleThrottle` in `school.ts`). Regenerated `weights/instructor-phase-ticks.json` and rebuilt `build:node` / `build:web`.

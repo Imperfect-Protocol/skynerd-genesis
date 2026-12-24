@@ -69,6 +69,7 @@ import {
   UNIFIED_TENSOR_IDS, UNIFIED_TENSOR_SPECS,
 } from "./unified-tensor-view.js";
 import { preloadUnifiedNetwork } from "./weights-store.js";
+import { preloadInstructorData } from "../learning/instructor-data.js";
 import { ServoPolicy } from "../learning/servo-tensor.js";
 import type { Scene, SceneAircraft } from "./scene.js";
 import { LandUse } from "./land.js";
@@ -2012,7 +2013,10 @@ async function boot(): Promise<void> {
     startUntrainedWorld();
     return;
   }
-  await preloadUnifiedNetwork();
+  await Promise.all([
+    preloadUnifiedNetwork(),
+    preloadInstructorData(),
+  ]);
   const rngRef = await fetchJson("/reference/rng-ref.json");
   // The waves' master dice: the reference seed stream (seed 42).
   const seed42 = rngRef.seeds.find((s: { seed: number }) => s.seed === 42);

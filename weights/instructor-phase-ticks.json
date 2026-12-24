@@ -1,0 +1,256 @@
+{
+  "version": "instructor-phase-ticks/1",
+  "maxTicks": 100000,
+  "gustSeed": 0,
+  "lessons": {
+    "takeoff": {
+      "phaseTicks": [
+        67,
+        51,
+        270,
+        4612
+      ],
+      "totalTicks": 100000,
+      "completed": false
+    },
+    "level_cruise": {
+      "phaseTicks": [
+        155
+      ],
+      "totalTicks": 3111,
+      "completed": true
+    },
+    "climb_to_5000": {
+      "phaseTicks": [
+        675,
+        4325
+      ],
+      "totalTicks": 100000,
+      "completed": false
+    },
+    "descend_to_1000": {
+      "phaseTicks": [
+        684,
+        4316
+      ],
+      "totalTicks": 100000,
+      "completed": false
+    },
+    "turn_left_180": {
+      "phaseTicks": [
+        27,
+        89,
+        79,
+        155
+      ],
+      "totalTicks": 7016,
+      "completed": true
+    },
+    "turn_right_180": {
+      "phaseTicks": [
+        27,
+        91,
+        133,
+        153
+      ],
+      "totalTicks": 8093,
+      "completed": true
+    },
+    "head_to": {
+      "phaseTicks": [
+        128,
+        151
+      ],
+      "totalTicks": 5585,
+      "completed": true
+    },
+    "climbing_turn_left_180": {
+      "phaseTicks": [
+        33,
+        76,
+        117,
+        4774
+      ],
+      "totalTicks": 100000,
+      "completed": false
+    },
+    "climbing_turn_right_180": {
+      "phaseTicks": [
+        24,
+        87,
+        131,
+        4758
+      ],
+      "totalTicks": 100000,
+      "completed": false
+    },
+    "descending_turn_left_180": {
+      "phaseTicks": [
+        45,
+        102,
+        39,
+        156
+      ],
+      "totalTicks": 6849,
+      "completed": true
+    },
+    "descending_turn_right_180": {
+      "phaseTicks": [
+        29,
+        110,
+        55,
+        155
+      ],
+      "totalTicks": 6991,
+      "completed": true
+    },
+    "steep_turn_left_180": {
+      "phaseTicks": [
+        38,
+        24,
+        136,
+        214
+      ],
+      "totalTicks": 8245,
+      "completed": true
+    },
+    "steep_turn_right_180": {
+      "phaseTicks": [
+        34,
+        27,
+        182,
+        127
+      ],
+      "totalTicks": 7404,
+      "completed": true
+    },
+    "steep_climbing_turn_left_180": {
+      "phaseTicks": [
+        39,
+        20,
+        179,
+        198
+      ],
+      "totalTicks": 8724,
+      "completed": true
+    },
+    "steep_climbing_turn_right_180": {
+      "phaseTicks": [
+        39,
+        22,
+        171,
+        4768
+      ],
+      "totalTicks": 100000,
+      "completed": false
+    },
+    "steep_descending_turn_left_180": {
+      "phaseTicks": [
+        39,
+        17,
+        437,
+        4507
+      ],
+      "totalTicks": 100000,
+      "completed": false
+    },
+    "steep_descending_turn_right_180": {
+      "phaseTicks": [
+        39,
+        18,
+        222,
+        4721
+      ],
+      "totalTicks": 100000,
+      "completed": false
+    },
+    "stall_recovery": {
+      "phaseTicks": [
+        35,
+        8,
+        2,
+        130,
+        192,
+        4633
+      ],
+      "totalTicks": 100000,
+      "completed": false
+    },
+    "spin_recovery_left": {
+      "phaseTicks": [
+        33,
+        9,
+        20,
+        32,
+        0,
+        0,
+        0,
+        0
+      ],
+      "totalTicks": 1887,
+      "completed": false
+    },
+    "spin_recovery_right": {
+      "phaseTicks": [
+        34,
+        8,
+        20,
+        31,
+        0,
+        0,
+        0,
+        0
+      ],
+      "totalTicks": 1878,
+      "completed": false
+    },
+    "comprehensive": {
+      "phaseTicks": [
+        69,
+        48,
+        985,
+        3898,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "totalTicks": 100000,
+      "completed": false
+    }
+  }
+}
