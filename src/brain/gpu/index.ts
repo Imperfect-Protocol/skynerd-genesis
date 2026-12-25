@@ -7,6 +7,7 @@ export {
   type GpuDeltaRule, type GpuDeltaRuleBank, type GpuFairnessPolicy,
   type GpuJobOptions, type GpuMlpModel,
   type GpuTensorEngineOptions, type GpuTensorStats, type MlpSnapshotLike,
+  MAX_MEMORY_GATHER,
 } from "./engine.js";
 export {
   sparseCsrFromCoo, sparseCsrFromDense, sparseMatVecCpu,
@@ -15,7 +16,7 @@ export {
 } from "./sparse.js";
 export {
   GPU_WORKGROUP_SIZE, MAX_SHARED_WEIGHT_FLOATS,
-  mlpWgsl, sparseWgsl, deltaRuleWgsl,
+  mlpWgsl, sparseWgsl, deltaRuleWgsl, memoryWgsl,
 } from "./wgsl.js";
 export {
   BUF, MAP_READ, STAGE_COMPUTE,

@@ -135,6 +135,34 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 `;
 }
 
+export function memoryWgsl(gatherCap: number): string {
+  const cap = Math.max(1, Math.trunc(gatherCap));
+  return `
+struct Params {
+  batch: u32,
+  gatherCap: u32,
+  pad0: u32,
+  pad1: u32,
+};
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> indices: array<f32>;
+@group(0) @binding(2) var<storage, read> weights: array<f32>;
+@group(0) @binding(3) var<storage, read_write> outputs: array<f32>;
+
+@compute @workgroup_size(${GPU_WORKGROUP_SIZE})
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let s = gid.x;
+  if (s >= params.batch) { return; }
+  var sum = 0.0;
+  let base = s * params.gatherCap;
+  for (var k: u32 = 0u; k < params.gatherCap; k = k + 1u) {
+    sum = sum + weights[u32(indices[base + k])];
+  }
+  outputs[s] = sum;
+}
+`;
+}
+
 export function deltaRuleWgsl(): string {
   return `
 struct Params {

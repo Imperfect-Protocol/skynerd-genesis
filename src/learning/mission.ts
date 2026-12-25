@@ -69,6 +69,7 @@ import {
   AiPilot, InstructorPilot, type PilotSighting,
 } from "./pilot.js";
 import { PlayerOverlay, PlayerPilot } from "./player-pilot.js";
+import type { AuxiliaryControlTargets } from "../physics/auxiliary-controls.js";
 import { AircraftController, controllerFor } from "./aircraft-controller.js";
 import { springStickTowardNeutral, TRIM_COMMAND } from "./flight.js";
 import {
@@ -507,6 +508,7 @@ export class MissionFlight implements MachineHost {
   private readonly decisionEvery = DECISION_EVERY;
   private readonly steps = Infinity;
   private commands = Float64Array.from(startCommandsFor("runway"));
+  private auxiliaryTargets: AuxiliaryControlTargets | undefined = undefined;
   private readonly candidates: readonly number[];
 
   /** THE PILOT LAYER — same as the classroom: the AI suggests and
@@ -615,16 +617,24 @@ export class MissionFlight implements MachineHost {
   /** The hand's decisions for the panel — the classroom's contract. */
   get handInputs(): HandDecisions {
     if (this.mode === "player") {
+      const auxiliary = this.player.auxiliaryTargets;
       return { choices: null, fresh: false,
                playerDirections: this.player.directions,
-               trim: this.player.trim };
+               trim: this.player.trim,
+               flapSelector: auxiliary.flapSelector,
+               brakeLeft: auxiliary.brakeLeft,
+               brakeRight: auxiliary.brakeRight };
     }
     if (this.mode === "both-player") {
+      const auxiliary = this.playerOverlay.auxiliaryTargets;
       return {
         choices: this.ai.choices,
         fresh: this.tick % this.decisionEvery < this.decisionEvery / 2,
         playerDirections: this.playerOverlay.directions,
         trim: this.playerOverlay.trim,
+        flapSelector: auxiliary.flapSelector,
+        brakeLeft: auxiliary.brakeLeft,
+        brakeRight: auxiliary.brakeRight,
       };
     }
     return this.controller.heldByInstructor
@@ -814,10 +824,17 @@ export class MissionFlight implements MachineHost {
     if (this.mode === "both-player") {
       this.commands = this.playerOverlay.step(sighting, this.commands);
     }
+    if (this.mode === "player") {
+      this.auxiliaryTargets = this.player.auxiliaryTargets;
+    } else if (this.mode === "both-player") {
+      this.auxiliaryTargets = this.playerOverlay.auxiliaryTargets;
+    } else {
+      this.auxiliaryTargets = undefined;
+    }
     if (this.willPhase) {
       // FREE FLIGHT — the will's own hands: no chain to advance, the
       // machine consumes the inputs and the outcome is the drone's own.
-      this.aircraft.command(this.commands, this.dt);
+      this.aircraft.command(this.commands, this.dt, undefined);
       this.aircraft.step(this.dt, this.aircraft.body.position.z
         - this.world.terrainHeight(this.aircraft.body.position.x,
                                     this.aircraft.body.position.y));
@@ -835,7 +852,7 @@ export class MissionFlight implements MachineHost {
     // THE MISSION CHAIN: command, physics, the gear, the runway pin,
     // the cursor's physics-driven advance — the classroom's own step.
     const flying = stepMachine(this, this.aircraft, this.cursor,
-                               this.commands);
+                               this.commands, this.auxiliaryTargets);
     // THE FLANK HEADING — kept fresh every tick of the flank's level
     // leg: the rally's roll-out captures back onto it.
     if (this.missionToken === "flank") {

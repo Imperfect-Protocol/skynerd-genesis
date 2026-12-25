@@ -35,20 +35,42 @@ export const AOA_SECTION_HEADER = "SURFACE AoA (deg)";
 export const AOA_COLORS = [
   "#57d9a3", "#3c82ff", "#ffb84a", "#b48cff",
 ] as const;
-export const AOA_FACES = [
+export interface AoaChartSeries {
+  readonly name: string;
+  readonly darker: boolean;
+  /** Wing flap: deeper colour and a stronger stroke than its parent wing. */
+  readonly flap?: boolean;
+}
+
+export interface AoaChartFaceSpec {
+  readonly label: string;
+  readonly color: string;
+  readonly series: readonly AoaChartSeries[];
+}
+
+/** Colour multipliers and stroke weights for the SURFACE AoA series. */
+export const AOA_WING_COLOR_FACTOR = 0.5;
+export const AOA_FLAP_COLOR_FACTOR = 0.35;
+export const AOA_WING_LINE_WIDTH = 1.0;
+export const AOA_CONTROL_LINE_WIDTH = 1.1;
+export const AOA_FLAP_LINE_WIDTH = 1.8;
+
+export const AOA_FACES: readonly AoaChartFaceSpec[] = [
   {
-    label: "Left wing / aileron AoA",
+    label: "Left wing / flap / aileron AoA",
     color: AOA_COLORS[0],
     series: [
       { name: "left_wing", darker: true },
+      { name: "left_flap", darker: true, flap: true },
       { name: "left_aileron", darker: false },
     ],
   },
   {
-    label: "Right wing / aileron AoA",
+    label: "Right wing / flap / aileron AoA",
     color: AOA_COLORS[1],
     series: [
       { name: "right_wing", darker: true },
+      { name: "right_flap", darker: true, flap: true },
       { name: "right_aileron", darker: false },
     ],
   },
@@ -68,7 +90,7 @@ export const AOA_FACES = [
       { name: "rudder", darker: false },
     ],
   },
-] as const;
+];
 const DEG_PER_RAD = 180.0 / Math.PI;
 /** Fixed symmetric AoA chart scale: -20° .. +20°. */
 export const AOA_CHART_RANGE_DEG = 20;
@@ -332,7 +354,8 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
     });
     // Paint the area between the main surface and its control surface.
     const mainPoints = seriesPoints[0];
-    const controlPoints = seriesPoints[1];
+    const controlIndex = face.series.findIndex((series) => !series.darker);
+    const controlPoints = seriesPoints[controlIndex >= 0 ? controlIndex : 1];
     if (mainPoints !== undefined && controlPoints !== undefined
         && mainPoints.length > 1 && controlPoints.length > 1) {
       ctx.beginPath();
@@ -351,15 +374,21 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
       ctx.restore();
     }
     seriesPoints.forEach((points, seriesIndex) => {
+      const series = face.series[seriesIndex]!;
       if (points.length > 1) {
         ctx.beginPath();
         ctx.moveTo(points[0]!.x, points[0]!.y);
         for (let index = 1; index < points.length; index++) {
           ctx.lineTo(points[index]!.x, points[index]!.y);
         }
-        ctx.lineWidth = 1.1;
-        ctx.strokeStyle = face.series[seriesIndex]!.darker
-          ? darkenColour(face.color, 0.5) : face.color;
+        ctx.lineWidth = series.flap === true
+          ? AOA_FLAP_LINE_WIDTH
+          : series.darker ? AOA_WING_LINE_WIDTH : AOA_CONTROL_LINE_WIDTH;
+        ctx.strokeStyle = series.flap === true
+          ? darkenColour(face.color, AOA_FLAP_COLOR_FACTOR)
+          : series.darker
+            ? darkenColour(face.color, AOA_WING_COLOR_FACTOR)
+            : face.color;
         ctx.stroke();
       }
     });

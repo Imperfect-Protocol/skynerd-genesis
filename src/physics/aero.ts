@@ -232,12 +232,40 @@ export class AeroTables {
 
   readonly tailLever: number;
   readonly liftingSurfaces: readonly LiftingSurfaceSpec[];
+  /** Approximate C172 wing-flap planform area per side, m². */
+  readonly flapArea = 1.35;
+  /** Flap chord as a fraction of the wing chord. */
+  readonly flapChordFraction = 0.30;
+  /** Incremental flap section lift slope, per radian of trailing-edge-down
+   *  deflection. Thin-airfoil plain-flap relation
+   *  dCl/dδ = 2(acos(1 - 2E) + 2√(E(1 - E))). */
+  readonly flapControlClPerRad = 2.0 * (
+    Math.acos(1.0 - 2.0 * this.flapChordFraction)
+    + 2.0 * Math.sqrt(this.flapChordFraction * (1.0 - this.flapChordFraction)));
+  /** Certified C172S full-flap stop, radians. */
+  readonly flapMaxDeflectionRad = 30.0 * Math.PI / 180.0;
+  /** Additional flapped-section CL capacity at full deflection. */
+  readonly flapMaxClGain = 0.55;
+  /** Incremental flap section drag coefficient at full deflection. */
+  readonly cdFlap = 0.90;
 
   constructor() {
     const chord = this.chord;
     this.tailLever = 2.5 * chord;
     const wingPanelY = this.wingspan * 0.22;
     const aileronY = this.wingspan * 0.36;
+    const fullWingPanelArea = this.wingArea * 0.5 - this.aileronArea;
+    const flapY = this.wingspan * 0.18;
+    const flapZ = flapY * Math.tan(this.wingDihedral);
+    // Whole wing per side is wing + aileron + flap; the clean wing panel
+    // carries only the remaining area. Place its station so the area-weighted
+    // wing+flap centroid stays at the original whole-wing station. All wing
+    // panels act on the wing quarter-chord line (x = 0): hinge deflection is a
+    // section-circulation increment, not a force applied at the trailing edge.
+    const wingPanelArea = fullWingPanelArea - this.flapArea;
+    const wingPanelYNew = (fullWingPanelArea * wingPanelY
+      - this.flapArea * flapY) / wingPanelArea;
+    const wingPanelZNew = wingPanelYNew * Math.tan(this.wingDihedral);
     const stabilizerArea = this.tailplaneArea - this.elevatorArea;
 
     const tailClAlpha = this.cmAlpha
@@ -280,8 +308,8 @@ export class AeroTables {
     this.liftingSurfaces = [
       {
         name: "left_wing", diagnosticName: "left_wing", kind: "horizontal",
-        area: this.wingArea * 0.5 - this.aileronArea,
-        position: [0, wingPanelY, wingPanelY * Math.tan(this.wingDihedral)],
+        area: wingPanelArea,
+        position: [0, wingPanelYNew, wingPanelZNew],
         chordDirection: hChord, spanDirection: leftWingSpan, normalDirection: leftWingNormal,
         cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0,
         control: "none", controlSign: 0, controlEffectiveness: 0,
@@ -299,8 +327,8 @@ export class AeroTables {
       },
       {
         name: "right_wing", diagnosticName: "right_wing", kind: "horizontal",
-        area: this.wingArea * 0.5 - this.aileronArea,
-        position: [0, -wingPanelY, wingPanelY * Math.tan(this.wingDihedral)],
+        area: wingPanelArea,
+        position: [0, -wingPanelYNew, wingPanelZNew],
         chordDirection: hChord, spanDirection: rightWingSpan, normalDirection: rightWingNormal,
         cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0,
         control: "none", controlSign: 0, controlEffectiveness: 0,
@@ -355,6 +383,28 @@ export class AeroTables {
         cd0: 0.018, kInduced: this.kInduced * 0.5,
         cdAlpha: this.cdAlpha * 0.25,
       },
+      {
+        name: "left_flap", diagnosticName: "left_flap", gustSurface: "left_wing",
+        kind: "horizontal",
+        area: this.flapArea, position: [0, flapY, flapZ],
+        chordDirection: hChord, spanDirection: leftWingSpan,
+        normalDirection: leftWingNormal,
+        cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0,
+        control: "flap", controlSign: 1, controlEffectiveness: 1.0,
+        controlClPerRad: this.flapControlClPerRad,
+        cd0: this.cd0, kInduced: this.kInduced, cdAlpha: this.cdAlpha,
+      },
+      {
+        name: "right_flap", diagnosticName: "right_flap", gustSurface: "right_wing",
+        kind: "horizontal",
+        area: this.flapArea, position: [0, -flapY, flapZ],
+        chordDirection: hChord, spanDirection: rightWingSpan,
+        normalDirection: rightWingNormal,
+        cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0,
+        control: "flap", controlSign: 1, controlEffectiveness: 1.0,
+        controlClPerRad: this.flapControlClPerRad,
+        cd0: this.cd0, kInduced: this.kInduced, cdAlpha: this.cdAlpha,
+      },
     ];
   }
 
@@ -362,8 +412,12 @@ export class AeroTables {
   criticalAoa(_airspeed: number): number { return this.alphaStall; }
 }
 
+export type LiftingSurfaceName = GustSurface | "left_flap" | "right_flap";
+
 export interface LiftingSurfaceSpec {
-  readonly name: GustSurface;
+  readonly name: LiftingSurfaceName;
+  /** Gust/local-air slot; flaps sample their parent wing's airflow slot. */
+  readonly gustSurface?: GustSurface;
   readonly diagnosticName?: string;
   readonly kind: "horizontal" | "vertical";
   readonly area: number;
@@ -374,7 +428,7 @@ export interface LiftingSurfaceSpec {
   readonly cl0: number;
   readonly clAlpha: number;
   readonly alphaZero: number;
-  readonly control: "aileron" | "elevator" | "rudder" | "none";
+  readonly control: "aileron" | "elevator" | "rudder" | "flap" | "none";
   /** Signed mapping from the servo channel into the control's physical deflection. */
   readonly controlSign: number;
   /** Maps servo input to panel rotation or hinged-flap deflection, as appropriate. */
@@ -412,8 +466,10 @@ export interface SurfaceAeroDiag {
   readonly aileronStall: boolean;
   readonly tailStall: boolean;
   readonly verticalTailStall: boolean;
+  readonly flapStall: boolean;
   readonly wingLoss: number;
   readonly aileronLoss: number;
+  readonly flapLoss: number;
   readonly stallFraction: number;
   readonly localAirspeed: number;
   readonly lift: number;
@@ -439,13 +495,19 @@ export interface AeroDiag {
   /** Effective total Cmq after matching the C172 DATCOM reference (dimensionless). */
   readonly effectiveCmq?: number;
   readonly surfaces: readonly SurfaceAeroDiag[];
+  /** Actual flap deflection used by this evaluation, radians. */
+  readonly flapPositionRad: number;
 }
 
-export interface SurfacePositions { positions: ArrayLike<number>; }
+export interface SurfacePositions {
+  positions: ArrayLike<number>;
+  /** Actual wing-flap deflection, radians (optional; 0 when omitted). */
+  flapRad?: number;
+}
 export interface AeroEvaluation {
   readonly force: Vec3;
   readonly moment: Vec3;
-  /** Seven unique aerodynamic force stations, followed by thrust and CG. */
+  /** Nine unique aerodynamic force stations, followed by thrust and CG. */
   readonly pointForces: readonly PointForce[];
   readonly diag: AeroDiag;
 }
@@ -457,7 +519,23 @@ export function liftCoefficient(alpha: number, tables: AeroTables): number {
 function diagnosticNameIsWing(spec: LiftingSurfaceSpec): boolean {
   const name = spec.diagnosticName ?? spec.name;
   return name === "left_wing" || name === "right_wing"
-    || name === "left_aileron" || name === "right_aileron";
+    || name === "left_aileron" || name === "right_aileron"
+    || name === "left_flap" || name === "right_flap";
+}
+
+function gustSurfaceOf(spec: LiftingSurfaceSpec): GustSurface {
+  return spec.gustSurface ?? spec.name as GustSurface;
+}
+
+function clampedFlapRad(servos: SurfacePositions, tables: AeroTables): number {
+  const requested = servos.flapRad ?? 0.0;
+  return Number.isFinite(requested)
+    ? clamp(requested, 0.0, tables.flapMaxDeflectionRad) : 0.0;
+}
+
+function flapClLimit(controlDeflection: number, tables: AeroTables): number {
+  const fraction = clamp(controlDeflection / tables.flapMaxDeflectionRad, 0.0, 1.0);
+  return tables.clMax + tables.flapMaxClGain * fraction;
 }
 
 /**
@@ -487,6 +565,7 @@ export function evaluateAero(
     ? Math.atan2(-vy, Math.hypot(vx, vz)) : 0.0;
   const qDyn = 0.5 * rho * airspeed * airspeed;
   const [p, q, r] = rates;
+  const flapRad = clampedFlapRad(servos, tables);
 
   // Estimate total wing circulation using the same local airflow/surface-frame
   // calculation as the force pass, but without its own wake. This avoids deriving
@@ -498,14 +577,13 @@ export function evaluateAero(
   let estimatedWingLift = 0.0;
   for (const spec of tables.liftingSurfaces) {
     const name = spec.diagnosticName ?? spec.name;
-    if (name !== "left_wing" && name !== "right_wing"
-        && name !== "left_aileron" && name !== "right_aileron") continue;
+    if (!diagnosticNameIsWing(spec)) continue;
     const position = vec(spec.position);
     const worldPosition = bodyPosition.add(forward.scale(position.x))
       .add(left.scale(position.y)).add(up.scale(position.z));
     const localAir = gustField === null
       ? { wind: Vec3.zero(), alphaBias: 0.0 }
-      : gustField.localAir(worldPosition, time, spec.name);
+      : gustField.localAir(worldPosition, time, gustSurfaceOf(spec));
     const localV = new Vec3(
       vx + q * position.z - r * position.y - localAir.wind.dot(forward),
       vy + r * position.x - p * position.z - localAir.wind.dot(left),
@@ -513,20 +591,28 @@ export function evaluateAero(
     );
     const localSpeed = localV.length();
     if (localSpeed <= 0.05) continue;
-    const controlPosition = spec.control === "aileron"
-      ? (servos.positions[0] ?? 0.0) : 0.0;
-    const deflection = spec.controlSign * spec.controlEffectiveness * controlPosition;
     const span = vec(spec.spanDirection).normalized();
-    const chord = rotateAroundAxis(vec(spec.chordDirection), span, deflection).normalized();
-    const normal = rotateAroundAxis(vec(spec.normalDirection), span, deflection).normalized();
+    const isFlap = spec.control === "flap";
+    const controlPosition = spec.control === "aileron" ? (servos.positions[0] ?? 0.0)
+      : isFlap ? flapRad : 0.0;
+    const deflection = spec.controlSign * spec.controlEffectiveness * controlPosition;
+    const chord = isFlap ? vec(spec.chordDirection).normalized()
+      : rotateAroundAxis(vec(spec.chordDirection), span, deflection).normalized();
+    const normal = isFlap ? vec(spec.normalDirection).normalized()
+      : rotateAroundAxis(vec(spec.normalDirection), span, deflection).normalized();
     const flow = localV.scale(1.0 / localSpeed);
     const inPlane = flow.sub(span.scale(flow.dot(span)));
     const chordFlow = inPlane.length() > 1e-9 ? inPlane.normalized() : chord;
     const alpha = Math.atan2(-chordFlow.dot(normal), chordFlow.dot(chord));
     const effectiveAlpha = alpha - spec.alphaZero;
-    const cl = clamp(spec.cl0 + spec.clAlpha * effectiveAlpha, tables.clMin, tables.clMax);
     const excess = Math.max(0.0, Math.abs(effectiveAlpha) - tables.criticalAoa(localSpeed));
     const stallFraction = clamp(excess / tables.stallLossRangeRad, 0.0, 1.0);
+    const parentCl = clamp(spec.cl0 + spec.clAlpha * effectiveAlpha,
+      tables.clMin, tables.clMax);
+    const flapDeltaCl = isFlap ? (spec.controlClPerRad ?? 0.0) * deflection : 0.0;
+    const cl = isFlap
+      ? clamp(parentCl + flapDeltaCl, tables.clMin, flapClLimit(deflection, tables))
+      : parentCl;
     const retainedLift = cl * (1.0 - tables.wingStallMaxLoss * stallFraction);
     estimatedWingLift += 0.5 * rho * localSpeed * localSpeed * spec.area * retainedLift;
   }
@@ -565,7 +651,7 @@ export function evaluateAero(
       .add(up.scale(position.z));
     const localAir = gustField === null
       ? { wind: Vec3.zero(), alphaBias: 0.0 }
-      : gustField.localAir(worldPosition, time, spec.name);
+      : gustField.localAir(worldPosition, time, gustSurfaceOf(spec));
     const wake = wakeEnabled
       ? wingWakeVelocity(
         worldPosition, bodyPosition, left, wakeDirectionWorld,
@@ -595,7 +681,8 @@ export function evaluateAero(
 
     const controlPosition = spec.control === "aileron" ? (servos.positions[0] ?? 0.0)
       : spec.control === "elevator" ? (servos.positions[1] ?? 0.0)
-        : spec.control === "rudder" ? (servos.positions[2] ?? 0.0) : 0.0;
+        : spec.control === "rudder" ? (servos.positions[2] ?? 0.0)
+          : spec.control === "flap" ? flapRad : 0.0;
     const requestedDeflection = spec.controlSign
       * spec.controlEffectiveness * controlPosition;
     // Mechanical travel stops are physical geometry, not an aerodynamic hack.
@@ -606,14 +693,15 @@ export function evaluateAero(
 
     const span = vec(spec.spanDirection).normalized();
     const isElevator = spec.control === "elevator";
+    const isFlap = spec.control === "flap";
     // Aileron/rudder surfaces are represented as their own deflected panels.
-    // The elevator, however, is a flap on the complete horizontal-tail airfoil:
-    // its hinge angle changes section circulation, not the incidence of the
-    // entire tail chord. Keep the parent tail reference frame for local AoA.
-    const chord = isElevator
+    // The elevator and wing flaps are hinged flaps on their parent airfoil:
+    // hinge deflection changes section circulation rather than rotating the
+    // whole parent chord. Keep the parent reference frame for local AoA.
+    const chord = isElevator || isFlap
       ? vec(spec.chordDirection).normalized()
       : rotateAroundAxis(vec(spec.chordDirection), span, controlDeflection).normalized();
-    const normal = isElevator
+    const normal = isElevator || isFlap
       ? vec(spec.normalDirection).normalized()
       : rotateAroundAxis(vec(spec.normalDirection), span, controlDeflection).normalized();
     const flowDirection = localSpeed > 1e-9
@@ -626,6 +714,25 @@ export function evaluateAero(
     // Same angle-of-attack equation for horizontal and vertical surfaces.
     const alpha = localSpeed > 0.05
       ? Math.atan2(-chordwiseFlow.dot(normal), chordwiseFlow.dot(chord)) : 0.0;
+    // Hinged surface loads use the parent-section circulation increment above,
+    // but the plotted local AoA is the airfoil angle seen by the deflected
+    // chord. Positive flap deflection is trailing-edge-down (negative rotation
+    // about the span axis); positive elevator deflection is trailing-edge-up.
+    const hingeRotation = isFlap ? -controlDeflection
+      : isElevator ? controlDeflection : 0.0;
+    const hingedChord = isFlap || isElevator
+      ? rotateAroundAxis(vec(spec.chordDirection), span, hingeRotation)
+        .normalized()
+      : chord;
+    const hingedNormal = isFlap || isElevator
+      ? rotateAroundAxis(vec(spec.normalDirection), span, hingeRotation)
+        .normalized()
+      : normal;
+    const surfaceAlpha = (isFlap || isElevator)
+        && Math.abs(controlDeflection) > 1e-12 && localSpeed > 0.05
+      ? Math.atan2(-chordwiseFlow.dot(hingedNormal),
+          chordwiseFlow.dot(hingedChord))
+      : alpha;
     // alphaZero is the zero-lift incidence of the fixed parent surface.
     const effectiveAlpha = alpha - spec.alphaZero;
     // A hinged elevator changes the tail section's circulation. The calibrated
@@ -648,7 +755,7 @@ export function evaluateAero(
     const controlDeltaCl = isElevator
       ? -elevatorCmDelta * tables.wingArea * tables.chord
         / (spec.area * elevatorArm)
-      : 0.0;
+      : isFlap ? (spec.controlClPerRad ?? 0.0) * controlDeflection : 0.0;
     // The hinge deflection changes circulation through the flap derivative
     // above; it does not rotate the parent tail-section chord. Stall onset is
     // therefore evaluated from the actual local airflow against the fixed
@@ -678,7 +785,10 @@ export function evaluateAero(
       const clAttached = isElevator
         ? clamp(parentCl + controlDeltaCl,
             -tables.tailFlappedClLimit, tables.tailFlappedClLimit)
-        : parentCl + controlDeltaCl;
+        : isFlap
+          ? clamp(parentCl + controlDeltaCl,
+              tables.clMin, flapClLimit(controlDeflection, tables))
+          : parentCl + controlDeltaCl;
       const cl = clAttached * (1.0 - liftLoss);
       const cdDeltaAircraft = isElevator
         ? interpolateLinearExtrapolated(
@@ -689,7 +799,9 @@ export function evaluateAero(
         : 0.0;
       const controlDrag = isElevator
         ? cdDeltaAircraft * tables.wingArea / spec.area
-        : tables.cdControl * controlDeflection * controlDeflection;
+        : isFlap
+          ? tables.cdFlap * controlDeflection * controlDeflection
+          : tables.cdControl * controlDeflection * controlDeflection;
       const isWingPlanform = diagnosticNameIsWing(spec);
       let cd = spec.cd0
         + (isWingPlanform ? 0.0 : spec.kInduced * clAttached * clAttached)
@@ -714,18 +826,19 @@ export function evaluateAero(
     const isTailplane = diagnosticName === "stabilizer" || diagnosticName === "elevator";
     const wingStall = stalled && isWing;
     const aileronStall = stalled && isAileron;
+    const flapStall = stalled && isFlap;
     const tailStall = stalled && isTailplane;
     const verticalTailStall = stalled && spec.kind === "vertical";
     if (isTailplane) tailAttachedFactor = Math.min(tailAttachedFactor, 1.0 - liftLoss);
     surfaces.push({
       name: diagnosticName,
-      alpha,
+      alpha: surfaceAlpha,
       effectiveAlpha,
       stallEffectiveAlpha,
       controlDeltaCl,
       controlDeltaCm: isElevator ? elevatorCmDelta : 0.0,
       controlDeflection,
-      wingAlpha: isWing ? alpha : 0.0,
+      wingAlpha: isWing || isFlap ? alpha : 0.0,
       aileronAlpha: isAileron ? alpha : 0.0,
       criticalAlpha,
       stalled,
@@ -733,8 +846,10 @@ export function evaluateAero(
       aileronStall,
       tailStall,
       verticalTailStall,
+      flapStall,
       wingLoss: wingStall ? liftLoss : 0.0,
       aileronLoss: aileronStall ? liftLoss : 0.0,
+      flapLoss: flapStall ? liftLoss : 0.0,
       stallFraction,
       localAirspeed: localSpeed,
       lift,
@@ -840,6 +955,7 @@ export function evaluateAero(
       pitchRateDampingMoment,
       effectiveCmq,
       surfaces,
+      flapPositionRad: flapRad,
     },
   };
 }

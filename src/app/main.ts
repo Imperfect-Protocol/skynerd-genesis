@@ -45,9 +45,10 @@ import {
   AstraMonitor, type AstraSnapshot, type AstraTensorView,
 } from "./astra-monitor.js";
 import type { Aircraft } from "../physics/aircraft.js";
+import type { BootPretrainRow } from "./unified-boot-pretrainer.js";
 import {
-  UnifiedBootPretrainer, type BootPretrainRow,
-} from "./unified-boot-pretrainer.js";
+  GeneticClassroom, type GaProgress,
+} from "../learning/genetic-classroom.js";
 import { FlightSchool, elementNameOf, RNG0_STATE, RNG0_INC }
   from "../learning/school.js";
 import { NumpyPcg64 } from "../core/rng.js";
@@ -383,6 +384,8 @@ const state = {
   /** Stage A frozen backprop-pretrained perception classifiers for the
    *  Astra brain (from the boot dialog). */
   pretrained: null as PretrainedBrain | null,
+  /** The genetic pre-training's ranked survivors (Student 1..k). */
+  students: [] as ServoPolicy[],
   /** Which scenario is running. */
   scenario: "" as string,
   /** The frozen classroom reference (per-maneuver golden scores). */
@@ -1440,6 +1443,37 @@ function populateScenarioDropdown(lessons: readonly string[]): void {
   }
 }
 
+/** The controls dropdown: the base modes, plus one entry block per
+ *  genetic student (`Solo: Student i`, `Pair: Student i`,
+ *  `Pair: Player & Student i`, `Pair: Instructor & Student i`).
+ *  Values encode the selection as `mode` or `mode#i` (1-based). */
+function populateControlsDropdown(studentCount: number): void {
+  const base: readonly [string, string, string?][] = [
+    ["instructor", "Solo: Instructor"],
+    ["ai", "Solo: AI", "the per-lesson pattern brain flies; the tensor student grades"],
+    ["player", "Solo: Player", "Arrows yoke \u00b7 Z/X rudder \u00b7 Q/A throttle \u00b7 F/G flaps \u00b7 C/V wheel brakes"],
+    ["both-suggest", "Pair: Instructor"],
+    ["both-guarded", "Pair: AI"],
+    ["both-player", "Pair: Player", "AI flies; arrows/Z-X/Q-A and F/G/C/V add on top"],
+  ];
+  const options = base.map(([value, label, title]) =>
+    `<option value="${value}"${title ? ` title="${title}"` : ""}>${label}</option>`);
+  for (let i = 1; i <= studentCount; i++) {
+    options.push(
+      `<option value="ai#${i}">Solo: Student ${i}</option>`,
+      `<option value="both-guarded#${i}">Pair: Student ${i}</option>`,
+      `<option value="both-player#${i}" title="Student ${i} flies; `
+        + `arrows/Z-X/Q-A add on top">Pair: Player &amp; Student ${i}</option>`,
+      `<option value="both-suggest#${i}">Pair: Instructor &amp; Student ${i}</option>`,
+    );
+  }
+  els.controls.innerHTML = options.join("");
+  if (els.fullscreenScenario !== null) {
+    // the fullscreen bar mirrors the main toolbar's scenario only
+  }
+  els.controls.value = els.controls.value || "both-player";
+}
+
 // --- controls -------------------------------------------------------------------------
 
 els.play.addEventListener("click", () => {
@@ -1486,13 +1520,20 @@ els.aircraft.addEventListener("change", () => {
  *  dropdown leaves every other machine flying under whoever was
  *  chosen for it; the dropdown shows the current one's own mode. */
 els.controls.addEventListener("change", () => {
-  const mode = els.controls.value as ControlMode;
+  const raw = els.controls.value;
+  const mode = (raw.includes("#") ? raw.slice(0, raw.indexOf("#"))
+    : raw) as ControlMode;
   playerInput.clear();
   if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
     state.waves.setControlsMode(mode);
     return;
   }
-  state.school?.setControlsMode(mode);
+  const school = state.school;
+  if (school !== null && raw.includes("#")) {
+    school.setControlsSelection(raw);
+  } else {
+    school?.setControlsMode(mode);
+  }
 });
 
 /** Keep the controls dropdown honest: it always shows the CURRENT
@@ -1506,8 +1547,8 @@ function refreshControlsDropdown(): void {
     return;
   }
   const school = state.school;
-  if (school !== null && els.controls.value !== school.controlsMode) {
-    els.controls.value = school.controlsMode;
+  if (school !== null && els.controls.value !== school.controlsValue) {
+    els.controls.value = school.controlsValue;
   }
 }
 els.sky.addEventListener("click", (event) => {
@@ -1791,69 +1832,46 @@ async function fetchJson(url: string): Promise<any> {
 
 /** Map old boot training rows into the unified tensor rows shown in the
  *  pretrain dialog details table. */
-function unifiedBootRows(progress: {
-  rows: readonly BootPretrainRow[];
-  fraction: number;
-  done: boolean;
-}): BootPretrainRow[] {
-  const oldTensors = progress.rows.filter((row) => row.kind === "tensor");
-  const lessons = progress.rows.filter((row) => row.kind === "lesson");
-  const average = (rows: readonly BootPretrainRow[]): number | null => {
-    const values = rows.map((row) => row.accuracy)
-      .filter((value): value is number => value !== null);
-    return values.length === 0 ? null
-      : values.reduce((sum, value) => sum + value, 0) / values.length;
-  };
-  const tensorAccuracy = average(oldTensors) ?? progress.fraction;
-  const lessonAccuracy = average(lessons) ?? progress.fraction;
-  const maxOf = (rows: readonly BootPretrainRow[], key: "iteration" | "target" | "sample" | "samples"): number =>
-    rows.reduce((max, row) => Math.max(max, row[key]), 0);
-  const inputIds = new Set([
-    "InertialTensor", "NavigationTensor", "InteroceptiveTensor", "ControlsTensor",
-    "TemporalTensor",
-  ]);
-  const unifiedRows: BootPretrainRow[] = UNIFIED_TENSOR_SPECS.map((spec) => {
-    const input = inputIds.has(spec.id);
-    const source = input ? oldTensors : lessons;
-    return {
-      group: 0,
-      groupLabel: "UNIFIED TENSORS",
-      kind: "tensor",
-      label: spec.id,
-      detail: `${spec.role} · rank ${spec.rank} · shape ${spec.dims}`,
-      iteration: maxOf(source, "iteration"),
-      target: input ? maxOf(oldTensors, "target") : Math.max(1, maxOf(lessons, "target")),
-      sample: maxOf(source, "sample"),
-      samples: maxOf(source, "samples"),
-      accuracy: input ? tensorAccuracy : lessonAccuracy,
-      status: progress.done ? "done" : "training",
-    };
-  });
-  return [...unifiedRows, ...lessons];
-}
-
-/** Unified cube activity from the boot progress rows. */
-function unifiedBootActivity(progress: {
-  rows: readonly BootPretrainRow[];
-  fraction: number;
-}): Record<string, number> {
-  const rows = unifiedBootRows({
-    rows: progress.rows, fraction: progress.fraction, done: false,
-  });
-  const activity: Record<string, number> = {};
-  for (const spot of ASTRA_CUBE_SPOTS) {
-    const row = rows.find((candidate) => candidate.label === spot.id);
-    activity[spot.id] = row?.accuracy ?? progress.fraction;
+/** The genetic classroom's boot table: one row per student (its fitness
+ *  this generation), plus a generation summary row. */
+function gaBootRows(progress: GaProgress): BootPretrainRow[] {
+  const status = progress.done ? "done" as const : "training" as const;
+  const best = Math.max(1.0, ...progress.students.map((s) => s.fitness));
+  const rows: BootPretrainRow[] = [{
+    group: 0, groupLabel: "GENETIC PRE-TRAINING", kind: "lesson",
+    label: `generation ${progress.generation}`,
+    detail: `N=${progress.students.length} students · top-5 survive · `
+      + `crossover + mutation`,
+    iteration: progress.generation, target: 1, sample: progress.generation,
+    samples: progress.generation, accuracy: progress.fraction, status,
+  }];
+  for (const student of progress.students) {
+    rows.push({
+      group: 0, groupLabel: "GENETIC PRE-TRAINING", kind: "tensor",
+      label: `Student ${student.id}`,
+      detail: student.flying ? "at the controls" : "waiting",
+      iteration: student.generationsFlown,
+      target: 1,
+      sample: Math.round(student.fitness * 10) / 10,
+      samples: Math.round(best * 10) / 10,
+      accuracy: Math.min(1.0, student.fitness / best),
+      status,
+    });
   }
-  return activity;
+  return rows;
 }
 
+/** The genetic classroom's cube activity: average fitness fill. */
+function gaBootActivity(progress: GaProgress): Record<string, number> {
+  const best = Math.max(1.0, ...progress.students.map((s) => s.fitness));
+  const avg = progress.students
+    .reduce((sum, s) => sum + s.fitness / best, 0.0)
+    / Math.max(1, progress.students.length);
+  return Object.fromEntries(
+    ASTRA_CUBE_SPOTS.map((spot) => [spot.id, avg]));
+}
 
-/** The boot details' Stage A table — one row per backprop task: the
- *  tensor/task, the live epoch count and validation accuracy. Rendered
- *  as a real table (the dialog's own briefing sheet). */
-function renderBootTable(rows: readonly BootPretrainRow[]): void {
-  let printedGroup = -1;
+function renderBootTable(rows: readonly BootPretrainRow[]): void {  let printedGroup = -1;
   const body = rows.map((row) => {
     const separator = row.group === printedGroup ? ""
       : `<tr class="group-head"><td colspan="4">` +
@@ -1922,9 +1940,10 @@ async function bootTraining(): Promise<void> {
     background.innerHTML = deltaWingBackgroundSvg();
   }
   els.bootLog.textContent =
-    "skynerd genesis \u2014 Stage A supervised pretraining (backprop)\n";
+    "skynerd genesis \u2014 genetic pre-training: 10 students, "
+    + "top-5 survive\n";
   els.bootFill.style.width = "0%";
-  const trainer = new UnifiedBootPretrainer();
+  const trainer = new GeneticClassroom();
   const iterationsParam =
     new URLSearchParams(location.search).get("pretrain_iterations");
   const parsedIterations = iterationsParam === null
@@ -1932,8 +1951,8 @@ async function bootTraining(): Promise<void> {
   const maxIterations = parsedIterations !== null
     && Number.isFinite(parsedIterations) && parsedIterations >= 0
     ? Math.floor(parsedIterations) : null;
-  // THE DONE BUTTON: freeze whatever the classifiers have become and
-  // fly — the only way out of the endless classroom.
+  // THE DONE BUTTON: freeze the pool, rank it, and fly the top-5 —
+  // the only way out of the genetic classroom.
   let requestedDone = false;
   els.bootDone.disabled = false;
   els.bootDone.onclick = () => { requestedDone = true; trainer.finishNow(); };
@@ -1946,15 +1965,16 @@ async function bootTraining(): Promise<void> {
     // the cubes rotate and the synapses pulse while the tensors fill.
     await new Promise((resolve) => setTimeout(resolve, 0));
     if (requestedDone) trainer.finishNow();
-    const progress = await trainer.runChunk(14.0);
-    renderBootTable(unifiedBootRows(progress));
+    const progress = await trainer.advanceChunk(14.0);
+    renderBootTable(gaBootRows(progress));
     els.bootFill.style.width = `${(progress.fraction * 100.0).toFixed(1)}%`;
-    const accuracyLabel = `TOTAL ACCURACY `
-      + `${(progress.totalAccuracy * 100.0).toFixed(1)}%`;
+    const accuracyLabel = `GENERATION ${progress.generation} · `
+      + `best ${(Math.max(...progress.students.map((s) => s.fitness)))
+        .toFixed(1)} pts`;
     els.bootFill.parentElement!.setAttribute("title", accuracyLabel);
     els.bootFill.parentElement!.setAttribute("aria-label", accuracyLabel);
     // The unified tensor cubes fill from the live training progress.
-    const unifiedActivity = unifiedBootActivity(progress);
+    const unifiedActivity = gaBootActivity(progress);
     for (const spot of ASTRA_CUBE_SPOTS) {
       const previous = bootActivity[spot.id] ?? 0.0;
       bootActivity[spot.id] = previous
@@ -1969,18 +1989,18 @@ async function bootTraining(): Promise<void> {
     }
     done = progress.done || requestedDone;
   }
-  // THE TRANSPLANT: the frozen Stage A classifiers initialise the
-  // Astra perception tensors (live AI State table / monitor); the
-  // legacy flight stack starts from its deterministic priors and
-  // adapts online during flight (Stage B Hebbian).
-  state.pretrained = trainer.graduate();
-  syncGpuPretrained();
-  const brain = new ServoPolicy();
-  brain.installPriors(0, new NumpyPcg64(RNG0_STATE, RNG0_INC));
+  // THE SURVIVORS: the top-k students become the selectable brains.
+  // The legacy brain slot takes the best student so every mode has a
+  // sensible fallback; the pool keeps each student's own memory.
+  const survivors = trainer.finish();
+  const brain = survivors[0] ?? new ServoPolicy();
   state.brain = brain;
+  state.students = survivors;
   state.golden = [];
-  state.school = new FlightSchoolShow(trainer.school, brain, true, playRecorder);
+  state.school = new FlightSchoolShow(trainer.school, brain, true,
+    playRecorder, survivors);
   populateScenarioDropdown([...trainer.school.lessons.keys()]);
+  populateControlsDropdown(survivors.length);
   els.boot.classList.add("hidden");
   setScenario(els.scenario.value || DEFAULT_SCENARIO);
   if (!frameRunning) {

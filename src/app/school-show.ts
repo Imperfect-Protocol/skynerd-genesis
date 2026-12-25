@@ -154,6 +154,10 @@ function playSample(flight: SoloFlight, lesson: string,
     dirs: hand.playerDirections === undefined ? null
       : Array.from(hand.playerDirections ?? []),
     trim: hand.trim ?? null,
+    flapSelector: aircraft.flapSelector,
+    flapPositionDeg: aircraft.flapPositionDegrees,
+    brakeLeft: aircraft.brakeLeft,
+    brakeRight: aircraft.brakeRight,
   };
 }
 
@@ -197,17 +201,25 @@ export class FlightSchoolShow {
    *  kept for re-seating a restarted classroom. */
   readonly policy: ServoPolicy;
 
+  /** THE GENETIC POOL — the boot pre-training's ranked survivors
+   *  (Student 1..k). Empty: the legacy single brain, no student
+   *  entries in the dropdown. */
+  readonly studentPolicies: readonly ServoPolicy[];
+  /** The flying student, 1-based; 0 = the legacy brain (`policy`). */
+  private activeStudentIndex = 0;
+
   constructor(readonly school: FlightSchool, brain: ServoPolicy,
               private readonly aiEnabled: boolean = true,
-              readonly recorder: PlayRecorder | null = null) {
+              readonly recorder: PlayRecorder | null = null,
+              students: readonly ServoPolicy[] = []) {
+    this.studentPolicies = [...students];
 
     this.lessonNames = [...school.lessons.keys()];
     this.lesson = school.lessons.values().next().value!;
     this.policy = brain;
     this.student = new AiPilot({ seedRng: this.rng,
       decisionEvery: DECISION_EVERY, spring: springStickTowardNeutral });
-    this.student.inherit(brain.snapshot());
-    this.entry = this.scene.add({
+    this.student.inherit(brain.snapshot());    this.entry = this.scene.add({
       label: "Aircraft",
       aircraft: new Aircraft(this.lesson.spawn()),
       hand: { choices: null, fresh: false },
@@ -229,8 +241,11 @@ export class FlightSchoolShow {
   private startFlight(): void {
     this.controlTrace.clear();
     const twin = new InstructorTwin(this.lesson);
+    // A selected genetic student flies its OWN tensor brain (like the
+    // classroom's exam flights) — the per-lesson pattern brain only
+    // assists the legacy brain.
     let patternBrain: ReturnType<typeof makeLessonPatternBrain> | undefined;
-    if (this.aiEnabled) {
+    if (this.aiEnabled && this.activeStudentIndex === 0) {
       patternBrain = this.patternBrains.get(this.lesson.name);
       if (patternBrain === undefined) {
         patternBrain = makeLessonPatternBrain(this.lesson.name, this.lesson, true);
@@ -288,6 +303,44 @@ export class FlightSchoolShow {
     if (this.flight !== null) {
       this.flight.controlsMode = mode;
     }
+  }
+
+  /** The dropdown's encoded selection: `mode` or `mode#student` (1-based). */
+  get controlsValue(): string {
+    return this.activeStudentIndex > 0
+      ? `${this.controlsMode}#${this.activeStudentIndex}`
+      : this.controlsMode;
+  }
+
+  /** Park the flying student's live memory back into its policy. */
+  private parkFlyingStudent(): void {
+    if (this.activeStudentIndex === 0) {
+      this.policy.restore(this.student.extract());
+    } else {
+      this.studentPolicies[this.activeStudentIndex - 1]
+        ?.restore(this.student.extract());
+    }
+  }
+
+  /** THE CONTROLS DROPDOWN with students: `mode#i` selects Student i's
+   *  weights as the flying brain. The previous brain's live memory is
+   *  parked first; each student keeps adapting on its own return. */
+  setControlsSelection(value: string): void {
+    const hash = value.indexOf("#");
+    const mode = (hash < 0 ? value : value.slice(0, hash)) as ControlMode;
+    const student = hash < 0 ? 0
+      : Math.max(0, Number.parseInt(value.slice(hash + 1), 10) || 0);
+    if (student !== this.activeStudentIndex) {
+      this.parkFlyingStudent();
+      this.activeStudentIndex = student;
+      const target = student === 0
+        ? this.policy
+        : this.studentPolicies[student - 1];
+      if (target !== undefined) {
+        this.student.inherit(target.snapshot());
+      }
+    }
+    this.setControlsMode(mode);
   }
 
   /** The machine's scene entry (its aircraft + flight trail). */

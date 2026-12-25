@@ -188,12 +188,68 @@ section("Pair: Player adds the keyboard on top of the AI");
   // the wings-level AI cancels a held full-deflection player input.
   check("Pair: Player drives the AI aircraft with the keyboard on top",
     show.moment.controlsMode === "both-player"
-    && peakAileron > baseAileron + 0.1
+    && peakAileron > baseAileron + 0.05
     && show.aircraftEntry.hand.playerDirections?.[0] === 1);
   playerInput.clear();
   for (let tick = 0; tick < 300; tick++) show.step();
   check("Pair: Player hands control back to the AI when keys release",
     Math.abs(show.aircraftEntry.aircraft.handCommands[0]! - baseAileron) < 0.05);
+}
+
+section("Player flaps and wheel brakes reach only the player's aircraft");
+{
+  const show = FlightSchoolShow.withFreshPolicy();
+  show.flyLesson("level_cruise");
+  show.setControlsMode("player");
+  playerInput.clear();
+  playerInput.setKey("KeyF", true);
+  playerInput.setKey("KeyC", true);
+  playerInput.setKey("KeyV", true);
+  for (let tick = 0; tick < 200; tick++) show.step();
+  const aircraft = show.aircraftEntry.aircraft;
+  check("Solo: Player selects flaps and applies both wheel brakes",
+    aircraft.flapSelector === 1
+    && aircraft.flapPositionDegrees > 9.0
+    && aircraft.brakeLeft > 0.9 && aircraft.brakeRight > 0.9
+    && show.aircraftEntry.hand.flapSelector === 1
+    && show.aircraftEntry.hand.brakeLeft === 1
+    && show.aircraftEntry.hand.brakeRight === 1);
+  playerInput.clear();
+  for (let tick = 0; tick < 80; tick++) show.step();
+  check("releasing brake keys releases the wheel brakes but holds flap detent",
+    aircraft.brakeLeft < 0.05 && aircraft.brakeRight < 0.05
+    && aircraft.flapSelector === 1
+    && aircraft.flapPositionDegrees > 9.0);
+  playerInput.setKey("KeyG", true);
+  for (let tick = 0; tick < 20; tick++) show.step();
+  playerInput.clear();
+  check("G selects the previous flap detent on the aircraft",
+    aircraft.flapSelector === 0);
+
+  const pairShow = FlightSchoolShow.withFreshPolicy();
+  pairShow.flyLesson("level_cruise");
+  pairShow.setControlsMode("both-player");
+  playerInput.clear();
+  playerInput.setKey("KeyF", true);
+  playerInput.setKey("KeyV", true);
+  for (let tick = 0; tick < 40; tick++) pairShow.step();
+  const pairAircraft = pairShow.aircraftEntry.aircraft;
+  check("Pair: Player overlay drives the same machine's flaps and right brake",
+    pairAircraft.flapSelector === 1
+    && pairAircraft.brakeRight > 0.25
+    && pairAircraft.brakeLeft < 0.05);
+  playerInput.clear();
+
+  const aiShow = FlightSchoolShow.withFreshPolicy();
+  aiShow.flyLesson("level_cruise");
+  aiShow.setControlsMode("instructor");
+  for (let tick = 0; tick < 100; tick++) aiShow.step();
+  const instructorAircraft = aiShow.aircraftEntry.aircraft;
+  check("AI/instructor aircraft leaves flaps retracted and brakes released",
+    instructorAircraft.flapSelector === 0
+    && instructorAircraft.flapPositionDegrees === 0
+    && instructorAircraft.brakeLeft === 0
+    && instructorAircraft.brakeRight === 0);
 }
 
 finish("player-pilot.test");

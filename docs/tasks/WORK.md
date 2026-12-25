@@ -157,3 +157,66 @@
 - **Completed:** 2026-12-25
 - **Details:** [docs/tasks/accurate-flight-physics.md](accurate-flight-physics.md)
 - **Summary:** Kept the DATCOM elevator, retuned the C172 to published data (`cmAlpha` 0.9, `cm0` -0.05, `cmDe` 1.155, Cmq floor -12.4, flapped-tail CL envelope ±1.8), and fixed the core integrator bug in `src/physics/rigid-body.ts`: the body-frame Euler equation's `−ω×v` term leaked back into the world velocity because it was converted with the start-of-step axes; attitude now advances first and the conversion uses the new axes, so the flight path follows the nose. Also fixed the AoA chart's wing clobber (`control-trace.ts`), the `clP` sign in the school roll feedforward, stale `vertical_stabilizer` names in tests/chart, and the stale bank sign + thrust model in `tools/verify-c172.mjs`. Takeoff rotation at 61-67 mph preserved; cruise equilibria 91/98/108 mph; pitch-hold +373 fpm at 85.7 mph. Regenerated `reference/c172-physics-frozen.json` and `weights/instructor-phase-ticks.json`. `npm test` reaches the documented 212/213 (only the pre-existing brain-control-chart takeoff-tracking failure).
+
+## genetic-student-pretraining
+
+- **Who:** ASI:One (ASI:Work)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/genetic-student-pretraining.md](genetic-student-pretraining.md)
+- **Summary:** Replaced the per-lesson pattern-brain boot with a genetic classroom (`src/learning/genetic-classroom.ts`): N=10 ServoPolicy students fly the curriculum headlessly per generation, fitness = Σ best per-lesson report-card scores, top-5 survive unchanged and the rest are rebred via uniform crossover (`weaveBrains`, extracted from `AiPilot.weaveWith`) + multiplicative Gaussian-bounded mutation (`mutateBrain`). Done freezes the top-5, which land in the classroom as selectable brains: `Solo/Pair: Student i`, `Pair: Player & Student i`, `Pair: Instructor & Student i` (`mode#i` dropdown encoding, live memory swap with park/restore so every student keeps its own Hebbian learning). A selected student's own tensor brain flies (no per-lesson pattern brain); the legacy `Solo: AI` pattern-plan mode remains. 171 new checks in `test/genetic-classroom.test.ts`; full suite green except the documented brain-control-chart takeoff-tracking failure.
+
+## mixed-backprop-hebbian-learning
+
+- **Who:** ASI:One (ASI:Work)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/mixed-backprop-hebbian-learning.md](mixed-backprop-hebbian-learning.md)
+- **Summary:** Implemented the mixed backpropagation + Hebbian learning across all eight tensors. `TensorNetwork.decide` now materializes a `FiredTrace` (the sensors' classified cells, the goal's held self-loop, both panels' wire companies + bridge, the servo's moved levers) with every decision; `ServoPolicy.reinforce` fires ALL of them with the signed, eligibility-decayed reward — positive = Hebbian promote, negative = anti-Hebbian noise cancellation. The error wave's hops now attenuate multiplicatively by the local error (the weighted negated difference, the chain rule) instead of the old additive growth, and `teach()` returns its error size. Solo flight learns: `AiPilot.step` runs the twin's error wave and turns the same delta into Hebbian credit (±0.5, matched = promote, deviated = cancel) — previously solo `ai` mode learned nothing. New `test/mixed-learning.test.ts` (8 checks); full suite green except the documented brain-control-chart takeoff-cap failure.
+
+## player-flaps-wheel-brakes
+
+- **Who:** OpenCode (DeepSeek)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/player-flaps-wheel-brakes.md](player-flaps-wheel-brakes.md)
+- **Summary:** Added player-only four-detent wing flaps (F/R) and independent left/right main-wheel toe brakes (C/V; trim remains D/E). Flaps are separate `left_flap`/`right_flap` lifting surfaces at wing hinge stations with their planform area deducted from the parent wing panels, local-airflow/wake loads, lift/drag/stall/pitching-moment increments, 6°/s slew, and Vfe limits (110 KIAS at 10°, 85 KIAS at 20°/30°). Wheel brakes act at the existing main-wheel contact patches through a shared tyre friction circle with differential-braking yaw, slew, and diagnostics. `Aircraft`/`RigidBody` accept optional neutral-default auxiliary controls so AI/instructor stay neutral; player targets propagate only through `player`/`both-player`; cockpit selector/toe-brake indication and recorder fields added. Regenerated `reference/c172-physics-frozen.json` via `tools/freeze-physics.mjs` because splitting out the flap force points changes local-flow distribution slightly. `auxiliary-controls.test` passes (207 checks); builds pass; full suite still hits only the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## flap-aoa-plots
+
+- **Who:** OpenCode (DeepSeek)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/flap-aoa-plots.md](flap-aoa-plots.md)
+- **Summary:** Added `left_flap`/`right_flap` to the left/right wing SURFACE AoA faces alongside wing and aileron, with deeper colour (`0.35×` vs wing `0.5×`) and stronger stroke (`1.8 px` vs wing `1.0 px`). Updated live readouts, `AOA_SURFACES` (now 10 lifting surfaces), and control-chart plot tests.
+
+## flaps-balloon-and-bindings
+
+- **Who:** OpenCode (DeepSeek)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/flaps-balloon-and-bindings.md](flaps-balloon-and-bindings.md)
+- **Summary:** Restored `R` as the flight restart key and moved Flaps Up to `G` (`F`/`G` flap detents, `C`/`V` wheel brakes; `KeyR` no longer captured by player controls). Moved `left_flap`/`right_flap` force points onto the wing quarter-chord line (`x = 0`) with the wing centroid preserved, removing the excessive trailing-edge nose-down moment so flap extension balloons the aircraft: from trimmed cruise, full flap extension raises VSI from about -0.7 to +1.4 m/s after 3 s (net +2.1 m/s) and pitches the nose up instead of down. Updated aerodynamic tests, added a trimmed-cruise balloon regression check, updated control hints, and regenerated `reference/c172-physics-frozen.json`. Builds/typechecks pass; `auxiliary-controls.test` passes 209 checks; full suite still stops only on the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## flap-aoa-plot-visible
+
+- **Who:** OpenCode (DeepSeek)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/flap-aoa-plot-visible.md](flap-aoa-plot-visible.md)
+- **Summary:** Made flap AoA diagnostics report the local airflow angle relative to the deflected flap chord (`rotateAroundAxis` about span/dihedral) while keeping flap force/stall physics on the parent-section incidence + hinge circulation increment. The SURFACE AoA plot now separates the thicker deeper flap trace from the wing trace as flaps extend (10°/20°/30° deflection), with a regression check on `surfaceAoAsFromDiag`. Builds/typechecks pass; `auxiliary-controls.test` passes 210 checks; full suite still stops only on the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## hinged-surface-aoa-plots
+
+- **Who:** OpenCode (DeepSeek)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/hinged-surface-aoa-plots.md](hinged-surface-aoa-plots.md)
+- **Summary:** Fixed the stabilizer/elevator AoA plot showing one line: the elevator is hinged in physics, but its diagnostic alpha was the fixed parent stabilizer incidence, so it plotted over the stabilizer trace. `SurfaceAeroDiag.alpha` now uses the deflected chord for both flaps (trailing-edge-down -> `alpha + deflection`, correcting the prior sign) and elevators (trailing-edge-up -> `alpha - deflection`), while force/stall models keep parent-section incidence and circulation increments. Added physics/auxiliary regression checks; node/web builds and typechecks pass; full suite still stops only on the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.

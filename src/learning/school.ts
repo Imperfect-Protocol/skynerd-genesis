@@ -16,8 +16,9 @@ export interface MachineHost {
   grounded(body: RigidBody): boolean;
 }
 export function stepMachine(host: MachineHost, aircraft: Aircraft,
-                            cursor: PhaseCursor, commands: Float64Array): boolean {
-  aircraft.command(commands, host.dt);
+                            cursor: PhaseCursor, commands: Float64Array,
+                            auxiliary?: AuxiliaryControlTargets): boolean {
+  aircraft.command(commands, host.dt, auxiliary);
   // Height above the terrain: ground effect lives in the physics.
   const agl = aircraft.body.position.z
     - host.world.terrainHeight(aircraft.body.position.x,
@@ -174,10 +175,11 @@ import {
   CALM_WIND_SCENARIO, GustField, deriveGustSeed, type WindScenario,
 } from "../physics/gusts.js";
 import { GearContact } from "../physics/gear.js";
+import type { AuxiliaryControlTargets } from "../physics/auxiliary-controls.js";
 import { FlightInstruments, type SenseReading } from "./instruments.js";
 import {
   ServoPolicy, TensorNetwork, TensorContext, PULSE_EVERY,
-  ACTION_HOLD, ACTION_DELTA, type TensorStateView,
+  ACTION_HOLD, ACTION_DELTA, type TensorStateView, type FiredTrace,
 } from "./servo-tensor.js";
 import { levelOf } from "./instruments.js";
 import { ControlMode } from "./guardian.js";
@@ -1151,6 +1153,10 @@ export interface HandInputs {
   /** Player key directions per channel (-1/0/+1) for AERT lights. */
   readonly playerDirections?: readonly number[] | null;
   readonly trim?: number;
+  /** Player flap selector detent (0..3) and wheel-brake demands (0..1). */
+  readonly flapSelector?: number;
+  readonly brakeLeft?: number;
+  readonly brakeRight?: number;
 }
 
 /** Shared tick machinery: phase advance, the pin, ground contact.
@@ -1163,6 +1169,8 @@ abstract class ClassroomFlight implements Stepper {
   tick = 0;
   protected ended = false;
   protected readonly steps: number;
+  /** Auxiliary targets commanded by the Player, if any; AI/instructor neutral. */
+  protected auxiliaryTargets: AuxiliaryControlTargets | undefined = undefined;
 
   constructor(readonly lesson: Lesson, protected readonly school: FlightSchool,
               protected readonly policy: ServoPolicy,
@@ -1224,12 +1232,15 @@ abstract class ClassroomFlight implements Stepper {
    *  complete). Used for the flight's own aircraft AND the shadow
    *  instructor's twin. */
   protected stepAircraft(aircraft: Aircraft, cursor: PhaseCursor,
-                         commands: Float64Array): boolean {
-    return stepMachine(this.school, aircraft, cursor, commands);
+                         commands: Float64Array,
+                         auxiliary?: AuxiliaryControlTargets): boolean {
+    return stepMachine(this.school, aircraft, cursor, commands, auxiliary);
   }
 
-  protected tickPhysics(commands: Float64Array): boolean {
-    const alive = this.stepAircraft(this.aircraft, this.cursor, commands);
+  protected tickPhysics(commands: Float64Array,
+                        auxiliary?: AuxiliaryControlTargets): boolean {
+    const alive = this.stepAircraft(this.aircraft, this.cursor, commands,
+      auxiliary ?? this.auxiliaryTargets);
     this.tick += 1;
     if (!alive || this.tick >= this.steps) {
       this.ended = true;
@@ -2152,6 +2163,9 @@ export class ShadowFlight extends ExamFlight {
   private readonly twin: InstructorTwin;
   /** The classroom epoch the teach pulses fire at. */
   private readonly timeEpoch: number;
+  /** The student's own recent decisions (WHAT FIRED each window) —
+   *  the per-observation Hebbian credit's eligibility window. */
+  private readonly recentTraces: FiredTrace[] = [];
 
   constructor(school: FlightSchool, lesson: Lesson, policy: ServoPolicy,
               rng: NumpyPcg64, timeEpoch: number,
@@ -2192,9 +2206,19 @@ export class ShadowFlight extends ExamFlight {
       // THE TEACHING COMPARISON: the instructor's lever against the
       // student's, the teacher's classes against the student's fired
       // ones, the instructor's element against the student's — the
-      // error wave's fuel, computed at the same decision tick.
-      this.network.teach(teaching.elementId, teaching.actions,
-                         this.timeEpoch);
+      // error wave's fuel, computed at the same decision tick. The
+      // wave teaches the CORRECT cells (the backpropagation half);
+      // its returned error size is the Hebbian half's per-observation
+      // credit: the student's own WHAT-FIRED trace is promoted when
+      // it matched the instructor and cancelled when it deviated.
+      const error = this.network.teach(teaching.elementId,
+        teaching.actions, this.timeEpoch);
+      this.recentTraces.push(decision.trace);
+      if (this.recentTraces.length > 10) {
+        this.recentTraces.shift();
+      }
+      this.policy.reinforce(this.recentTraces,
+        0.5 * (1.0 - 2.0 * error), this.timeEpoch);
       this.trace.record(this.chosenIndex, this.cursor.readings(this.body));
     }
     const instructorFlying = this.twin.step(this.school);
@@ -2375,15 +2399,23 @@ export class SoloFlight extends ExamFlight {
    *  instructor eases (no discrete decisions) while it holds. */
   override get handInputs(): HandInputs {
     if (this.mode === "player") {
+      const auxiliary = this.player.auxiliaryTargets;
       return { choices: null, fresh: false,
                playerDirections: this.player.directions,
-               trim: this.player.trim };
+               trim: this.player.trim,
+               flapSelector: auxiliary.flapSelector,
+               brakeLeft: auxiliary.brakeLeft,
+               brakeRight: auxiliary.brakeRight };
     }
     if (this.mode === "both-player") {
+      const auxiliary = this.playerOverlay.auxiliaryTargets;
       return { choices: this.patternBrain?.choices ?? this.ai.choices,
                fresh: this.tick % DECISION_EVERY < DECISION_EVERY / 2,
                playerDirections: this.playerOverlay.directions,
-               trim: this.playerOverlay.trim };
+               trim: this.playerOverlay.trim,
+               flapSelector: auxiliary.flapSelector,
+               brakeLeft: auxiliary.brakeLeft,
+               brakeRight: auxiliary.brakeRight };
     }
     return this.controller.heldByInstructor
       ? { choices: null, fresh: false }
@@ -2442,6 +2474,13 @@ export class SoloFlight extends ExamFlight {
     }
     if (this.mode === "both-player") {
       this.commandsNow = this.playerOverlay.step(sighting, this.commandsNow);
+    }
+    if (this.mode === "player") {
+      this.auxiliaryTargets = this.player.auxiliaryTargets;
+    } else if (this.mode === "both-player") {
+      this.auxiliaryTargets = this.playerOverlay.auxiliaryTargets;
+    } else {
+      this.auxiliaryTargets = undefined;
     }
     // The AI's claim drives the grading only — never the machine's
     // cursor (the instructor flies the TRUE element; the early-yoke

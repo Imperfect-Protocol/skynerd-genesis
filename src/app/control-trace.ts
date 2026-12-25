@@ -22,8 +22,10 @@ export const CONTROL_CHANNELS = [
 /** The lifting surfaces whose local AoA is plotted after Throttle. */
 export const AOA_SURFACES = [
   { name: "left_wing", label: "Left wing AoA" },
-  { name: "right_wing", label: "Right wing AoA" },
+  { name: "left_flap", label: "Left flap AoA" },
   { name: "left_aileron", label: "Left aileron AoA" },
+  { name: "right_wing", label: "Right wing AoA" },
+  { name: "right_flap", label: "Right flap AoA" },
   { name: "right_aileron", label: "Right aileron AoA" },
   { name: "stabilizer", label: "Stabilizer AoA" },
   { name: "elevator", label: "Elevator AoA" },
