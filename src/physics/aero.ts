@@ -118,15 +118,51 @@ function wingWakeVelocity(
   return { total: realWake.add(imageWake), groundImage: imageWake };
 }
 
-// C172S type-certificate elevator travel, relative to the stabilizer.
+// C172S elevator travel, relative to the fixed stabilizer.
 // Positive geometric deflection is elevator UP in this model's FLU convention.
 const ELEVATOR_MIN_DEFLECTION = -23.0 * Math.PI / 180.0;
 const ELEVATOR_MAX_DEFLECTION =  28.0 * Math.PI / 180.0;
+
+// Cessna 172 elevator increments from the public PyFME C172 DATCOM model
+// (Roskam / USAF Digital DATCOM estimation; not manufacturer flight-test data).
+// DATCOM uses positive trailing-edge-down deflection and conventional
+// nose-up-positive Cm. Our servo uses positive elevator-UP, so the lookup
+// coordinate is the negative of our physical hinge deflection.
+const DATCOM_ELEVATOR_DELTA_DEG = [-26, -20, -10, -5, 0, 7.5, 15, 22.5, 28] as const;
+const DATCOM_ELEVATOR_CM_DELTA = [
+  0.3302, 0.3065, 0.2014, 0.1007, -0.0002, -0.1511, -0.2863, -0.3109, -0.345,
+] as const;
+// Incremental aircraft CD due to elevator at zero parent-tail incidence.
+// It is converted to an equivalent elevator-section coefficient by S/Se.
+const DATCOM_ELEVATOR_CD_DELTA_ALPHA0 = [
+  0.00846, 0.00738, 0.00338, 0.000931, 0.0, 0.00146, 0.00566, 0.0133, 0.0155,
+] as const;
+
+function interpolateLinearExtrapolated(
+  xs: readonly number[], ys: readonly number[], x: number,
+): number {
+  if (xs.length !== ys.length || xs.length < 2) {
+    throw new RangeError("Interpolation arrays must have matching lengths >= 2.");
+  }
+  let i = 0;
+  if (x <= xs[0]!) i = 0;
+  else if (x >= xs[xs.length - 1]!) i = xs.length - 2;
+  else {
+    while (i < xs.length - 2 && x > xs[i + 1]!) i++;
+  }
+  const x0 = xs[i]!;
+  const x1 = xs[i + 1]!;
+  const y0 = ys[i]!;
+  const y1 = ys[i + 1]!;
+  return y0 + (y1 - y0) * ((x - x0) / (x1 - x0));
+}
 
 export class AeroTables {
   readonly mass = 1157.0;
   readonly wingArea = 16.17;
   readonly wingspan = 11.0;
+  /** C172-family wing dihedral estimate; 1.5 deg mean from published 172 geometry. */
+  readonly wingDihedral = 1.5 * Math.PI / 180.0;
   readonly aileronArea = 0.85;
   readonly tailplaneArea = 2.00;
   readonly elevatorArea = 1.35;
@@ -157,16 +193,20 @@ export class AeroTables {
   /** Vortex-core radius used to regularize the finite-filament Biot-Savart field. */
   readonly wingWakeCoreRadius = 0.12;
 
-  // Retained reference derivatives for diagnostics and compatibility.
+  // Reference derivatives. Sign convention here is body FLU: +My is nose-down.
   readonly cm0 = -0.01;
   readonly cmAlpha = 0.35;
+  /** Legacy linear reference only; the elevator uses the nonlinear DATCOM curve below. */
   readonly cmDe = 0.30;
-  readonly cmQ = 12.0;
+  /** C172 DATCOM pitch-rate derivative, conventional nose-up-positive convention. */
+  readonly cmQ = -6.232;
   readonly clDa = 0.15;
-  readonly clP = 0.45;
+  /** C172 DATCOM roll-rate reference near alpha=0; local geometry is retained as the active model. */
+  readonly clP = -0.4595;
   readonly cnDr = 0.50;
   readonly cnBeta = 0.12;
-  readonly cnR = 20.0;
+  /** C172 DATCOM yaw-rate reference near alpha=0; local geometry is retained as the active model. */
+  readonly cnR = -0.0275;
   readonly cyBeta = 0.15;
 
   readonly thrustMax = 2600.0;
@@ -202,6 +242,19 @@ export class AeroTables {
     const finClAlpha = this.clAlpha;
 
     const hChord: Vec3Tuple = [1, 0, 0];
+    // The C172 wing has a small positive dihedral. Apply it to both span
+    // directions and normals so sideslip changes each wing's incidence from
+    // its actual orientation instead of an injected Cl_beta correction.
+    const dihedralSin = Math.sin(this.wingDihedral);
+    const dihedralCos = Math.cos(this.wingDihedral);
+    const leftWingSpan: Vec3Tuple = [0, dihedralCos, dihedralSin];
+    const leftWingNormal: Vec3Tuple = [0, -dihedralSin, dihedralCos];
+    // Keep each local (chord, span, normal) frame right-handed with an
+    // upward normal. The right-wing span basis points inboard/down (opposite
+    // the physical outboard direction); this preserves the mirrored dihedral
+    // geometry without mirroring the aileron hinge rotation a second time.
+    const rightWingSpan: Vec3Tuple = [0, dihedralCos, -dihedralSin];
+    const rightWingNormal: Vec3Tuple = [0, dihedralSin, dihedralCos];
     const hSpan: Vec3Tuple = [0, 1, 0];
     const hNormal: Vec3Tuple = [0, 0, 1];
     const vChord: Vec3Tuple = [1, 0, 0];
@@ -211,16 +264,18 @@ export class AeroTables {
     this.liftingSurfaces = [
       {
         name: "left_wing", diagnosticName: "left_wing", kind: "horizontal",
-        area: this.wingArea * 0.5 - this.aileronArea, position: [0, wingPanelY, 0],
-        chordDirection: hChord, spanDirection: hSpan, normalDirection: hNormal,
+        area: this.wingArea * 0.5 - this.aileronArea,
+        position: [0, wingPanelY, wingPanelY * Math.tan(this.wingDihedral)],
+        chordDirection: hChord, spanDirection: leftWingSpan, normalDirection: leftWingNormal,
         cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0,
         control: "none", controlSign: 0, controlEffectiveness: 0,
         cd0: this.cd0, kInduced: this.kInduced, cdAlpha: this.cdAlpha,
       },
       {
         name: "left_aileron", diagnosticName: "left_aileron", kind: "horizontal",
-        area: this.aileronArea, position: [0, aileronY, 0],
-        chordDirection: hChord, spanDirection: hSpan, normalDirection: hNormal,
+        area: this.aileronArea,
+        position: [0, aileronY, aileronY * Math.tan(this.wingDihedral)],
+        chordDirection: hChord, spanDirection: leftWingSpan, normalDirection: leftWingNormal,
         cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0,
         control: "aileron", controlSign: -1,
         controlEffectiveness: this.aileronAoaEffectiveness,
@@ -228,16 +283,18 @@ export class AeroTables {
       },
       {
         name: "right_wing", diagnosticName: "right_wing", kind: "horizontal",
-        area: this.wingArea * 0.5 - this.aileronArea, position: [0, -wingPanelY, 0],
-        chordDirection: hChord, spanDirection: hSpan, normalDirection: hNormal,
+        area: this.wingArea * 0.5 - this.aileronArea,
+        position: [0, -wingPanelY, wingPanelY * Math.tan(this.wingDihedral)],
+        chordDirection: hChord, spanDirection: rightWingSpan, normalDirection: rightWingNormal,
         cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0,
         control: "none", controlSign: 0, controlEffectiveness: 0,
         cd0: this.cd0, kInduced: this.kInduced, cdAlpha: this.cdAlpha,
       },
       {
         name: "right_aileron", diagnosticName: "right_aileron", kind: "horizontal",
-        area: this.aileronArea, position: [0, -aileronY, 0],
-        chordDirection: hChord, spanDirection: hSpan, normalDirection: hNormal,
+        area: this.aileronArea,
+        position: [0, -aileronY, aileronY * Math.tan(this.wingDihedral)],
+        chordDirection: hChord, spanDirection: rightWingSpan, normalDirection: rightWingNormal,
         cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0,
         control: "aileron", controlSign: 1,
         controlEffectiveness: this.aileronAoaEffectiveness,
@@ -327,6 +384,8 @@ export interface SurfaceAeroDiag {
   readonly stallEffectiveAlpha: number;
   /** Incremental section CL contributed by a hinged control surface. */
   readonly controlDeltaCl: number;
+  /** DATCOM-equivalent whole-aircraft Cm increment from elevator deflection. */
+  readonly controlDeltaCm: number;
   /** Actual geometric control deflection after mechanical stops. */
   readonly controlDeflection: number;
   readonly wingAlpha: number;
@@ -359,6 +418,10 @@ export interface AeroDiag {
   groundEffect: number;
   /** Mean world-frame induced velocity from the reflected wing wake. */
   readonly groundInducedVelocity?: Vec3;
+  /** Residual pitch-rate damping moment added at the elevator force station (N m). */
+  readonly pitchRateDampingMoment?: number;
+  /** Effective total Cmq after matching the C172 DATCOM reference (dimensionless). */
+  readonly effectiveCmq?: number;
   readonly surfaces: readonly SurfaceAeroDiag[];
 }
 
@@ -394,6 +457,8 @@ export function evaluateAero(
   gustField: GustField | null = null,
   bodyPosition: Vec3 = Vec3.zero(),
   time: number = 0,
+  /** Internal guard for the zero-pitch-rate reference evaluation. */
+  applyPitchRateDampingCorrection: boolean = true,
 ): AeroEvaluation {
   const globalGust = gustField === null ? STILL_AIR : gustField.sample(time);
   const wind = globalGust.wind;
@@ -469,6 +534,12 @@ export function evaluateAero(
   let totalLift = 0.0;
   let totalDrag = 0.0;
   let totalMoment = Vec3.zero();
+  let elevatorLiftDirectionBody = new Vec3(0.0, 0.0, 1.0);
+  let elevatorPositionBody = new Vec3(-tables.tailLever - 0.15, 0.0, 0.0);
+  let tailAttachedFactor = 1.0;
+  let elevatorCmDelta = 0.0;
+  let pitchRateDampingMoment = 0.0;
+  let effectiveCmq = 0.0;
 
   for (const spec of tables.liftingSurfaces) {
     const position = vec(spec.position);
@@ -544,8 +615,23 @@ export function evaluateAero(
     // A hinged elevator changes the tail section's circulation. The calibrated
     // flap increment is applied to CL; it is NOT misinterpreted as rotating the
     // complete tail chord by the full mechanical hinge angle.
+    // Convert the C172 DATCOM aircraft pitching-moment increment into an
+    // equivalent elevator-section CL increment at the physical elevator arm:
+    //   dMy = -q S c dCm = arm * q Se * dCL_e
+    // Positive servo command is elevator-up, opposite DATCOM's positive-down
+    // hinge convention. Extrapolation from -26 to the C172S -28 deg stop is small.
+    const datcomDeflectionDeg = -controlDeflection * 180.0 / Math.PI;
+    elevatorCmDelta = isElevator
+      ? interpolateLinearExtrapolated(
+          DATCOM_ELEVATOR_DELTA_DEG,
+          DATCOM_ELEVATOR_CM_DELTA,
+          datcomDeflectionDeg,
+        ) - DATCOM_ELEVATOR_CM_DELTA[4]!
+      : 0.0;
+    const elevatorArm = Math.max(1e-6, Math.abs(position.x));
     const controlDeltaCl = isElevator
-      ? (spec.controlClPerRad ?? 0.0) * controlDeflection
+      ? -elevatorCmDelta * tables.wingArea * tables.chord
+        / (spec.area * elevatorArm)
       : 0.0;
     // The hinge deflection changes circulation through the flap derivative
     // above; it does not rotate the parent tail-section chord. Stall onset is
@@ -565,12 +651,25 @@ export function evaluateAero(
     let drag = 0.0;
     let forceSurface = Vec3.zero();
     if (localSpeed > 0.05) {
-      const clAttached = clamp(
-        spec.cl0 + spec.clAlpha * effectiveAlpha + controlDeltaCl,
+      const parentCl = clamp(
+        spec.cl0 + spec.clAlpha * effectiveAlpha,
         tables.clMin, tables.clMax,
       );
+      // Do not clip the DATCOM flap increment with the parent airfoil's clean
+      // CLmin/CLmax. The control increment is a separate measured/estimated
+      // flap response; parent-section separation is still applied below.
+      const clAttached = parentCl + controlDeltaCl;
       const cl = clAttached * (1.0 - liftLoss);
-      const controlDrag = tables.cdControl * controlDeflection * controlDeflection;
+      const cdDeltaAircraft = isElevator
+        ? interpolateLinearExtrapolated(
+            DATCOM_ELEVATOR_DELTA_DEG,
+            DATCOM_ELEVATOR_CD_DELTA_ALPHA0,
+            -controlDeflection * 180.0 / Math.PI,
+          )
+        : 0.0;
+      const controlDrag = isElevator
+        ? cdDeltaAircraft * tables.wingArea / spec.area
+        : tables.cdControl * controlDeflection * controlDeflection;
       const isWingPlanform = diagnosticNameIsWing(spec);
       let cd = spec.cd0
         + (isWingPlanform ? 0.0 : spec.kInduced * clAttached * clAttached)
@@ -580,6 +679,10 @@ export function evaluateAero(
       let liftDirection = normal.sub(chordwiseFlow.scale(normal.dot(chordwiseFlow)));
       liftDirection = liftDirection.length() > 1e-9
         ? liftDirection.normalized() : normal;
+      if (isElevator) {
+        elevatorLiftDirectionBody = liftDirection;
+        elevatorPositionBody = position;
+      }
       lift = surfaceQ * spec.area * cl;
       drag = surfaceQ * spec.area * cd;
       forceSurface = liftDirection.scale(lift).sub(flowDirection.scale(drag));
@@ -593,12 +696,14 @@ export function evaluateAero(
     const aileronStall = stalled && isAileron;
     const tailStall = stalled && isTailplane;
     const verticalTailStall = stalled && spec.kind === "vertical";
+    if (isTailplane) tailAttachedFactor = Math.min(tailAttachedFactor, 1.0 - liftLoss);
     surfaces.push({
       name: diagnosticName,
       alpha,
       effectiveAlpha,
       stallEffectiveAlpha,
       controlDeltaCl,
+      controlDeltaCm: isElevator ? elevatorCmDelta : 0.0,
       controlDeflection,
       wingAlpha: isWing ? alpha : 0.0,
       aileronAlpha: isAileron ? alpha : 0.0,
@@ -633,6 +738,61 @@ export function evaluateAero(
   const thrustForce = new Vec3(thrust, 0.0, 0.0);
   totalMoment = totalMoment.add(thrustPosition.cross(thrustForce));
 
+  // The local omega x r airflow already supplies most rate damping. Compare
+  // that geometry-derived pitch-rate moment with the C172 DATCOM Cmq estimate
+  // and add ONLY the missing residual as a tail-normal force at the elevator
+  // station. This avoids double-counting the damping already generated by the
+  // lifting surfaces, and lets the residual disappear as the tail stalls.
+  if (applyPitchRateDampingCorrection && Math.abs(q) > 1e-5
+      && airspeed > 1.0 && qDyn > 1e-6 && tailAttachedFactor > 0.0) {
+    const zeroPitchRate: readonly [number, number, number] = [p, 0.0, r];
+    const noPitchRate = evaluateAero(
+      velocity, forward, left, up, servos, tables, rho, agl,
+      zeroPitchRate, gustField, bodyPosition, time, false,
+    );
+    const normalizedPitchRate = q * tables.chord / (2.0 * airspeed);
+    const referenceMomentScale = qDyn * tables.wingArea * tables.chord * normalizedPitchRate;
+    if (Math.abs(referenceMomentScale) > 1e-9) {
+      const geometricCmq = (totalMoment.y - noPitchRate.moment.y) / referenceMomentScale;
+      const targetCmq = tables.cmQ * tailAttachedFactor;
+      const residualCmq = Math.min(0.0, targetCmq - geometricCmq);
+      if (residualCmq < 0.0) {
+        const residualMomentY = referenceMomentScale * residualCmq;
+        const momentPerNewton = elevatorPositionBody.cross(elevatorLiftDirectionBody).y;
+        if (Math.abs(momentPerNewton) > 1e-6) {
+          const residualForce = elevatorLiftDirectionBody.scale(
+            residualMomentY / momentPerNewton,
+          );
+          const elevatorStation = forceStations.get("elevator");
+          if (elevatorStation) {
+            elevatorStation.force = elevatorStation.force.add(residualForce);
+            totalMoment = totalMoment.add(elevatorPositionBody.cross(residualForce));
+
+            // Keep the diagnostics consistent with the force actually sent to
+            // the integrator: the residual is a local tail-normal aerodynamic
+            // force, not an invisible moment added only to the rigid body.
+            const dampingLift = residualForce.dot(elevatorLiftDirectionBody);
+            totalLift += dampingLift;
+            const elevatorDiagIndex = surfaces.findIndex((surface) => surface.name === "elevator");
+            if (elevatorDiagIndex >= 0) {
+              const elevatorDiag = surfaces[elevatorDiagIndex]!;
+              surfaces[elevatorDiagIndex] = {
+                ...elevatorDiag,
+                lift: elevatorDiag.lift + dampingLift,
+                forceBody: elevatorDiag.forceBody.add(residualForce),
+              };
+            }
+
+            pitchRateDampingMoment = residualMomentY;
+            effectiveCmq = geometricCmq + residualCmq;
+          }
+        }
+      } else {
+        effectiveCmq = geometricCmq;
+      }
+    }
+  }
+
   const pointForces: PointForce[] = Array.from(forceStations.entries()).map(([name, station]) => ({
     name, positionBody: station.position, forceBody: station.force,
   }));
@@ -657,6 +817,8 @@ export function evaluateAero(
         ? groundVelocityMagnitudeSum / (groundVelocityCount * airspeed) : 0.0,
       groundInducedVelocity: groundVelocityCount > 0
         ? groundVelocitySum.scale(1.0 / groundVelocityCount) : Vec3.zero(),
+      pitchRateDampingMoment,
+      effectiveCmq,
       surfaces,
     },
   };
