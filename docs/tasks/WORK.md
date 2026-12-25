@@ -148,3 +148,12 @@
 - **Started:** 2026-12-24
 - **Status:** In progress
 - **Details:** [docs/tasks/tame-light-flight-feel.md](tame-light-flight-feel.md)"
+
+## accurate-flight-physics
+
+- **Who:** ASI:One (ASI:Work)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/accurate-flight-physics.md](accurate-flight-physics.md)
+- **Summary:** Kept the DATCOM elevator, retuned the C172 to published data (`cmAlpha` 0.9, `cm0` -0.05, `cmDe` 1.155, Cmq floor -12.4, flapped-tail CL envelope ±1.8), and fixed the core integrator bug in `src/physics/rigid-body.ts`: the body-frame Euler equation's `−ω×v` term leaked back into the world velocity because it was converted with the start-of-step axes; attitude now advances first and the conversion uses the new axes, so the flight path follows the nose. Also fixed the AoA chart's wing clobber (`control-trace.ts`), the `clP` sign in the school roll feedforward, stale `vertical_stabilizer` names in tests/chart, and the stale bank sign + thrust model in `tools/verify-c172.mjs`. Takeoff rotation at 61-67 mph preserved; cruise equilibria 91/98/108 mph; pitch-hold +373 fpm at 85.7 mph. Regenerated `reference/c172-physics-frozen.json` and `weights/instructor-phase-ticks.json`. `npm test` reaches the documented 212/213 (only the pre-existing brain-control-chart takeoff-tracking failure).

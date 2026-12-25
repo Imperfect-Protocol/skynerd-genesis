@@ -190,16 +190,32 @@ export class AeroTables {
   readonly cdAlpha = 0.22;
   readonly cdControl = 0.20;
   readonly cdStall = 0.85;
+  /**
+   * Total section-CL envelope for the tailplane with the elevator deflected.
+   * A plain-flapped symmetric tail airfoil reaches roughly clean CLmax plus
+   * the plain-flap increment; beyond this the section is fully separated and
+   * produces no further lift, so the DATCOM increment must not push past it.
+   */
+  readonly tailFlappedClLimit = 1.8;
   /** Vortex-core radius used to regularize the finite-filament Biot-Savart field. */
   readonly wingWakeCoreRadius = 0.12;
 
-  // Reference derivatives. Sign convention here is body FLU: +My is nose-down.
-  readonly cm0 = -0.01;
-  readonly cmAlpha = 0.35;
-  /** Legacy linear reference only; the elevator uses the nonlinear DATCOM curve below. */
-  readonly cmDe = 0.30;
-  /** C172 DATCOM pitch-rate derivative, conventional nose-up-positive convention. */
-  readonly cmQ = -6.232;
+  // Reference derivatives. Sign convention here is body FLU: +My is nose-down,
+  // so a conventional nose-up-positive C172 coefficient Cm enters negated.
+  // Published C172 estimates (Roskam/DATCOM): Cm0 ~ +0.05, Cm_alpha ~ -0.9.
+  // With the DATCOM elevator active (slope ~1.15/rad), the static margin must
+  // match it or a normal pull demands alpha far past stall.
+  readonly cm0 = -0.05;
+  readonly cmAlpha = 0.9;
+  /** DATCOM centre slope (dCm/ddelta_e); feeds the school stick feedforward. */
+  readonly cmDe = 1.155;
+  /**
+   * C172 pitch-rate damping reference. Published C172 estimates put Cmq
+   * around -12 per rad (conventional nose-up-positive convention, same sign
+   * as this model's FLU convention); the local geometric tail flow supplies
+   * part of the damping and this floor tops it up.
+   */
+  readonly cmQ = -12.4;
   readonly clDa = 0.15;
   /** C172 DATCOM roll-rate reference near alpha=0; local geometry is retained as the active model. */
   readonly clP = -0.4595;
@@ -656,9 +672,13 @@ export function evaluateAero(
         tables.clMin, tables.clMax,
       );
       // Do not clip the DATCOM flap increment with the parent airfoil's clean
-      // CLmin/CLmax. The control increment is a separate measured/estimated
-      // flap response; parent-section separation is still applied below.
-      const clAttached = parentCl + controlDeltaCl;
+      // CLmin/CLmax, but the flapped section still has a physical CL envelope:
+      // past it the tail airfoil is fully separated. Clamp the TOTAL section
+      // lift, not the parent term alone.
+      const clAttached = isElevator
+        ? clamp(parentCl + controlDeltaCl,
+            -tables.tailFlappedClLimit, tables.tailFlappedClLimit)
+        : parentCl + controlDeltaCl;
       const cl = clAttached * (1.0 - liftLoss);
       const cdDeltaAircraft = isElevator
         ? interpolateLinearExtrapolated(

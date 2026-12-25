@@ -3,6 +3,9 @@
  *
  *   Arrow Left / Right   yoke roll (aileron)
  *   Arrow Down / Up      yoke pitch (pull back = nose up / push = nose down)
+ *   Shift (held)         full yoke deflection; without Shift the yoke
+ *                        keys command only half deflection
+ *   Alt / Option (held)  fine yoke: quarter deflection (beats Shift)
  *   Z / X                rudder left / right
  *   Q / A                throttle up / down
  *   D / E                trim pull / push (persistent elevator bias)
@@ -46,6 +49,22 @@ export class PlayerInput {
   get throttleDown(): boolean { return this.keys.has("KeyA"); }
   get trimPull(): boolean { return this.keys.has("KeyD"); }
   get trimPush(): boolean { return this.keys.has("KeyE"); }
+  /** Shift held: the yoke keys command full deflection instead of half. */
+  get shift(): boolean {
+    return this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+  }
+  /** Alt/Option held: fine control, quarter yoke deflection. */
+  get alt(): boolean {
+    return this.keys.has("AltLeft") || this.keys.has("AltRight");
+  }
+
+  /** Yoke deflection scale for the current keyboard state: quarter with
+   *  Alt/Option, full with Shift, half otherwise. Rudder/throttle
+   *  unscaled. */
+  get yokeScale(): number {
+    if (this.alt) return 0.25;
+    return this.shift ? 1.0 : 0.5;
+  }
 }
 
 /** The one keyboard state shared by the UI and any player-piloted machine. */
@@ -54,6 +73,7 @@ export const playerInput = new PlayerInput();
 export const PLAYER_CONTROL_CODES: readonly string[] = [
   "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown",
   "KeyZ", "KeyX", "KeyQ", "KeyA", "KeyD", "KeyE",
+  "ShiftLeft", "ShiftRight", "AltLeft", "AltRight",
 ];
 
 const SURFACE_RATE_RAD_S = 0.8;
@@ -111,15 +131,19 @@ export class PlayerPilot implements Pilot {
     const [elevMin, elevMax] = SURFACE_LIMITS[1]!;
     const [rudMin, rudMax] = SURFACE_LIMITS[2]!;
 
+    // The yoke keys command half deflection normally; holding Shift
+    // unlocks the full mechanical range. Trim bias is never scaled.
+    const yokeScale = this.input.yokeScale;
     const aileronDir = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
     const aileronTarget = Math.max(ailMin, Math.min(ailMax,
-      surfaceDeflectionRad(0, aileronDir)));
+      yokeScale * surfaceDeflectionRad(0, aileronDir)));
     this.trimValue = Math.max(-TRIM_LIMIT, Math.min(TRIM_LIMIT,
       this.trimValue + ((this.input.trimPull ? 1 : 0)
         - (this.input.trimPush ? 1 : 0)) * TRIM_RATE_PER_S * dt));
     const elevatorDir = (this.input.down ? 1 : 0) - (this.input.up ? 1 : 0);
     const elevatorTarget = Math.max(elevMin, Math.min(elevMax,
-      surfaceDeflectionRad(1, elevatorDir) + trimElevatorBias(this.trimValue)));
+      yokeScale * surfaceDeflectionRad(1, elevatorDir)
+        + trimElevatorBias(this.trimValue)));
     const rudderDir = (this.input.rudderRight ? 1 : 0)
       - (this.input.rudderLeft ? 1 : 0);
     const rudderTarget = Math.max(rudMin, Math.min(rudMax,
@@ -187,9 +211,14 @@ export class PlayerOverlay {
     this.trimValue = Math.max(-TRIM_LIMIT, Math.min(TRIM_LIMIT,
       this.trimValue + ((this.input.trimPull ? 1 : 0)
         - (this.input.trimPush ? 1 : 0)) * TRIM_RATE_PER_S * dt));
+    // Yoke offsets scale with the Shift modifier (half normally, full
+    // with Shift held); rudder and throttle stay at full response.
+    const yokeScale = this.input.yokeScale;
     const targets = [
-      surfaceDeflectionRad(0, (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0)),
-      surfaceDeflectionRad(1, (this.input.down ? 1 : 0) - (this.input.up ? 1 : 0)),
+      yokeScale
+        * surfaceDeflectionRad(0, (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0)),
+      yokeScale
+        * surfaceDeflectionRad(1, (this.input.down ? 1 : 0) - (this.input.up ? 1 : 0)),
       surfaceDeflectionRad(2, (this.input.rudderRight ? 1 : 0) - (this.input.rudderLeft ? 1 : 0)),
     ];
     for (let channel = 0; channel < 3; channel++) {

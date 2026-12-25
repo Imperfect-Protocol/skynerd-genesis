@@ -96,16 +96,17 @@ section("FlightSchoolShow records live instructor and AI samples");
   check("every live frame carries a local AoA for each lifting surface",
     frames.every((frame) => AOA_SURFACES.every((surface) =>
       Number.isFinite(frame.surfaceAoA[surface.name])))
-    && AOA_SURFACES.length === 7);
+    && AOA_SURFACES.length === 8);
   check("the AoA section sits after Throttle with paired surface faces",
     AOA_SECTION_HEADER === "SURFACE AoA (deg)"
     && AOA_FACE_HEIGHT > 0
     && AOA_FACES.length === 4
     && AOA_FACES.map((face) => face.series.map((s) => s.name).join("+"))
       .join("|") === "left_wing+left_aileron|right_wing+right_aileron"
-        + "|stabilizer+elevator|vertical_stabilizer"
+        + "|stabilizer+elevator|fin+rudder"
     && AOA_FACES[0]!.series[0]!.darker === true
     && AOA_FACES[1]!.series[0]!.darker === true
+    && AOA_FACES[3]!.series[0]!.darker === true
     && AOA_CHART_RANGE_DEG === 20
     && aoaChartRangeDeg(show.controlTrace) === 20
     && aoaChartRangeDeg(new ControlTrace()) === 20);

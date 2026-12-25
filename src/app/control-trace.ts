@@ -27,7 +27,8 @@ export const AOA_SURFACES = [
   { name: "right_aileron", label: "Right aileron AoA" },
   { name: "stabilizer", label: "Stabilizer AoA" },
   { name: "elevator", label: "Elevator AoA" },
-  { name: "vertical_stabilizer", label: "Vertical stabilizer AoA" },
+  { name: "fin", label: "Fin AoA" },
+  { name: "rudder", label: "Rudder AoA" },
 ] as const;
 
 /** FlightSchool.dt — one vertex per 10 ms. */
@@ -49,19 +50,11 @@ export interface ControlFrame {
 export function surfaceAoAsFromDiag(
   diag: { readonly surfaces: readonly {
     readonly name: string; readonly alpha: number;
-    readonly wingAlpha?: number;
   }[] } | null | undefined,
 ): Record<string, number> {
   const out: Record<string, number> = {};
   for (const surface of diag?.surfaces ?? []) {
     out[surface.name] = surface.alpha;
-    if (surface.name === "left_aileron"
-        && surface.wingAlpha !== undefined) {
-      out.left_wing = surface.wingAlpha;
-    } else if (surface.name === "right_aileron"
-        && surface.wingAlpha !== undefined) {
-      out.right_wing = surface.wingAlpha;
-    }
   }
   return out;
 }

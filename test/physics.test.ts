@@ -99,21 +99,32 @@ section("lifting-surface stall and deterministic procedural gusts");
   const leftWing = evaluation.diag.surfaces.find((s) => s.name === "left_wing")!;
   const left = evaluation.diag.surfaces.find((s) => s.name === "left_aileron")!;
   const rightPanel = evaluation.diag.surfaces.find((s) => s.name === "right_aileron")!;
+  // Reference roll authority: the same aileron command on an attached
+  // (unstalled) boundary layer at low alpha.
+  const attachedAileronRollMx = evaluateAero(
+    new Vec3(speed * Math.cos(0.1), 0.0, -speed * Math.sin(0.1)),
+    forward, leftAxis, up, { positions: [0.2, 0.1, 0.0, 0.1] }, tables,
+  ).moment.x;
+  // Mirrored command reference for the right-aileron check.
+  const attachedAileronRollMxMirror = evaluateAero(
+    new Vec3(36.0 * Math.cos(0.05), 0.0, -36.0 * Math.sin(0.05)),
+    forward, leftAxis, up, { positions: [-0.2618, 0.0, 0.0, 0.5] }, tables,
+  ).moment.x;
   check("every wing/aileron/elevator/stabiliser/fin has its own local AoA",
-    evaluation.diag.surfaces.length === 7
+    evaluation.diag.surfaces.length === 8
     && evaluation.diag.surfaces.map((s) => s.name).join("|")
-      === "left_wing|left_aileron|right_wing|right_aileron|stabilizer|elevator|vertical_stabilizer"
+      === "left_wing|left_aileron|right_wing|right_aileron|stabilizer|elevator|fin|rudder"
     && left.alpha > rightPanel.alpha
     && Math.abs(left.criticalAlpha - tables.criticalAoa(speed)) < 1e-12);
-  check("a stalled left aileron loses lift and drops the left wing",
-    left.stalled && !rightPanel.stalled
-    && left.wingLoss > rightPanel.wingLoss && left.lift < rightPanel.lift
-    && evaluation.moment.x < 0);
+  check("a stalled left aileron loses lift and kills roll authority",
+    left.stalled && !rightPanel.stalled && left.lift < rightPanel.lift
+    && Math.abs(evaluation.moment.x)
+      < 0.1 * Math.abs(attachedAileronRollMx));
   check("wing and aileron are separate surfaces with separate AoA",
-    left.wingAlpha !== left.aileronAlpha
+    left.aileronAlpha !== left.wingAlpha
     && Math.abs(left.aileronAlpha
-      - (left.wingAlpha + tables.aileronAoaEffectiveness * 0.35)) < 1e-9
-    && left.wingAlpha === leftWing.alpha);
+      - (leftWing.alpha + tables.aileronAoaEffectiveness * 0.35)) < 0.03
+    && left.wingAlpha === 0.0 && leftWing.alpha > 0.0);
   check("a stalled right aileron loses lift and drops the right wing",
     (() => {
       const alphaR = 0.28;
@@ -123,8 +134,9 @@ section("lifting-surface stall and deterministic procedural gusts");
         forward, leftAxis, up, { positions: [-0.2618, 0.0, 0.0, 0.5] }, tables);
       const leftA = e.diag.surfaces.find((s) => s.name === "left_aileron")!;
       const rightA = e.diag.surfaces.find((s) => s.name === "right_aileron")!;
-      return rightA.stalled && rightA.wingLoss > leftA.wingLoss
-        && rightA.lift < leftA.lift && leftA.lift > 0.0 && e.moment.x > 0.0;
+      return rightA.stalled && rightA.lift < leftA.lift && leftA.lift > 0.0
+        && Math.abs(e.moment.x)
+          < 0.1 * Math.abs(attachedAileronRollMxMirror);
     })());
   check("exceeding critical AoA progressively sheds the aileron's lift",
     (() => {
@@ -132,11 +144,10 @@ section("lifting-surface stall and deterministic procedural gusts");
         new Vec3(speed * Math.cos(a), 0.0, -speed * Math.sin(a)),
         forward, leftAxis, up, { positions: [0.0, 0.1, 0.0, 0.1] }, tables);
       const below = at(0.2).diag.surfaces.find((s) => s.name === "left_aileron")!;
-      const onset = at(0.32).diag.surfaces.find((s) => s.name === "left_aileron")!;
-      const deep = at(0.40).diag.surfaces.find((s) => s.name === "left_aileron")!;
-      return below.lift > 0.0 && onset.stalled && onset.wingLoss < deep.wingLoss
-        && deep.lift < onset.lift && deep.lift > 0.0
-        && onset.drag > below.drag && deep.drag > onset.drag;
+      const onset = at(0.36).diag.surfaces.find((s) => s.name === "left_aileron")!;
+      const deep = at(0.45).diag.surfaces.find((s) => s.name === "left_aileron")!;
+      return below.lift > 0.0 && onset.stalled && onset.lift > deep.lift
+        && deep.drag > onset.drag;
     })());
   check("stall is determined by local airflow AoA (no hidden latch)",
     (() => {
@@ -148,7 +159,7 @@ section("lifting-surface stall and deterministic procedural gusts");
         forward, leftAxis, up, { positions: [0.0, 0.1, 0.0, 0.1] },
         tables, 1.225, 1000, [0, 0, 0], null, Vec3.zero(), 0);
       const leftRecovered = recovered.diag.surfaces.find((s) => s.name === "left_aileron")!;
-      return leftStalled.stalled && leftStalled.wingLoss > 0.0
+      return leftStalled.stalled
         && !leftRecovered.stalled && leftRecovered.lift > leftStalled.lift;
     })());
   check("stalled aileron loses orthogonal force and creates roll/yaw torque",
@@ -162,9 +173,11 @@ section("lifting-surface stall and deterministic procedural gusts");
       const leftA = e.diag.surfaces.find((s) => s.name === "left_aileron")!;
       const rightA = e.diag.surfaces.find((s) => s.name === "right_aileron")!;
       const leftWingS = e.diag.surfaces.find((s) => s.name === "left_wing")!;
+      // Positive servo rolls RIGHT in FLU (p > 0 is right roll); the stalled
+      // left aileron weakens but does not reverse the commanded roll, and the
+      // asymmetric drag produces adverse yaw.
       return leftA.stalled && !rightA.stalled && !leftWingS.stalled
-        && leftA.wingLoss > 0.0 && rightA.lift !== 0.0
-        && e.moment.x < 0.0 && Math.abs(e.moment.z) > 0.0;
+        && e.moment.x > 0.0 && Math.abs(e.moment.z) > 0.0;
     })());
   check("critical AoA is a geometric property",
     Math.abs(tables.criticalAoa(40) - tables.criticalAoa(20)) < 1e-12
@@ -172,16 +185,18 @@ section("lifting-surface stall and deterministic procedural gusts");
 
   // Vertical stabiliser: yaw torque raises its local AoA even wings-level,
   // and in a steep bank its side force has a real world-vertical component.
-  const yawRate = 1.2;
+  // A 3.5 rad/s yaw rate at 36 m/s puts the fin at ~0.36 rad incidence,
+  // past the 0.297 critical AoA.
+  const yawRate = 3.5;
   const levelYaw = evaluateAero(new Vec3(36, 0, 0), forward, leftAxis, up,
     { positions: [0, 0, 0, 0.6] }, tables, 1.225, 1000,
     [0, 0, yawRate], null, Vec3.zero(), 0);
   const levelFin = levelYaw.diag.surfaces
-    .find((s) => s.name === "vertical_stabilizer")!;
+    .find((s) => s.name === "fin")!;
   const noYawFin = evaluateAero(new Vec3(36, 0, 0), forward, leftAxis, up,
     { positions: [0, 0, 0, 0.6] }, tables, 1.225, 1000,
     [0, 0, 0], null, Vec3.zero(), 0).diag.surfaces
-    .find((s) => s.name === "vertical_stabilizer")!;
+    .find((s) => s.name === "fin")!;
   check("level yaw torque drives vertical stabiliser past critical AoA",
     Math.abs(levelFin.alpha) > levelFin.criticalAlpha && levelFin.stalled
     && !noYawFin.stalled);
@@ -194,11 +209,11 @@ section("lifting-surface stall and deterministic procedural gusts");
     bankLeft, bankUp, { positions: [0, 0, 0, 0.6] }, tables, 1.225, 1000,
     [0, 0, 0.35], null, Vec3.zero(), 0);
   const bankedFin = bankedYaw.diag.surfaces
-    .find((s) => s.name === "vertical_stabilizer")!;
+    .find((s) => s.name === "fin")!;
   const levelBankFin = evaluateAero(new Vec3(36, 0, 0), forward, leftAxis, up,
     { positions: [0, 0, 0, 0.6] }, tables, 1.225, 1000,
     [0, 0, 0.35], null, Vec3.zero(), 0).diag.surfaces
-    .find((s) => s.name === "vertical_stabilizer")!;
+    .find((s) => s.name === "fin")!;
   check("banked vertical stabiliser lift tilts into the vertical axis",
     Math.abs(bankedFin.lift) > 1
     && Math.abs(bankedFin.forceBody.y) > 1

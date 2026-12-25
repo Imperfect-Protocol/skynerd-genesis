@@ -30,22 +30,42 @@ section("Solo: Player keyboard axes");
   check("left arrow moves yoke left then returns to neutral",
     Math.abs(commands[0]!) < 0.05);
   input.setKey("ArrowLeft", false);
+  // Without Shift the yoke keys command HALF the mechanical deflection.
   input.setKey("ArrowRight", true);
   for (let tick = 0; tick < 100; tick++) commands = pilot.step(sighting, commands);
-  check("right arrow moves aileron right", commands[0]! > 0.2);
+  const [ailMin, ailMax] = SURFACE_LIMITS[0]!;
+  check("right arrow moves aileron right at half deflection",
+    commands[0]! > 0.4 * ailMax && commands[0]! < 0.6 * ailMax);
+  input.setKey("ShiftLeft", true);
+  for (let tick = 0; tick < 150; tick++) commands = pilot.step(sighting, commands);
+  check("Shift unlocks full aileron deflection",
+    commands[0]! > 0.95 * ailMax);
+  input.setKey("ShiftLeft", false);
+  input.setKey("AltLeft", true);
+  for (let tick = 0; tick < 200; tick++) commands = pilot.step(sighting, commands);
+  check("Alt/Option gives fine quarter aileron deflection",
+    commands[0]! > 0.15 * ailMax && commands[0]! < 0.35 * ailMax);
+  input.setKey("AltLeft", false);
   input.setKey("ArrowRight", false);
   for (let tick = 0; tick < 100; tick++) commands = pilot.step(sighting, commands);
   check("released yoke returns to neutral", Math.abs(commands[0]!) < 0.05);
 
   input.setKey("ArrowDown", true);
   for (let tick = 0; tick < 100; tick++) commands = pilot.step(sighting, commands);
-  check("down arrow pulls yoke back (nose up)", commands[1]! > 0.25);
+  check("down arrow pulls yoke back at half deflection (nose up)",
+    commands[1]! > 0.4 * SURFACE_LIMITS[1]![1]
+    && commands[1]! < 0.6 * SURFACE_LIMITS[1]![1]);
   check("down arrow lights the elevator-up direction",
     pilot.directions[1] === 1);
+  input.setKey("ShiftRight", true);
+  for (let tick = 0; tick < 150; tick++) commands = pilot.step(sighting, commands);
+  check("Shift unlocks full elevator deflection",
+    commands[1]! > 0.95 * SURFACE_LIMITS[1]![1]);
+  input.setKey("ShiftRight", false);
   input.setKey("ArrowDown", false);
   input.setKey("ArrowUp", true);
   for (let tick = 0; tick < 150; tick++) commands = pilot.step(sighting, commands);
-  check("up arrow pushes yoke forward (nose down)", commands[1]! < -0.25);
+  check("up arrow pushes yoke forward (nose down)", commands[1]! < -0.2);
   check("up arrow lights the elevator-down direction",
     pilot.directions[1] === -1);
   input.setKey("ArrowUp", false);
@@ -102,11 +122,12 @@ section("Solo: Player drives the flight-school aircraft");
   playerInput.setKey("ArrowRight", true);
   for (let tick = 0; tick < 120; tick++) show.step();
   const aileron = show.aircraftEntry.aircraft.aileron;
+  // No Shift held: half deflection, but clearly right of neutral.
   check("the keyboard moves the machine's aileron",
-    aileron > 0.2 && aileron <= SURFACE_LIMITS[0]![1] + 1e-9);
+    aileron > 0.1 && aileron < 0.6 * SURFACE_LIMITS[0]![1]);
   const last = show.controlTrace.frames[show.controlTrace.frames.length - 1];
   check("the player's controls appear on the live trace",
-    last !== undefined && last.ai[0]! > 0.2);
+    last !== undefined && last.ai[0]! > 0.1);
   check("player keys light the cockpit AERT direction",
     show.aircraftEntry.hand.playerDirections?.[0] === 1);
   playerInput.clear();
@@ -156,10 +177,18 @@ section("Pair: Player adds the keyboard on top of the AI");
   for (let tick = 0; tick < 40; tick++) show.step();
   const baseAileron = show.aircraftEntry.aircraft.handCommands[0]!;
   playerInput.setKey("ArrowRight", true);
-  for (let tick = 0; tick < 100; tick++) show.step();
+  let peakAileron = -Infinity;
+  for (let tick = 0; tick < 100; tick++) {
+    show.step();
+    peakAileron = Math.max(peakAileron,
+      show.aircraftEntry.aircraft.handCommands[0]!);
+  }
+  // The player's offset must reach the aircraft (the ramp peak). The net
+  // hand command may settle back near the AI's own counter-roll command:
+  // the wings-level AI cancels a held full-deflection player input.
   check("Pair: Player drives the AI aircraft with the keyboard on top",
     show.moment.controlsMode === "both-player"
-    && show.aircraftEntry.aircraft.handCommands[0]! > baseAileron + 0.05
+    && peakAileron > baseAileron + 0.1
     && show.aircraftEntry.hand.playerDirections?.[0] === 1);
   playerInput.clear();
   for (let tick = 0; tick < 300; tick++) show.step();

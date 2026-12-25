@@ -151,20 +151,26 @@ export class RigidBody {
       this.distributedPointsConfig,
     );
 
-    // Re-express the just-integrated body-axis velocity in the inertial frame
-    // using the axes at the start of this step, then advance position/attitude.
-    this.velocity = forward.scale(integrated.velocity.x)
-      .add(left.scale(integrated.velocity.y))
-      .add(up.scale(integrated.velocity.z));
+    // Re-express the just-integrated body-axis velocity in the inertial frame.
+    // The attitude must advance FIRST and the conversion must use the NEW
+    // axes: the Euler equation already removed the frame-rotation term
+    // (dv/dt = F/m − ω×v), and cancelling it requires rotating the basis by
+    // the same ω·dt. Converting with the start-of-step axes leaves a spurious
+    // −ω×v·dt in the world velocity, which drags the flight path opposite to
+    // every body rotation (nose up ⇒ flight path forced down) and inflates
+    // alpha by ~2x the accumulated rotation.
     this.angularMomentum = integrated.angularMomentum;
     this.rateP = integrated.rateP;
     this.rateQ = integrated.rateQ;
     this.rateR = integrated.rateR;
-
-    this.position = this.position.add(this.velocity.scale(dt));
     this.attitude = this.attitude.integrateBodyRates(
       this.rateP, this.rateQ, this.rateR, dt,
     );
+    const [forwardNew, leftNew, upNew] = this.bodyAxes;
+    this.velocity = forwardNew.scale(integrated.velocity.x)
+      .add(leftNew.scale(integrated.velocity.y))
+      .add(upNew.scale(integrated.velocity.z));
+    this.position = this.position.add(this.velocity.scale(dt));
     this.simulationTime += dt;
     return aero.diag;
   }

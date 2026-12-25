@@ -758,8 +758,11 @@ export abstract class FlightElement {
         aileron = bankGain * (bankTarget - r.bank) - rateGain * r.rateP;
       } else {
         const qDyn = 0.5 * RHO_SEA_LEVEL * r.airspeed * r.airspeed;
+        // Clp is negative in the DATCOM reference (roll-rate damping); the
+        // feedforward needs its magnitude, so negate here, not in the table.
+        const clpDamping = -SCHOOL_TABLES.clP;
         const kx = qDyn * SCHOOL_TABLES.wingArea * SCHOOL_TABLES.wingspan
-          * SCHOOL_TABLES.wingspan * SCHOOL_TABLES.clP
+          * SCHOOL_TABLES.wingspan * clpDamping
           / (2.0 * r.airspeed * SCHOOL_TABLES.inertiaX) + 0.05;
         const requiredP = r.headingRate * Math.sin(r.pitch);  // ψ̇·sin(pitch)
         const rollFF = requiredP * SCHOOL_TABLES.inertiaX * kx

@@ -61,10 +61,11 @@ export const AOA_FACES = [
     ],
   },
   {
-    label: "Vertical stabilizer AoA",
+    label: "Fin / rudder AoA",
     color: AOA_COLORS[3],
     series: [
-      { name: "vertical_stabilizer", darker: false },
+      { name: "fin", darker: true },
+      { name: "rudder", darker: false },
     ],
   },
 ] as const;
