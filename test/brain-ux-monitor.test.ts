@@ -9,33 +9,52 @@ import {
   ASTRA_CUBE_SPOTS, synapsesForUnified,
 } from "../src/app/boot-brain.js";
 import {
+  ARCHITECTURE_EDGES, ARCHITECTURE_NODES,
+} from "../src/app/architecture-graph.js";
+import {
   UNIFIED_TENSOR_IDS, UNIFIED_TENSOR_SPECS, UNIFIED_TENSOR_SYNAPSES,
 } from "../src/app/unified-tensor-view.js";
 import { SimulatorPlant, TRIM_COMMAND }
   from "../src/brain/adapters/simulator-adapter.js";
 import { episodeId } from "../src/brain/core/ids.js";
 
-section("boot dialog brain view reflects the unified tensors");
+section("full-screen pretraining architecture graph");
 {
-  check("boot brain layout has one cube per unified tensor",
-    ASTRA_CUBE_SPOTS.length === UNIFIED_TENSOR_SPECS.length
+  check("architecture graph has tensors, fuzzy components, specs and PlanExecutor",
+    ASTRA_CUBE_SPOTS.length === ARCHITECTURE_NODES.length
     && UNIFIED_TENSOR_IDS.every((id) =>
-      ASTRA_CUBE_SPOTS.some((spot) => spot.id === id)));
-  check("every boot cube shows its unified tensor shape",
+      ASTRA_CUBE_SPOTS.some((spot) => spot.id === id))
+    && ARCHITECTURE_NODES.some((node) =>
+      node.kind === "spec" && node.id === "fuzzySpeedCentresMps")
+    && ARCHITECTURE_NODES.some((node) =>
+      node.kind === "fuzzy" && node.id === "FuzzyFeatureBuilder.encode()")
+    && ARCHITECTURE_NODES.some((node) =>
+      node.kind === "plan" && node.id === "PlanExecutor")
+    && new Set(ARCHITECTURE_NODES.map((node) => node.layer)).size >= 5);
+  check("tensor cubes keep input-shape -> output-shape labels",
     ASTRA_CUBE_SPOTS.every((spot) => {
       const spec = UNIFIED_TENSOR_SPECS.find((entry) => entry.id === spot.id);
-      return spec !== undefined && spot.dims === spec.dims;
+      if (spec !== undefined) {
+        return spot.dims === spec.dims
+          && spot.label === `${spec.inputDims}->${spec.outputDims}`
+          && spot.label.includes("->");
+      }
+      return spot.label.length > 0 && spot.kind !== "tensor";
     }));
-  const pairs = UNIFIED_TENSOR_SYNAPSES.map(([from, to]) => `${from}->${to}`);
-  check("synapses show Intuition as the gate between Mission and Waypoint",
-    pairs.includes("MissionTensor->IntuitionTensor")
-    && pairs.includes("IntuitionTensor->WaypointTensor")
-    && pairs.includes("WaypointTensor->ExecutionTensor")
-    && pairs.includes("DeltaTensor->IntuitionTensor")
-    && pairs.includes("DeltaTensor->ExecutionTensor")
-    && !pairs.includes("MissionTensor->WaypointTensor")
-    && !pairs.includes("WaypointTensor->IntuitionTensor")
-    && synapsesForUnified().length === UNIFIED_TENSOR_SYNAPSES.length);
+  const pairs = ARCHITECTURE_EDGES.map(([from, to]) => `${from}->${to}`);
+  check("synapses route Manoeuvre parameters through Intuition to Executive",
+    pairs.includes("IntuitionTensor->PlanExecutor")
+    && pairs.includes("NavigationTensor->ManoeuvreTensor")
+    && pairs.includes("ManoeuvreTensor->IntuitionTensor")
+    && pairs.includes("IntuitionTensor->ExecutiveTensor")
+    && pairs.includes("IntuitionTensor->SkillsTensor")
+    && pairs.includes("SkillsTensor->ExecutiveTensor")
+    && pairs.includes("TemporalTensor->IntuitionTensor")
+    && pairs.includes("TemporalTensor->ExecutiveTensor")
+    && !pairs.includes("ManoeuvreTensor->ExecutiveTensor")
+    && !pairs.includes("ManoeuvreTensor->SkillsTensor")
+    && !pairs.includes("SkillsTensor->IntuitionTensor")
+    && synapsesForUnified().length >= UNIFIED_TENSOR_SYNAPSES.length);
 }
 
 section("AstraMonitor shows every unified tensor live without touching controls");
@@ -68,59 +87,66 @@ section("AstraMonitor shows every unified tensor live without touching controls"
     finalSnapshot.tensors.every((tensor) => tensor.lines.length > 0
       && tensor.shape.includes("->")));
   const byId = new Map(finalSnapshot.tensors.map((t) => [t.id, t]));
-  check("FlightTensor shows ASI/VSI/HEAD/PITCH/BANK/TURNCOORDINATOR classes",
-    ["ASI:", "VSI:", "HEAD:", "PITCH:", "BANK:", "TURNCOORDINATOR:"]
-      .every((prefix) => byId.get("FlightTensor")!.lines.some((line) =>
+  check("InertialTensor shows ASI/VSI/PITCH/BANK/TURNCOORDINATOR classes",
+    ["ASI:", "VSI:", "PITCH:", "BANK:", "TURNCOORDINATOR:"]
+      .every((prefix) => byId.get("InertialTensor")!.lines.some((line) =>
         line.startsWith(prefix))));
-  check("LocationTensor shows ALT/HEAD classes",
-    byId.get("LocationTensor")!.lines.some((line) => line.startsWith("ALT:"))
-    && byId.get("LocationTensor")!.lines.some((line) =>
+  check("NavigationTensor shows ALT/HEAD classes",
+    byId.get("NavigationTensor")!.lines.some((line) => line.startsWith("ALT:"))
+    && byId.get("NavigationTensor")!.lines.some((line) =>
       line.startsWith("HEAD:")));
-  check("EnergyTensor shows CLIMB/DESCEND/STALL/SPINLEFT/SPINRIGHT",
-    byId.get("EnergyTensor")!.lines.some((line) => line.startsWith("STALL"))
-    && byId.get("EnergyTensor")!.lines.some((line) => line.startsWith("CLIMB"))
-    && byId.get("EnergyTensor")!.lines.some((line) =>
+  check("InteroceptiveTensor shows CLIMB/DESCEND/STALL/SPINLEFT/SPINRIGHT",
+    byId.get("InteroceptiveTensor")!.lines.some((line) => line.startsWith("STALL"))
+    && byId.get("InteroceptiveTensor")!.lines.some((line) => line.startsWith("CLIMB"))
+    && byId.get("InteroceptiveTensor")!.lines.some((line) =>
       line.startsWith("DESCEND"))
-    && byId.get("EnergyTensor")!.lines.some((line) =>
+    && byId.get("InteroceptiveTensor")!.lines.some((line) =>
       line.startsWith("SPINLEFT"))
-    && byId.get("EnergyTensor")!.lines.some((line) =>
+    && byId.get("InteroceptiveTensor")!.lines.some((line) =>
       line.startsWith("SPINRIGHT")));
   check("ControlsTensor shows STEER X/Y/RUDDER/THROTTLE",
     ["STEER X:", "STEER Y:", "RUDDER:", "THROTTLE:"]
       .every((prefix) => byId.get("ControlsTensor")!.lines.some((line) =>
         line.startsWith(prefix))));
-  check("DeltaTensor shows temporal/goal/context deltas",
-    byId.get("DeltaTensor")!.lines.some((line) =>
+  check("TemporalTensor shows temporal/goal/context deltas",
+    byId.get("TemporalTensor")!.lines.some((line) =>
       line.startsWith("temporal delta:"))
-    && byId.get("DeltaTensor")!.lines.some((line) =>
+    && byId.get("TemporalTensor")!.lines.some((line) =>
       line.startsWith("goal delta:"))
-    && byId.get("DeltaTensor")!.lines.some((line) =>
+    && byId.get("TemporalTensor")!.lines.some((line) =>
       line.startsWith("context delta:")));
-  check("MissionTensor shows mission one-hot selection",
-    byId.get("MissionTensor")!.lines.some((line) =>
-      line.startsWith("mission:"))
-    && byId.get("MissionTensor")!.lines.some((line) =>
-      line.startsWith("one-hot index:")));
-  check("WaypointTensor shows normal/emergency elements and expected anomaly",
-    byId.get("WaypointTensor")!.lines.some((line) =>
+  check("ManoeuvreTensor shows plan leg, one-hot selection and wrapped parameters",
+    byId.get("ManoeuvreTensor")!.lines.some((line) =>
+      line.startsWith("manoeuvre:"))
+    && byId.get("ManoeuvreTensor")!.lines.some((line) =>
+      line.startsWith("plan leg:"))
+    && byId.get("ManoeuvreTensor")!.lines.some((line) =>
+      line.startsWith("one-hot index:"))
+    && byId.get("ManoeuvreTensor")!.lines.some((line) =>
+      line.startsWith("resolved skill:"))
+    && byId.get("ManoeuvreTensor")!.lines.some((line) =>
+      line.startsWith(" \u00b7 ")));
+  check("SkillsTensor shows normal/emergency elements and expected anomaly",
+    byId.get("SkillsTensor")!.lines.some((line) =>
       line.startsWith("normal element:"))
-    && byId.get("WaypointTensor")!.lines.some((line) =>
+    && byId.get("SkillsTensor")!.lines.some((line) =>
       line.startsWith("expected anomaly:"))
-    && byId.get("WaypointTensor")!.lines.some((line) =>
+    && byId.get("SkillsTensor")!.lines.some((line) =>
       line.startsWith("emergency:")));
   check("IntuitionTensor shows urgency and gate state",
     byId.get("IntuitionTensor")!.lines.some((line) =>
       line.startsWith("urgency:"))
     && byId.get("IntuitionTensor")!.lines.some((line) =>
       line.startsWith("gate:")));
-  check("ExecutionTensor shows X/Y/R/T demands",
-    byId.get("ExecutionTensor")!.lines.some((line) =>
+  check("ExecutiveTensor shows X/Y/R/T demands",
+    byId.get("ExecutiveTensor")!.lines.some((line) =>
       line.startsWith("X "))
-    && byId.get("ExecutionTensor")!.lines.some((line) =>
+    && byId.get("ExecutiveTensor")!.lines.some((line) =>
       line.startsWith("R ")));
   check("unified monitor reports its source and learning mode",
-    finalSnapshot.decision.source === "UnifiedMissionBrain"
-    && finalSnapshot.learning.mode === "unified weights");
+    finalSnapshot.decision.source === "UnifiedManoeuvreBrain"
+    && finalSnapshot.learning.mode === "unified weights"
+    && finalSnapshot.decision.mode.includes("manoeuvre"));
   check("decisions advance only on decision windows",
     finalSnapshot.decisionCount === 12
     && monitor.update(plant.aircraft, 235, "level_cruise", 0) === finalSnapshot

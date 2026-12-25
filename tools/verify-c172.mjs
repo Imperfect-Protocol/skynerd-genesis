@@ -15,10 +15,12 @@ const T = new AeroTables();
 const mph = (v) => mphOf(v).toFixed(1);
 
 function axes(body) {
-  const [f, r, u] = body.bodyAxes;
+  // bodyAxes is [forward, LEFT, up] in the FLU frame; RigidBody.bank is
+  // atan2(left.z, up.z), positive for a right bank.
+  const [f, left, u] = body.bodyAxes;
   const pitch = Math.asin(Math.max(-1, Math.min(1, f.z)));
-  const bank = -Math.asin(Math.max(-1, Math.min(1, r.z)));
-  return { f, r, u, pitch, bank };
+  const bank = Math.atan2(left.z, u.z);
+  return { f, r: left, u, pitch, bank };
 }
 
 function fly(label, { z0 = 100.0, v0 = 38.0, throttle, pitchT = null, bankT = 0.0,
@@ -71,7 +73,11 @@ console.log("== cruise equilibrium at throttle 0.8 (2300 RPM):");
       const CL = (T.mass * 9.81) / (q * T.wingArea);
       return q * T.wingArea * (T.cd0 + T.kInduced * CL * CL);
     };
-    const Thr = (V) => thr ** 3 * T.thrustMax * Math.max(T.propFloor, 1 - (V / T.propFalloffSpeed) ** 2);
+    const Thr = (V) => {
+      const power = 0.1 + 0.9 * thr;   // engineThrottleFromInput
+      return power * T.thrustMax
+        * Math.max(T.propFloor, 1 - (V / T.propFalloffSpeed) ** 2);
+    };
     let lo = 15, hi = 90;
     for (let i = 0; i < 60; i++) {
       const mid = (lo + hi) / 2;
@@ -89,7 +95,7 @@ console.log("== stall speed check (1 g, CLmax):");
 {
   const CL = T.clMax;
   const V = Math.sqrt(2 * T.mass * 9.81 / (1.225 * T.wingArea * CL));
-  console.log(`  CLmax ${CL} → V_stall = ${mph(V)} mph (want ~50)`);
+  console.log(`  CLmax ${CL} → V_stall = ${mph(V)} mph (clean at MTOW; POH ~55 KCAS)`);
 }
 
 console.log("== takeoff roll (pin at 10 ft, full throttle, rotate 60 mph → pitch 10°):");

@@ -22,11 +22,13 @@ import { RigidBody } from "../physics/rigid-body.js";
 export type ControlMode =
   | "ai"
   | "instructor"
+  | "player"
   | "both-suggest"
-  | "both-guarded";
+  | "both-guarded"
+  | "both-player";
 
 export const CONTROL_MODES: readonly ControlMode[] = [
-  "ai", "instructor", "both-suggest", "both-guarded",
+  "ai", "instructor", "player", "both-suggest", "both-guarded", "both-player",
 ];
 
 /** The stick-and-rudder label of a mode (the UI's status line and the
@@ -38,8 +40,10 @@ export function controlModeLabel(mode: ControlMode): string {
   switch (mode) {
     case "ai": return "Solo: AI";
     case "instructor": return "Solo: Instructor";
+    case "player": return "Solo: Player";
     case "both-suggest": return "Pair: Instructor";
     case "both-guarded": return "Pair: AI";
+    case "both-player": return "Pair: Player";
   }
 }
 
@@ -109,8 +113,8 @@ export function stabilizeTargets(capturedAltM: number,
   const distance = Math.hypot(body.position.x, body.position.y);
   let targetBank = 0.0;
   if (distance > HOME_RADIUS_M) {
-    // Steer toward the origin: bank into whichever side the nose must
-    // turn (positive bank turns right).
+    // Steer toward the origin: right-handed FLU heading is CCW toward +Y
+    // (left), so a positive bearing error needs a LEFT (negative) bank.
     const [forward] = body.bodyAxes;
     const heading = Math.atan2(forward.y, forward.x);
     const bearingHome = Math.atan2(-body.position.y, -body.position.x);
@@ -121,7 +125,7 @@ export function stabilizeTargets(capturedAltM: number,
     while (relative < -Math.PI) {
       relative += 2.0 * Math.PI;
     }
-    targetBank = Math.sign(relative) * HOME_BANK;
+    targetBank = -Math.sign(relative) * HOME_BANK;
   }
   const bankError = targetBank - body.bank;
   const aileron = Math.max(-BANK_CLAMP,

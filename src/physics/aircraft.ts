@@ -45,6 +45,11 @@ export interface HandDecisions {
   readonly choices: ArrayLike<number> | null;
   /** Whether a decision window just opened. */
   readonly fresh: boolean;
+  /** Player key directions per channel (-1/0/+1) for the cockpit's
+   *  AERT direction lights; null when no player is at the controls. */
+  readonly playerDirections?: readonly number[] | null;
+  /** Current elevator trim (rad), when a player is at the controls. */
+  readonly trim?: number;
 }
 
 /** One aircraft — see the file header. */
@@ -104,9 +109,9 @@ export class Aircraft {
 
   // --- flight instruments (the panel's ASI / VSI / ALT / turn) -----------
 
-  /** Airspeed indicator: total airspeed, m/s. */
+  /** Airspeed indicator: airspeed through the air mass, m/s. */
   get asi(): number {
-    return this.body.velocity.length();
+    return this.body.airAirspeed();
   }
 
   /** Vertical speed indicator: climb, m/s (positive up). */
@@ -119,7 +124,7 @@ export class Aircraft {
     return this.body.position.z;
   }
 
-  /** Heading, rad from north (+X), turning right positive. */
+  /** Heading, rad CCW from north (+X) toward +Y (left) in FLU. */
   get heading(): number {
     const [forward] = this.body.bodyAxes;
     return Math.atan2(forward.y, forward.x);

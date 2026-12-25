@@ -1,98 +1,426 @@
 /**
- * Airframe aerodynamic model: coefficient tables, forces, moments.
- * Ported 1:1 from `skynerd/physics/aero.py` (Genesis Milestone 3).
+ * C172 lifting-surface aerodynamic model.
  *
- * A deliberately simple fixed-wing UAV model — qualitatively right, not
- * CFD-exact. The learned layers never see these coefficients; they see
- * positions, bearings, and flight-instrument errors. What matters is that
- * the envelope is honest: lift needs airspeed, drag grows with induced
- * lift, the airframe is weathervane-stable, controls have authority, and
- * stall exists.
+ * Every aerodynamic load is derived from local air-relative velocity and the
+ * orientation/aerodynamic polar of the surface. There are no bank-angle
+ * thresholds or control substitutions. Ailerons/rudder are represented as
+ * deflected panels; the elevator is a hinged flap on the complete tail section,
+ * so its hinge deflection changes section circulation rather than rotating the
+ * entire horizontal-tail chord through the hinge angle.
  *
- * Sign conventions (body frame X forward, Y right, Z up):
- * - alpha (angle of attack) > 0: relative wind from below the nose.
- * - beta (sideslip) > 0: relative wind from the right.
- * - Positive rotation about +Y is nose DOWN; about +Z is nose RIGHT; about +X
- *   is roll LEFT.
- * - Surface channels: [aileron, elevator, rudder, throttle], with
- *   learner-friendly signs: positive aileron = roll right, positive elevator
- *   = nose up, positive rudder = nose right, throttle in [0, 1].
+ * Body axes: right-handed FLU (X forward, Y left, Z up).
  */
 import { Vec3 } from "../core/vec.js";
+import { GustField, STILL_AIR, type GustSurface } from "./gusts.js";
+import type { PointForce } from "./physics-model.js";
+import { engineThrottleFromInput } from "./surfaces.js";
 
 export const RHO_SEA_LEVEL = 1.225;
 export const GRAVITY = new Vec3(0.0, 0.0, -9.81);
+type Vec3Tuple = readonly [number, number, number];
 
-/** Airframe constants. One instance per airframe design. */
-export class AeroTables {
-  readonly mass: number = 1111.0;             // kg — the battle-Cessna (MTOW weight class)
-  readonly wingArea: number = 16.17;          // m² — C172 (174 sq ft)
-  readonly wingspan: number = 11.0;           // m — C172 (36 ft 1 in)
-  readonly inertiaX: number = 1285.0;         // kg m² (roll)
-  readonly inertiaY: number = 1825.0;         // kg m² (pitch)
-  readonly inertiaZ: number = 2667.0;         // kg m² (yaw)
-
-  // Lift. CL is clipped to [clMin, clMax]; beyond alphaStall the wing is
-  // separated and lift stops growing with alpha (hard clip in v1).
-  // clMax 2.2 puts the 1 g stall at ~50 mph at this wing loading — the
-  // POH-style slow-speed end of the C172 envelope.
-  readonly cl0: number = 0.30;
-  readonly clAlpha: number = 5.0;             // per rad
-  readonly alphaStall: number = 0.35;       // rad (~20 deg)
-  readonly clMin: number = -1.0;
-  readonly clMax: number = 2.2;
-
-  // Drag: parasite + induced + alpha-dependent separation drag.
-  // Balanced so cruise settles at ~85 mph at 2300 RPM (throttle 0.8).
-  readonly cd0: number = 0.047;
-  readonly kInduced: number = 0.053;
-  readonly cdAlpha: number = 0.10;
-
-  // Side force.
-  readonly cyBeta: number = 0.15;
-
-  // Pitch: positive Cm is nose DOWN (body +Y moment), which inverts the
-  // textbook (z-down) sign. cmAlpha > 0 is pitch-stable here. cmDe maps the
-  // friendly elevator sign (positive = nose up).
-  readonly cm0: number = -0.01;
-  readonly cmAlpha: number = 0.35;
-  readonly cmDe: number = 0.9;                // per rad, applied as -cmDe * elevator
-  readonly cmQ: number = 12.0;               // damping magnitude, applied as decay
-
-  // Roll: positive aileron = roll right = negative moment about +X.
-  readonly clDa: number = 0.15;
-  readonly clP: number = 0.45;               // damping magnitude
-
-  // Yaw: positive rudder = nose right = positive moment about +Z.
-  readonly cnDr: number = 0.20;
-  readonly cnBeta: number = 0.12;
-  readonly cnR: number = 2.0;                // damping magnitude
-
-  // Propulsion: a fixed-pitch prop behind a Lycoming-class engine.
-  // Shaft power grows with the CUBE of the throttle (real props: power
-  // tracks RPM^3), and thrust falls with airspeed as the prop unloads —
-  // so full throttle is strong on the runway and modest at cruise, and
-  // cruise at 2300 RPM (throttle 0.8) settles at 80-90 mph.
-  // 3000 N static: the battle-C172 tune — enough to sustain the 2 g
-  // (60 deg bank) level steep turn the syllabus demands.
-  readonly thrustMax: number = 3000.0;        // N static, full throttle
-  readonly propFalloffSpeed: number = 110.0; // m/s — thrust fades above this
-  readonly propFloor: number = 0.30;         // never below 30% thrust
-
-  // Ground effect: close to the ground the aircraft is a bit GLUED — a
-  // suction pulling it down plus a nose-down pitching moment — easing off
-  // with height until it is gone by 100 ft AGL. (The pilot holds the yoke
-  // aft to keep the nose up until through it.)
-  readonly groundEffectHeight: number = 30.48;   // m — 100 ft AGL, zero above
-  readonly groundEffectPull: number = 0.12;      // max downforce, fraction of weight
-  readonly groundEffectPitch: number = 0.08;     // max nose-down moment coefficient
-
-  get chord(): number {
-    return this.wingArea / this.wingspan;
-  }
+function vec(v: Vec3Tuple): Vec3 { return new Vec3(v[0], v[1], v[2]); }
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+function rotateAroundAxis(v: Vec3, axis: Vec3, angle: number): Vec3 {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return v.scale(c).add(axis.cross(v).scale(s))
+    .add(axis.scale(axis.dot(v) * (1.0 - c)));
 }
 
-/** Diagnostics for one integration step (tests, instruments, metrics). */
+/** Biot-Savart velocity induced by one finite straight vortex filament. */
+function vortexSegmentVelocity(
+  point: Vec3, start: Vec3, end: Vec3, circulation: number,
+  coreRadius = 0.12,
+): Vec3 {
+  const r1 = point.sub(start);
+  const r2 = point.sub(end);
+  const segment = end.sub(start);
+  const cross = r1.cross(r2);
+  const cross2 = cross.dot(cross);
+  const segment2 = segment.dot(segment);
+  const r1Length = r1.length();
+  const r2Length = r2.length();
+  if (r1Length < 1e-8 || r2Length < 1e-8 || segment2 < 1e-12) return Vec3.zero();
+  const axial = segment.dot(r1.scale(1.0 / r1Length).sub(r2.scale(1.0 / r2Length)));
+  const denominator = cross2 + coreRadius * coreRadius * segment2;
+  if (denominator < 1e-18) return Vec3.zero();
+  return cross.scale(circulation * axial / (4.0 * Math.PI * denominator));
+}
+
+/**
+ * First-order wing-wake model using a pair of finite-span trailing filaments.
+ * Their strength is the equivalent circulation inferred from the current
+ * integrated wing lift. The real pair generates downwash; its reflected image
+ * pair satisfies the flat-ground no-penetration condition and partially
+ * cancels that downwash near the runway. Both are returned as air-velocity
+ * vectors, so every surface recalculates incidence from its own local flow.
+ *
+ * This is a compact lifting-line approximation (one equivalent tip-vortex
+ * pair), not a CFD/spanwise-wake solver. `groundZ` is world-frame runway height.
+ */
+function wingWakeVelocity(
+  pointWorld: Vec3,
+  bodyPosition: Vec3,
+  leftAxis: Vec3,
+  wakeDirectionWorld: Vec3,
+  groundZ: number,
+  circulation: number,
+  span: number,
+  coreRadius: number,
+  includeGroundImage: boolean,
+): { total: Vec3; groundImage: Vec3 } {
+  if (Math.abs(circulation) < 1e-8) {
+    return { total: Vec3.zero(), groundImage: Vec3.zero() };
+  }
+  const wakeLength = Math.max(100.0, span * 30.0);
+  const halfSpan = span * 0.5;
+  const realTip = (side: number): Vec3 =>
+    bodyPosition.add(leftAxis.scale(side * halfSpan));
+  const realLeft = realTip(1.0);
+  const realRight = realTip(-1.0);
+  const realLeftEnd = realLeft.add(wakeDirectionWorld.scale(wakeLength));
+  const realRightEnd = realRight.add(wakeDirectionWorld.scale(wakeLength));
+
+  // For positive wing lift, the two real trailing legs generate downwash.
+  const realWake = vortexSegmentVelocity(
+    pointWorld, realLeft, realLeftEnd, -circulation, coreRadius,
+  ).add(vortexSegmentVelocity(
+    pointWorld, realRight, realRightEnd, circulation, coreRadius,
+  ));
+  if (!includeGroundImage || !Number.isFinite(groundZ)) {
+    return { total: realWake, groundImage: Vec3.zero() };
+  }
+
+  const reflectedDirection = new Vec3(
+    wakeDirectionWorld.x, wakeDirectionWorld.y, -wakeDirectionWorld.z,
+  );
+  const reflectTip = (tip: Vec3): Vec3 =>
+    new Vec3(tip.x, tip.y, 2.0 * groundZ - tip.z);
+  const imageLeft = reflectTip(realLeft);
+  const imageRight = reflectTip(realRight);
+  let imageWake = Vec3.zero();
+  // Image vortices are opposite to their corresponding real filaments.
+  // Only reflect a tip that is physically above the ground plane.
+  if (realLeft.z > groundZ + 0.03) {
+    imageWake = imageWake.add(vortexSegmentVelocity(
+      pointWorld, imageLeft, imageLeft.add(reflectedDirection.scale(wakeLength)),
+      circulation, coreRadius,
+    ));
+  }
+  if (realRight.z > groundZ + 0.03) {
+    imageWake = imageWake.add(vortexSegmentVelocity(
+      pointWorld, imageRight, imageRight.add(reflectedDirection.scale(wakeLength)),
+      -circulation, coreRadius,
+    ));
+  }
+  return { total: realWake.add(imageWake), groundImage: imageWake };
+}
+
+// C172S elevator travel, relative to the fixed stabilizer.
+// Positive geometric deflection is elevator UP in this model's FLU convention.
+const ELEVATOR_MIN_DEFLECTION = -23.0 * Math.PI / 180.0;
+const ELEVATOR_MAX_DEFLECTION =  28.0 * Math.PI / 180.0;
+
+// Cessna 172 elevator increments from the public PyFME C172 DATCOM model
+// (Roskam / USAF Digital DATCOM estimation; not manufacturer flight-test data).
+// DATCOM uses positive trailing-edge-down deflection and conventional
+// nose-up-positive Cm. Our servo uses positive elevator-UP, so the lookup
+// coordinate is the negative of our physical hinge deflection.
+const DATCOM_ELEVATOR_DELTA_DEG = [-26, -20, -10, -5, 0, 7.5, 15, 22.5, 28] as const;
+const DATCOM_ELEVATOR_CM_DELTA = [
+  0.3302, 0.3065, 0.2014, 0.1007, -0.0002, -0.1511, -0.2863, -0.3109, -0.345,
+] as const;
+// Incremental aircraft CD due to elevator at zero parent-tail incidence.
+// It is converted to an equivalent elevator-section coefficient by S/Se.
+const DATCOM_ELEVATOR_CD_DELTA_ALPHA0 = [
+  0.00846, 0.00738, 0.00338, 0.000931, 0.0, 0.00146, 0.00566, 0.0133, 0.0155,
+] as const;
+
+function interpolateLinearExtrapolated(
+  xs: readonly number[], ys: readonly number[], x: number,
+): number {
+  if (xs.length !== ys.length || xs.length < 2) {
+    throw new RangeError("Interpolation arrays must have matching lengths >= 2.");
+  }
+  let i = 0;
+  if (x <= xs[0]!) i = 0;
+  else if (x >= xs[xs.length - 1]!) i = xs.length - 2;
+  else {
+    while (i < xs.length - 2 && x > xs[i + 1]!) i++;
+  }
+  const x0 = xs[i]!;
+  const x1 = xs[i + 1]!;
+  const y0 = ys[i]!;
+  const y1 = ys[i + 1]!;
+  return y0 + (y1 - y0) * ((x - x0) / (x1 - x0));
+}
+
+export class AeroTables {
+  readonly mass = 1157.0;
+  readonly wingArea = 16.17;
+  readonly wingspan = 11.0;
+  /** C172-family wing dihedral estimate; 1.5 deg mean from published 172 geometry. */
+  readonly wingDihedral = 1.5 * Math.PI / 180.0;
+  readonly aileronArea = 0.85;
+  readonly tailplaneArea = 2.00;
+  readonly elevatorArea = 1.35;
+  readonly finArea = 1.04;
+  readonly rudderArea = 0.69;
+  readonly verticalTailArea = 1.73;
+
+  readonly inertiaX = 2424.2;
+  readonly inertiaY = 2427.3;
+  readonly inertiaZ = 4372.5;
+  /** Signed off-diagonal inertia-tensor entries [Ixy, Ixz, Iyz], kg m². */
+  readonly inertiaProducts: readonly [number, number, number] = [0.0, -161.15, 0.0];
+
+  readonly cl0 = 0.30;
+  readonly clAlpha = 5.0;
+  readonly alphaStall = 0.2967;
+  readonly clMin = -1.0;
+  readonly clMax = 1.50;
+  readonly stallLossRangeRad = 0.14;
+  readonly wingStallMaxLoss = 0.85;
+  readonly aileronAoaEffectiveness = 0.80;
+
+  readonly cd0 = 0.065;
+  readonly kInduced = 0.0545;
+  readonly cdAlpha = 0.22;
+  readonly cdControl = 0.20;
+  readonly cdStall = 0.85;
+  /**
+   * Total section-CL envelope for the tailplane with the elevator deflected.
+   * A plain-flapped symmetric tail airfoil reaches roughly clean CLmax plus
+   * the plain-flap increment; beyond this the section is fully separated and
+   * produces no further lift, so the DATCOM increment must not push past it.
+   */
+  readonly tailFlappedClLimit = 1.8;
+  /** Vortex-core radius used to regularize the finite-filament Biot-Savart field. */
+  readonly wingWakeCoreRadius = 0.12;
+
+  // Reference derivatives. Sign convention here is body FLU: +My is nose-down,
+  // so a conventional nose-up-positive C172 coefficient Cm enters negated.
+  // Published C172 estimates (Roskam/DATCOM): Cm0 ~ +0.05, Cm_alpha ~ -0.9.
+  // With the DATCOM elevator active (slope ~1.15/rad), the static margin must
+  // match it or a normal pull demands alpha far past stall.
+  readonly cm0 = -0.05;
+  readonly cmAlpha = 0.9;
+  /** DATCOM centre slope (dCm/ddelta_e); feeds the school stick feedforward. */
+  readonly cmDe = 1.155;
+  /**
+   * C172 pitch-rate damping reference. Published C172 estimates put Cmq
+   * around -12 per rad (conventional nose-up-positive convention, same sign
+   * as this model's FLU convention); the local geometric tail flow supplies
+   * part of the damping and this floor tops it up.
+   */
+  readonly cmQ = -12.4;
+  readonly clDa = 0.15;
+  /** C172 DATCOM roll-rate reference near alpha=0; local geometry is retained as the active model. */
+  readonly clP = -0.4595;
+  readonly cnDr = 0.50;
+  readonly cnBeta = 0.12;
+  /** C172 DATCOM yaw-rate reference near alpha=0; local geometry is retained as the active model. */
+  readonly cnR = -0.0275;
+  readonly cyBeta = 0.15;
+
+  readonly thrustMax = 2600.0;
+  readonly propFalloffSpeed = 88.0;
+  readonly propFloor = 0.25;
+  readonly thrustPosition: Vec3Tuple = [1.4, 0.0, -0.15];
+
+  readonly tailLever: number;
+  readonly liftingSurfaces: readonly LiftingSurfaceSpec[];
+
+  constructor() {
+    const chord = this.chord;
+    this.tailLever = 2.5 * chord;
+    const wingPanelY = this.wingspan * 0.22;
+    const aileronY = this.wingspan * 0.36;
+    const stabilizerArea = this.tailplaneArea - this.elevatorArea;
+
+    const tailClAlpha = this.cmAlpha
+      / ((this.tailLever / chord) * (this.tailplaneArea / this.wingArea));
+    const tailAlphaZero = -this.cm0 / this.cmAlpha;
+    // The elevator is a hinged flap on the horizontal-tail section, not an
+    // isolated panel whose entire chord rotates through the full hinge angle.
+    // Use the existing aircraft elevator derivative cmDe to obtain the flap
+    // lift increment per radian, referenced to the actual elevator force arm.
+    // Positive servo command is elevator-up in this FLU model and therefore
+    // produces negative (downward) tail lift.
+    const elevatorArm = this.tailLever + 0.15;
+    const elevatorClPerRad = this.cmDe * this.wingArea * chord
+      / (this.elevatorArea * elevatorArm);
+    // The fin and rudder use the same section lift slope. Their actual
+    // directional stability/control moments emerge from q, area, incidence,
+    // and the physical tail lever arm rather than a separately injected Cn.
+    const finClAlpha = this.clAlpha;
+
+    const hChord: Vec3Tuple = [1, 0, 0];
+    // The C172 wing has a small positive dihedral. Apply it to both span
+    // directions and normals so sideslip changes each wing's incidence from
+    // its actual orientation instead of an injected Cl_beta correction.
+    const dihedralSin = Math.sin(this.wingDihedral);
+    const dihedralCos = Math.cos(this.wingDihedral);
+    const leftWingSpan: Vec3Tuple = [0, dihedralCos, dihedralSin];
+    const leftWingNormal: Vec3Tuple = [0, -dihedralSin, dihedralCos];
+    // Keep each local (chord, span, normal) frame right-handed with an
+    // upward normal. The right-wing span basis points inboard/down (opposite
+    // the physical outboard direction); this preserves the mirrored dihedral
+    // geometry without mirroring the aileron hinge rotation a second time.
+    const rightWingSpan: Vec3Tuple = [0, dihedralCos, -dihedralSin];
+    const rightWingNormal: Vec3Tuple = [0, dihedralSin, dihedralCos];
+    const hSpan: Vec3Tuple = [0, 1, 0];
+    const hNormal: Vec3Tuple = [0, 0, 1];
+    const vChord: Vec3Tuple = [1, 0, 0];
+    const vSpan: Vec3Tuple = [0, 0, 1];
+    const vNormal: Vec3Tuple = [0, 1, 0];
+
+    this.liftingSurfaces = [
+      {
+        name: "left_wing", diagnosticName: "left_wing", kind: "horizontal",
+        area: this.wingArea * 0.5 - this.aileronArea,
+        position: [0, wingPanelY, wingPanelY * Math.tan(this.wingDihedral)],
+        chordDirection: hChord, spanDirection: leftWingSpan, normalDirection: leftWingNormal,
+        cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0,
+        control: "none", controlSign: 0, controlEffectiveness: 0,
+        cd0: this.cd0, kInduced: this.kInduced, cdAlpha: this.cdAlpha,
+      },
+      {
+        name: "left_aileron", diagnosticName: "left_aileron", kind: "horizontal",
+        area: this.aileronArea,
+        position: [0, aileronY, aileronY * Math.tan(this.wingDihedral)],
+        chordDirection: hChord, spanDirection: leftWingSpan, normalDirection: leftWingNormal,
+        cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0,
+        control: "aileron", controlSign: -1,
+        controlEffectiveness: this.aileronAoaEffectiveness,
+        cd0: this.cd0, kInduced: this.kInduced, cdAlpha: this.cdAlpha,
+      },
+      {
+        name: "right_wing", diagnosticName: "right_wing", kind: "horizontal",
+        area: this.wingArea * 0.5 - this.aileronArea,
+        position: [0, -wingPanelY, wingPanelY * Math.tan(this.wingDihedral)],
+        chordDirection: hChord, spanDirection: rightWingSpan, normalDirection: rightWingNormal,
+        cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0,
+        control: "none", controlSign: 0, controlEffectiveness: 0,
+        cd0: this.cd0, kInduced: this.kInduced, cdAlpha: this.cdAlpha,
+      },
+      {
+        name: "right_aileron", diagnosticName: "right_aileron", kind: "horizontal",
+        area: this.aileronArea,
+        position: [0, -aileronY, aileronY * Math.tan(this.wingDihedral)],
+        chordDirection: hChord, spanDirection: rightWingSpan, normalDirection: rightWingNormal,
+        cl0: this.cl0, clAlpha: this.clAlpha, alphaZero: 0,
+        control: "aileron", controlSign: 1,
+        controlEffectiveness: this.aileronAoaEffectiveness,
+        cd0: this.cd0, kInduced: this.kInduced, cdAlpha: this.cdAlpha,
+      },
+      {
+        name: "stabilizer", diagnosticName: "stabilizer", kind: "horizontal",
+        area: stabilizerArea, position: [-this.tailLever + 0.15, 0, 0],
+        chordDirection: hChord, spanDirection: hSpan, normalDirection: hNormal,
+        cl0: 0, clAlpha: tailClAlpha, alphaZero: tailAlphaZero,
+        control: "none", controlSign: 0, controlEffectiveness: 0,
+        cd0: 0.012, kInduced: this.kInduced * 0.3,
+        cdAlpha: this.cdAlpha * 0.4,
+      },
+      {
+        name: "elevator", diagnosticName: "elevator", kind: "horizontal",
+        area: this.elevatorArea, position: [-this.tailLever - 0.15, 0, 0],
+        chordDirection: hChord, spanDirection: hSpan, normalDirection: hNormal,
+        cl0: 0, clAlpha: tailClAlpha, alphaZero: tailAlphaZero,
+        control: "elevator", controlSign: 1,
+        controlEffectiveness: 1.0,
+        controlClPerRad: -elevatorClPerRad,
+        cd0: 0.012, kInduced: this.kInduced * 0.3,
+        cdAlpha: this.cdAlpha * 0.4,
+      },
+      {
+        name: "vertical_stabilizer", diagnosticName: "fin", kind: "vertical",
+        area: this.finArea, position: [-this.tailLever, 0, 0.25],
+        chordDirection: vChord, spanDirection: vSpan, normalDirection: vNormal,
+        cl0: 0, clAlpha: finClAlpha, alphaZero: 0,
+        control: "none", controlSign: 0, controlEffectiveness: 0,
+        cd0: 0.015, kInduced: this.kInduced * 0.5,
+        cdAlpha: this.cdAlpha * 0.25,
+      },
+      {
+        name: "vertical_stabilizer", diagnosticName: "rudder", kind: "vertical",
+        area: this.rudderArea, position: [-this.tailLever, 0, 0.25],
+        chordDirection: vChord, spanDirection: vSpan, normalDirection: vNormal,
+        cl0: 0, clAlpha: finClAlpha, alphaZero: 0,
+        control: "rudder", controlSign: 1,
+        controlEffectiveness: 1.0,
+        cd0: 0.018, kInduced: this.kInduced * 0.5,
+        cdAlpha: this.cdAlpha * 0.25,
+      },
+    ];
+  }
+
+  get chord(): number { return this.wingArea / this.wingspan; }
+  criticalAoa(_airspeed: number): number { return this.alphaStall; }
+}
+
+export interface LiftingSurfaceSpec {
+  readonly name: GustSurface;
+  readonly diagnosticName?: string;
+  readonly kind: "horizontal" | "vertical";
+  readonly area: number;
+  readonly position: Vec3Tuple;
+  readonly chordDirection: Vec3Tuple;
+  readonly spanDirection: Vec3Tuple;
+  readonly normalDirection: Vec3Tuple;
+  readonly cl0: number;
+  readonly clAlpha: number;
+  readonly alphaZero: number;
+  readonly control: "aileron" | "elevator" | "rudder" | "none";
+  /** Signed mapping from the servo channel into the control's physical deflection. */
+  readonly controlSign: number;
+  /** Maps servo input to panel rotation or hinged-flap deflection, as appropriate. */
+  readonly controlEffectiveness: number;
+  /** Incremental section CL per radian of hinge deflection (signed). */
+  readonly controlClPerRad?: number;
+  readonly cd0: number;
+  readonly kInduced: number;
+  readonly cdAlpha: number;
+  /** Legacy fields retained for consumers of older surface specs. */
+  readonly controlAlpha?: number;
+  readonly clControl?: number;
+  readonly rotationScale?: number;
+}
+
+export interface SurfaceAeroDiag {
+  readonly name: string;
+  /** Geometric angle between local chord and local airflow. */
+  readonly alpha: number;
+  /** Local-flow angle relative to the fixed surface zero-lift incidence. */
+  readonly effectiveAlpha: number;
+  /** Parent-section incidence used for separation; flap hinge angle does not rotate it. */
+  readonly stallEffectiveAlpha: number;
+  /** Incremental section CL contributed by a hinged control surface. */
+  readonly controlDeltaCl: number;
+  /** DATCOM-equivalent whole-aircraft Cm increment from elevator deflection. */
+  readonly controlDeltaCm: number;
+  /** Actual geometric control deflection after mechanical stops. */
+  readonly controlDeflection: number;
+  readonly wingAlpha: number;
+  readonly aileronAlpha: number;
+  readonly criticalAlpha: number;
+  readonly stalled: boolean;
+  readonly wingStall: boolean;
+  readonly aileronStall: boolean;
+  readonly tailStall: boolean;
+  readonly verticalTailStall: boolean;
+  readonly wingLoss: number;
+  readonly aileronLoss: number;
+  readonly stallFraction: number;
+  readonly localAirspeed: number;
+  readonly lift: number;
+  readonly drag: number;
+  readonly forceBody: Vec3;
+}
+
 export interface AeroDiag {
   airspeed: number;
   alpha: number;
@@ -102,132 +430,427 @@ export interface AeroDiag {
   lift: number;
   drag: number;
   thrust: number;
-  groundEffect: number;    // 0 far from the ground, 1 glued to it
+  /** Mean image-wake induced-flow speed divided by freestream speed (dimensionless). */
+  groundEffect: number;
+  /** Mean world-frame induced velocity from the reflected wing wake. */
+  readonly groundInducedVelocity?: Vec3;
+  /** Residual pitch-rate damping moment added at the elevator force station (N m). */
+  readonly pitchRateDampingMoment?: number;
+  /** Effective total Cmq after matching the C172 DATCOM reference (dimensionless). */
+  readonly effectiveCmq?: number;
+  readonly surfaces: readonly SurfaceAeroDiag[];
 }
 
-/** Anything with surface positions ([aileron, elevator, rudder, throttle]). */
-export interface SurfacePositions {
-  positions: ArrayLike<number>;
+export interface SurfacePositions { positions: ArrayLike<number>; }
+export interface AeroEvaluation {
+  readonly force: Vec3;
+  readonly moment: Vec3;
+  /** Seven unique aerodynamic force stations, followed by thrust and CG. */
+  readonly pointForces: readonly PointForce[];
+  readonly diag: AeroDiag;
 }
 
-function bodyAirspeed(velocity: Vec3, forward: Vec3, right: Vec3, up: Vec3):
-    [number, number, number] {
-  return [velocity.dot(forward), velocity.dot(right), velocity.dot(up)];
+export function liftCoefficient(alpha: number, tables: AeroTables): number {
+  return clamp(tables.cl0 + tables.clAlpha * alpha, tables.clMin, tables.clMax);
 }
 
-function liftCoefficient(alpha: number, tables: AeroTables): number {
-  const cl = tables.cl0 + tables.clAlpha * alpha;
-  return Math.max(tables.clMin, Math.min(tables.clMax, cl));
+function diagnosticNameIsWing(spec: LiftingSurfaceSpec): boolean {
+  const name = spec.diagnosticName ?? spec.name;
+  return name === "left_wing" || name === "right_wing"
+    || name === "left_aileron" || name === "right_aileron";
 }
 
-/** World-frame aerodynamic + propulsion force. Returns force and diagnostics. */
-export function aeroForce(velocity: Vec3, forward: Vec3, right: Vec3, up: Vec3,
-                          servos: SurfacePositions, tables: AeroTables,
-                          rho: number = RHO_SEA_LEVEL,
-                          agl: number = Number.POSITIVE_INFINITY):
-    { force: Vec3; diag: AeroDiag } {
-  const speed = velocity.length();
-  const throttle = servos.positions[3];
-  // Ground effect: the glue. Strongest at the surface, easing off with
-  // height, gone by groundEffectHeight (100 ft). Infinity (no ground
-  // data) means no effect at all.
-  const geFactor = agl < tables.groundEffectHeight
-    ? ((tables.groundEffectHeight - agl) / tables.groundEffectHeight) ** 2
+/**
+ * `velocity` and forward/left/up use the same inertial coordinate frame.
+ * Surface forces and lever arms returned in pointForces are body-axis values.
+ */
+export function evaluateAero(
+  velocity: Vec3, forward: Vec3, left: Vec3, up: Vec3,
+  servos: SurfacePositions, tables: AeroTables,
+  rho: number = RHO_SEA_LEVEL,
+  agl: number = Number.POSITIVE_INFINITY,
+  rates: readonly [number, number, number] = [0, 0, 0],
+  gustField: GustField | null = null,
+  bodyPosition: Vec3 = Vec3.zero(),
+  time: number = 0,
+  /** Internal guard for the zero-pitch-rate reference evaluation. */
+  applyPitchRateDampingCorrection: boolean = true,
+): AeroEvaluation {
+  const globalGust = gustField === null ? STILL_AIR : gustField.sample(time);
+  const wind = globalGust.wind;
+  const vx = velocity.dot(forward) - wind.dot(forward);
+  const vy = velocity.dot(left) - wind.dot(left);
+  const vz = velocity.dot(up) - wind.dot(up);
+  const airspeed = Math.hypot(vx, vy, vz);
+  const alphaBody = airspeed > 0.5 ? Math.atan2(-vz, vx) : 0.0;
+  const betaBody = airspeed > 0.5
+    ? Math.atan2(-vy, Math.hypot(vx, vz)) : 0.0;
+  const qDyn = 0.5 * rho * airspeed * airspeed;
+  const [p, q, r] = rates;
+
+  // Estimate total wing circulation using the same local airflow/surface-frame
+  // calculation as the force pass, but without its own wake. This avoids deriving
+  // circulation from a body/global AoA when the wing is sideslipping, rotating,
+  // gusting or banked.
+  const wakeEnabled = airspeed > 0.5;
+  const groundEnabled = Number.isFinite(agl) && agl > 0.0 && wakeEnabled;
+  const groundZ = groundEnabled ? bodyPosition.z - agl : Number.NaN;
+  let estimatedWingLift = 0.0;
+  for (const spec of tables.liftingSurfaces) {
+    const name = spec.diagnosticName ?? spec.name;
+    if (name !== "left_wing" && name !== "right_wing"
+        && name !== "left_aileron" && name !== "right_aileron") continue;
+    const position = vec(spec.position);
+    const worldPosition = bodyPosition.add(forward.scale(position.x))
+      .add(left.scale(position.y)).add(up.scale(position.z));
+    const localAir = gustField === null
+      ? { wind: Vec3.zero(), alphaBias: 0.0 }
+      : gustField.localAir(worldPosition, time, spec.name);
+    const localV = new Vec3(
+      vx + q * position.z - r * position.y - localAir.wind.dot(forward),
+      vy + r * position.x - p * position.z - localAir.wind.dot(left),
+      vz + p * position.y - q * position.x - localAir.wind.dot(up),
+    );
+    const localSpeed = localV.length();
+    if (localSpeed <= 0.05) continue;
+    const controlPosition = spec.control === "aileron"
+      ? (servos.positions[0] ?? 0.0) : 0.0;
+    const deflection = spec.controlSign * spec.controlEffectiveness * controlPosition;
+    const span = vec(spec.spanDirection).normalized();
+    const chord = rotateAroundAxis(vec(spec.chordDirection), span, deflection).normalized();
+    const normal = rotateAroundAxis(vec(spec.normalDirection), span, deflection).normalized();
+    const flow = localV.scale(1.0 / localSpeed);
+    const inPlane = flow.sub(span.scale(flow.dot(span)));
+    const chordFlow = inPlane.length() > 1e-9 ? inPlane.normalized() : chord;
+    const alpha = Math.atan2(-chordFlow.dot(normal), chordFlow.dot(chord));
+    const effectiveAlpha = alpha - spec.alphaZero;
+    const cl = clamp(spec.cl0 + spec.clAlpha * effectiveAlpha, tables.clMin, tables.clMax);
+    const excess = Math.max(0.0, Math.abs(effectiveAlpha) - tables.criticalAoa(localSpeed));
+    const stallFraction = clamp(excess / tables.stallLossRangeRad, 0.0, 1.0);
+    const retainedLift = cl * (1.0 - tables.wingStallMaxLoss * stallFraction);
+    estimatedWingLift += 0.5 * rho * localSpeed * localSpeed * spec.area * retainedLift;
+  }
+  const wingCirculation = wakeEnabled && rho > 0.0 && tables.wingspan > 0.0
+    ? estimatedWingLift / (rho * Math.max(airspeed, 0.5) * tables.wingspan)
     : 0.0;
-  // A fixed-pitch prop: shaft power tracks the throttle cubed (power ∝
-  // RPM³), and thrust unloads with airspeed. Static = thrustMax; cruise
-  // gets a fraction of it.
-  const power = throttle * throttle * throttle;
-  const falloff = Math.max(tables.propFloor,
-                           1.0 - (speed / tables.propFalloffSpeed) ** 2);
-  const thrust = power * tables.thrustMax * falloff;
-  const thrustVec = forward.scale(thrust);
-  if (speed < 0.5) {
-    // Too slow for meaningful aerodynamics; propulsion and gravity only.
-    return {
-      force: thrustVec,
-      diag: { airspeed: speed, alpha: 0.0, beta: 0.0, qDyn: 0.0,
-              liftCoefficient: 0.0, lift: 0.0, drag: 0.0,
-              thrust: thrust, groundEffect: geFactor },
-    };
+  const wakeDirectionWorld = airspeed > 1e-9
+    ? velocity.sub(wind).scale(-1.0 / airspeed)
+    : Vec3.zero();
+  let groundVelocitySum = Vec3.zero();
+  let groundVelocityMagnitudeSum = 0.0;
+  let groundVelocityCount = 0;
+
+  const power = engineThrottleFromInput(servos.positions[3] ?? 0.0);
+  const propFalloff = Math.max(tables.propFloor,
+    1.0 - (airspeed / tables.propFalloffSpeed) ** 2);
+  const thrust = power * tables.thrustMax * propFalloff;
+
+  const forceStations = new Map<string, { position: Vec3; force: Vec3 }>();
+  const surfaces: SurfaceAeroDiag[] = [];
+  let totalLift = 0.0;
+  let totalDrag = 0.0;
+  let totalMoment = Vec3.zero();
+  let elevatorLiftDirectionBody = new Vec3(0.0, 0.0, 1.0);
+  let elevatorPositionBody = new Vec3(-tables.tailLever - 0.15, 0.0, 0.0);
+  let tailAttachedFactor = 1.0;
+  let elevatorCmDelta = 0.0;
+  let pitchRateDampingMoment = 0.0;
+  let effectiveCmq = 0.0;
+
+  for (const spec of tables.liftingSurfaces) {
+    const position = vec(spec.position);
+    const worldPosition = bodyPosition
+      .add(forward.scale(position.x))
+      .add(left.scale(position.y))
+      .add(up.scale(position.z));
+    const localAir = gustField === null
+      ? { wind: Vec3.zero(), alphaBias: 0.0 }
+      : gustField.localAir(worldPosition, time, spec.name);
+    const wake = wakeEnabled
+      ? wingWakeVelocity(
+        worldPosition, bodyPosition, left, wakeDirectionWorld,
+        groundZ, wingCirculation, tables.wingspan,
+        tables.wingWakeCoreRadius, groundEnabled,
+      )
+      : { total: Vec3.zero(), groundImage: Vec3.zero() };
+    groundVelocitySum = groundVelocitySum.add(wake.groundImage);
+    groundVelocityMagnitudeSum += wake.groundImage.length();
+    groundVelocityCount++;
+
+    // The local flow contains ambient wind, free-air wing downwash and its
+    // ground-reflected counterpart. Project the complete vector into this
+    // surface's body axes before computing incidence and aerodynamic forces.
+    const inducedWorld = wake.total;
+    const localV = new Vec3(
+      vx + q * position.z - r * position.y
+        - localAir.wind.dot(forward) - inducedWorld.dot(forward),
+      vy + r * position.x - p * position.z
+        - localAir.wind.dot(left) - inducedWorld.dot(left),
+      vz + p * position.y - q * position.x
+        - localAir.wind.dot(up) - inducedWorld.dot(up),
+    );
+    const localSpeed = localV.length();
+    const surfaceQ = 0.5 * rho * localSpeed * localSpeed;
+    const criticalAlpha = tables.criticalAoa(localSpeed);
+
+    const controlPosition = spec.control === "aileron" ? (servos.positions[0] ?? 0.0)
+      : spec.control === "elevator" ? (servos.positions[1] ?? 0.0)
+        : spec.control === "rudder" ? (servos.positions[2] ?? 0.0) : 0.0;
+    const requestedDeflection = spec.controlSign
+      * spec.controlEffectiveness * controlPosition;
+    // Mechanical travel stops are physical geometry, not an aerodynamic hack.
+    // Do not rotate the C172 elevator beyond its certified hinge travel.
+    const controlDeflection = spec.control === "elevator"
+      ? clamp(requestedDeflection, ELEVATOR_MIN_DEFLECTION, ELEVATOR_MAX_DEFLECTION)
+      : requestedDeflection;
+
+    const span = vec(spec.spanDirection).normalized();
+    const isElevator = spec.control === "elevator";
+    // Aileron/rudder surfaces are represented as their own deflected panels.
+    // The elevator, however, is a flap on the complete horizontal-tail airfoil:
+    // its hinge angle changes section circulation, not the incidence of the
+    // entire tail chord. Keep the parent tail reference frame for local AoA.
+    const chord = isElevator
+      ? vec(spec.chordDirection).normalized()
+      : rotateAroundAxis(vec(spec.chordDirection), span, controlDeflection).normalized();
+    const normal = isElevator
+      ? vec(spec.normalDirection).normalized()
+      : rotateAroundAxis(vec(spec.normalDirection), span, controlDeflection).normalized();
+    const flowDirection = localSpeed > 1e-9
+      ? localV.scale(1.0 / localSpeed) : new Vec3(1.0, 0.0, 0.0);
+    const inPlaneFlow = flowDirection.sub(span.scale(flowDirection.dot(span)));
+    const planeLength = inPlaneFlow.length();
+    const chordwiseFlow = planeLength > 1e-9
+      ? inPlaneFlow.scale(1.0 / planeLength) : chord;
+
+    // Same angle-of-attack equation for horizontal and vertical surfaces.
+    const alpha = localSpeed > 0.05
+      ? Math.atan2(-chordwiseFlow.dot(normal), chordwiseFlow.dot(chord)) : 0.0;
+    // alphaZero is the zero-lift incidence of the fixed parent surface.
+    const effectiveAlpha = alpha - spec.alphaZero;
+    // A hinged elevator changes the tail section's circulation. The calibrated
+    // flap increment is applied to CL; it is NOT misinterpreted as rotating the
+    // complete tail chord by the full mechanical hinge angle.
+    // Convert the C172 DATCOM aircraft pitching-moment increment into an
+    // equivalent elevator-section CL increment at the physical elevator arm:
+    //   dMy = -q S c dCm = arm * q Se * dCL_e
+    // Positive servo command is elevator-up, opposite DATCOM's positive-down
+    // hinge convention. Extrapolation from -26 to the C172S -28 deg stop is small.
+    const datcomDeflectionDeg = -controlDeflection * 180.0 / Math.PI;
+    elevatorCmDelta = isElevator
+      ? interpolateLinearExtrapolated(
+          DATCOM_ELEVATOR_DELTA_DEG,
+          DATCOM_ELEVATOR_CM_DELTA,
+          datcomDeflectionDeg,
+        ) - DATCOM_ELEVATOR_CM_DELTA[4]!
+      : 0.0;
+    const elevatorArm = Math.max(1e-6, Math.abs(position.x));
+    const controlDeltaCl = isElevator
+      ? -elevatorCmDelta * tables.wingArea * tables.chord
+        / (spec.area * elevatorArm)
+      : 0.0;
+    // The hinge deflection changes circulation through the flap derivative
+    // above; it does not rotate the parent tail-section chord. Stall onset is
+    // therefore evaluated from the actual local airflow against the fixed
+    // parent tail-section orientation. Do not convert the flap CL increment
+    // back into an artificial whole-section AoA: that was making a large but
+    // mechanically valid pull-up command look like a 29-degree tail incidence.
+    // A nonlinear flap-separation polar would need section-specific wind-tunnel
+    // data; until then the parent-section stall polar remains the honest model.
+    const stallEffectiveAlpha = effectiveAlpha;
+    const excess = Math.max(0.0, Math.abs(stallEffectiveAlpha) - criticalAlpha);
+    const stalled = localSpeed > 0.05 && excess > 0.0;
+    const stallFraction = clamp(excess / tables.stallLossRangeRad, 0.0, 1.0);
+    const liftLoss = tables.wingStallMaxLoss * stallFraction;
+
+    let lift = 0.0;
+    let drag = 0.0;
+    let forceSurface = Vec3.zero();
+    if (localSpeed > 0.05) {
+      const parentCl = clamp(
+        spec.cl0 + spec.clAlpha * effectiveAlpha,
+        tables.clMin, tables.clMax,
+      );
+      // Do not clip the DATCOM flap increment with the parent airfoil's clean
+      // CLmin/CLmax, but the flapped section still has a physical CL envelope:
+      // past it the tail airfoil is fully separated. Clamp the TOTAL section
+      // lift, not the parent term alone.
+      const clAttached = isElevator
+        ? clamp(parentCl + controlDeltaCl,
+            -tables.tailFlappedClLimit, tables.tailFlappedClLimit)
+        : parentCl + controlDeltaCl;
+      const cl = clAttached * (1.0 - liftLoss);
+      const cdDeltaAircraft = isElevator
+        ? interpolateLinearExtrapolated(
+            DATCOM_ELEVATOR_DELTA_DEG,
+            DATCOM_ELEVATOR_CD_DELTA_ALPHA0,
+            -controlDeflection * 180.0 / Math.PI,
+          )
+        : 0.0;
+      const controlDrag = isElevator
+        ? cdDeltaAircraft * tables.wingArea / spec.area
+        : tables.cdControl * controlDeflection * controlDeflection;
+      const isWingPlanform = diagnosticNameIsWing(spec);
+      let cd = spec.cd0
+        + (isWingPlanform ? 0.0 : spec.kInduced * clAttached * clAttached)
+        + spec.cdAlpha * Math.abs(stallEffectiveAlpha) + controlDrag;
+      if (stalled) cd += tables.cdStall * stallFraction;
+
+      let liftDirection = normal.sub(chordwiseFlow.scale(normal.dot(chordwiseFlow)));
+      liftDirection = liftDirection.length() > 1e-9
+        ? liftDirection.normalized() : normal;
+      if (isElevator) {
+        elevatorLiftDirectionBody = liftDirection;
+        elevatorPositionBody = position;
+      }
+      lift = surfaceQ * spec.area * cl;
+      drag = surfaceQ * spec.area * cd;
+      forceSurface = liftDirection.scale(lift).sub(flowDirection.scale(drag));
+    }
+
+    const isAileron = spec.control === "aileron";
+    const diagnosticName = spec.diagnosticName ?? spec.name;
+    const isWing = diagnosticName === "left_wing" || diagnosticName === "right_wing";
+    const isTailplane = diagnosticName === "stabilizer" || diagnosticName === "elevator";
+    const wingStall = stalled && isWing;
+    const aileronStall = stalled && isAileron;
+    const tailStall = stalled && isTailplane;
+    const verticalTailStall = stalled && spec.kind === "vertical";
+    if (isTailplane) tailAttachedFactor = Math.min(tailAttachedFactor, 1.0 - liftLoss);
+    surfaces.push({
+      name: diagnosticName,
+      alpha,
+      effectiveAlpha,
+      stallEffectiveAlpha,
+      controlDeltaCl,
+      controlDeltaCm: isElevator ? elevatorCmDelta : 0.0,
+      controlDeflection,
+      wingAlpha: isWing ? alpha : 0.0,
+      aileronAlpha: isAileron ? alpha : 0.0,
+      criticalAlpha,
+      stalled,
+      wingStall,
+      aileronStall,
+      tailStall,
+      verticalTailStall,
+      wingLoss: wingStall ? liftLoss : 0.0,
+      aileronLoss: aileronStall ? liftLoss : 0.0,
+      stallFraction,
+      localAirspeed: localSpeed,
+      lift,
+      drag,
+      forceBody: forceSurface,
+    });
+
+    if (spec.kind === "horizontal") totalLift += lift;
+    totalDrag += drag;
+    totalMoment = totalMoment.add(position.cross(forceSurface));
+
+    // The fixed fin and movable rudder act at the same vertical-tail station.
+    // Keep separate aerodynamic calculations/diagnostics, but compact their
+    // forces into one of the seven aerodynamic integration points.
+    const station = forceStations.get(spec.name);
+    if (station) station.force = station.force.add(forceSurface);
+    else forceStations.set(spec.name, { position, force: forceSurface });
   }
 
-  const [vx, vy, vz] = bodyAirspeed(velocity, forward, right, up);
-  const alpha = Math.atan2(-vz, Math.max(vx, 1e-6));
-  const beta = Math.atan2(vy, Math.hypot(vx, vz));
-  const qDyn = 0.5 * rho * speed * speed;
+  const thrustPosition = vec(tables.thrustPosition);
+  const thrustForce = new Vec3(thrust, 0.0, 0.0);
+  totalMoment = totalMoment.add(thrustPosition.cross(thrustForce));
 
-  const cl = liftCoefficient(alpha, tables);
-  const cd = tables.cd0 + tables.kInduced * cl * cl + tables.cdAlpha * Math.abs(alpha);
+  // The local omega x r airflow already supplies most rate damping. Compare
+  // that geometry-derived pitch-rate moment with the C172 DATCOM Cmq estimate
+  // and add ONLY the missing residual as a tail-normal force at the elevator
+  // station. This avoids double-counting the damping already generated by the
+  // lifting surfaces, and lets the residual disappear as the tail stalls.
+  if (applyPitchRateDampingCorrection && Math.abs(q) > 1e-5
+      && airspeed > 1.0 && qDyn > 1e-6 && tailAttachedFactor > 0.0) {
+    const zeroPitchRate: readonly [number, number, number] = [p, 0.0, r];
+    const noPitchRate = evaluateAero(
+      velocity, forward, left, up, servos, tables, rho, agl,
+      zeroPitchRate, gustField, bodyPosition, time, false,
+    );
+    const normalizedPitchRate = q * tables.chord / (2.0 * airspeed);
+    const referenceMomentScale = qDyn * tables.wingArea * tables.chord * normalizedPitchRate;
+    if (Math.abs(referenceMomentScale) > 1e-9) {
+      const geometricCmq = (totalMoment.y - noPitchRate.moment.y) / referenceMomentScale;
+      const targetCmq = tables.cmQ * tailAttachedFactor;
+      const residualCmq = Math.min(0.0, targetCmq - geometricCmq);
+      if (residualCmq < 0.0) {
+        const residualMomentY = referenceMomentScale * residualCmq;
+        const momentPerNewton = elevatorPositionBody.cross(elevatorLiftDirectionBody).y;
+        if (Math.abs(momentPerNewton) > 1e-6) {
+          const residualForce = elevatorLiftDirectionBody.scale(
+            residualMomentY / momentPerNewton,
+          );
+          const elevatorStation = forceStations.get("elevator");
+          if (elevatorStation) {
+            elevatorStation.force = elevatorStation.force.add(residualForce);
+            totalMoment = totalMoment.add(elevatorPositionBody.cross(residualForce));
 
-  const lift = qDyn * tables.wingArea * cl;
-  const drag = qDyn * tables.wingArea * cd;
-  const side = qDyn * tables.wingArea * tables.cyBeta * beta;
+            // Keep the diagnostics consistent with the force actually sent to
+            // the integrator: the residual is a local tail-normal aerodynamic
+            // force, not an invisible moment added only to the rigid body.
+            const dampingLift = residualForce.dot(elevatorLiftDirectionBody);
+            totalLift += dampingLift;
+            const elevatorDiagIndex = surfaces.findIndex((surface) => surface.name === "elevator");
+            if (elevatorDiagIndex >= 0) {
+              const elevatorDiag = surfaces[elevatorDiagIndex]!;
+              surfaces[elevatorDiagIndex] = {
+                ...elevatorDiag,
+                lift: elevatorDiag.lift + dampingLift,
+                forceBody: elevatorDiag.forceBody.add(residualForce),
+              };
+            }
 
-  const velUnit = velocity.scale(1.0 / speed);
-  // Lift direction: body-up projected perpendicular to the velocity,
-  // i.e. (vel x up) x vel = up_perp. (Order matters: the reversed cross
-  // product yields -up_perp, an anti-lift airframe.)
-  let liftDir = velUnit.cross(up).cross(velUnit);
-  liftDir = liftDir.length() > 1e-9 ? liftDir.normalized() : up;
-  const dragDir = velUnit.scale(-1.0);
-  const sideDir = right.scale(-1.0); // beta > 0 (wind from right) pushes left
+            pitchRateDampingMoment = residualMomentY;
+            effectiveCmq = geometricCmq + residualCmq;
+          }
+        }
+      } else {
+        effectiveCmq = geometricCmq;
+      }
+    }
+  }
 
-  const force = liftDir.scale(lift)
-    .add(dragDir.scale(drag))
-    .add(sideDir.scale(side))
-    .add(thrustVec);
-  // The glue: ground-effect suction pressing the aircraft toward the
-  // ground, at most groundEffectPull of its weight, easing off aloft.
-  const glue = geFactor * tables.groundEffectPull * tables.mass * 9.81;
-  const glued = force.add(new Vec3(0.0, 0.0, -glue));
-  const diag: AeroDiag = {
-    airspeed: speed, alpha, beta, qDyn,
-    liftCoefficient: cl, lift, drag,
-    thrust,
-    groundEffect: geFactor,
+  const pointForces: PointForce[] = Array.from(forceStations.entries()).map(([name, station]) => ({
+    name, positionBody: station.position, forceBody: station.force,
+  }));
+  pointForces.push({ name: "thrust", positionBody: thrustPosition, forceBody: thrustForce });
+  pointForces.push({ name: "cg", positionBody: Vec3.zero(), forceBody: Vec3.zero() });
+
+  let totalForceBody = Vec3.zero();
+  for (const point of pointForces) totalForceBody = totalForceBody.add(point.forceBody);
+  const forceWorld = forward.scale(totalForceBody.x)
+    .add(left.scale(totalForceBody.y))
+    .add(up.scale(totalForceBody.z));
+
+  return {
+    force: forceWorld,
+    moment: totalMoment,
+    pointForces,
+    diag: {
+      airspeed, alpha: alphaBody, beta: betaBody, qDyn,
+      liftCoefficient: qDyn > 1e-9 ? totalLift / (qDyn * tables.wingArea) : 0.0,
+      lift: totalLift, drag: totalDrag, thrust,
+      groundEffect: airspeed > 1e-6 && groundVelocityCount > 0
+        ? groundVelocityMagnitudeSum / (groundVelocityCount * airspeed) : 0.0,
+      groundInducedVelocity: groundVelocityCount > 0
+        ? groundVelocitySum.scale(1.0 / groundVelocityCount) : Vec3.zero(),
+      pitchRateDampingMoment,
+      effectiveCmq,
+      surfaces,
+    },
   };
-  return { force: glued, diag };
 }
 
-/** Body-frame aerodynamic moment WITHOUT damping (damping is implicit). */
-export function controlStabilityMoment(alpha: number, beta: number,
-                                       servos: SurfacePositions,
-                                       tables: AeroTables, qDyn: number): Vec3 {
-  const aileron = servos.positions[0];
-  const elevator = servos.positions[1];
-  const rudder = servos.positions[2];
-  // Beyond stall the moment curve flattens: clip alpha's influence so the
-  // restoring moment cannot pump energy during separated flow.
-  const momentAlpha = Math.max(-2.0 * tables.alphaStall,
-                               Math.min(2.0 * tables.alphaStall, alpha));
-  const momentBeta = Math.max(-tables.alphaStall,
-                              Math.min(tables.alphaStall, beta));
-  const refMoment = qDyn * tables.wingArea * tables.chord;
-  const refRoll = qDyn * tables.wingArea * tables.wingspan;
-  const cx = refRoll * (-tables.clDa * aileron);
-  const cy = refMoment * (tables.cm0 + tables.cmAlpha * momentAlpha
-                          - tables.cmDe * elevator);
-  const cz = refMoment * (tables.cnDr * rudder + tables.cnBeta * momentBeta);
-  return new Vec3(cx, cy, cz);
-}
-
-/** Per-axis linear damping slopes (1/s) for implicit integration. */
-export function dampingSlopePerAxis(qDyn: number, airspeed: number,
-                                    tables: AeroTables,
-                                    rho: number = RHO_SEA_LEVEL):
-    [number, number, number] {
-  const refMoment = tables.chord;
-  const refRoll = tables.wingspan;
-  if (airspeed < 0.5) {
-    return [0.05, 0.05, 0.05];
-  }
-  const denom = 2.0 * airspeed;
-  const kx = qDyn * tables.wingArea * refRoll * refRoll * tables.clP
-    / denom / tables.inertiaX;
-  const ky = qDyn * tables.wingArea * refMoment * refMoment * tables.cmQ
-    / denom / tables.inertiaY;
-  const kz = qDyn * tables.wingArea * refMoment * refMoment * tables.cnR
-    / denom / tables.inertiaZ;
-  return [kx + 0.05, ky + 0.05, kz + 0.05];
+export function aeroForce(
+  velocity: Vec3, forward: Vec3, left: Vec3, up: Vec3,
+  servos: SurfacePositions, tables: AeroTables,
+  rho: number = RHO_SEA_LEVEL,
+  agl: number = Number.POSITIVE_INFINITY,
+): { force: Vec3; diag: AeroDiag } {
+  const evaluated = evaluateAero(velocity, forward, left, up, servos,
+    tables, rho, agl);
+  return { force: evaluated.force, diag: evaluated.diag };
 }

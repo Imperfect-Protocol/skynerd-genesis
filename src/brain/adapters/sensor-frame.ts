@@ -60,6 +60,8 @@ export interface RawPlantState {
                        readonly z: number };
   readonly velocity: { readonly x: number; readonly y: number;
                        readonly z: number };
+  /** Airspeed through the air mass (defaults to |velocity| for calm air). */
+  readonly airspeed?: number;
   readonly headingRad: number;
   readonly groundTrackRad: number;
   readonly pitchRad: number;
@@ -115,8 +117,9 @@ export class SensorFrame {
     add("position_x", state.position.x, UNITS.metres, FRAMES.world, "sim:position");
     add("position_y", state.position.y, UNITS.metres, FRAMES.world, "sim:position");
     add("altitude", state.position.z, UNITS.metres, FRAMES.world, "sim:altitude");
-    add("airspeed", Math.hypot(state.velocity.x, state.velocity.y,
-      state.velocity.z), UNITS.mps, FRAMES.world, "sim:airspeed");
+    add("airspeed", state.airspeed ?? Math.hypot(state.velocity.x,
+      state.velocity.y, state.velocity.z), UNITS.mps, FRAMES.world,
+      "sim:airspeed");
     add("vertical_speed", state.velocity.z, UNITS.mps, FRAMES.world,
       "sim:vsi");
     add("heading", state.headingRad, UNITS.rad, FRAMES.world, "sim:heading");

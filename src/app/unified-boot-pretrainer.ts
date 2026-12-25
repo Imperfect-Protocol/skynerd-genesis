@@ -3,8 +3,9 @@
  *
  * Same problem, same machine, same learning as the offline recorder and
  * the in-flight Pair modes: the instructor's practice lessons feed the
- * one UnifiedMissionBrain through the same FuzzyFeatureBuilder, energy
- * weights, execution target scaling, and online least-squares update.
+ * one UnifiedManoeuvreBrain through the same FuzzyFeatureBuilder,
+ * interoceptive weights, executive target scaling, and online
+ * least-squares update.
  */
 import { FlightSchool } from "../learning/school.js";
 import { FlightInstruments } from "../learning/instruments.js";
@@ -15,9 +16,37 @@ import {
 import { makeUnifiedLessonPatternBrain } from "./unified-brain.js";
 import { PretrainedBrain } from "../brain/learning/pretrained-brain.js";
 import { UNIFIED_TENSOR_SPECS } from "./unified-tensor-view.js";
-import type {
-  BootPretrainProgress, BootPretrainRow,
-} from "./boot-pretrain.js";
+import { getUnifiedNetwork } from "./weights-store.js";
+
+export type BootRowStatus = "training" | "idle" | "done";
+
+export interface BootPretrainRow {
+  readonly group: number;
+  readonly groupLabel: string;
+  readonly kind: "tensor" | "lesson";
+  readonly label: string;
+  readonly iteration: number;
+  readonly target: number;
+  /** Current sample within the active epoch/pass, and its total. */
+  readonly sample: number;
+  readonly samples: number;
+  readonly accuracy: number | null;
+  readonly status: BootRowStatus;
+  /** Optional tensor-map detail (role / rank / dimensions). */
+  readonly detail?: string;
+}
+
+export interface BootPretrainProgress {
+  readonly rows: readonly BootPretrainRow[];
+  /** Mean accuracy over all scenario rows; uncomputed rows count as 0. */
+  readonly totalAccuracy: number;
+  /** The bar shows `totalAccuracy`: 100% only when every row is 100%. */
+  readonly fraction: number;
+  readonly done: boolean;
+  readonly lessonIterations: number;
+  /** Per-tensor cube fill (0..1). */
+  readonly activity: Readonly<Record<string, number>>;
+}
 
 interface LessonState {
   readonly name: string;
@@ -31,7 +60,8 @@ interface LessonState {
 }
 
 export class UnifiedBootPretrainer {
-  readonly school = new FlightSchool(new FlightInstruments(TRIM_SPEED));
+  readonly school = new FlightSchool(new FlightInstruments(TRIM_SPEED),
+    undefined, { gustSeed: getUnifiedNetwork()?.trainingSeed ?? 0 });
   readonly names: readonly string[];
   private readonly lessonStates: LessonState[] = [];
   private lessonCursor = 0;

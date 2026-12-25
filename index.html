@@ -16,7 +16,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ctext y='13' font-size='13'%3E%E2%9C%88%3C/text%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Michroma&family=Rajdhani:wght@500;600;700&family=Inter+Display:wght@400;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Michroma&family=Rajdhani:wght@500;600;700&family=Inter+Display:wght@400;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/web/style.css">
 </head>
 <body>
@@ -33,9 +33,11 @@
         <label>controls
           <select id="controls">
             <option value="instructor">Solo: Instructor</option>
-            <option value="ai" selected>Solo: AI</option>
+            <option value="ai">Solo: AI</option>
+            <option value="player" title="Arrows yoke · Z/X rudder · Q/A throttle">Solo: Player</option>
             <option value="both-suggest">Pair: Instructor</option>
             <option value="both-guarded">Pair: AI</option>
+            <option value="both-player" selected title="AI flies; arrows/Z-X/Q-A add on top">Pair: Player</option>
           </select>
         </label>
         <button id="next" title="N — next maneuver">&#9654; next maneuver</button>
@@ -59,11 +61,12 @@
         <button id="zoomIn" title="zoom in">+</button>
         <button id="zoomOut" title="zoom out">&minus;</button>
         <button id="zoomReset" title="reset view">reset</button>
+        <button id="fullscreen" title="full screen (Esc to exit)">&#x26F6; full screen</button>
         <label class="cb" title="hill shading from the surface normal"><input type="checkbox" id="cbRelief" checked>relief</label>
         <label class="cb" title="the sun's glare veil"><input type="checkbox" id="cbGlare" checked>glare</label>
         <label class="cb" title="the horizon's fog dissolve"><input type="checkbox" id="cbHaze" checked>haze</label>
         <label class="cb" title="hill shadows (the corner-ray field)"><input type="checkbox" id="cbSunShadows" checked>shadows</label>
-        <label class="brightness-wrap" title="HDR brightness gain (dB, +20 dB max)"><input type="range" id="brightness" min="-40" max="20" step="0.5" value="0"><span id="brightnessOut" class="brightness-balloon" role="tooltip">+0.0 dB</span></label>
+        <label class="brightness-wrap" title="HDR brightness gain (dB, -12 to +6 dB)"><input type="range" id="brightness" min="-12" max="6" step="0.5" value="-6"><span id="brightnessOut" class="brightness-balloon" role="tooltip">-6.0 dB</span></label>
         <label class="cb" title="the biome checkerboard ground"><input type="checkbox" id="cbChecker">checker</label>
         <label>time
           <select id="timeOfDay">
@@ -86,6 +89,8 @@
     </div>
 
     <aside id="leftPanel" aria-label="Instructor and AI controls">
+      <button id="plotsClose" class="plots-close" title="exit full screen"
+              aria-label="exit full screen">&times;</button>
       <section id="aiControlPanel">
         <div id="aiControlScroll">
           <canvas id="aiControlsChart"></canvas>
@@ -123,6 +128,17 @@
       <div id="status">booting…</div>
     </aside>
 
+    <div id="fullscreenControls">
+      <label title="simulation speed">speed
+        <select id="fullscreenSpeed"></select>
+      </label>
+      <label id="fullscreenLesson" class="fullscreen-lesson" title="select lesson">
+        <span>lesson</span>
+        <select id="fullscreenScenario"></select>
+      </label>
+      <button id="fullscreenRestart" title="R — restart">&#8635; restart</button>
+    </div>
+
     <div id="results">
       <div class="tab-head">
         <button class="tab" data-tab="wiki">scenario</button>
@@ -138,12 +154,19 @@
   </div>
 
   <div id="boot">
-    <div class="boot-dialog">
+    <div class="boot-page">
       <div class="boot-head">
         <h1>SKYNERD FLIGHT SCHOOL</h1>
+        <div class="boot-head-right">
+          <span class="boot-camera" id="bootCameraReadout">X=0.00 Y=0.00 Z=0.00 A=0.0&deg; T=0.0&deg; D=0.00</span>
+          <span class="boot-hint">wheel zoom &middot; drag pan &middot; Ctrl+drag rotate</span>
+          <label class="boot-toggle"><input type="checkbox" id="bootBalloons" checked> Show balloons</label>
+        </div>
       </div>
       <div id="bootContent">
+        <div id="bootBackground" aria-hidden="true"></div>
         <canvas id="bootBrain" width="760" height="440"></canvas>
+        <aside id="bootInfo" class="boot-info" hidden></aside>
       </div>
       <div id="bootDetails">
         <div id="bootLog"></div>

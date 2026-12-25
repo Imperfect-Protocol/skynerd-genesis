@@ -14,6 +14,7 @@
     "test": "tsc -p tsconfig.json && node tools/fix-graphics-imports.mjs && node tools/test-run.mjs",
     "clean": "rm -rf build build-web dist",
     "train:all": "npm run build:node && node tools/unified-network-record.mjs --all",
+    "create:instructor": "npm run build:node && node tools/create-instructor.mjs",
     "train:takeoff": "npm run build:node && node tools/unified-network-record.mjs takeoff",
     "train:level_cruise": "npm run build:node && node tools/unified-network-record.mjs level_cruise",
     "train:climb_to_5000": "npm run build:node && node tools/unified-network-record.mjs climb_to_5000",
@@ -34,9 +35,10 @@
     "train:spin_recovery_left": "npm run build:node && node tools/unified-network-record.mjs spin_recovery_left",
     "train:spin_recovery_right": "npm run build:node && node tools/unified-network-record.mjs spin_recovery_right",
     "train:comprehensive": "npm run build:node && node tools/unified-network-record.mjs comprehensive",
-    "train:energy": "npm run build:node && node tools/weights-tool.mjs energy",
+    "train:interoceptive": "npm run build:node && node tools/weights-tool.mjs interoceptive",
     "train:inspect": "npm run build:node && node tools/weights-tool.mjs inspect",
     "train:verify": "npm run build:node && node tools/weights-tool.mjs verify",
+    "verify:scenarios": "npm run build:node && node tools/verify-training-scenarios.mjs",
     "train:backup": "node tools/weights-tool.mjs backup"
   },
   "devDependencies": {

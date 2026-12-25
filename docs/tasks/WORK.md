@@ -17,3 +17,143 @@
 - **Details:** [docs/tasks/targeted-module-refactor.md](targeted-module-refactor.md)
 - **Completed:** 2026-12-21
 - **Summary:** Split pilots, flora, fault injectors, and episode recorder/replay into focused one-class-per-file modules with compatibility facades; all 893 checks pass.
+
+## contributing-and-agents
+
+- **Who:** Nexus Auto (opencode)
+- **Started:** 2026-12-23
+- **Status:** Done
+- **Details:** [docs/tasks/contributing-and-agents.md](contributing-and-agents.md)
+- **Completed:** 2026-12-23
+- **Summary:** Added root CONTRIBUTING.md and AGENTS.md adapted to the standalone skynerd-genesis repository, its submodule, deterministic fixtures, task bookkeeping, and verification commands.
+
+## correct-aileron-stall-and-spin
+
+- **Who:** Nexus Auto (opencode)
+- **Started:** 2026-12-23
+- **Status:** Done
+- **Details:** [docs/tasks/correct-aileron-stall-and-spin.md](correct-aileron-stall-and-spin.md)
+- **Completed:** 2026-12-23
+- **Summary:** Corrected independent lifting-surface AoA/stall forces, Euler angular dynamics and rudder recovery; physics checks pass, one AI tracking check fails pending retraining.
+
+## fix-pitch-teleport
+
+- **Who:** Nexus Auto (opencode)
+- **Started:** 2026-12-23
+- **Status:** Done
+- **Details:** [docs/tasks/fix-pitch-teleport.md](fix-pitch-teleport.md)
+- **Completed:** 2026-12-23
+- **Summary:** Removed the quaternion snap and replaced it with a pitch-rate limiter; pitch is continuous through the ±30° envelope, 325 checks pass.
+
+## player-trim-keys
+
+- **Who:** Nexus Auto (opencode)
+- **Started:** 2026-12-23
+- **Status:** Done
+- **Details:** [docs/tasks/player-trim-keys.md](player-trim-keys.md)
+- **Completed:** 2026-12-23
+- **Summary:** Added D/E persistent elevator trim and a cockpit trim gauge; trim regression tests pass.
+
+---
+
+© 2026 Sadhbh Code, Imperfect Protocol, and contributors.
+
+## pluggable-physics-models
+
+- **Who:** Nexus Auto (opencode)
+- **Started:** 2026-12-23
+- **Status:** In progress
+- **Details:** [docs/tasks/pluggable-physics-models.md](pluggable-physics-models.md)
+
+## no-ai-player-mode
+
+- **Who:** Nexus Auto (opencode)
+- **Started:** 2026-12-23
+- **Status:** Done
+- **Details:** [docs/tasks/no-ai-player-mode.md](no-ai-player-mode.md)
+- **Completed:** 2026-12-23
+- **Summary:** Added `?no_ai=1` (player-only, no weights/training/tensors, plots kept); traced boot hang to `prepareLesson`'s unbounded takeoff demo loop under corrected rigid-sum physics.
+
+## paused-gpu-rendering
+
+- **Who:** Nexus Auto (opencode)
+- **Started:** 2026-12-23
+- **Status:** In progress
+- **Details:** [docs/tasks/paused-gpu-rendering.md](paused-gpu-rendering.md)
+
+## paired-control-surface-aoa-plots
+
+- **Who:** Nexus Auto (opencode)
+- **Started:** 2026-12-23
+- **Status:** In progress
+- **Details:** [docs/tasks/paired-control-surface-aoa-plots.md](paired-control-surface-aoa-plots.md)
+
+## create-instructor-phase-ticks
+
+- **Who:** Antigravity (Gemini Helium)
+- **Started:** 2026-12-24
+- **Status:** Done
+- **Completed:** 2026-12-24
+- **Details:** [docs/tasks/create-instructor-phase-ticks.md](create-instructor-phase-ticks.md)
+- **Summary:** Added `src/learning/instructor-data.ts`, `tools/create-instructor.mjs` (`npm run create:instructor`), generated `weights/instructor-phase-ticks.json` (21 lessons, 12 capped at `100_000` ticks), added 10 simulated seconds idle exit + `DEMO_MAX_TICKS` safety cap to `prepareLesson()`, and wired loading into both the browser app and `tools/unified-network-record.mjs`. All 21 lessons now load in ~2 ms; `build:node` and `build:web` pass; `school.test` passes (130 checks); pre-existing `player-pilot.test` AI tracking failure remains.
+
+## spin-recovery-instructor
+
+- **Who:** Antigravity (Gemini Helium)
+- **Started:** 2026-12-24
+- **Status:** Done
+- **Completed:** 2026-12-24
+- **Details:** [docs/tasks/spin-recovery-instructor.md](spin-recovery-instructor.md)
+- **Summary:** Updated `StallEntryElement`, `StallWaitElement`, `DropWingElement`, `SpinElement`, `OppositeRudderElement`, and `DiveElement` in `src/learning/school.ts` (no weight retraining): neutral yoke (`aileronOverride: 0.0`) through stall entry at `18°` pitch, opposite aileron with `rudder: 0.0` for spin entry, `SpinElement` waits for `180°` rotation (`Math.abs(r.turned) >= Math.PI`), `OppositeRudderElement` forces strictly neutral yoke (`aileronOverride: 0.0`, `elevatorOverride: 0.0`), and `DiveElement` stays neutral at idle until 70 mph before pulling up at `10°` to 3000 ft. Rebuilt `build:node` and `build:web`, regenerated `weights/instructor-phase-ticks.json`, and traced both spin lessons.
+
+## tune-c172s-physics-and-controls
+
+- **Who:** Antigravity (Gemini Helium)
+- **Started:** 2026-12-24
+- **Status:** Done
+- **Completed:** 2026-12-24
+- **Details:** [docs/tasks/tune-c172s-physics-and-controls.md](tune-c172s-physics-and-controls.md)
+- **Summary:** Reapplied C172S POH tuning: `aero.ts` (`mass = 1157 kg`, `alphaStall = 17°`, `clMax = 1.50`, `cd0 = 0.030`, `kInduced = 0.0545`, `thrustMax = 2450 N`, linear `engineThrottleFromInput` mapping `0.0 → 0.1` idle), `surfaces.ts` (asymmetric C172S deflection limits and normalized helpers), `school.ts` (`idleThrottle = 0.0`), `player-pilot.ts` (normalized trim `-1..0..1` mapped to full C172S trim tab `-19°..+22°`), `test/physics.test.ts`, `reference/c172-physics-frozen.json`, and `weights/instructor-phase-ticks.json`.
+
+## right-handed-flu-frame
+
+- **Who:** Antigravity (Gemini Helium)
+- **Started:** 2026-12-24
+- **Status:** Done
+- **Completed:** 2026-12-24
+- **Details:** [docs/tasks/right-handed-flu-frame.md](right-handed-flu-frame.md)
+- **Summary:** Standardized the simulation on right-handed FLU (`+X` forward, `+Y` left, `+Z` up, `X × Y = +Z`): swapped `left_wing`/`left_aileron` to `+Y` and `right_wing`/`right_aileron` to `-Y` in `aero.ts`, normalized `chordwise` before projecting `liftDir`, updated `RigidBody.bank` to `atan2(left.z, up.z)`, aligned top-down `sx(y)` in `main.ts`, updated `test/physics.test.ts` roll-moment sign assertions, and regenerated `reference/c172-physics-frozen.json` and `weights/instructor-phase-ticks.json`. Verified 50 mph right-yoke stall-spin produces `p < 0`, `bank < 0`, `r > 0` (CCW/left), `hdg > 0`, and `dY > 0` (falling left). All 212 checks through `brain-ux-monitor.test` pass; only pre-existing `brain-control-chart.test` AI tracking check fails pending retraining.
+
+## tune-c172-drag-cow
+
+- **Who:** Antigravity (Gemini Helium)
+- **Started:** 2026-12-24
+- **Status:** Done
+- **Completed:** 2026-12-24
+- **Details:** [docs/tasks/tune-c172-drag-cow.md](tune-c172-drag-cow.md)
+- **Summary:** Raised whole-airframe C172 drag and steepened fixed-pitch prop falloff in `src/physics/aero.ts` (`cd0 = 0.045`, `cdAlpha = 0.12`, `thrustMax = 2600 N`, `propFalloffSpeed = 88 m/s`, `propFloor = 0.25`). Peak climb $V_y$ now lands at `80–85 mph` (`531 fpm`), full-throttle level top speed caps at `~121 mph`, and 140 mph hits `-705 fpm`. Regenerated `reference/c172-physics-frozen.json` (6/6 bit-exact) and `weights/instructor-phase-ticks.json` (`9` lessons now complete cleanly including `level_cruise`, `climb_to_5000`, `descend_to_1000`, `stall_recovery`, and `spin_recovery_left`).
+
+## complete-right-handed-flu
+
+- **Who:** Nexus Auto (opencode)
+- **Started:** 2026-12-24
+- **Status:** Done
+- **Completed:** 2026-12-24
+- **Details:** [docs/tasks/complete-right-handed-flu.md](complete-right-handed-flu.md)
+- **Summary:** Finished the right-handed FLU migration (+X forward, +Y left, +Z up) across physics, cockpit/GPU camera, HUD, instruments, flight-school control laws, guardian, mission/plan headings, adapters, tests, and fixtures. Flipped the vertical-fin side force in `src/physics/aero.ts` (fixing rudder direction and weathercock stability), corrected the cockpit's screen-right axis and compass/pitch-ladder/heading-tape orientation, aligned heading/bank/rate signs in `school.ts`, `instruments.ts`, `simulator-adapter.ts`, `guardian.ts`, `plan-executor.ts`, and `main.ts`, and renamed the second axis `left` throughout. Regenerated `reference/c172-physics-frozen.json` and `weights/instructor-phase-ticks.json`. Right rudder now turns right, right yoke banks right, elevator pulls nose up, and a 60° bank elevator pull stays smooth (p/q/r ≤ 46°/s, no all-surface stall spin). Builds pass; `node tools/test-run.mjs` reaches 212/213 checks with only the pre-existing `brain-control-chart.test` AI tracking failure.
+
+## tame-light-flight-feel
+
+- **Who:** Nexus Auto (opencode)
+- **Started:** 2026-12-24
+- **Status:** In progress
+- **Details:** [docs/tasks/tame-light-flight-feel.md](tame-light-flight-feel.md)"
+
+## accurate-flight-physics
+
+- **Who:** ASI:One (ASI:Work)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/accurate-flight-physics.md](accurate-flight-physics.md)
+- **Summary:** Kept the DATCOM elevator, retuned the C172 to published data (`cmAlpha` 0.9, `cm0` -0.05, `cmDe` 1.155, Cmq floor -12.4, flapped-tail CL envelope ±1.8), and fixed the core integrator bug in `src/physics/rigid-body.ts`: the body-frame Euler equation's `−ω×v` term leaked back into the world velocity because it was converted with the start-of-step axes; attitude now advances first and the conversion uses the new axes, so the flight path follows the nose. Also fixed the AoA chart's wing clobber (`control-trace.ts`), the `clP` sign in the school roll feedforward, stale `vertical_stabilizer` names in tests/chart, and the stale bank sign + thrust model in `tools/verify-c172.mjs`. Takeoff rotation at 61-67 mph preserved; cruise equilibria 91/98/108 mph; pitch-hold +373 fpm at 85.7 mph. Regenerated `reference/c172-physics-frozen.json` and `weights/instructor-phase-ticks.json`. `npm test` reaches the documented 212/213 (only the pre-existing brain-control-chart takeoff-tracking failure).

@@ -34,10 +34,13 @@
  */
 import { NumpyPcg64 } from "../core/rng.js";
 import { Vec3 } from "../core/vec.js";
+import { deriveGustSeed } from "../physics/gusts.js";
 import { Flock } from "../learning/flock.js";
 import { FlightInstruments, EpisodeOutcome } from "../learning/instruments.js";
 import { TRIM_SPEED } from "../learning/flight.js";
-import { MissionFlight, MISSION_AREA_M, type MissionToken } from "../learning/mission.js";
+import {
+  MissionFlight, MISSION_AREA_M, DRONE_ATTACK_MISSION, type MissionToken,
+} from "../learning/mission.js";
 import { SingularityTensor, type SingularityMember } from "../learning/singularity.js";
 import { SYLLABUS } from "../learning/school.js";
 import { ServoPolicy, type BrainSnapshot, type TensorStateView } from "../learning/servo-tensor.js";
@@ -49,6 +52,9 @@ import {
 } from "./hud-delta.js";
 import type { ControlMode } from "../learning/guardian.js";
 import { RUNWAY } from "./land.js";
+import { ControlTrace, surfaceAoAsFromDiag } from "./control-trace.js";
+import { AstraMonitor } from "./astra-monitor.js";
+import { DEFAULT_PROFILE } from "../brain/config/profile.js";
 
 /** The sky holds at most this many living drones: a new pair lifts off
  * only when the sky has room for both of its seats (40 alive —
@@ -109,14 +115,18 @@ export class WavesShow {
   /** The next pair's number (0-based; the first pair is 0). */
   private nextPair = 0;
   private readonly drones: ConveyorDrone[] = [];
+  /** The selected drone's 10 ms control trace for the plots panel. */
+  readonly controlTrace = new ControlTrace();
+  private traceDrone: ConveyorDrone | null = null;
+  private readonly tensorMonitor = new AstraMonitor(DEFAULT_PROFILE);
   /** THE SINGULARITY BRAIN — the one shared tensor the flock maintains
    *  together, and its super-goal over the formation. */
   private readonly singularity = new SingularityTensor();
   private roundTick = 0;
-  /** Whose hands fly every NEW drone from the runway — the scenario's
-   *  default is the PAIR: the instructor flies, the AI suggests and
-   *  learns (the controls dropdown overrides it per drone, sticky). */
-  readonly defaultControlsMode: ControlMode = "both-suggest";
+  /** Whose hands fly every NEW drone from the runway — the scenario
+   *  starts in Pair: Player, like the classroom (the controls dropdown
+   *  overrides it per drone, sticky). */
+  readonly defaultControlsMode: ControlMode = "both-player";
 
   constructor(seed: { state: string; inc: string },
               brain?: ServoPolicy) {
@@ -189,8 +199,8 @@ export class WavesShow {
     return drone === undefined ? null : {
       aircraft: drone.entry.aircraft,
       tick: drone.flight.tick,
-      missionName: "level_cruise",
-      phaseIndex: 0,
+      missionName: DRONE_ATTACK_MISSION,
+      phaseIndex: drone.flight.phaseIndex,
     };
   }
 
@@ -337,6 +347,7 @@ export class WavesShow {
         this.droneDied(drone);
       }
     }
+    this.sampleSelectedTrace();
     this.pruneOldCrashSites();
     // THE SINGULARITY'S ROUND: the flock speaks into the shared tensor,
     // the shared tensor answers, and the super-goal pulls whoever has
@@ -413,14 +424,17 @@ export class WavesShow {
       // THE PAIR SEAT: both drones ON the runway — the lane split into
       // two halves, each seat at the centre of its own half, both at
       // the same threshold (the launch interval is the trail).
+      // Right-handed FLU: +Y is left, so the left seat (−1) lies at +Y.
       const position = new Vec3(LAUNCH_X,
-        flankSign * RUNWAY.half * PAIR_SEAT_Y, SYLLABUS.runwayM);
+        -flankSign * RUNWAY.half * PAIR_SEAT_Y, SYLLABUS.runwayM);
       const flight = new MissionFlight(pilot, this.instruments, pair, {
         flankSign,
         startPosition: position,
         epsilonOverride: PAIR_EPSILON,
         mode: this.defaultControlsMode,
         worldHalfExtent: MISSION_AREA_M,
+        gustSeed: deriveGustSeed(pair + 1,
+          flankSign < 0 ? "drone-left" : "drone-right"),
       });
       const entry = this.scene.add({
         label: `Pair ${pair + 1} \u00b7 ${flankSign < 0.0 ? "left" : "right"}`,
@@ -461,6 +475,28 @@ export class WavesShow {
       }
     }
   }
+  /** Record one 10 ms frame of the selected drone's instructor/AI trace. */
+  private sampleSelectedTrace(): void {
+    const current = this.scene.current;
+    const drone = current === null ? undefined
+      : this.drones.find((d) => d.entry === current
+          && d.flight.episodeOutcome === null);
+    if (drone === undefined) {
+      return;
+    }
+    if (drone !== this.traceDrone) {
+      this.traceDrone = drone;
+      this.controlTrace.clear();
+    }
+    const flight = drone.flight;
+    const outputs = this.tensorMonitor.sampleSeries(
+      drone.entry.aircraft, flight.tick, DRONE_ATTACK_MISSION,
+      flight.phaseIndex);
+    this.controlTrace.sample(flight.tick, flight.instructorControls,
+      flight.aiControls, outputs,
+      surfaceAoAsFromDiag(drone.entry.aircraft.body.lastDiag));
+  }
+
   /** The flying drone's truth onto its scene entry. */
   private sampleDrone(drone: ConveyorDrone): void {
     drone.entry.hand = drone.flight.handInputs;

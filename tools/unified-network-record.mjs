@@ -1,7 +1,7 @@
-/** Train the one unified mission/waypoint/execution/intuition network.
+/** Train the one unified manoeuvre/parameters/skills/executive/intuition network.
  *
  * All instructor demonstrations are pooled by element for the shared
- * ExecutionTensor. Mission/waypoint/anomaly weights are derived from the
+ * ExecutiveTensor. Mission/skills/anomaly weights are derived from the
  * demonstrated phase sequences, and the always-active Intuition gate is
  * trained from unexpected stall/spin states. On-policy self-run rounds
  * add the brain's own states with the instructor's expected raw controls
@@ -21,27 +21,43 @@ const {
 } = await import("../build/src/brain/learning/unified-network.js");
 const { PatternPolicy } = await import("../build/src/brain/learning/pattern-policy.js");
 const { ImpulseServo } = await import("../build/src/brain/learning/impulse-servo.js");
-const { makeSchool } = await import("../build/src/app/boot-curriculum.js");
+const { applyGentleControlLimits, GENTLE_CONTROL_RATES, gentleServoForce } = await import("../build/src/brain/learning/gentle-guard.js");
 const {
-  ELEMENT_VOCABULARY, InstructorTwin, SCHOOL_DT, elementIdOf,
-  startCommandsFor, stepMachine,
+  ELEMENT_VOCABULARY, FlightSchool, InstructorTwin, SCHOOL_DT, Lesson,
+  DESIRE_LEVEL, HeadToElement, SettleElement,
+  elementIdOf, startCommandsFor, stepMachine,
+  PushElement, OppositeRudderElement,
 } = await import("../build/src/learning/school.js");
 const { PhaseCursor } = await import("../build/src/learning/school.js");
+const { FlightInstruments } = await import("../build/src/learning/instruments.js");
+const { TRIM_SPEED } = await import("../build/src/learning/flight.js");
 const { Aircraft } = await import("../build/src/physics/aircraft.js");
 const { observeAircraft } = await import("../build/src/brain/adapters/simulator-adapter.js");
-const { episodeId, frameId, axisId } = await import("../build/src/brain/core/ids.js");
-const { EnergyTensor } = await import("../build/src/brain/tensors/energy.js");
-const { trainEnergyWeights } = await import("../build/src/brain/learning/energy-training.js");
+const { episodeId, frameId } = await import("../build/src/brain/core/ids.js");
+const { FuzzyInteroceptiveTensor } = await import("../build/src/brain/tensors/fuzzy.js");
+const {
+  ManoeuvreParameterSpace, defaultManoeuvreParameters,
+  expectedInteroceptiveFor,
+} = await import("../build/src/brain/tensors/manoeuvre.js");
+const { trainInteroceptiveWeights } = await import("../build/src/brain/learning/interoceptive-training.js");
 const { DEFAULT_PROFILE } = await import("../build/src/brain/config/profile.js");
 const { DEFAULT_TENSOR_MAP } = await import("../build/src/brain/tensors/tensor-map.js");
-const { unifiedExecutionTarget } = await import("../build/src/brain/learning/unified-training-rules.js");
+const { unifiedExecutiveTarget } = await import("../build/src/brain/learning/unified-training-rules.js");
+const {
+  deriveGustSeed, nextTrainingSeed,
+} = await import("../build/src/physics/gusts.js");
+const {
+  conditionsForLesson, windScenarioForCondition, scenarioGustSeed,
+} = await import("../build/src/learning/training-scenarios.js");
+const { INSTRUCTOR_DATA_FILE } = await import("../build/src/learning/instructor-data.js");
 function roundsFor(lessonName) {
   if (SELF_RUN_ROUNDS !== null) return SELF_RUN_ROUNDS;
   if (lessonName === "turn_left_180" || lessonName === "turn_right_180") {
     return 3;
   }
+  if (lessonName === "takeoff") return 4;
   return lessonName.includes("stall") || lessonName.includes("spin")
-    || lessonName === "comprehensive" ? 3 : 2;
+    ? 6 : 2;
 }
 
 function targetCapFor(lessonName) {
@@ -49,10 +65,10 @@ function targetCapFor(lessonName) {
     return Number(process.env.TARGET_CAP);
   }
   return lessonName.includes("stall") || lessonName.includes("spin")
-    || lessonName === "comprehensive" ? 1 : 2;
+    ? 1 : 2;
 }
 function executionTarget(raw, lessonName) {
-  return unifiedExecutionTarget(raw, lessonName, DEFAULT_TENSOR_MAP);
+  return unifiedExecutiveTarget(raw, lessonName, DEFAULT_TENSOR_MAP);
 }
 const { SURFACE_LIMITS } = await import("../build/src/physics/surfaces.js");
 
@@ -85,46 +101,113 @@ const SPIN_LEFT_PHASES = [
 
 function anomalyExpectedFor(lessonName, phaseName) {
   const recoveryMission = lessonName.includes("spin")
-    || lessonName.includes("stall") || lessonName === "comprehensive";
+    || lessonName.includes("stall");
   return recoveryMission && ENTRY_PHASES.has(phaseName) ? 1 : 0;
 }
 
-function anomalyActiveFor(lessonName, phaseName, stallDominant, rateR) {
-  const spinLesson = lessonName.includes("spin")
-    || lessonName === "comprehensive";
-  const stallAnomaly = stallDominant === 5 && phaseName === "push";
-  const spinAnomaly = spinLesson && (phaseName === "spin"
-    || (phaseName === "opposite rudder" && Math.abs(rateR) > 0.1)
-    || (phaseName === "drop wing" && Math.abs(rateR) > 0.6));
-  return stallAnomaly || spinAnomaly;
+/** Urgency teacher: a real interoceptive hazard is unexpected only when
+ *  the manoeuvre's expected-interoceptive parameter did not predict that
+ *  class (for example STALL expected does not excuse SPINRIGHT). */
+function urgencyTargetFor(manoeuvreName, energyFrame, frame) {
+  const recoveryMission = manoeuvreName.includes("stall")
+    || manoeuvreName.includes("spin");
+  if (!recoveryMission) return 0.0;
+  const expected = expectedInteroceptiveFor(manoeuvreName);
+  const incipient = DEFAULT_PROFILE.interoceptiveIncipientThreshold;
+  const developed = DEFAULT_PROFILE.interoceptiveDevelopedThreshold;
+  const altitude = frame.get("altitude");
+  if (altitude !== undefined && altitude.valid
+      && Number.isFinite(altitude.value)
+      && altitude.value * 3.28084 < 500) {
+    return 0.0;
+  }
+  const stall = energyFrame.channels["interoceptive.stall"]?.[0] ?? 0;
+  const actual = [
+    stall,
+    stall >= developed
+      ? energyFrame.channels["interoceptive.spin_left"]?.[0] ?? 0 : 0,
+    stall >= developed
+      ? energyFrame.channels["interoceptive.spin_right"]?.[0] ?? 0 : 0,
+  ];
+  const expectedHazard = [expected[2] ?? 0, expected[3] ?? 0, expected[4] ?? 0];
+  for (let index = 0; index < actual.length; index++) {
+    const value = actual[index];
+    // DEVELOPED STALL / SPINLEFT / SPINRIGHT always overrides EXPECTED.
+    if (value >= developed) return 1.0;
+    // EXPECTED only suppresses inside the INCIPIENT -> DEVELOPED window.
+    if (value >= incipient && expectedHazard[index] < 0.5) return 1.0;
+  }
+  return 0.0;
 }
 
-const school = makeSchool();
-const lessonNames = [...school.lessons.keys()];
-const missionNames = [...lessonNames, SPIN_LEFT_MISSION];
+let previousSnapshot = null;
+try {
+  previousSnapshot = parseUnifiedNetworkCsv(
+    readFileSync("weights/unified-tensor-network.csv", "utf8"));
+} catch {
+  previousSnapshot = null;
+}
+const TRAIN_SEED = process.env.TRAIN_SEED !== undefined
+  ? Number(process.env.TRAIN_SEED)
+  : ONLY_LESSON !== null && previousSnapshot !== null
+    ? previousSnapshot.trainingSeed
+    : nextTrainingSeed(previousSnapshot?.trainingSeed ?? 0);
+if (!Number.isSafeInteger(TRAIN_SEED) || TRAIN_SEED < 0) {
+  throw new Error(`invalid TRAIN_SEED: ${process.env.TRAIN_SEED}`);
+}
+console.log("training seed", TRAIN_SEED,
+  "(set TRAIN_SEED=<seed> to replay this exact run)");
+const INSTRUCTOR_PATH = process.env.INSTRUCTOR_PATH
+  ?? `weights/${INSTRUCTOR_DATA_FILE}`;
+const school = new FlightSchool(new FlightInstruments(TRIM_SPEED), undefined,
+  { gustSeed: TRAIN_SEED, instructorPath: INSTRUCTOR_PATH });
+// Comprehensive and Drone Attack are deterministic PlanExecutor missions,
+// not trained manoeuvre/skill rows in the unified network.
+const lessonNames = [...school.lessons.keys()]
+  .filter((name) => name !== "comprehensive");
+const manoeuvreNames = [...lessonNames, SPIN_LEFT_MISSION];
 const elementNames = [...ELEMENT_VOCABULARY];
 const elementCount = elementNames.length;
-const energyWeights = trainEnergyWeights(DEFAULT_PROFILE);
-const builder = new FuzzyFeatureBuilder(DEFAULT_PROFILE, energyWeights);
-const missionCount = missionNames.length;
-const featureCount = builder.featureCount;
+const interoceptiveWeights = trainInteroceptiveWeights(DEFAULT_PROFILE);
+const builder = new FuzzyFeatureBuilder(DEFAULT_PROFILE, interoceptiveWeights);
+const parameterSpace = new ManoeuvreParameterSpace(DEFAULT_PROFILE,
+  manoeuvreNames);
+const parameterWidth = parameterSpace.width;
+const manoeuvreCount = manoeuvreNames.length;
+const baseFeatureCount = builder.featureCount;
+const featureCount = baseFeatureCount + parameterWidth;
 const outputCount = DEFAULT_TENSOR_MAP.outputs.length;
+
+function parameterVectorFor(manoeuvreName, values = undefined) {
+  return parameterSpace.encode(manoeuvreName,
+    values ?? defaultManoeuvreParameters(manoeuvreName, DEFAULT_PROFILE)).vector;
+}
+function executiveFeaturesFor(manoeuvreName, features, values = undefined) {
+  return [...features, ...parameterVectorFor(manoeuvreName, values)];
+}
 
 const samples = [];
 const baseIntuitionSamples = [];
 const globalEmergencyCounts = new Array(elementCount).fill(0);
 const instructorTicks = new Map();
 
-for (const lessonName of lessonNames) {
+// Deterministic well-known C172-bounded conditions demonstrated by the
+// instructor in addition to calm air: crosswind takeoff, steady winds,
+// gusts, and air-gap downdrafts. All within 20 kt total / 9 kt gust.
+
+function collectLessonSamples(lessonName, label = lessonName,
+                              weight = 1, sampleStride = 1) {
   const lesson = school.lessons.get(lessonName);
   if (lesson === undefined) {
     throw new Error(`unknown lesson ${lessonName}`);
   }
   const twin = new InstructorTwin(lesson);
-  const energy = new EnergyTensor(DEFAULT_PROFILE);
+  const energy = new FuzzyInteroceptiveTensor(DEFAULT_PROFILE, interoceptiveWeights);
+  const emergencyElement = lessonName.includes("spin")
+    ? new OppositeRudderElement()
+    : lessonName.includes("stall") ? new PushElement() : null;
   builder.reset();
-  const spinLesson = lessonName.includes("spin")
-    || lessonName === "comprehensive";
+  const spinLesson = lessonName.includes("spin");
   const recoveryMission = spinLesson || lessonName.includes("stall");
   let tick = 0;
   let count = 0;
@@ -133,38 +216,65 @@ for (const lessonName of lessonNames) {
     twin.observe();
     const rawControls = Array.from(twin.rawTargets ?? twin.hand.commands);
     const frame = observeAircraft(twin.aircraft, school.world,
-      episodeId(`unified-${lessonName}`),
-      frameId(`unified-${lessonName}-${tick}`), tick, SCHOOL_DT,
+      episodeId(`unified-${label}`),
+      frameId(`unified-${label}-${tick}`), tick, SCHOOL_DT,
       { syntheticAerodynamicChannels: true });
     const readings = twin.cursor.readings(twin.aircraft.body);
     const pattern = phase.pattern(readings, twin.cursor);
-    const features = builder.encode(frame, pattern);
-    const energyFrame = energy.observe(frame,
-      frameId(`unified-${lessonName}-${tick}:energy`));
-    const stall = energyFrame.activation(axisId("StallMargin"));
-    const stallDominant = stall.valid && !stall.isUnknown()
-      ? stall.dominant : -1;
+    const baseFeatures = builder.encode(frame, pattern);
+    const features = executiveFeaturesFor(lessonName, baseFeatures);
+    const energyFrame = energy.encode(frame);
     const expectedAnomaly = anomalyExpectedFor(lessonName, phase.name);
-    const urgencyTarget = recoveryMission && expectedAnomaly < 0.5
-      && anomalyActiveFor(lessonName, phase.name, stallDominant,
-        readings.rateR) ? 1.0 : 0.0;
-    const mission = lessonNames.indexOf(lessonName);
-    samples.push({
-      mission,
-      phaseIndex: twin.cursor.index,
-      elementId: phase.elementId,
-      features: f32(features),
-      target: executionTarget(rawControls, lessonName),
-      expectedAnomaly,
-      urgencyTarget,
-    });
-    baseIntuitionSamples.push({
-      mission,
-      elementId: phase.elementId,
-      intuitionBase: f32(builder.intuitionBase(features)),
-      expectedAnomaly,
-      urgencyTarget,
-    });
+    const urgencyTarget = urgencyTargetFor(lessonName, energyFrame, frame);
+    const mission = manoeuvreNames.indexOf(lessonName);
+    const keepSample = tick % sampleStride === 0;
+    const featureSample = keepSample ? f32(features) : null;
+    const targetSample = keepSample
+      ? executionTarget(rawControls, lessonName) : null;
+    const intuitionSample = keepSample
+      ? f32(builder.intuitionBase(baseFeatures)) : null;
+    const parameterSample = keepSample
+      ? f32(parameterVectorFor(lessonName)) : null;
+    if (keepSample) {
+      for (let copy = 0; copy < weight; copy++) {
+        samples.push({
+          mission,
+          phaseIndex: twin.cursor.index,
+          elementId: phase.elementId,
+          features: featureSample,
+          target: targetSample,
+          expectedAnomaly,
+          urgencyTarget,
+        });
+        baseIntuitionSamples.push({
+          mission,
+          elementId: phase.elementId,
+          intuitionBase: intuitionSample,
+          expectedAnomaly,
+          parameters: parameterSample,
+          urgencyTarget,
+        });
+      }
+    }
+    if (keepSample && emergencyElement !== null
+        && ENTRY_PHASES.has(phase.name)
+        && emergencyElement.elementId !== phase.elementId) {
+      const emergencyRaw = emergencyElement.targets(
+        readings, twin.cursor, false);
+      const emergencyTarget = executionTarget(
+        Array.from(emergencyRaw), lessonName);
+      for (let copy = 0; copy < weight; copy++) {
+        samples.push({
+          mission,
+          phaseIndex: twin.cursor.index,
+          elementId: emergencyElement.elementId,
+          features: featureSample,
+          target: emergencyTarget,
+          expectedAnomaly,
+          urgencyTarget,
+        });
+      }
+    }
     if (recoveryMission && RECOVERY_ELEMENTS.has(phase.name)) {
       globalEmergencyCounts[phase.elementId] += 1;
     }
@@ -174,21 +284,167 @@ for (const lessonName of lessonNames) {
     }
     tick += 1;
   }
-  instructorTicks.set(lessonName, count);
-  console.log(lessonName, "samples", count, "phases", lesson.phases.length);
+  instructorTicks.set(lessonName,
+    Math.max(instructorTicks.get(lessonName) ?? 0, count));
+  console.log(label, "samples", count, "finished", twin.cursor.finished,
+    "phase", twin.cursor.index + "/" + lesson.phases.length);
+  return { count, finished: twin.cursor.finished };
 }
 
+for (const lessonName of lessonNames) {
+  const lesson = school.lessons.get(lessonName);
+  if (lesson === undefined) {
+    throw new Error(`unknown lesson ${lessonName}`);
+  }
+  const baseSeed = lesson.gustSeed;
+  const baseScenario = lesson.windScenario;
+  collectLessonSamples(lessonName);
+  for (const condition of conditionsForLesson(lessonName)) {
+    lesson.gustSeed = scenarioGustSeed(TRAIN_SEED, lessonName,
+      condition.name);
+    lesson.windScenario = windScenarioForCondition(condition);
+    collectLessonSamples(lessonName,
+      `${lessonName}[${condition.name}]`, 1, 8);
+  }
+  lesson.gustSeed = baseSeed;
+  lesson.windScenario = baseScenario;
+}
 
-const phaseCounts = missionNames.map((name) => {
+// --- TURN LEFT/RIGHT: train the relative heading-delta parameter across
+// multiple target amounts so Intuition can resolve HEAD TO into e.g.
+// TURN RIGHT 50 using the same trained skill banks. ---
+{
+  const turnSkills = [
+    { name: "turn_right_180", sign: 1 },
+    { name: "turn_left_180", sign: -1 },
+  ];
+  const deltasDeg = [45, 90, 135, 180];
+  for (const skill of turnSkills) {
+    const mission = manoeuvreNames.indexOf(skill.name);
+    if (mission < 0) continue;
+    for (const degrees of deltasDeg) {
+      const target = skill.sign * degrees * Math.PI / 180;
+      const lesson = new Lesson("head_to", DESIRE_LEVEL, [0.0, 0.0, 0.0], [
+        new HeadToElement(target), new SettleElement(),
+      ], { startKind: "cruise1000", targetBearing: target,
+           gustSeed: deriveGustSeed(TRAIN_SEED, `${skill.name}-${degrees}`) });
+      const twin = new InstructorTwin(lesson);
+      const energy = new FuzzyInteroceptiveTensor(DEFAULT_PROFILE, interoceptiveWeights);
+      const values = { heading_delta: degrees * Math.PI / 180 };
+      const parameterVector = parameterVectorFor(skill.name, values);
+      builder.reset();
+      let tick = 0;
+      let count = 0;
+      while (twin.flying && tick < 30000) {
+        const phase = twin.cursor.current;
+        twin.observe();
+        const rawControls = Array.from(twin.rawTargets ?? twin.hand.commands);
+        const frame = observeAircraft(twin.aircraft, school.world,
+          episodeId(`unified-${skill.name}-${degrees}`),
+          frameId(`unified-${skill.name}-${degrees}-${tick}`), tick, SCHOOL_DT,
+          { syntheticAerodynamicChannels: true });
+        const readings = twin.cursor.readings(twin.aircraft.body);
+        const pattern = phase.pattern(readings, twin.cursor);
+        const baseFeatures = builder.encode(frame, pattern);
+        const features = executiveFeaturesFor(skill.name, baseFeatures, values);
+        const energyFrame = energy.encode(frame);
+        const expectedAnomaly = 0;
+        const urgencyTarget = 0.0;
+        samples.push({
+          mission,
+          phaseIndex: twin.cursor.index,
+          elementId: phase.elementId,
+          features: f32(features),
+          target: executionTarget(rawControls, skill.name),
+          expectedAnomaly,
+          urgencyTarget,
+        });
+        baseIntuitionSamples.push({
+          mission,
+          elementId: phase.elementId,
+          intuitionBase: f32(builder.intuitionBase(baseFeatures)),
+          expectedAnomaly,
+          parameters: f32(parameterVector),
+          urgencyTarget,
+        });
+        count += 1;
+        if (!twin.step(school)) break;
+        tick += 1;
+      }
+      console.log(skill.name, degrees, "samples", count);
+    }
+  }
+}
+
+// --- HEAD TO: absolute-heading skill demonstrations across target bearings ---
+{
+  const mission = manoeuvreNames.indexOf("head_to");
+  if (mission >= 0) {
+    const headingsDeg = [45, 135, 180, -45, -90, -135];
+    for (const degrees of headingsDeg) {
+      const target = degrees * Math.PI / 180;
+      const lesson = new Lesson("head_to", DESIRE_LEVEL, [0.0, 0.0, 0.0], [
+        new HeadToElement(target), new SettleElement(),
+      ], { startKind: "cruise1000", targetBearing: target,
+           gustSeed: deriveGustSeed(TRAIN_SEED, `head_to-${degrees}`) });
+      const twin = new InstructorTwin(lesson);
+      const energy = new FuzzyInteroceptiveTensor(DEFAULT_PROFILE, interoceptiveWeights);
+      const values = { waypoint_bearing: target };
+      const parameterVector = parameterVectorFor("head_to", values);
+      builder.reset();
+      let tick = 0;
+      let count = 0;
+      while (twin.flying && tick < 30000) {
+        const phase = twin.cursor.current;
+        twin.observe();
+        const rawControls = Array.from(twin.rawTargets ?? twin.hand.commands);
+        const frame = observeAircraft(twin.aircraft, school.world,
+          episodeId(`unified-head_to-${degrees}`),
+          frameId(`unified-head_to-${degrees}-${tick}`), tick, SCHOOL_DT,
+          { syntheticAerodynamicChannels: true });
+        const readings = twin.cursor.readings(twin.aircraft.body);
+        const pattern = phase.pattern(readings, twin.cursor);
+        const baseFeatures = builder.encode(frame, pattern);
+        const features = executiveFeaturesFor("head_to", baseFeatures, values);
+        const energyFrame = energy.encode(frame);
+        const expectedAnomaly = 0;
+        const urgencyTarget = 0.0;
+        samples.push({
+          mission,
+          phaseIndex: twin.cursor.index,
+          elementId: phase.elementId,
+          features: f32(features),
+          target: executionTarget(rawControls, "head_to"),
+          expectedAnomaly,
+          urgencyTarget,
+        });
+        baseIntuitionSamples.push({
+          mission,
+          elementId: phase.elementId,
+          intuitionBase: f32(builder.intuitionBase(baseFeatures)),
+          expectedAnomaly,
+          parameters: f32(parameterVector),
+          urgencyTarget,
+        });
+        count += 1;
+        if (!twin.step(school)) break;
+        tick += 1;
+      }
+      console.log("head_to", degrees, "samples", count);
+    }
+  }
+}
+
+const phaseCounts = manoeuvreNames.map((name) => {
   if (name === SPIN_LEFT_MISSION) {
     return SPIN_LEFT_PHASES.length;
   }
   return school.lessons.get(name)?.phases.length ?? 0;
 });
-const missionWeights = Array.from({ length: missionCount }, (_, mission) =>
-  Array.from({ length: missionCount }, (_, column) =>
+const manoeuvreWeights = Array.from({ length: manoeuvreCount }, (_, mission) =>
+  Array.from({ length: manoeuvreCount }, (_, column) =>
     mission === column ? 1.0 : 0.0));
-const waypointElements = missionNames.map((name, mission) =>
+const skillsElements = manoeuvreNames.map((name, mission) =>
   Array.from({ length: phaseCounts[mission] }, (_, phaseIndex) => {
     const row = new Array(elementCount).fill(0.0);
     if (name === SPIN_LEFT_MISSION) {
@@ -202,7 +458,7 @@ const waypointElements = missionNames.map((name, mission) =>
     }
     return row;
   }));
-const waypointExpectedAnomaly = missionNames.map((name, mission) =>
+const skillsExpectedAnomaly = manoeuvreNames.map((name, mission) =>
   Array.from({ length: phaseCounts[mission] }, (_, phaseIndex) => {
     if (name === SPIN_LEFT_MISSION) {
       return SPIN_LEFT_PHASES[phaseIndex].expectedAnomaly;
@@ -217,49 +473,50 @@ const globalEmergencyTotal = globalEmergencyCounts.reduce(
   (sum, value) => sum + value, 0);
 const globalEmergency = globalEmergencyCounts.map((count) =>
   globalEmergencyTotal > 0 ? count / globalEmergencyTotal : 0.0);
-const waypointEmergency = missionNames.map((name) => {
-  if (name === SPIN_LEFT_MISSION) {
-    return [...globalEmergency];
+const skillsEmergency = manoeuvreNames.map((name) => {
+  const row = new Array(elementCount).fill(0.0);
+  if (name.includes("spin")) {
+    row[elementIdOf("opposite rudder")] = 1.0;
+  } else {
+    row[elementIdOf("push")] = 1.0;
   }
-  const lesson = school.lessons.get(name);
-  if (lesson === undefined) {
-    return [...globalEmergency];
-  }
-  const counts = new Array(elementCount).fill(0);
-  for (const phase of lesson.phases) {
-    if (RECOVERY_ELEMENTS.has(phase.name)
-        && anomalyExpectedFor(name, phase.name) < 0.5) {
-      counts[phase.elementId] += 1;
-    }
-  }
-  const total = counts.reduce((sum, value) => sum + value, 0);
-  return total > 0
-    ? counts.map((count) => count / total)
-    : [...globalEmergency];
+  return row;
 });
 
-const intuitionInputSize = builder.intuitionBaseSize + elementCount + 1;
+const intuitionInputSize = builder.intuitionBaseSize + elementCount + 1
+  + parameterWidth;
 
 function buildSnapshot(executionData, intuitionPolicy) {
   const intuitionSnapshot = intuitionPolicy.snapshot();
   return {
     version: UNIFIED_NETWORK_VERSION,
-    missionNames,
+    trainingSeed: TRAIN_SEED,
+    manoeuvreNames,
     elementNames,
     phaseCounts,
     featureCount,
+    manoeuvreParameterWidth: parameterWidth,
     outputCount,
     intuitionInputSize,
-    energyInputSize: energyWeights.inputSize,
-    energyOutputCount: energyWeights.outputCount,
-    energyWeights: energyWeights.weights,
-    energyBiases: energyWeights.biases,
-    executionWeights: executionData.weights,
-    executionBiases: executionData.biases,
-    missionWeights,
-    waypointElements,
-    waypointExpectedAnomaly,
-    waypointEmergency,
+    intuitionInteroceptiveStart: builder.intuitionInteroceptiveStart,
+    intuitionInteroceptiveSize: builder.intuitionInteroceptiveSize,
+    intuitionNavigationStart: builder.intuitionNavigationStart,
+    intuitionNavigationSize: builder.intuitionNavigationSize,
+    intuitionNavigationAltitudeSize: builder.intuitionNavigationAltitudeSize,
+    interoceptiveIncipientThreshold:
+      DEFAULT_PROFILE.interoceptiveIncipientThreshold,
+    interoceptiveDevelopedThreshold:
+      DEFAULT_PROFILE.interoceptiveDevelopedThreshold,
+    interoceptiveInputSize: interoceptiveWeights.inputSize,
+    interoceptiveOutputCount: interoceptiveWeights.outputCount,
+    interoceptiveWeights: interoceptiveWeights.weights,
+    interoceptiveBiases: interoceptiveWeights.biases,
+    executiveWeights: executionData.weights,
+    executiveBiases: executionData.biases,
+    manoeuvreWeights,
+    skillsElements,
+    skillsExpectedAnomaly,
+    skillsEmergency,
     intuitionWeights: intuitionSnapshot.weights,
     intuitionBiases: intuitionSnapshot.biases.map((row) => row[0]),
   };
@@ -272,6 +529,7 @@ function intuitionEntriesFrom(source) {
     return {
       features: f32([
         ...sample.intuitionBase, ...elementWeights, sample.expectedAnomaly,
+        ...sample.parameters,
       ]),
       elementId: sample.mission,
       target: [sample.urgencyTarget],
@@ -284,7 +542,7 @@ function calibrateIntuition(policy, entries) {
   let shiftTotal = 0;
   let maxNominalRaw = -Infinity;
   let minAnomalyRaw = Infinity;
-  for (let mission = 0; mission < missionCount; mission++) {
+  for (let mission = 0; mission < manoeuvreCount; mission++) {
     const weights = snap.weights[mission];
     const missionEntries = entries.filter((entry) =>
       entry.elementId === mission);
@@ -341,9 +599,9 @@ function calibrateIntuition(policy, entries) {
 
 function shapeMissionPolicy(policy, mission, usedElements) {
   const snap = policy.snapshot();
-  const weights = Array.from({ length: missionCount }, () =>
+  const weights = Array.from({ length: manoeuvreCount }, () =>
     new Array(elementCount).fill(null));
-  const biases = Array.from({ length: missionCount }, () =>
+  const biases = Array.from({ length: manoeuvreCount }, () =>
     new Array(elementCount).fill(null));
   for (const element of usedElements) {
     const bank = snap.weights[element];
@@ -357,7 +615,7 @@ function shapeMissionPolicy(policy, mission, usedElements) {
 
 function fitIntuition(entries) {
   const policy = new PatternPolicy(intuitionInputSize, 1,
-    missionCount, 9101);
+    manoeuvreCount, 9101);
   policy.fitLeastSquares(entries, INTUITION_RIDGE);
   calibrateIntuition(policy, entries);
   return policy;
@@ -376,11 +634,12 @@ function runMissionSelf(lessonName, mission, network, collect) {
   const aircraft = new Aircraft(lesson.spawn());
   const cursor = new PhaseCursor(lesson.phases, aircraft.body);
   const twin = new InstructorTwin(lesson);
-  const runBuilder = new FuzzyFeatureBuilder(DEFAULT_PROFILE, energyWeights);
+  const runBuilder = new FuzzyFeatureBuilder(DEFAULT_PROFILE, interoceptiveWeights);
+  const parameterVector = parameterVectorFor(lessonName);
   const servo = new ImpulseServo({
     limits: DEFAULT_TENSOR_MAP.outputs.map((output, channel) =>
       output.limit ?? SURFACE_LIMITS[channel]),
-    maxSurfaceRateRadS: DEFAULT_TENSOR_MAP.actuator.maxSurfaceRateRadS,
+    maxSurfaceRateRadS: GENTLE_CONTROL_RATES.surfaceMax,
     maxThrottleRatePerS: DEFAULT_TENSOR_MAP.actuator.maxThrottleRatePerS,
     throttleChannel: 3,
   });
@@ -406,17 +665,18 @@ function runMissionSelf(lessonName, mission, network, collect) {
     const phase = cursor.current;
     const pattern = phase.pattern(readings, cursor);
     const features = runBuilder.encode(frame, pattern);
-    const wp = network.waypoint(mission, cursor.index);
+    const wp = network.skills(mission, cursor.index);
     const urgency = network.intuition(mission,
       runBuilder.intuitionBase(features), wp.elementWeights,
-      wp.expectedAnomaly);
+      wp.expectedAnomaly, parameterVector);
     const elementWeights = new Float64Array(wp.elementWeights.length);
     for (let index = 0; index < elementWeights.length; index++) {
       elementWeights[index] = (wp.elementWeights[index] ?? 0.0)
         * (1.0 - urgency)
         + (wp.emergencyWeights[index] ?? 0.0) * urgency;
     }
-    const normalized = network.execution(mission, features, elementWeights);
+    const normalized = network.executive(
+      mission, features, elementWeights, parameterVector);
     const raw = new Float64Array(normalized.length);
     for (let channel = 0; channel < normalized.length; channel++) {
       const [low, high] = DEFAULT_TENSOR_MAP.outputs[channel].limit;
@@ -424,14 +684,8 @@ function runMissionSelf(lessonName, mission, network, collect) {
         normalized[channel] ?? 0.0));
       raw[channel] = low + (target + 1.0) / 2.0 * (high - low);
     }
-    const force = new Float64Array(raw.length);
-    for (let channel = 0; channel < raw.length; channel++) {
-      const rate = channel === 3
-        ? DEFAULT_TENSOR_MAP.actuator.maxThrottleRatePerS
-        : DEFAULT_TENSOR_MAP.actuator.maxSurfaceRateRadS;
-      force[channel] = (raw[channel] - servo.position(channel))
-        / (rate * SCHOOL_DT);
-    }
+    applyGentleControlLimits(raw, readings, cursor);
+    const force = gentleServoForce(raw, servo, SCHOOL_DT);
     const next = servo.step(force, SCHOOL_DT);
     twin.observe();
     twinAlive = twin.step(school);
@@ -445,7 +699,7 @@ function runMissionSelf(lessonName, mission, network, collect) {
     if (collect) {
       entries.push({
         mission,
-        features: f32(features),
+        features: f32(executiveFeaturesFor(lessonName, features)),
         elementId: phase.elementId,
         target: executionTarget(expectedRaw, lessonName),
       });
@@ -474,9 +728,9 @@ const baseIntuitionEntries = intuitionEntriesFrom(baseIntuitionSamples);
 const intuition = fitIntuition(baseIntuitionEntries);
 
 const execution = {
-  weights: Array.from({ length: missionCount }, () =>
+  weights: Array.from({ length: manoeuvreCount }, () =>
     new Array(elementCount).fill(null)),
-  biases: Array.from({ length: missionCount }, () =>
+  biases: Array.from({ length: manoeuvreCount }, () =>
     new Array(elementCount).fill(null)),
 };
 if (ONLY_LESSON !== null) {
@@ -485,9 +739,9 @@ if (ONLY_LESSON !== null) {
   }
   const existing = parseUnifiedNetworkCsv(
     readFileSync("weights/unified-tensor-network.csv", "utf8"));
-  execution.weights = existing.executionWeights.map((mission) =>
+  execution.weights = existing.executiveWeights.map((mission) =>
     mission.map((element) => element === null ? null : element.map((row) => [...row])));
-  execution.biases = existing.executionBiases.map((mission) =>
+  execution.biases = existing.executiveBiases.map((mission) =>
     mission.map((biases) => biases === null ? null : [...biases]));
 }
 
@@ -495,7 +749,7 @@ for (const lessonName of lessonNames) {
   if (ONLY_LESSON !== null && lessonName !== ONLY_LESSON) continue;
   if (SELF_RUN_LESSONS !== null
       && !SELF_RUN_LESSONS.includes(lessonName)) continue;
-  const mission = missionNames.indexOf(lessonName);
+  const mission = manoeuvreNames.indexOf(lessonName);
   const baseEntries = samples.filter((sample) => sample.mission === mission)
     .map((sample) => ({
       mission,
@@ -546,8 +800,8 @@ for (const lessonName of lessonNames) {
   }));
 }
 // Synthetic spin-left mission shares the spin-left execution banks.
-const spinLeftMission = missionNames.indexOf(SPIN_LEFT_MISSION);
-const spinLeftSource = missionNames.indexOf("spin_recovery_left");
+const spinLeftMission = manoeuvreNames.indexOf(SPIN_LEFT_MISSION);
+const spinLeftSource = manoeuvreNames.indexOf("spin_recovery_left");
 if (spinLeftMission >= 0 && spinLeftSource >= 0) {
   execution.weights[spinLeftMission] = execution.weights[spinLeftSource];
   execution.biases[spinLeftMission] = execution.biases[spinLeftSource];

@@ -39,13 +39,15 @@ import {
 } from "./cockpit.js";
 import { FlightSchoolShow } from "./school-show.js";
 import { drawControlCharts } from "./control-chart.js";
+import { PlayRecorder } from "./play-recorder.js";
 import { WavesShow } from "./waves-show.js";
 import {
   AstraMonitor, type AstraSnapshot, type AstraTensorView,
 } from "./astra-monitor.js";
 import type { Aircraft } from "../physics/aircraft.js";
-import type { BootPretrainRow } from "./boot-pretrain.js";
-import { UnifiedBootPretrainer } from "./unified-boot-pretrainer.js";
+import {
+  UnifiedBootPretrainer, type BootPretrainRow,
+} from "./unified-boot-pretrainer.js";
 import { FlightSchool, elementNameOf, RNG0_STATE, RNG0_INC }
   from "../learning/school.js";
 import { NumpyPcg64 } from "../core/rng.js";
@@ -56,13 +58,18 @@ import type { TensorStateView } from "../learning/servo-tensor.js";
 import type { HudDelta } from "./hud-delta.js";
 import type { ControlMode } from "../learning/guardian.js";
 import { controlModeLabel } from "../learning/guardian.js";
+import { PLAYER_CONTROL_CODES, playerInput } from "../learning/player-pilot.js";
 import { FlightInstruments } from "../learning/instruments.js";
 import { TRIM_SPEED } from "../learning/flight.js";
-import { drawBrainView, setBrainGpuDevice } from "./boot-brain.js";
+import {
+  ASTRA_CUBE_SPOTS, drawBrainView, setBrainGpuDevice,
+} from "./boot-brain.js";
+import { deltaWingBackgroundSvg } from "./delta-wing-art.js";
 import {
   UNIFIED_TENSOR_IDS, UNIFIED_TENSOR_SPECS,
 } from "./unified-tensor-view.js";
-import { preloadLessonWeights } from "./weights-store.js";
+import { preloadUnifiedNetwork } from "./weights-store.js";
+import { preloadInstructorData } from "../learning/instructor-data.js";
 import { ServoPolicy } from "../learning/servo-tensor.js";
 import type { Scene, SceneAircraft } from "./scene.js";
 import { LandUse } from "./land.js";
@@ -107,6 +114,8 @@ const els = {
   play: document.getElementById("play") as HTMLButtonElement,
   speed: document.getElementById("speed") as HTMLSelectElement,
   scenario: document.getElementById("scenario") as HTMLSelectElement,
+  fullscreenScenario:
+    document.getElementById("fullscreenScenario") as HTMLSelectElement | null,
   aircraft: document.getElementById("aircraft") as HTMLSelectElement,
   controls: document.getElementById("controls") as HTMLSelectElement,
   next: document.getElementById("next") as HTMLButtonElement,
@@ -114,6 +123,11 @@ const els = {
   zoomIn: document.getElementById("zoomIn") as HTMLButtonElement,
   zoomOut: document.getElementById("zoomOut") as HTMLButtonElement,
   zoomReset: document.getElementById("zoomReset") as HTMLButtonElement,
+  fullscreen: document.getElementById("fullscreen") as HTMLButtonElement | null,
+  fullscreenRestart: document.getElementById("fullscreenRestart") as
+    HTMLButtonElement | null,
+  fullscreenSpeed: document.getElementById("fullscreenSpeed") as
+    HTMLSelectElement | null,
   timeOfDay: document.getElementById("timeOfDay") as HTMLSelectElement | null,
   lensFlare: document.getElementById("lensFlare") as HTMLSelectElement | null,
   brightness: document.getElementById("brightness") as HTMLInputElement | null,
@@ -172,6 +186,7 @@ const sideWorlds: GpuWorldRenderer[] = [];
     heights: world.heightsOf(),
     biomes: world.biomesOf(),
     smooth: world.smoothWeightsOf(),
+    depths: world.waterDepthsOf(),
   };
   void GpuWorldRenderer.create(gpuCanvas(els.worldCanvas), textures)
     .then(async (renderer) => {
@@ -179,11 +194,13 @@ const sideWorlds: GpuWorldRenderer[] = [];
       if (gpuWorld === null) {
         return;
       }
-      setBrainGpuDevice(gpuWorld.gpuDevice);
-      gpuTensorEngine = new GpuTensorEngine({
-        device: gpuWorld.gpuDevice.device as unknown as WgpuDeviceLike,
-      });
-      syncGpuPretrained();
+      if (!NO_AI) {
+        setBrainGpuDevice(gpuWorld.gpuDevice);
+        gpuTensorEngine = new GpuTensorEngine({
+          device: gpuWorld.gpuDevice.device as unknown as WgpuDeviceLike,
+        });
+        syncGpuPretrained();
+      }
       gpuWorld.setFeatures(renderFeatures);
       gpuWorld.setTimeOfDay(RENDER_STATE.tod);
       gpuWorld.setBrightness(RENDER_STATE.brightness);
@@ -336,7 +353,7 @@ for (const [id, key] of FEATURE_CHECKS) {
     if (out !== null) {
       out.textContent = `${db >= 0 ? "+" : ""}${db.toFixed(1)} dB`;
       out.style.setProperty(
-        "--pos", String((db + 40) / 60));
+        "--pos", String((db + 12) / 18));
     }
     el?.setAttribute("aria-valuetext", `${db.toFixed(1)} dB`);
   };
@@ -448,6 +465,7 @@ function autoSelect(): void {
  *  column sizes itself to its panels). */
 let leftWidth: number | null = null;
 let mapWidth: number | null = null;
+let fullscreenMode = false;
 
 function layoutSidebar(): void {
   const aside = els.cockpit;
@@ -460,7 +478,9 @@ function layoutSidebar(): void {
   // not a row, so the view takes every metre the column has.
   const others = [...aside.children].filter(
     (child): child is HTMLElement =>
-      !(child instanceof HTMLCanvasElement) && child !== els.cockpitView);
+      child instanceof HTMLElement
+      && !(child instanceof HTMLCanvasElement) && child !== els.cockpitView
+      && child.offsetHeight > 0);
   const used = others.reduce((sum, child) => sum + child.offsetHeight, 0.0);
   const gaps = gap * others.length;   // head|view and view|foot
   const avail = aside.clientHeight - padY;
@@ -479,7 +499,10 @@ function layoutSidebar(): void {
   let viewW = Math.round(viewH * 16 / 9);
   // the grid gives the cockpit the middle flexible track; fill it
   const colW = Math.round(aside.clientWidth - padX);
-  if (colW > 0) {
+  if (fullscreenMode) {
+    viewW = Math.max(2.0, colW);
+    viewH = Math.max(2.0, avail - used - gaps);
+  } else if (colW > 0) {
     if (colW < viewW) {
       viewW = colW;
       viewH = Math.round(viewW * 9 / 16);
@@ -586,9 +609,10 @@ function drawDroneTriangle(ctx: CanvasRenderingContext2D, px: number, py: number
                            heading: number, size: number, fill: string): void {
   ctx.save();
   ctx.translate(px, py);
-  // From-sky top view: heading 0 (+X, north) points UP, so the triangle
-  // (drawn pointing screen-right) rotates by heading − 90°.
-  ctx.rotate(heading - Math.PI / 2);
+  // Right-handed FLU top view: +X (north) points UP, +Y (left/west) points
+  // LEFT. Heading is CCW, so the triangle (drawn pointing screen-right)
+  // rotates by −heading − 90° (Canvas positive rotation is clockwise).
+  ctx.rotate(-heading - Math.PI / 2);
   ctx.fillStyle = fill;
   ctx.beginPath();
   ctx.moveTo(size * 1.6, 0);
@@ -613,7 +637,7 @@ function drawSky(): void {
     return;
   }
   // follow camera: the selected aircraft stays centred. FROM-SKY top view:
-  // north (+X) points up the screen, east (+Y) points right.
+  // north (+X) points up the screen, +Y (left/west) points left.
   // While tracking, the camera rides the action; once a two-finger drag
   // pans the view, it stays where you put it until the view is reset.
   if (state.camera.tracking && focus !== null) {
@@ -625,7 +649,8 @@ function drawSky(): void {
   const span = state.span;                    // metres across the canvas (zoom)
   const scale = W / span;
   const halfY = H / 2 / scale;
-  const sx = (y: number) => W / 2 + (y - cy) * scale;
+  // Right-handed FLU top-down projection: +X (forward) up, +Y (left) left.
+  const sx = (y: number) => W / 2 - (y - cy) * scale;
   const sy = (x: number) => H / 2 - (x - cx) * scale;
 
   // world grid, fixed to the ground
@@ -764,7 +789,14 @@ function drawPanel(): void {
   drawCockpitView(els.cockpitCanvas, title, view, [], foot,
                   els.cockpitTitle, els.cockpitFoot, gpuWorld,
                   els.lightCanvas, focal, els.glareCanvas);
-  drawControlsView(els.controlsCanvas, view);
+  const snapshot = astraSnapshotFor(aiSubject().subject);
+  drawControlsView(els.controlsCanvas, view, snapshot === null ? null : {
+    climb: snapshot.interoceptive.climb,
+    descend: snapshot.interoceptive.descend,
+    stall: snapshot.interoceptive.stall,
+    spinLeft: snapshot.interoceptive.spinLeft,
+    spinRight: snapshot.interoceptive.spinRight,
+  });
   const centreW = els.cockpitCanvas.clientWidth;
   const sideW = els.worldCanvasL !== null
     ? els.worldCanvasL.clientWidth : 0;
@@ -914,7 +946,7 @@ function astraSnapshotFor(
   subject: { aircraft: Aircraft; tick: number; missionName?: string;
     phaseIndex?: number } | null,
 ): AstraSnapshot | null {
-  if (subject === null) {
+  if (NO_AI || subject === null) {
     return null;
   }
   let monitor = astraMonitors.get(subject.aircraft);
@@ -1008,7 +1040,7 @@ function astraTensorCell(tensor: AstraTensorView): string {
     rendered.push(html);
     highlighted.push(html !== esc(line));
   }
-  if (tensor.id === "EnergyTensor") {
+  if (tensor.id === "InteroceptiveTensor") {
     let maxIndex = -1;
     let maxValue = -1;
     lines.forEach((line, index) => {
@@ -1023,8 +1055,8 @@ function astraTensorCell(tensor: AstraTensorView): string {
         : `${probHighlight(match[1])} ${esc(match[2])}`;
       highlighted[maxIndex] = true;
     }
-  } else if (tensor.id === "MissionTensor") {
-    const index = lines.findIndex((line) => line.startsWith("mission:"));
+  } else if (tensor.id === "ManoeuvreTensor") {
+    const index = lines.findIndex((line) => line.startsWith("manoeuvre:"));
     if (index >= 0) {
       rendered[index] = highlightAfterColon(lines[index]!);
       highlighted[index] = true;
@@ -1035,7 +1067,7 @@ function astraTensorCell(tensor: AstraTensorView): string {
       rendered[index] = highlightAfterColon(lines[index]!);
       highlighted[index] = true;
     }
-  } else if (tensor.id === "DeltaTensor") {
+  } else if (tensor.id === "TemporalTensor") {
     let maxIndex = -1;
     let maxToken = "";
     let maxValue = -1;
@@ -1052,7 +1084,7 @@ function astraTensorCell(tensor: AstraTensorView): string {
       rendered[maxIndex] = highlightToken(lines[maxIndex]!, maxToken);
       highlighted[maxIndex] = true;
     }
-  } else if (tensor.id === "ExecutionTensor") {
+  } else if (tensor.id === "ExecutiveTensor") {
     let bestLine = -1;
     let bestToken = "";
     let bestValue = -1;
@@ -1074,7 +1106,11 @@ function astraTensorCell(tensor: AstraTensorView): string {
   if (lines.length > 0 && !highlighted.some(Boolean)) {
     rendered[0] = highlightAfterColon(lines[0]!);
   }
-  const html = rendered.map((line) => `<div>${line}</div>`).join("");
+  const html = rendered.map((line, index) => {
+    const wraps = tensor.id === "ManoeuvreTensor"
+      && (lines[index] ?? "").startsWith("parameters:");
+    return `<div${wraps ? ' class="wrap-line"' : ''}>${line}</div>`;
+  }).join("");
   return `<td title="${esc(tensor.shape)}">` +
     `<div class="cls">${esc(tensor.id)}</div>` +
     `<div class="dom">${html}</div></td>`;
@@ -1131,6 +1167,17 @@ function renderTabs(): void {
         }).join("")}</ul>`;
     }
   }
+  if (NO_AI) {
+    // No AI/tensor logs, but the physics plots (controls + surface AoA) stay.
+    const trace = state.school?.controlTrace ?? null;
+    els.leftPanel.hidden = trace === null;
+    els.leftGrip.hidden = trace === null;
+    els.aiControlPanel.hidden = trace === null;
+    if (trace !== null) {
+      drawControlCharts(els.aiControlsChart, trace);
+    }
+    return;
+  }
   // TAB 2 — the live AI state log (all Astra tensors, read-only monitor).
   const subject = aiSubject();
   if (subject.key !== tabs.aiKey) {
@@ -1163,7 +1210,8 @@ function renderTabs(): void {
   // The chart is a separate panel above the table, so the log's keyed
   // innerHTML update never destroys its canvas or its 10 ms history.
   const trace = state.scenario === WAVES_SCENARIO
-    ? null : state.school?.controlTrace ?? null;
+    ? state.waves?.controlTrace ?? null
+    : state.school?.controlTrace ?? null;
   els.leftPanel.hidden = trace === null;
   els.leftGrip.hidden = trace === null;
   els.aiControlPanel.hidden = trace === null;
@@ -1268,6 +1316,9 @@ function frame(ts: number): void {
 function setScenario(id: string): void {
   state.scenario = id;
   els.scenario.value = id;
+  if (els.fullscreenScenario !== null) {
+    els.fullscreenScenario.value = id;
+  }
   state.pinned = false;
   state.reportKey = "";
   state.camera.tracking = true;   // a fresh world: the view follows the action
@@ -1289,6 +1340,18 @@ function setScenario(id: string): void {
 const BOOT_SKIP =
   new URLSearchParams(location.search).get("boot") === "skip";
 
+/** The physics-only fast path: ?no_ai=1 — no weights, no training,
+ *  no tensors, no AI decisions; only the human pilot at the controls. */
+const NO_AI =
+  new URLSearchParams(location.search).get("no_ai") === "1";
+
+/** Play-session telemetry: auto-on for ?no_ai=1, opt-in with ?record=1. */
+const RECORD =
+  NO_AI || new URLSearchParams(location.search).get("record") === "1";
+const playRecorder: PlayRecorder | null = RECORD ? new PlayRecorder() : null;
+(window as unknown as { __skynerdPlay?: PlayRecorder }).__skynerdPlay
+  = playRecorder ?? undefined;
+
 /** THE SPLASH SCREEN: the poster's own moment — the page loads behind
  *  the full-bleed splash.png, it holds a beat, then fades out (the
  *  vite app's law). A click dismisses it at once; the developer's
@@ -1306,7 +1369,7 @@ const BOOT_SKIP =
     splash.classList.add("fading");
     setTimeout(() => { splash.classList.add("gone"); }, 900);
   };
-  if (BOOT_SKIP) { splash.classList.add("gone"); return; }
+  if (BOOT_SKIP || NO_AI) { splash.classList.add("gone"); return; }
   clock = setTimeout(dismiss, 2600);
   splash.addEventListener("click", dismiss);
 })();
@@ -1318,7 +1381,11 @@ function startUntrainedWorld(): void {
   state.brain = null;
   state.pretrained = null;
   state.golden = [];
-  state.school = new FlightSchoolShow(curriculum, new ServoPolicy());
+  state.school = new FlightSchoolShow(curriculum, new ServoPolicy(), !NO_AI,
+    playRecorder);
+  if (NO_AI) {
+    state.school.setControlsMode("player");
+  }
   populateScenarioDropdown([...curriculum.lessons.keys()]);
   els.boot.classList.add("hidden");
   setScenario(els.scenario.value || DEFAULT_SCENARIO);
@@ -1367,6 +1434,10 @@ function populateScenarioDropdown(lessons: readonly string[]): void {
   options.push(`<option value="${WAVES_SCENARIO}">Scenario 1: Drone Attack</option>`);
   els.scenario.innerHTML = options.join("");
   els.scenario.value = DEFAULT_SCENARIO;
+  if (els.fullscreenScenario !== null) {
+    els.fullscreenScenario.innerHTML = options.join("");
+    els.fullscreenScenario.value = DEFAULT_SCENARIO;
+  }
 }
 
 // --- controls -------------------------------------------------------------------------
@@ -1376,12 +1447,29 @@ els.play.addEventListener("click", () => {
   els.play.textContent = state.playing ? "\u23f8 pause" : "\u25b6 play";
 });
 els.restart.addEventListener("click", restart);
+els.fullscreenRestart?.addEventListener("click", restart);
+{
+  const speed = els.fullscreenSpeed;
+  if (speed !== null) {
+    speed.innerHTML = els.speed.innerHTML;
+    speed.value = els.speed.value;
+    speed.addEventListener("change", () => {
+      els.speed.value = speed.value;
+    });
+    els.speed.addEventListener("change", () => {
+      speed.value = els.speed.value;
+    });
+  }
+}
 els.next.addEventListener("click", () => {
   if (state.scenario !== WAVES_SCENARIO && state.school !== null) {
     state.school.skipToNextManeuver();
   }
 });
 els.scenario.addEventListener("change", () => setScenario(els.scenario.value));
+els.fullscreenScenario?.addEventListener("change", () => {
+  setScenario(els.fullscreenScenario!.value);
+});
 els.aircraft.addEventListener("change", () => {
   // The panel follows the chosen aircraft from here on (pin).
   const world = scene();
@@ -1399,6 +1487,7 @@ els.aircraft.addEventListener("change", () => {
  *  chosen for it; the dropdown shows the current one's own mode. */
 els.controls.addEventListener("change", () => {
   const mode = els.controls.value as ControlMode;
+  playerInput.clear();
   if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
     state.waves.setControlsMode(mode);
     return;
@@ -1444,7 +1533,7 @@ els.sky.addEventListener("click", (event) => {
   let bestDist = 16;                       // pick radius, px
   for (const entry of world.aircraft) {
     const p = entry.aircraft.body.position;
-    const sxp = W / 2 + (p.y - cy) * scale;
+    const sxp = W / 2 - (p.y - cy) * scale;
     const syp = H / 2 - (p.x - cx) * scale;
     const d = Math.hypot(sxp - px, syp - py);
     if (d < bestDist) {
@@ -1470,7 +1559,7 @@ els.sky.addEventListener("wheel", (event) => {
   const scale = els.sky.clientWidth / state.span;    // px per metre
   state.camera.tracking = false;
   state.camera.x -= event.deltaY / scale;
-  state.camera.y += event.deltaX / scale;
+  state.camera.y -= event.deltaX / scale;
 }, { passive: false });
 els.zoomIn.addEventListener("click", () => {
   state.span = Math.max(60.0, state.span / 1.3);
@@ -1596,6 +1685,44 @@ gripDrag(els.leftGrip, "x",
     applyPanelWidths();
   });
 
+/** Toggle the full screen presentation: the 3D view fills the screen and
+ *  the plots layer over its right 20%. Uses the browser's full screen API
+ *  when available, with a CSS-only fallback; Esc always exits. */
+function setFullscreenMode(on: boolean): void {
+  fullscreenMode = on;
+  els.app.classList.toggle("fullscreen", on);
+  layoutSidebar();
+}
+function enterFullscreen(): void {
+  els.app.classList.remove("plots-closed");
+  setFullscreenMode(true);
+  if (typeof document.documentElement.requestFullscreen === "function") {
+    void document.documentElement.requestFullscreen().catch(() => {});
+  }
+}
+function exitFullscreen(): void {
+  setFullscreenMode(false);
+  if (document.fullscreenElement !== null
+      && typeof document.exitFullscreen === "function") {
+    void document.exitFullscreen().catch(() => {});
+  }
+}
+els.fullscreen?.addEventListener("click", () => {
+  if (fullscreenMode) {
+    exitFullscreen();
+  } else {
+    enterFullscreen();
+  }
+});
+document.getElementById("plotsClose")?.addEventListener("click", () => {
+  els.app.classList.add("plots-closed");
+});
+document.addEventListener("fullscreenchange", () => {
+  if (document.fullscreenElement === null && fullscreenMode) {
+    setFullscreenMode(false);
+  }
+});
+
 layoutBottom();   // the initial 30%
 els.zoomReset.addEventListener("click", () => {
   state.span = 520.0;
@@ -1617,8 +1744,23 @@ window.addEventListener("resize", () => {
   applyPanelWidths();
   layoutBottom();
 });
+function isEditableTarget(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement
+    && (target.tagName === "INPUT" || target.tagName === "SELECT"
+      || target.tagName === "TEXTAREA" || target.isContentEditable);
+}
+
 window.addEventListener("keydown", (event) => {
-  if (event.code === "Space") {
+  if (!isEditableTarget(event.target)
+      && PLAYER_CONTROL_CODES.includes(event.code)) {
+    playerInput.setKey(event.code, true);
+    event.preventDefault();
+    return;
+  }
+  if (event.key === "Escape" && fullscreenMode) {
+    event.preventDefault();
+    exitFullscreen();
+  } else if (event.code === "Space") {
     event.preventDefault();
     els.play.click();
   } else if (event.key === "r" || event.key === "R") {
@@ -1627,6 +1769,15 @@ window.addEventListener("keydown", (event) => {
     els.next.click();
   }
 });
+window.addEventListener("keyup", (event) => {
+  if (PLAYER_CONTROL_CODES.includes(event.code)) {
+    playerInput.setKey(event.code, false);
+    if (!isEditableTarget(event.target)) {
+      event.preventDefault();
+    }
+  }
+});
+window.addEventListener("blur", () => playerInput.clear());
 
 // --- boot ------------------------------------------------------------------------------
 
@@ -1658,8 +1809,8 @@ function unifiedBootRows(progress: {
   const maxOf = (rows: readonly BootPretrainRow[], key: "iteration" | "target" | "sample" | "samples"): number =>
     rows.reduce((max, row) => Math.max(max, row[key]), 0);
   const inputIds = new Set([
-    "FlightTensor", "LocationTensor", "EnergyTensor", "ControlsTensor",
-    "DeltaTensor",
+    "InertialTensor", "NavigationTensor", "InteroceptiveTensor", "ControlsTensor",
+    "TemporalTensor",
   ]);
   const unifiedRows: BootPretrainRow[] = UNIFIED_TENSOR_SPECS.map((spec) => {
     const input = inputIds.has(spec.id);
@@ -1690,9 +1841,9 @@ function unifiedBootActivity(progress: {
     rows: progress.rows, fraction: progress.fraction, done: false,
   });
   const activity: Record<string, number> = {};
-  for (const spec of UNIFIED_TENSOR_SPECS) {
-    const row = rows.find((candidate) => candidate.label === spec.id);
-    activity[spec.id] = row?.accuracy ?? progress.fraction;
+  for (const spot of ASTRA_CUBE_SPOTS) {
+    const row = rows.find((candidate) => candidate.label === spot.id);
+    activity[spot.id] = row?.accuracy ?? progress.fraction;
   }
   return activity;
 }
@@ -1735,7 +1886,7 @@ function renderBootTable(rows: readonly BootPretrainRow[]): void {
     `<tbody>${body}</tbody>` +
     `</table>`;
   // shrunk mode: keep the LAST row in view — the classroom is there
-  if (!els.bootExpand.closest(".boot-dialog")?.classList.contains("expanded")) {
+  if (!els.bootExpand.closest(".boot-page")?.classList.contains("expanded")) {
     els.bootLog.scrollTop = els.bootLog.scrollHeight;
   }
 }
@@ -1743,8 +1894,8 @@ function renderBootTable(rows: readonly BootPretrainRow[]): void {
 /** The boot dialog's details button: the log drawer opens over the
  *  cubes' panel; pressing it again brings them back. */
 els.bootExpand.addEventListener("click", () => {
-  const dialog = els.bootExpand.closest(".boot-dialog")!;
-  const expanded = dialog.classList.toggle("expanded");
+  const page = els.bootExpand.closest(".boot-page")!;
+  const expanded = page.classList.toggle("expanded");
   els.bootExpand.textContent = expanded ? "HIDE DETAILS" : "SHOW DETAILS";
 });
 
@@ -1766,6 +1917,10 @@ let frameRunning = false;
  * test-only escape hatch: after N chunks it presses DONE automatically.
  */
 async function bootTraining(): Promise<void> {
+  const background = document.getElementById("bootBackground");
+  if (background !== null) {
+    background.innerHTML = deltaWingBackgroundSvg();
+  }
   els.bootLog.textContent =
     "skynerd genesis \u2014 Stage A supervised pretraining (backprop)\n";
   els.bootFill.style.width = "0%";
@@ -1779,8 +1934,9 @@ async function bootTraining(): Promise<void> {
     ? Math.floor(parsedIterations) : null;
   // THE DONE BUTTON: freeze whatever the classifiers have become and
   // fly — the only way out of the endless classroom.
+  let requestedDone = false;
   els.bootDone.disabled = false;
-  els.bootDone.onclick = () => { trainer.finishNow(); };
+  els.bootDone.onclick = () => { requestedDone = true; trainer.finishNow(); };
   let done = false;
   let iterations = 0;
   const t0 = performance.now();
@@ -1789,6 +1945,7 @@ async function bootTraining(): Promise<void> {
     // Chunked: the browser keeps painting the dialog between chunks —
     // the cubes rotate and the synapses pulse while the tensors fill.
     await new Promise((resolve) => setTimeout(resolve, 0));
+    if (requestedDone) trainer.finishNow();
     const progress = await trainer.runChunk(14.0);
     renderBootTable(unifiedBootRows(progress));
     els.bootFill.style.width = `${(progress.fraction * 100.0).toFixed(1)}%`;
@@ -1798,18 +1955,19 @@ async function bootTraining(): Promise<void> {
     els.bootFill.parentElement!.setAttribute("aria-label", accuracyLabel);
     // The unified tensor cubes fill from the live training progress.
     const unifiedActivity = unifiedBootActivity(progress);
-    for (const tensorId of UNIFIED_TENSOR_IDS) {
-      const previous = bootActivity[tensorId] ?? 0.0;
-      bootActivity[tensorId] = previous
-        + 0.05 * (unifiedActivity[tensorId] - previous);
+    for (const spot of ASTRA_CUBE_SPOTS) {
+      const previous = bootActivity[spot.id] ?? 0.0;
+      bootActivity[spot.id] = previous
+        + 0.05 * ((unifiedActivity[spot.id] ?? progress.fraction) - previous);
     }
     drawBrainView(els.bootBrain, (performance.now() - t0) / 1000.0,
                   bootActivity);
     iterations += 1;
     if (maxIterations !== null && iterations >= maxIterations) {
+      requestedDone = true;
       trainer.finishNow();
     }
-    done = progress.done;
+    done = progress.done || requestedDone;
   }
   // THE TRANSPLANT: the frozen Stage A classifiers initialise the
   // Astra perception tensors (live AI State table / monitor); the
@@ -1821,7 +1979,7 @@ async function bootTraining(): Promise<void> {
   brain.installPriors(0, new NumpyPcg64(RNG0_STATE, RNG0_INC));
   state.brain = brain;
   state.golden = [];
-  state.school = new FlightSchoolShow(trainer.school, brain);
+  state.school = new FlightSchoolShow(trainer.school, brain, true, playRecorder);
   populateScenarioDropdown([...trainer.school.lessons.keys()]);
   els.boot.classList.add("hidden");
   setScenario(els.scenario.value || DEFAULT_SCENARIO);
@@ -1834,8 +1992,33 @@ async function bootTraining(): Promise<void> {
   }
 }
 
+/** The ?no_ai=1 UI: only the human pilot, and no tensor panels. */
+function configureNoAiUi(): void {
+  els.controls.innerHTML = `<option value="player">Solo: Player</option>`;
+  els.controls.value = "player";
+  els.controls.disabled = true;
+  const aiTab = document.querySelector<HTMLButtonElement>(`.tab[data-tab="ai"]`);
+  if (aiTab !== null) {
+    aiTab.hidden = true;
+  }
+  tabs.active = "wiki";
+  els.tabWiki.hidden = false;
+  els.tabAi.hidden = true;
+  for (const button of tabButtons) {
+    button.classList.toggle("active", button.dataset.tab === "wiki");
+  }
+}
+
 async function boot(): Promise<void> {
-  await preloadLessonWeights();
+  if (NO_AI) {
+    configureNoAiUi();
+    startUntrainedWorld();
+    return;
+  }
+  await Promise.all([
+    preloadUnifiedNetwork(),
+    preloadInstructorData(),
+  ]);
   const rngRef = await fetchJson("/reference/rng-ref.json");
   // The waves' master dice: the reference seed stream (seed 42).
   const seed42 = rngRef.seeds.find((s: { seed: number }) => s.seed === 42);

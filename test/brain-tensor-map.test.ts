@@ -8,10 +8,6 @@ import {
   DEFAULT_TENSOR_MAP, TensorMapError, defineTensorMap, loadTensorMap,
   type TensorMapConfig,
 } from "../src/brain/tensors/tensor-map.js";
-import {
-  DYNAMICS_DELTA_TERMS, GOAL_DELTA_TERMS, INTERNAL_DYNAMICS_DELTA_TERMS,
-  INTERNAL_PATTERN_DELTA_TERMS, PATTERN_DELTA_TERMS,
-} from "../src/app/lesson-samples.js";
 
 section("default tensor map JSON defines the known inputs and outputs");
 {
@@ -34,11 +30,13 @@ section("default tensor map JSON defines the known inputs and outputs");
     DEFAULT_TENSOR_MAP.bank("pattern_internal").group === "internal"
     && DEFAULT_TENSOR_MAP.bank("dynamics_internal").group === "internal"
     && DEFAULT_TENSOR_MAP.bank("goal").group === "goal"
-    && INTERNAL_PATTERN_DELTA_TERMS.length === 69
-    && INTERNAL_DYNAMICS_DELTA_TERMS.length === 145
-    && GOAL_DELTA_TERMS.length === 12
-    && PATTERN_DELTA_TERMS.length === 81
-    && DYNAMICS_DELTA_TERMS.length === 157);
+    && DEFAULT_TENSOR_MAP.bank("pattern_internal").terms.length === 69
+    && DEFAULT_TENSOR_MAP.bank("dynamics_internal").terms.length === 145
+    && DEFAULT_TENSOR_MAP.bank("goal").terms.length === 12
+    && DEFAULT_TENSOR_MAP.bank("pattern_internal").terms.length
+      + DEFAULT_TENSOR_MAP.bank("goal").terms.length === 81
+    && DEFAULT_TENSOR_MAP.bank("dynamics_internal").terms.length
+      + DEFAULT_TENSOR_MAP.bank("goal").terms.length === 157);
   check("tensors declare rank, axis dimensions and role",
     DEFAULT_TENSOR_MAP.tensors.InstrumentTensor.spec.rank === 1
     && DEFAULT_TENSOR_MAP.tensors.InstrumentTensor.axisSizes.join(",") === "7"

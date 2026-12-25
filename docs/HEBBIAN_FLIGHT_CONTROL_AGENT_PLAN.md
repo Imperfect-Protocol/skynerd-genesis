@@ -215,7 +215,7 @@ The class counts below are initial budgets inherited from the architecture propo
 
 **Question:** Where is the aircraft in the world, relative to its navigation frame and destination?
 
-**Inputs:** navigation/INS position; altitude and datum; heading; ground track; active waypoint/route; bearing to target; navigation-fix quality.
+**Inputs:** navigation/INS position; altitude and datum; heading; ground track; active skills/route; bearing to target; navigation-fix quality.
 
 **Initial output axes:**
 
@@ -328,7 +328,7 @@ The temporal windows are configuration values expressed in simulation time, not 
 MissionRequest {
     request_id
     intent: enum
-    target: { waypoint_id | coordinate, coordinate_frame }
+    target: { skills_id | coordinate, coordinate_frame }
     target_altitude: { value, unit, datum }
     target_track: { value, unit, reference }
     target_speed: { value, unit, speed_type }

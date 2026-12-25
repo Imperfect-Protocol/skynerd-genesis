@@ -262,7 +262,7 @@ export class DeltaRuleTensor {
     readonly channels: readonly string[],
     readonly terms: readonly DeltaTermSpec[],
     readonly rules: readonly DeltaRuleSpec[],
-    readonly tensorName: string = "DeltaTensor",
+    readonly tensorName: string = "TemporalTensor",
   ) {
     const termIds = new Set(terms.map((term) => term.id));
     for (const rule of rules) {

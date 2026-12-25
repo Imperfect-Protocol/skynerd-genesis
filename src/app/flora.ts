@@ -4,7 +4,8 @@
  */
 import {
   Biome, FIELD, HAMLET, hash01,
-  type CloudSpot, type HouseSpot, type LandUse, type TreeSpot,
+  type BoulderSpot, type CloudSpot, type HouseSpot, type LandUse,
+  type TreeSpot,
 } from "./land.js";
 
 /** The landscape's plants, buildings and clouds, deterministic from
@@ -48,6 +49,40 @@ export class Flora {
           r: 3.0 + 1.5 * hash01(ix, iy, 5),
           conifer: hash01(ix, iy, 6) < 0.45,
           shade: hash01(ix, iy, 7),
+        });
+      }
+    }
+  }
+
+  /** Boulders scattered on rocky terrain, appended to `out`. */
+  bouldersNear(x0: number, y0: number, x1: number, y1: number,
+               out: BoulderSpot[]): void {
+    const SP = 20.0;
+    for (let iy = Math.floor(y0 / SP); iy <= Math.floor(y1 / SP); iy++) {
+      for (let ix = Math.floor(x0 / SP); ix <= Math.floor(x1 / SP); ix++) {
+        const cx = (ix + 0.5) * SP;
+        const cy = (iy + 0.5) * SP;
+        if (this.land.biomeAt(cx, cy) !== Biome.Rocky) {
+          continue;
+        }
+        if (hash01(ix, iy, 41) >= 0.10) {
+          continue;
+        }
+        const x = (ix + 0.15 + 0.7 * hash01(ix, iy, 42)) * SP;
+        const y = (iy + 0.15 + 0.7 * hash01(ix, iy, 43)) * SP;
+        if (x < x0 || x > x1 || y < y0 || y > y1 || this.excluded(x, y)) {
+          continue;
+        }
+        if (this.land.biomeAt(x, y) !== Biome.Rocky) {
+          continue;
+        }
+        out.push({
+          x, y,
+          h: 1.0 + 2.2 * hash01(ix, iy, 45),
+          r: 1.2 + 2.4 * hash01(ix, iy, 44),
+          shade: hash01(ix, iy, 48),
+          kind: hash01(ix, iy, 46),
+          pad: hash01(ix, iy, 47),
         });
       }
     }

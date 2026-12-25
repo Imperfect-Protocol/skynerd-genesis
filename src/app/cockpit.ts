@@ -30,9 +30,11 @@
 import { mphOf, vsHundredsOf, altFtOf, rpmOf } from "./units.js";
 import { Ground } from "./ground.js";
 import { Flora, hash01, SUN_DIR,
-         type TreeSpot, type HouseSpot, type CloudSpot } from "./land.js";
+         type TreeSpot, type HouseSpot, type CloudSpot,
+         type BoulderSpot } from "./land.js";
 import type { SceneAircraft } from "./scene.js";
 import { levelOf } from "../learning/instruments.js";
+import { SURFACE_LIMITS } from "../physics/surfaces.js";
 import type { WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { RENDER_STATE } from "./render-state.js";
@@ -70,6 +72,10 @@ export interface DroneView {
    */
   handChoices: readonly number[] | null;
   handFresh: boolean;
+  /** Player key directions (-1/0/+1) per channel; null unless Solo: Player. */
+  playerDirections: readonly number[] | null;
+  /** Elevator trim, rad, as held by the player pilot. */
+  trim: number;
 }
 
 /**
@@ -96,6 +102,8 @@ export function droneViewOf(entry: SceneAircraft): DroneView {
     handChoices: choices === null
       ? null : [choices[0], choices[1], choices[2], choices[3]],
     handFresh: entry.hand.fresh,
+    playerDirections: entry.hand.playerDirections ?? null,
+    trim: entry.hand.trim ?? 0.0,
     alive: !entry.dead,
   };
 }
@@ -166,9 +174,10 @@ function cameraOf(s: DroneView, W: number, H: number): Camera {
   const st = Math.sin(s.pitch);
   const cb = Math.cos(s.bank);
   const sb = Math.sin(s.bank);
-  // the levelled axes, then the roll about the forward axis (positive
-  // bank = right wing down: the right axis tips below the horizon)
-  const rl = { x: -sh, y: ch, z: 0.0 };
+  // Right-handed FLU: +X forward, +Y left, +Z up. Screen-right is -Y
+  // (world right), so at heading 0 the levelled right axis is (0, -1, 0).
+  // Positive bank = right wing down: the right axis tips below the horizon.
+  const rl = { x: sh, y: -ch, z: 0.0 };
   const ul = { x: -st * ch, y: -st * sh, z: ct };
   return {
     px: s.x, py: s.y, pz: s.z,
@@ -291,6 +300,8 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
   const hazeFrom = K * 0.45;
   const hazeSpan = K * 0.5;
   const step = WORLD_SCALE;
+  const nowSeconds = (globalThis.performance?.now?.() ?? Date.now())
+    / 1000.0;
   const { hitU, hitV, hitT } = buf;
   // the mood's colours (the GPU uniform's twin): the classic look IS
   // the noon row, so the default renders exactly as before
@@ -375,7 +386,8 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
         }
         const c = ground.sample(hitU[i], hitV[i], stepXU, stepXV,
                                 stepYU, stepYV, hitT[i],
-                                cam.pz - ground.heightAt(cam.px, cam.py));
+                                cam.pz - ground.heightAt(cam.px, cam.py),
+                                [cam.px, cam.py, cam.pz], nowSeconds);
         const mix = Math.min(1.0, Math.max(0.0, (hitT[i] - hazeFrom) / hazeSpan));
         r = (c[0] * gradeR + (fog[0] - c[0] * gradeR) * mix);
         g = (c[1] * gradeG + (fog[1] - c[1] * gradeG) * mix);
@@ -405,9 +417,13 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
       }
       const o = i * 4;
       const graded = hdrGlareCpu(r, g, bl, glare);
-      data[o] = graded[0] * ex;
-      data[o + 1] = graded[1] * ex;
-      data[o + 2] = graded[2] * ex;
+      // the mood's saturation (the GPU tone pass's twin): luma-preserving
+      const sat = mood.saturation;
+      const luma = 0.2126 * graded[0] + 0.7152 * graded[1]
+        + 0.0722 * graded[2];
+      data[o] = (luma + (graded[0] - luma) * sat) * ex;
+      data[o + 1] = (luma + (graded[1] - luma) * sat) * ex;
+      data[o + 2] = (luma + (graded[2] - luma) * sat) * ex;
       data[o + 3] = 255;
     }
   }
@@ -440,8 +456,8 @@ function pushTower(objects: WorldObject[], cam: Camera): void {
   const TWz = ground.heightAt(TW.x, TW.y);  // planted on the terrain
   const centreDepth = (TW.x - cam.px) * cam.fx + (TW.y - cam.py) * cam.fy
     + (TWz - cam.pz) * cam.fz;
-  if (centreDepth < 30.0) {
-    return;                                  // behind or beside us
+  if (centreDepth < 30.0 || centreDepth > 2000.0) {
+    return;                                  // behind, beside, or beyond 1 km
   }
   objects.push({
     depth: centreDepth,
@@ -497,7 +513,7 @@ function pushTree(objects: WorldObject[], cam: Camera, t: TreeSpot): void {
   }
   const depth = (t.x - cam.px) * cam.fx + (t.y - cam.py) * cam.fy
               + (bz - cam.pz) * cam.fz;
-  if (depth < 3.0) {
+  if (depth < 3.0 || depth > 2000.0) {
     return;
   }
   const cr = (t.r * cam.f) / depth;          // the canopy's projected radius
@@ -521,7 +537,12 @@ function pushTree(objects: WorldObject[], cam: Camera, t: TreeSpot): void {
   const canopyX = pB[0] + (pT[0] - pB[0]) * 0.7;
   const canopyY = pB[1] + (pT[1] - pB[1]) * 0.7;
   const baseY = pB[1] + (pT[1] - pB[1]) * 0.3;
-  const green = t.shade < 0.5 ? "#2c4a22" : "#356030";
+  const treeStrength = Math.max(0, Math.min(1, (2000 - depth) / 1800));
+  const treeShade = 1 + (t.shade - 1) * treeStrength;
+  const treeR = Math.round(4 + (16 - 4) * treeShade);
+  const treeG = Math.round(5 + (23 - 5) * treeShade);
+  const treeB = Math.round(0 + (3 - 0) * treeShade);
+  const green = `rgb(${treeR},${treeG},${treeB})`;
   objects.push({
     depth,
     shadow: (ctx, cam2) => {
@@ -558,6 +579,64 @@ function pushTree(objects: WorldObject[], cam: Camera, t: TreeSpot): void {
   });
 }
 
+/** One boulder: a faceted rock polygon projected on the terrain. */
+function pushBoulder(objects: WorldObject[], cam: Camera, b: BoulderSpot): void {
+  const bz = ground.heightAt(b.x, b.y);
+  const pB = projectPoint(cam, b.x, b.y, bz);
+  if (pB === null) {
+    return;
+  }
+  const depth = (b.x - cam.px) * cam.fx + (b.y - cam.py) * cam.fy
+              + (bz - cam.pz) * cam.fz;
+  if (depth < 3.0 || depth > 2000.0) {
+    return;
+  }
+  const rr = (b.r * cam.f) / depth;
+  if (rr < 0.7) {
+    return;
+  }
+  const hpx = (b.h * cam.f) / depth;
+  const extent = rr + hpx + 40.0;
+  if (pB[0] < -extent || pB[0] > cam.W + extent
+      || pB[1] < -extent || pB[1] > cam.H + extent) {
+    return;
+  }
+  const shade = 0.7 + 0.3 * b.shade;
+  const r = Math.round((80 + (158 - 80) * b.shade) * shade);
+  const g = Math.round((73 + (136 - 73) * b.shade) * shade);
+  const bl = Math.round((35 + (100 - 35) * b.shade) * shade);
+  const colour = `rgb(${r},${g},${bl})`;
+  const phase = b.kind * Math.PI * 2;
+  objects.push({
+    depth,
+    shadow: (ctx, cam2) => {
+      const pS = projectPoint(cam2, b.x + b.h * 0.4, b.y + b.h * 0.15,
+                              ground.heightAt(b.x + b.h * 0.4, b.y + b.h * 0.15));
+      if (pS === null) {
+        return;
+      }
+      ctx.fillStyle = "rgba(16,22,14,0.30)";
+      ctx.beginPath();
+      ctx.ellipse(pS[0], pS[1], rr * 0.9, rr * 0.35, 0, 0, 2 * Math.PI);
+      ctx.fill();
+    },
+    draw: (ctx) => {
+      ctx.fillStyle = colour;
+      ctx.beginPath();
+      for (let i = 0; i < 7; i++) {
+        const a = phase + (i / 7) * Math.PI * 2;
+        const k = 0.82 + 0.28 * Math.sin(i * 2.3 + b.pad * 9.0);
+        const px = pB[0] + Math.cos(a) * rr * k;
+        const py = pB[1] - hpx * 0.35 - Math.sin(a) * rr * k * 0.75;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+    },
+  });
+}
+
 const WALL: readonly [number, number, number] = [178, 170, 152];
 const ROOF: readonly [number, number, number] = [128, 86, 72];
 const shadeOf = (base: readonly [number, number, number], f: number): string =>
@@ -576,7 +655,7 @@ function pushHouse(objects: WorldObject[], cam: Camera, h: HouseSpot): void {
   const bz = ground.heightAt(h.x, h.y);
   const depth = (h.x - cam.px) * cam.fx + (h.y - cam.py) * cam.fy
               + (bz - cam.pz) * cam.fz;
-  if (depth < 8.0) {
+  if (depth < 8.0 || depth > 2000.0) {
     return;
   }
   const pC = projectPoint(cam, h.x, h.y, bz);
@@ -652,7 +731,7 @@ function pushHouse(objects: WorldObject[], cam: Camera, h: HouseSpot): void {
 }
 
 /** Collect and draw the landscape's objects: the tower, the trees within
- *  700 m, the hamlet houses within 2.5 km — shadows first (ground
+ *  1 km, the hamlet houses within 1 km — shadows first (ground
  *  decals), then far to near. */
 /** THE PILOT'S EYE — the HDR iris: facing the sun the eye TIGHTENS
  *  and the whole world — sky, ground, sun, glare — dims by the
@@ -1044,7 +1123,7 @@ function pushCloud(objects: WorldObject[], cam: Camera, c: CloudSpot): void {
       || p[1] < -cr * 3.0 || p[1] > cam.H + cr * 3.0) {
     return;                                  // off the windshield
   }
-  const fade = Math.max(0.0, 1.0 - dist / 16000.0);   // melts into the haze
+  const fade = Math.max(0.0, 1.0 - dist / 32000.0);   // melts into the haze
   if (fade <= 0.02) {
     return;
   }
@@ -1094,15 +1173,21 @@ function drawWorldObjects(ctx: CanvasRenderingContext2D, cam: Camera,
   pushTower(objects, cam);
   if (withTrees) {
     const trees: TreeSpot[] = [];
-    flora.treesNear(cam.px - 700.0, cam.py - 700.0,
-                    cam.px + 700.0, cam.py + 700.0, trees);
+    flora.treesNear(cam.px - 2000.0, cam.py - 2000.0,
+                    cam.px + 2000.0, cam.py + 2000.0, trees);
     for (const t of trees) {
       pushTree(objects, cam, t);
     }
+    const boulders: BoulderSpot[] = [];
+    flora.bouldersNear(cam.px - 2000.0, cam.py - 2000.0,
+                       cam.px + 2000.0, cam.py + 2000.0, boulders);
+    for (const b of boulders) {
+      pushBoulder(objects, cam, b);
+    }
   }
   const houses: HouseSpot[] = [];
-  flora.housesNear(cam.px - 2500.0, cam.py - 2500.0,
-                   cam.px + 2500.0, cam.py + 2500.0, houses);
+  flora.housesNear(cam.px - 2000.0, cam.py - 2000.0,
+                   cam.px + 2000.0, cam.py + 2000.0, houses);
   for (const h of houses) {
     pushHouse(objects, cam, h);
   }
@@ -1436,8 +1521,8 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   const horizon = (elev: number, spread: number):
       [number, number, number, number] | null => {
     const ce = Math.cos(elev);
-    const azL = heading - spread;
-    const azR = heading + spread;
+    const azL = heading + spread;   // CCW (+heading) is left in FLU
+    const azR = heading - spread;
     const pl = projectDir(cam, ce * Math.cos(azL), ce * Math.sin(azL), Math.sin(elev));
     const pr = projectDir(cam, ce * Math.cos(azR), ce * Math.sin(azR), Math.sin(elev));
     if (pl === null || pr === null) {
@@ -1597,7 +1682,9 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   // --- MFD-style HUD: tapes over the world --------------------------------
   // ASI ladder on the left edge, ALT ladder on the right edge with the
   // VSI segment beside it, HDG tape across the top.
-  drawHeadingTape(ctx, W, heading);
+  // The compass tape reads clockwise from north (+X); body heading is the
+  // right-handed CCW angle toward +Y (left/west).
+  drawHeadingTape(ctx, W, -heading);
   drawSpeedTape(ctx, W, H, mphOf(s.speed));
   drawAltTape(ctx, W, H, altFtOf(s.z), vsHundredsOf(s.vs));
 
@@ -1622,12 +1709,12 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
 }
 
 /** The controls square: one NARROW HORIZONTAL STRIP —
- *        LEFT RUDDER | YOKE | RIGHT RUDDER | A E R T | the RPM bar —
+ *        LEFT RUDDER | YOKE | RIGHT RUDDER | direction grid | the RPM bar —
  * with every label riding the strip's BOTTOM EDGE.
  *
  * THE HAND'S INPUTS drive this panel — what the pilot at the controls is
  * commanding right now (the student's own inputs while it flies), not
- * merely where the airframe's surfaces happen to be. The A E R T strip
+ * merely where the airframe's surfaces happen to be. The direction grid
  * carries the four channels' decisions (A aileron, E elevator, R rudder,
  * T throttle — ▲ driving the lever up a level, ▼ down a level, · hold;
  * the beat dot pulses when a decision window just opened; while the
@@ -1744,7 +1831,16 @@ function dashboardPath(ctx: CanvasRenderingContext2D,
   ctx.closePath();
 }
 
-export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView): void {
+export interface CockpitWarnings {
+  readonly climb: number;
+  readonly descend: number;
+  readonly stall: number;
+  readonly spinLeft: number;
+  readonly spinRight: number;
+}
+
+export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
+                                 warnings?: CockpitWarnings | null): void {
   const ctx = fitCanvas(canvas);
   const W = canvas.clientWidth;
   const H = canvas.clientHeight;
@@ -1761,7 +1857,9 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView): vo
   ctx.fillStyle = body;
   ctx.fillRect(0.0, 0.0, W, H);
   const s = view;
-  const SURF_MAX = 0.35;    // mechanical limit, rad
+  const AIL_MAX = SURFACE_LIMITS[0][1];
+  const ELEV_MAX = SURFACE_LIMITS[1][1];
+  const RUD_MAX = SURFACE_LIMITS[2][1];
 
   // the controls as the SELECTED AIRCRAFT actually holds them — the
   // machine's own state, read through its sealed getters
@@ -1770,22 +1868,28 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView): vo
   const inRud = s.rud;
   const inThr = Math.max(0.0, Math.min(1.0, s.throttle));
 
-  // THE STRIP: left rudder pedal, yoke, right rudder pedal, the A E R T
-  // decision boxes, the RPM bar — all centred on one row, labels below
+  // THE STRIP: left rudder pedal, yoke, right rudder pedal, the
+  // direction grid, the RPM bar — all centred on one row, labels below
   const textY = H - 8;              // the bottom text band's baseline
   const midY = (H - 26) / 2 + 4;    // the content row's centre
   const pl = W * 0.08;              // the left pedal's centre
   const yk = W * 0.21;              // the yoke's centre
   const pr = W * 0.355;             // the right pedal's centre
-  const aert0 = W * 0.44;           // the A E R T boxes' left edge
-  const rpmL = W * 0.66;            // the RPM bar's LEFT edge (full)
+  const aert0 = W * 0.44;           // the direction grid's left edge
   const rpmR = W - 16;              // the RPM bar's RIGHT edge (idle)
 
   ctx.font = "11px Rajdhani, 'SF Mono', monospace";
 
   // --- the rudder pedals: left of the yoke, right of the yoke --------------
-  const press = (inRud / SURF_MAX) * H * 0.10;   // one forward, one back
+  const press = Math.abs(inRud / RUD_MAX) * H * 0.10;   // one forward, one back
   const pedalH = H * 0.34;
+  // the active pedal's brightness follows the rudder force, not just on/off
+  const rudderForce = Math.min(1.0, Math.abs(inRud) / RUD_MAX);
+  const pedalLit = [
+    Math.round(0x14 + (0xff - 0x14) * rudderForce),
+    Math.round(0x28 + (0x8c - 0x28) * rudderForce),
+    Math.round(0x3a + (0x3a - 0x3a) * rudderForce),
+  ];
   for (const side of [-1, 1]) {
     const cx = side < 0 ? pl : pr;
     const forward = (inRud > 0 && side > 0) || (inRud < 0 && side < 0);
@@ -1799,13 +1903,15 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView): vo
     ctx.lineTo(cx + 11, midY);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = engaged ? "#ff8c3a" : "#14283a";
+    ctx.fillStyle = engaged
+      ? `rgb(${pedalLit[0]},${pedalLit[1]},${pedalLit[2]})`
+      : "#14283a";
     ctx.fillRect(cx - 7, midY + disp - pedalH / 2, 14, pedalH);
   }
 
   // --- the yoke: aileron rotates the wheel, elevator pushes/pulls it ------
-  const pull = (inElev / SURF_MAX) * H * 0.08;    // nose up = pull = toward pilot
-  const wheelAngle = (inAil / SURF_MAX) * 1.15;   // rad of visual rotation
+  const pull = (inElev / ELEV_MAX) * H * 0.08;    // nose up = pull = toward pilot
+  const wheelAngle = (inAil / AIL_MAX) * 1.15;   // rad of visual rotation
   const hw = Math.min(30.0, H * 0.26);            // the horn half-spacing
   const hornUp = Math.min(18.0, H * 0.16);
   const dip = Math.min(9.0, H * 0.08);           // the lower bar's depth
@@ -1851,50 +1957,116 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView): vo
   ctx.restore();
   ctx.lineCap = "butt";
 
-  // --- A E R T: the four channels' decision boxes --------------------------
-  // ▲ driving the lever up a level, ▼ down a level, · hold/already there;
-  // the beat dot pulses when a decision window just opened. While the
-  // instructor demonstrates (no discrete decisions) the boxes rest.
-  const BOX = Math.max(10.0, Math.min(18.0, H * 0.16));
-  const CHANNEL_LABELS = ["A", "E", "R", "T"];
-  ctx.fillStyle = s.handFresh ? "#ff8c3a" : "#0c1a26";
+  // --- trim: a small horizontal trim scale + numeric readout ---------------
+  const trim = s.trim;
+  const trimX = W * 0.385;
+  const trimY = H - 30;
+  ctx.strokeStyle = "#233045";
+  ctx.lineWidth = 1.0;
   ctx.beginPath();
-  ctx.arc(aert0 - 9, midY, 2.5, 0, 2 * Math.PI);
-  ctx.fill();
-  ctx.textAlign = "center";
-  for (let i = 0; i < 4; i++) {
-    const bx = aert0 + i * (BOX + 7);
-    ctx.strokeStyle = "#14283a";
-    ctx.strokeRect(bx + 0.5, midY - BOX / 2 + 0.5, BOX, BOX);
-    ctx.fillStyle = "#3d5a70";
-    ctx.fillText(CHANNEL_LABELS[i], bx + BOX / 2, textY);
-    const choice = s.handChoices;
-    if (choice === null) {
-      ctx.fillStyle = "#14283a";            // the instructor eases: rest
-      ctx.fillText("\u2014", bx + BOX / 2, midY + 3.5);
-      continue;
-    }
-    const level = choice[i];
-    if (level < 0) {                        // hold: the hand rests
-      ctx.fillStyle = "#3d5a70";
-      ctx.fillText("\u00b7", bx + BOX / 2, midY + 3.5);
-      continue;
-    }
-    const now = [inAil, inElev, inRud, inThr][i];
-    const nowLevel = levelOf(i, now);       // the stop the lever is at
-    if (level > nowLevel) {                 // driving the lever up
-      ctx.fillStyle = "#ff8c3a";
-      ctx.fillText("\u25b2", bx + BOX / 2, midY + 3.5);
-    } else if (level < nowLevel) {          // driving the lever down
-      ctx.fillStyle = "#9fd8ff";
-      ctx.fillText("\u25bc", bx + BOX / 2, midY + 4.5);
-    } else {                                // already at the level
-      ctx.fillStyle = "#3d5a70";
-      ctx.fillText("\u00b7", bx + BOX / 2, midY + 3.5);
+  ctx.moveTo(trimX - 20, trimY);
+  ctx.lineTo(trimX + 20, trimY);
+  ctx.stroke();
+  const trimMarker = trimX + (trim / 0.10) * 20;
+  ctx.fillStyle = Math.abs(trim) < 1e-9 ? "#3d5a70" : "#ffb84a";
+  ctx.fillRect(trimMarker - 1, trimY - 4, 2, 8);
+  ctx.fillStyle = "#9fb8c8";
+  ctx.font = "10px Rajdhani, 'SF Mono', monospace";
+  ctx.fillText("TRIM", trimX - 16, trimY - 7);
+  ctx.fillText(`${(trim * 180 / Math.PI).toFixed(1)}°`, trimX - 16, trimY + 16);
+
+  // --- the direction grid: two rows of four boxes ---------------------------
+  // RL ED RR TU
+  // AL EU AR TD
+  // the active direction lights up; the other directions stay dark.
+  const AMBER = [255, 184, 74] as const;
+  const ACTIONS = [
+    { channel: 2, dir: -1, glyph: "\u25cf", rgb: AMBER },
+    { channel: 1, dir: -1, glyph: "\u25b2", rgb: AMBER },
+    { channel: 2, dir: 1, glyph: "\u25cf", rgb: AMBER },
+    { channel: 3, dir: 1, glyph: "\u25a0", rgb: AMBER },
+    { channel: 0, dir: -1, glyph: "\u25c0", rgb: AMBER },
+    { channel: 1, dir: 1, glyph: "\u25bc", rgb: AMBER },
+    { channel: 0, dir: 1, glyph: "\u25b6", rgb: AMBER },
+    { channel: 3, dir: -1, glyph: "\u25a0", rgb: AMBER },
+  ] as const;
+  const rgbMix = (a: readonly number[], b: readonly number[],
+                  t: number): string => {
+    const k = Math.max(0.0, Math.min(1.0, t));
+    const r = Math.round(a[0]! + (b[0]! - a[0]!) * k);
+    const g = Math.round(a[1]! + (b[1]! - a[1]!) * k);
+    const bl = Math.round(a[2]! + (b[2]! - a[2]!) * k);
+    return `rgb(${r},${g},${bl})`;
+  };
+  const force = [
+    Math.min(1.0, Math.abs(inAil) / AIL_MAX),
+    Math.min(1.0, Math.abs(inElev) / ELEV_MAX),
+    Math.min(1.0, Math.abs(inRud) / RUD_MAX),
+    inThr,
+  ];
+  const BOX_W = Math.max(22.0, Math.min(28.0, H * 0.22));
+  const BOX_H = Math.max(18.0, Math.min(24.0, H * 0.18));
+  const COL_GAP = 5.0;
+  const ROW_GAP = 4.0;
+  const gridW = 4 * BOX_W + 3 * COL_GAP;
+  const gridH = 2 * BOX_H + ROW_GAP;
+  const gridTop = midY - gridH / 2;
+  const activeDir = [0, 0, 0, 0];
+  const playerDir = s.playerDirections;
+  const choice = s.handChoices;
+  if (playerDir !== null) {
+    for (let channel = 0; channel < 4; channel++) {
+      activeDir[channel] = playerDir[channel] ?? 0;
     }
   }
+  if (choice !== null) {
+    const now = [inAil, inElev, inRud, inThr];
+    for (let channel = 0; channel < 4; channel++) {
+      if (playerDir !== null && (playerDir[channel] ?? 0) !== 0) {
+        continue;
+      }
+      const level = choice[channel];
+      if (level >= 0) {
+        const nowLevel = levelOf(channel, now[channel]!);
+        activeDir[channel] = level > nowLevel ? 1
+          : level < nowLevel ? -1 : 0;
+      }
+    }
+  }
+  ctx.fillStyle = s.handFresh ? "#ff8c3a" : "#0c1a26";
+  ctx.beginPath();
+  ctx.arc(aert0 - 9, midY, 3.0, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (let i = 0; i < ACTIONS.length; i++) {
+    const action = ACTIONS[i]!;
+    const row = i < 4 ? 0 : 1;
+    const col = i % 4;
+    const bx = aert0 + col * (BOX_W + COL_GAP);
+    const by = gridTop + row * (BOX_H + ROW_GAP);
+    const active = activeDir[action.channel] === action.dir;
+    const playerActive = active && playerDir !== null
+      && (playerDir[action.channel] ?? 0) === action.dir;
+    const strength = active
+      ? (playerActive ? 1.0 : force[action.channel]!) : 0.0;
+    const colour = active
+      ? rgbMix([0x3d, 0x5a, 0x70], action.rgb, strength) : "#3d5a70";
+    ctx.lineWidth = active && strength > 0.05 ? 1.5 : 1;
+    ctx.strokeStyle = active
+      ? rgbMix([0x14, 0x28, 0x3a], action.rgb, strength) : "#14283a";
+    ctx.strokeRect(bx + 0.5, by + 0.5, BOX_W, BOX_H);
+    ctx.font = `bold ${Math.max(10, Math.round(BOX_H * 0.68))}px `
+      + "Rajdhani, 'SF Mono', monospace";
+    ctx.fillStyle = colour;
+    ctx.fillText(action.glyph, bx + BOX_W / 2, by + BOX_H / 2);
+  }
+  ctx.lineWidth = 1;
+  ctx.textBaseline = "alphabetic";
 
   // --- the engine: a horizontal RPM bar, INCREASING LEFTWARDS ---------------
+  const aertEnd = aert0 + gridW;
+  const rpmL = Math.max(W * 0.70, aertEnd + 18);  // shorter, clear of grid
   // Idle at the right edge, full at the left; green at idle, red at the
   // redline — the segment ramp runs right (idle) to left (full), lit
   // from the right edge as the revs rise.
@@ -1903,6 +2075,35 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView): vo
   const revs = Math.max(0.0, Math.min(1.0, rpm / maxRpm));
   const barH = Math.max(10.0, Math.min(22.0, H * 0.30));
   const barY = midY - barH / 2;
+  // warning lights above the throttle bar: climb, descend, spin left,
+  // stall, spin right — brightness follows the energy value
+  const GREEN = [53, 208, 127] as const;
+  const DESCEND_BLUE = [80, 160, 255] as const;
+  const RED = [255, 80, 57] as const;
+  const value = (v: number | undefined): number =>
+    Math.max(0, Math.min(1, v ?? 0));
+  const lights = [
+    { value: value(warnings?.climb), rgb: GREEN },
+    { value: value(warnings?.descend), rgb: DESCEND_BLUE },
+    { value: value(warnings?.spinLeft), rgb: AMBER },
+    { value: value(warnings?.stall), rgb: RED },
+    { value: value(warnings?.spinRight), rgb: AMBER },
+  ];
+  const lightGap = 4.0;
+  const lightW = Math.max(8.0, (rpmR - rpmL - 4 * lightGap) / 5);
+  const lightH = Math.max(6.0, Math.min(10.0, H * 0.07));
+  const lightY = Math.max(3.0, barY - lightH - 5.0);
+  for (let i = 0; i < lights.length; i++) {
+    const light = lights[i]!;
+    const lx = rpmL + i * (lightW + lightGap);
+    const strength = Math.max(0, Math.min(1, light.value));
+    ctx.fillStyle = "#0c1a26";
+    ctx.fillRect(lx, lightY, lightW, lightH);
+    ctx.fillStyle = rgbMix([0x14, 0x28, 0x3a], light.rgb, strength);
+    ctx.fillRect(lx + 1, lightY + 1, lightW - 2, lightH - 2);
+    ctx.strokeStyle = rgbMix([0x14, 0x28, 0x3a], light.rgb, strength);
+    ctx.strokeRect(lx + 0.5, lightY + 0.5, lightW - 1, lightH - 1);
+  }
   const SEGS = 14;
   const segW = (rpmR - rpmL) / SEGS;
   for (let i = 0; i < SEGS; i++) {

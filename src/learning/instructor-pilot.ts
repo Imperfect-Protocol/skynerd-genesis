@@ -69,6 +69,11 @@ export class InstructorPilot implements Pilot {
     return true;
   }
 
+  /** The instructor's eased lever positions (for the control trace). */
+  get commands(): Float64Array {
+    return Float64Array.from(this.hand.commands);
+  }
+
   /** The swarm's teaching observation: the stabilizer's own targets
    *  as lever levels (the error wave's source in free flight). Null
    *  in the classroom — the twin observes there. */

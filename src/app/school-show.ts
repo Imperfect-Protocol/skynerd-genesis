@@ -23,10 +23,12 @@ import { Scene, type SceneAircraft } from "./scene.js";
 import { hudDelta, readoutOf, type HudDelta } from "./hud-delta.js";
 import type { ControlMode } from "../learning/guardian.js";
 import { controlModeLabel } from "../learning/guardian.js";
-import { ControlTrace } from "./control-trace.js";
+import { ControlTrace, surfaceAoAsFromDiag } from "./control-trace.js";
 import { makeLessonPatternBrain } from "./takeoff-pattern-brain.js";
 import { AstraMonitor } from "./astra-monitor.js";
 import { DEFAULT_PROFILE } from "../brain/config/profile.js";
+import { getUnifiedNetwork } from "./weights-store.js";
+import { PlayRecorder } from "./play-recorder.js";
 
 const TRAIL_CAP = 1200;
 
@@ -38,6 +40,7 @@ export const LESSON_PHRASES: Record<string, string> = {
   descend_to_1000: "descend to 1000 ft",
   turn_left_180: "turn left",
   turn_right_180: "turn right",
+  head_to: "head to the target heading",
   climbing_turn_left_180: "climbing turn left",
   climbing_turn_right_180: "climbing turn right",
   descending_turn_left_180: "descending turn left",
@@ -65,6 +68,7 @@ export const GOAL_PHRASES: Record<string, string> = {
   descend_to_1000: "descend to 1000 ft",
   turn_left_180: "turn left 180\u00b0",
   turn_right_180: "turn right 180\u00b0",
+  head_to: "capture and hold an absolute heading",
   climbing_turn_left_180: "turn left 180\u00b0 while climbing",
   climbing_turn_right_180: "turn right 180\u00b0 while climbing",
   descending_turn_left_180: "turn left 180\u00b0 while descending",
@@ -117,6 +121,42 @@ export interface SchoolMoment {
   instructorAtControls: boolean;
 }
 
+/** Attempt cap for player-only flights (no demonstration pass to time against). */
+const PLAYER_ONLY_CAP_S = 600.0;
+
+/** One 100 Hz telemetry row for a play session (pure observation). */
+function playSample(flight: SoloFlight, lesson: string,
+                    surfaceAoA: Readonly<Record<string, number>>) {
+  const aircraft = flight.aircraft;
+  const body = aircraft.body;
+  const diag = body.lastDiag;
+  const hand = flight.handInputs;
+  const stall: Record<string, number> = {};
+  for (const surface of diag?.surfaces ?? []) {
+    stall[surface.name] = surface.stalled ? 1 : 0;
+  }
+  return {
+    t: flight.seconds,
+    lesson,
+    element: flight.chosenElement.name,
+    cmd: Array.from(aircraft.handCommands),
+    pos: Array.from(aircraft.surfacePositions),
+    p: [body.position.x, body.position.y, body.position.z],
+    v: [body.velocity.x, body.velocity.y, body.velocity.z],
+    att: [aircraft.pitch, body.bank, aircraft.heading],
+    rates: [body.rateP, body.rateQ, body.rateR],
+    asi: aircraft.asi,
+    alpha: diag?.alpha ?? 0.0,
+    beta: diag?.beta ?? 0.0,
+    alt: aircraft.altitude,
+    aoa: surfaceAoA,
+    stall,
+    dirs: hand.playerDirections === undefined ? null
+      : Array.from(hand.playerDirections ?? []),
+    trim: hand.trim ?? null,
+  };
+}
+
 /**
  * The flight school show: ONE aircraft, one controls dropdown choice.
  */
@@ -147,7 +187,7 @@ export class FlightSchoolShow {
    *  carried across attempts. The classroom's default is SOLO: AI —
    *  the student flies alone while the instructor's ideal path stays
    *  invisible beside it for grading and the delta. */
-  controlsMode: ControlMode = "ai";
+  controlsMode: ControlMode = "both-player";
 
   /** THE CLASSROOM'S STUDENT — the ONE encapsulated tensor brain, its
    *  memory transplanted from the boot graduate and carried attempt to
@@ -157,7 +197,10 @@ export class FlightSchoolShow {
    *  kept for re-seating a restarted classroom. */
   readonly policy: ServoPolicy;
 
-  constructor(readonly school: FlightSchool, brain: ServoPolicy) {
+  constructor(readonly school: FlightSchool, brain: ServoPolicy,
+              private readonly aiEnabled: boolean = true,
+              readonly recorder: PlayRecorder | null = null) {
+
     this.lessonNames = [...school.lessons.keys()];
     this.lesson = school.lessons.values().next().value!;
     this.policy = brain;
@@ -174,7 +217,8 @@ export class FlightSchoolShow {
   }
 
   static withFreshPolicy(): FlightSchoolShow {
-    const school = new FlightSchool(new FlightInstruments(TRIM_SPEED));
+    const school = new FlightSchool(new FlightInstruments(TRIM_SPEED),
+      undefined, { gustSeed: getUnifiedNetwork()?.trainingSeed ?? 0 });
     return new FlightSchoolShow(school, new ServoPolicy());
   }
 
@@ -185,14 +229,19 @@ export class FlightSchoolShow {
   private startFlight(): void {
     this.controlTrace.clear();
     const twin = new InstructorTwin(this.lesson);
-    let patternBrain = this.patternBrains.get(this.lesson.name);
-    if (patternBrain === undefined) {
-      patternBrain = makeLessonPatternBrain(this.lesson.name, this.lesson, true);
-      this.patternBrains.set(this.lesson.name, patternBrain);
+    let patternBrain: ReturnType<typeof makeLessonPatternBrain> | undefined;
+    if (this.aiEnabled) {
+      patternBrain = this.patternBrains.get(this.lesson.name);
+      if (patternBrain === undefined) {
+        patternBrain = makeLessonPatternBrain(this.lesson.name, this.lesson, true);
+        this.patternBrains.set(this.lesson.name, patternBrain);
+      }
     }
     this.flight = new SoloFlight(this.school, this.lesson, this.student,
                                  this.rng, this.demoEpoch++,
-                                 this.controlsMode, twin, patternBrain ?? undefined);
+                                 this.controlsMode, twin, patternBrain ?? undefined,
+                                 this.aiEnabled ? undefined : PLAYER_ONLY_CAP_S,
+                                 this.aiEnabled);
     this.entry = this.scene.replace(this.entry, {
       label: "Aircraft",
       aircraft: this.flight.aircraft,
@@ -286,12 +335,15 @@ export class FlightSchoolShow {
     title: string; goal: string;
     elements: readonly string[]; goals: readonly string[];
   } {
-    const spec = this.school.goalSpec(this.lesson);
+    const goals = this.aiEnabled
+      ? this.school.goalSpec(this.lesson).goals.map((goal) => goal.label)
+      : this.lesson.phases.flatMap((phase) =>
+          phase.goals?.map((goal) => goal.label) ?? []);
     return {
       title: LESSON_PHRASES[this.lesson.name] ?? this.lesson.name,
       goal: GOAL_PHRASES[this.lesson.name] ?? this.lesson.name,
       elements: this.lesson.phases.map((phase) => phase.name),
-      goals: spec.goals.map((goal) => goal.label),
+      goals,
     };
   }
 
@@ -310,8 +362,12 @@ export class FlightSchoolShow {
     const element = this.flight !== null
       ? this.flight.chosenElement.name : "";
     const elementText = element === "" ? "" : ` \u2014 element: ${element}`;
-    const whoText = instructorHolds
-      ? "the instructor has the controls" : "the AI has the controls";
+    const whoText = mode === "player"
+      ? "the player has the controls"
+      : mode === "both-player"
+        ? "the AI and player have the controls"
+        : instructorHolds
+          ? "the instructor has the controls" : "the AI has the controls";
     let narration: string;
     if (finished) {
       const by = this.lastScoreByInstructor ? " (the instructor's hands)" : "";
@@ -355,10 +411,14 @@ export class FlightSchoolShow {
       const alive = flight.step();
       // One vertex per 10 ms simulation tick, for BOTH hands — even on
       // the attempt's final tick, so the chart ends where the flight did.
-      const outputs = this.tensorMonitor.sampleSeries(flight.aircraft,
-        flight.tick, this.lesson.name, flight.cursor.index);
+      const outputs = this.aiEnabled
+        ? this.tensorMonitor.sampleSeries(flight.aircraft,
+            flight.tick, this.lesson.name, flight.cursor.index)
+        : {};
+      const surfaceAoA = surfaceAoAsFromDiag(flight.aircraft.body.lastDiag);
       this.controlTrace.sample(flight.tick, flight.instructorControls,
-        flight.aiControls, outputs);
+        flight.aiControls, outputs, surfaceAoA);
+      this.recorder?.sample(playSample(flight, this.lesson.name, surfaceAoA));
       if (!alive) {
         this.entry.flying = false;
         this.entry.dead = this.school.grounded(flight.aircraft.body);
@@ -429,9 +489,13 @@ export class FlightSchoolShow {
       const report = this.goalReports.get(name);
       const score = this.scores.get(name) ?? null;
       const attempts = this.attempts.get(name) ?? 0;
-      const goals = (report ?? this.school.goalSpec(lesson).goals.map((goal) => ({
-        label: goal.label, fraction: -1.0,
-      }))).map((goal) =>
+      const goals = (report ?? (this.aiEnabled
+        ? this.school.goalSpec(lesson).goals.map((goal) => ({
+            label: goal.label, fraction: -1.0,
+          }))
+        : lesson.phases.flatMap((phase) =>
+            phase.goals?.map((goal) => ({ label: goal.label, fraction: -1.0 }))
+            ?? []))).map((goal) =>
         goal.fraction < 0.0
           ? `\u2013 ${goal.label}`
           : `${goal.fraction >= 1.0 ? "\u2713" : goal.fraction >= 0.5 ? "\u00b1" : "\u2717"} ${goal.label}`)

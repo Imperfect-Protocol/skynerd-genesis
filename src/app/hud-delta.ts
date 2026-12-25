@@ -26,7 +26,8 @@ const FPM_PER_MPS = FT_PER_M * 60.0;
 const DEG = 180.0 / Math.PI;
 
 /** The eight winds, clockwise from north. */
-const WINDS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
+// Right-handed FLU heading is CCW from +X (north) toward +Y (left/west).
+const WINDS = ["N", "NW", "W", "SW", "S", "SE", "E", "NE"] as const;
 
 /** One aircraft's six numbers, in the aircraft's own units. */
 export interface FlightReadout {
@@ -36,7 +37,7 @@ export interface FlightReadout {
   readonly altitude: number;
   /** Vertical speed, m/s (positive up). */
   readonly vsi: number;
-  /** Heading, rad from north, turning right positive. */
+  /** Heading, rad CCW from north (+X) toward +Y (left) in FLU. */
   readonly heading: number;
   /** Deck pitch, rad positive nose up. */
   readonly pitch: number;

@@ -1,103 +1,252 @@
 /**
- * THE GEAR: the wheels' contact laws, one focused type owning the
- * three forces a tricycle gear exerts on the airframe near the ground.
+ * C172 tricycle-gear contact model.
  *
- * The DATUM: the body's origin rides 5 ft above the terrain when the
- * wheels rest on it (the gear's own height — the school's runway
- * law: standing on the 95 ft plateau the instruments read 100 ft).
- * `agl` passed in is the datum's height above the terrain, measured
- * BEFORE the physics tick; the wheels' height after the tick is
- * derived exactly (the integrator advances position by the NEW
- * velocity, so the two agree to the tick).
+ * Contact is force-based: each wheel has a spring/damper normal reaction and
+ * anisotropic tyre forces. Forces are returned at their actual contact-patch
+ * lever arms in body coordinates and are integrated with the aerodynamic
+ * point forces by RigidBody.step(). There is no airborne glue, deck-pitch gate,
+ * velocity reset, position snap, or direct angular-rate correction.
  *
- * The three laws (all pitch-gated on the deck pitch, nose-up positive,
- * active only while the deck sits within ±15° of the ground plane):
- * 1. SUPPORT — wheels at or below resting height, within ±0.5 ft of
- *    it, arriving no faster than the oleo's limit: the gear carries
- *    its load — +1g upward cancelling gravity — the strut holds rest
- *    height and absorbs the sink rate. A harder arrival collapses the
- *    gear and the crash proceeds. Rising is free: the strut never
- *    pulls the aircraft down, so the wing lifts it off unimpeded.
- * 2. LEVELING — deck nose-low at contact: the ground acts as a lever,
- *    torqueing the nose toward level. Proportional to the lever
- *    force (zero at level, full at -15°), easing into level so the
- *    accumulated rate never carries the deck past it.
- * 3. GLUE — deck nose-up within the first 50 ft of the ground: a
- *    downforce toward the ground, relatively strong at the runway
- *    and relaxing completely by 50 ft — the rotation cannot balloon
- *    off the deck.
+ * Geometry conventions: body FLU (X forward, Y left, Z up); world Z is up.
+ * The datum-height convention preserves the existing simulator convention
+ * that the body origin is 5 ft above a level runway at the nominal static pose.
+ *
+ * IMPORTANT: wheelbase and main-wheel track defaults use published C172S
+ * dimensions. The CG's position between nose and main gear, tyre rolling radii,
+ * and suspension compliance remain explicit simulation assumptions/configuration
+ * because the POH dimensional drawing does not provide those hardpoint stations.
  */
 import { Vec3 } from "../core/vec.js";
-import type { RigidBody } from "./rigid-body.js";
+import type { PointForce } from "./physics-model.js";
 
 const FT = 0.3048;
-const DEG = Math.PI / 180.0;
-const GRAVITY = 9.81;
+const IN = 0.0254;
+const G = 9.80665;
+const WORLD_UP = new Vec3(0, 0, 1);
 
-/** The gear's height: the datum rides this far above the terrain when
- *  the wheels rest on it (5 ft — the runway law's instrument offset). */
-export const GEAR_M = 5.0 * FT;
-/** The wheels' contact band, around resting height. */
-export const GEAR_BAND_M = 0.5 * FT;
-/** The deck's tangent band: within ±15° the deck sits on its wheels. */
-export const GEAR_PITCH = 15.0 * DEG;
-/** The oleo's sink limit: a firmer arrival collapses the gear. */
-export const GEAR_SINK_MAX_MPS = 3.0;
-/** The glue's reach: gone by 50 ft above the resting height. */
-export const GEAR_GLUE_AGL_M = 50.0 * FT;
-/** The glue's strength at the runway, in g. */
-export const GEAR_GLUE_G = 0.25;
-/** The leveling's ease into level: the rate target's time constant. */
-export const GEAR_LEVEL_EASE_S = 0.9;
-/** How fast the deck rate chases the level-off target. */
-export const GEAR_LEVEL_RESPONSE = 6.0;
+export const GEAR_DATUM_HEIGHT_M = 5.0 * FT;
 
-/** The wheels: applied after each physics tick, wherever an aircraft
- *  flies near the terrain. Stateless — every law is a pure function
- *  of the body's state and its height above the ground. */
+export interface GearWheelConfig {
+  readonly name: "gear_nose" | "gear_main_left" | "gear_main_right";
+  /** Wheel-centre hardpoint relative to CG, in body FLU axes. */
+  readonly positionBody: Vec3;
+  readonly radius: number;
+  /** Static spring deflection at the reference level-ground loading pose. */
+  readonly staticCompression: number;
+  /** Vertical spring stiffness, N/m. */
+  readonly springRate: number;
+  /** Suspension damping, N s/m. */
+  readonly damping: number;
+  /** Share of aircraft weight supported by this wheel in the reference pose. */
+  readonly staticLoadFraction: number;
+}
+
+export interface GearContactConfig {
+  readonly mass: number;
+  /** Published C172S wheelbase (65 in); configurable for another 172 variant. */
+  readonly wheelbase: number;
+  /** Main-wheel track (8 ft 4.5 in for the cited C172S dimensional drawing). */
+  readonly mainTrack: number;
+  /** Fraction of static weight carried by nose wheel in the reference pose. */
+  readonly noseLoadFraction: number;
+  /** Optional direct CG-relative wheel stations; override inferred defaults. */
+  readonly noseX?: number;
+  readonly mainX?: number;
+  readonly datumHeight: number;
+  readonly mainRadius: number;
+  readonly noseRadius: number;
+  readonly mainStaticCompression: number;
+  readonly noseStaticCompression: number;
+  readonly dampingRatio: number;
+  readonly rollingResistance: number;
+  readonly lateralFrictionCoefficient: number;
+  readonly lateralCorneringStiffness: number;
+}
+
+/**
+ * Default C172S geometry. Published dimensions: 65 in wheelbase and 8 ft
+ * 4.5 in main track. `noseLoadFraction` is an explicit 25% nominal loading
+ * assumption used only to locate the CG between the contact lines; it must be
+ * adjusted for the simulator's chosen loading/CG. Tyre radii and 35 mm static
+ * spring deflections are approximate model parameters, not certified values.
+ */
+export const DEFAULT_GEAR_CONTACT_CONFIG: GearContactConfig = {
+  mass: 1157.0,
+  wheelbase: 65.0 * IN,
+  mainTrack: (8.0 * 12.0 + 4.5) * IN,
+  noseLoadFraction: 0.25,
+  datumHeight: GEAR_DATUM_HEIGHT_M,
+  mainRadius: 0.235,
+  noseRadius: 0.205,
+  mainStaticCompression: 0.035,
+  noseStaticCompression: 0.035,
+  dampingRatio: 0.80,
+  rollingResistance: 0.020,
+  lateralFrictionCoefficient: 0.70,
+  lateralCorneringStiffness: 8000.0,
+};
+
+export interface WheelContactDiag {
+  readonly name: string;
+  readonly compression: number;
+  readonly normalForce: number;
+  readonly longitudinalForce: number;
+  readonly lateralForce: number;
+  readonly pointVelocityWorld: Vec3;
+}
+
+export interface GearContactResult {
+  readonly pointForces: readonly PointForce[];
+  readonly wheels: readonly WheelContactDiag[];
+}
+
+function safeNormalize(v: Vec3, fallback: Vec3): Vec3 {
+  const length = v.length();
+  return length > 1e-9 ? v.scale(1.0 / length) : fallback;
+}
+
+function makeWheel(
+  config: GearContactConfig,
+  name: GearWheelConfig["name"],
+  x: number,
+  y: number,
+  radius: number,
+  staticCompression: number,
+  loadFraction: number,
+): GearWheelConfig {
+  const wheelLoad = config.mass * G * loadFraction;
+  const springRate = wheelLoad / staticCompression;
+  const effectiveMass = config.mass * loadFraction;
+  const damping = 2.0 * config.dampingRatio * Math.sqrt(springRate * effectiveMass);
+  // At the nominal datum height, the tyre is compressed by staticCompression.
+  const z = -config.datumHeight + radius - staticCompression;
+  return {
+    name,
+    positionBody: new Vec3(x, y, z),
+    radius,
+    staticCompression,
+    springRate,
+    damping,
+    staticLoadFraction: loadFraction,
+  };
+}
+
 export class GearContact {
-  /** One tick of the wheels' forces on `body`, whose datum sits `agl`
-   *  metres above the terrain (measured before the tick). */
-  apply(body: RigidBody, agl: number, dt: number): void {
-    const deck = body.deckPitch;
-    if (deck < -GEAR_PITCH || deck > GEAR_PITCH) {
-      return;                       // outside the tangent band: no gear law
+  readonly config: GearContactConfig;
+  readonly wheels: readonly GearWheelConfig[];
+
+  constructor(config: GearContactConfig = DEFAULT_GEAR_CONTACT_CONFIG) {
+    if (!(config.mass > 0) || !(config.mainTrack > 0) || !(config.wheelbase > 0)
+        || !(config.mainRadius > 0) || !(config.noseRadius > 0)
+        || !(config.mainStaticCompression > 0) || !(config.noseStaticCompression > 0)
+        || !(config.dampingRatio >= 0)) {
+      throw new RangeError("Gear mass, dimensions, static compressions and damping ratio are invalid.");
     }
-    // THE WHEELS' HEIGHT above the ground: 0 at rest. `agl` predates
-    // the tick; the tick moved the datum by velocity·dt, so the
-    // after-tick height is exact — and restZ (the datum's resting
-    // height) is invariant under the same shift.
-    const wheel = agl - GEAR_M;
-    const wheelNow = wheel + body.velocity.z * dt;
-    const restZ = body.position.z - wheelNow;
-    const inBand = Math.abs(wheelNow) <= GEAR_BAND_M;
-    // 1. SUPPORT: wheels at or below rest, within the band, inside
-    //    the oleo's limit — the strut carries the load at rest height
-    if (inBand && wheelNow <= 0.0 && body.velocity.z >= -GEAR_SINK_MAX_MPS) {
-      let vz = body.velocity.z + GRAVITY * dt;   // the +1g, cancelling gravity
-      if (vz < 0.0) {
-        vz = 0.0;                  // the oleo absorbs the sink rate
-      }
-      body.velocity = new Vec3(body.velocity.x, body.velocity.y, vz);
-      body.position = new Vec3(body.position.x, body.position.y, restZ);
+    if (!(config.wheelbase > 0) || !(config.noseLoadFraction > 0 && config.noseLoadFraction < 1)) {
+      throw new RangeError("Gear wheelbase must be positive and noseLoadFraction must be in (0, 1).");
     }
-    // 2. LEVELING: nose-low deck at contact — the lever rights the
-    //    nose, proportional to the nose-down depth (zero at level,
-    //    full at -15°), easing into level with no overshoot
-    if (inBand && wheelNow <= 0.0 && deck < 0.0) {
-      const targetRate = deck / GEAR_LEVEL_EASE_S;   // nose-up, ∝ depth
-      const blend = Math.min(1.0, GEAR_LEVEL_RESPONSE * dt);
-      body.rateQ += (targetRate - body.rateQ) * blend;
+    const noseX = config.noseX ?? config.wheelbase * (1.0 - config.noseLoadFraction);
+    const mainX = config.mainX ?? -config.wheelbase * config.noseLoadFraction;
+    if (!(noseX > 0) || !(mainX < 0)) {
+      throw new RangeError("Gear hardpoints must bracket the CG: noseX > 0 and mainX < 0.");
     }
-    // 3. GLUE: nose-up deck within the first 50 ft — a downforce
-    //    toward the ground, strong at the runway, gone by 50 ft
-    if (deck > 0.0) {
-      const fade = Math.max(0.0, 1.0 - Math.max(0.0, wheelNow) / GEAR_GLUE_AGL_M);
-      if (fade > 0.0) {
-        const vz = body.velocity.z - GRAVITY * GEAR_GLUE_G
-          * (deck / GEAR_PITCH) * fade * dt;
-        body.velocity = new Vec3(body.velocity.x, body.velocity.y, vz);
-      }
+    this.config = { ...config, noseX, mainX };
+
+    // Solve static vertical load sharing from force and pitch-moment balance.
+    const noseFraction = -mainX / (noseX - mainX);
+    const mainFraction = (1.0 - noseFraction) * 0.5;
+    if (!(noseFraction > 0 && noseFraction < 1)) {
+      throw new RangeError("Nose/main gear geometry does not bracket the CG.");
     }
+    this.wheels = [
+      makeWheel(config, "gear_nose", noseX, 0,
+        config.noseRadius, config.noseStaticCompression, noseFraction),
+      makeWheel(config, "gear_main_left", mainX, config.mainTrack * 0.5,
+        config.mainRadius, config.mainStaticCompression, mainFraction),
+      makeWheel(config, "gear_main_right", mainX, -config.mainTrack * 0.5,
+        config.mainRadius, config.mainStaticCompression, mainFraction),
+    ];
+  }
+
+  /**
+   * Evaluate wheel forces for a horizontal runway whose height is inferred
+   * from datum AGL. `agl` is the body's origin height above the runway plane.
+   * Returned forces are body-axis point loads ready for the momentum integrator.
+   */
+  evaluate(
+    positionWorld: Vec3,
+    velocityWorld: Vec3,
+    forward: Vec3,
+    left: Vec3,
+    up: Vec3,
+    ratesBody: readonly [number, number, number],
+    agl: number,
+  ): GearContactResult {
+    if (!Number.isFinite(agl)) return { pointForces: [], wheels: [] };
+    const groundZ = positionWorld.z - agl;
+    const omegaWorld = forward.scale(ratesBody[0])
+      .add(left.scale(ratesBody[1])).add(up.scale(ratesBody[2]));
+    const groundForward = safeNormalize(
+      forward.sub(WORLD_UP.scale(forward.dot(WORLD_UP))),
+      new Vec3(1, 0, 0),
+    );
+    const groundLeft = safeNormalize(WORLD_UP.cross(groundForward), new Vec3(0, 1, 0));
+
+    const pointForces: PointForce[] = [];
+    const diagnostics: WheelContactDiag[] = [];
+
+    for (const wheel of this.wheels) {
+      const hardpointWorld = forward.scale(wheel.positionBody.x)
+        .add(left.scale(wheel.positionBody.y))
+        .add(up.scale(wheel.positionBody.z));
+      const wheelCenterWorld = positionWorld.add(hardpointWorld);
+      const compression = Math.max(0.0,
+        wheel.radius - (wheelCenterWorld.z - groundZ));
+      if (compression <= 0.0) continue;
+
+      // The physical force acts at the tyre/ground contact patch, not at CG.
+      const contactOffsetWorld = hardpointWorld.sub(WORLD_UP.scale(wheel.radius));
+      const pointVelocityWorld = velocityWorld.add(omegaWorld.cross(contactOffsetWorld));
+      const normalVelocity = pointVelocityWorld.dot(WORLD_UP);
+      const normalForce = Math.max(0.0,
+        wheel.springRate * compression - wheel.damping * normalVelocity);
+      if (normalForce <= 0.0) continue;
+
+      const longitudinalSpeed = pointVelocityWorld.dot(groundForward);
+      const lateralSpeed = pointVelocityWorld.dot(groundLeft);
+      const longitudinalForce = -this.config.rollingResistance * normalForce
+        * Math.tanh(longitudinalSpeed / 0.35);
+      const lateralForce = -Math.sign(lateralSpeed) * Math.min(
+        this.config.lateralCorneringStiffness * Math.abs(lateralSpeed),
+        this.config.lateralFrictionCoefficient * normalForce,
+      );
+      const forceWorld = WORLD_UP.scale(normalForce)
+        .add(groundForward.scale(longitudinalForce))
+        .add(groundLeft.scale(lateralForce));
+
+      // Convert contact-patch lever arm and force into the same body frame used
+      // by aerodynamic point forces and the rigid-body momentum integrator.
+      const positionBody = new Vec3(
+        contactOffsetWorld.dot(forward),
+        contactOffsetWorld.dot(left),
+        contactOffsetWorld.dot(up),
+      );
+      const forceBody = new Vec3(
+        forceWorld.dot(forward),
+        forceWorld.dot(left),
+        forceWorld.dot(up),
+      );
+      pointForces.push({ name: wheel.name, positionBody, forceBody });
+      diagnostics.push({
+        name: wheel.name,
+        compression,
+        normalForce,
+        longitudinalForce,
+        lateralForce,
+        pointVelocityWorld,
+      });
+    }
+
+    return { pointForces, wheels: diagnostics };
   }
 }

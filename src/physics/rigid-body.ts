@@ -1,100 +1,177 @@
 /**
- * 6-DOF rigid body flight at a fixed tick.
- * Ported 1:1 from `skynerd/physics/rigid_body.py` (Genesis Milestone 3).
- *
- * State: position, velocity (world frame, +Z up), attitude (quaternion,
- * body X forward / Y right / Z up), and body angular rates (p, q, r).
- *
- * Integration at each fixed dt:
- * 1. Aero + propulsion force from velocity, attitude, surfaces, tables.
- * 2. Velocity += (force / mass + gravity) * dt; position += velocity * dt.
- * 3. Control/stability moment; angular rates get damping integrated
- *    IMPLICITLY (unconditionally stable at any dt), control explicitly.
- * 4. Attitude advances by body rates and renormalizes.
- *
- * Determinism: same state + same inputs + same dt => identical trajectory.
- * No randomness lives here; chaos enters the architecture at the tensor
- * pipeline, not in the physics.
+ * Six-degree-of-freedom rigid body with aerodynamic and wheel-contact loads.
+ * All external loads enter through body-frame point forces; their moments are
+ * produced by the real lever arms in physics-model.ts. Wheel contact is part
+ * of the same integration step, not a post-step velocity/position correction.
  */
 import { Vec3 } from "../core/vec.js";
 import { Quaternion } from "../core/quaternion.js";
 import {
-  AeroDiag, AeroTables, GRAVITY, RHO_SEA_LEVEL, aeroForce,
-  controlStabilityMoment, dampingSlopePerAxis,
+  AeroDiag, AeroTables, GRAVITY, RHO_SEA_LEVEL, evaluateAero,
 } from "./aero.js";
 import { SurfacesState } from "./surfaces.js";
+import { GustField, STILL_AIR, type GustSample } from "./gusts.js";
+import {
+  DEFAULT_DISTRIBUTED_POINTS_CONFIG,
+  integratePhysicsModel,
+  type DistributedPointsConfig,
+  type PhysicsModelId,
+} from "./physics-model.js";
+import {
+  GearContact,
+  DEFAULT_GEAR_CONTACT_CONFIG,
+  type GearContactConfig,
+  type WheelContactDiag,
+} from "./gear.js";
 
 export class RigidBody {
   position: Vec3;
   velocity: Vec3;
   attitude: Quaternion;
-  rateP = 0.0;   // roll rate, rad/s, about body +X
-  rateQ = 0.0;   // pitch rate, rad/s, about body +Y
-  rateR = 0.0;   // yaw rate, rad/s, about body +Z
-  /** Seconds spent below stall speed (episode bookkeeping, like Python's dynamic attribute). */
+  rateP = 0.0;
+  rateQ = 0.0;
+  rateR = 0.0;
+  /** Body-frame angular momentum, kg m²/s. */
+  angularMomentum = Vec3.zero();
   slowSeconds = 0.0;
   readonly tables: AeroTables;
+  readonly gusts: GustField | null;
+  lastDiag: AeroDiag | null = null;
+  lastGearDiag: readonly WheelContactDiag[] = [];
+  simulationTime = 0.0;
+  physicsModel: PhysicsModelId = "rigid-sum";
+  distributedPointsConfig: DistributedPointsConfig = DEFAULT_DISTRIBUTED_POINTS_CONFIG;
+  readonly gearContact: GearContact;
 
-  constructor(position: Vec3, velocity: Vec3, yaw = 0.0, pitch = 0.0, roll = 0.0,
-              tables: AeroTables | null = null) {
+  constructor(
+    position: Vec3,
+    velocity: Vec3,
+    yaw = 0.0,
+    pitch = 0.0,
+    roll = 0.0,
+    tables: AeroTables | null = null,
+    gusts: GustField | null = null,
+    physicsModel: PhysicsModelId = "rigid-sum",
+    gearConfig: GearContactConfig = DEFAULT_GEAR_CONTACT_CONFIG,
+  ) {
     this.position = position;
     this.velocity = velocity;
     this.attitude = Quaternion.fromEuler(yaw, pitch, roll);
     this.tables = tables ?? new AeroTables();
+    this.gusts = gusts;
+    this.physicsModel = physicsModel;
+    this.gearContact = new GearContact({ ...gearConfig, mass: this.tables.mass });
   }
 
   get bodyAxes(): [Vec3, Vec3, Vec3] {
     return this.attitude.bodyAxes();
   }
 
-  /** Deck pitch (rad, positive nose up): independent of bank. */
   get deckPitch(): number {
     const [forward] = this.bodyAxes;
     return Math.asin(Math.max(-1.0, Math.min(1.0, forward.z)));
   }
 
-  /**
-   * Bank (rad, positive = right wing down), independent of pitch: the
-   * atan2 form stays true while the deck pitch moves, where asin(right.z)
-   * would read a pitch change as a bank change.
-   */
   get bank(): number {
-    const [, right, up] = this.bodyAxes;
-    return -Math.atan2(right.z, up.z);
+    const [, left, up] = this.bodyAxes;
+    return Math.atan2(left.z, up.z);
   }
 
-  /** Advance one fixed physics tick. Returns aero diagnostics. */
-  step(servos: SurfacesState, dt: number,
-       gravity: Vec3 = GRAVITY, rho: number = RHO_SEA_LEVEL,
-       agl: number = Number.POSITIVE_INFINITY): AeroDiag {
-    if (dt <= 0.0) {
-      throw new Error("dt must be positive");
+  gustSample(): GustSample {
+    return this.gusts === null ? STILL_AIR : this.gusts.sample(this.simulationTime);
+  }
+
+  airVelocity(): Vec3 {
+    return this.velocity.sub(this.gustSample().wind);
+  }
+
+  airAirspeed(): number {
+    return this.airVelocity().length();
+  }
+
+  /**
+   * Advance one fixed tick. `agl` is the CG/body-datum height above the
+   * horizontal ground plane. Pass Infinity when no ground plane is present.
+   * Aerodynamic and gear forces are integrated together in one momentum solve.
+   */
+  step(
+    servos: SurfacesState,
+    dt: number,
+    gravity: Vec3 = GRAVITY,
+    rho: number = RHO_SEA_LEVEL,
+    agl: number = Number.POSITIVE_INFINITY,
+  ): AeroDiag {
+    if (!(dt > 0.0) || !Number.isFinite(dt)) {
+      throw new Error("dt must be finite and positive");
     }
+
     const tables = this.tables;
-    const [forward, right, up] = this.bodyAxes;
+    const [forward, left, up] = this.bodyAxes;
+    const rates: [number, number, number] = [this.rateP, this.rateQ, this.rateR];
+    const aero = evaluateAero(
+      this.velocity, forward, left, up, servos, tables, rho, agl,
+      rates, this.gusts, this.position, this.simulationTime,
+    );
+    this.lastDiag = aero.diag;
 
-    const { force, diag } = aeroForce(this.velocity, forward, right, up,
-                                      servos, tables, rho, agl);
-    this.velocity = this.velocity.add(
-      force.scale(1.0 / tables.mass).add(gravity).scale(dt));
-    this.position = this.position.add(this.velocity.scale(dt));
+    const gear = this.gearContact.evaluate(
+      this.position, this.velocity, forward, left, up, rates, agl,
+    );
+    this.lastGearDiag = gear.wheels;
+    const pointForces = [...aero.pointForces, ...gear.pointForces];
 
-    const [alpha, beta, qDyn] = [diag.alpha, diag.beta, diag.qDyn];
-    const moment = controlStabilityMoment(alpha, beta, servos, tables, qDyn);
-    // Ground effect also pushes the nose down near the ground (the glue
-    // tilts it); it eases off with height and is zero aloft.
-    const geMoment = qDyn * tables.wingArea * tables.chord
-      * tables.groundEffectPitch * diag.groundEffect;
-    const momentWithGlue = moment.add(new Vec3(0.0, geMoment, 0.0));
-    const [kx, ky, kz] = dampingSlopePerAxis(qDyn, diag.airspeed, tables, rho);
-    // Implicit damping: rate_new = (rate + explicit_rate_delta) / (1 + k*dt).
-    const [ix, iy, iz] = [tables.inertiaX, tables.inertiaY, tables.inertiaZ];
-    this.rateP = (this.rateP + (momentWithGlue.x / ix) * dt) / (1.0 + kx * dt);
-    this.rateQ = (this.rateQ + (momentWithGlue.y / iy) * dt) / (1.0 + ky * dt);
-    this.rateR = (this.rateR + (momentWithGlue.z / iz) * dt) / (1.0 + kz * dt);
+    // Physics integrators operate in body coordinates. The full inertia tensor
+    // (including products of inertia) is used by both available integration
+    // paths. Gravity acts through CG and therefore has no lever-arm moment.
+    const velocityBody = new Vec3(
+      this.velocity.dot(forward),
+      this.velocity.dot(left),
+      this.velocity.dot(up),
+    );
+    const gravityBody = new Vec3(
+      gravity.dot(forward),
+      gravity.dot(left),
+      gravity.dot(up),
+    );
+    const integrated = integratePhysicsModel(
+      this.physicsModel,
+      {
+        mass: tables.mass,
+        inertia: [tables.inertiaX, tables.inertiaY, tables.inertiaZ],
+        inertiaProducts: tables.inertiaProducts,
+        velocity: velocityBody,
+        angularMomentum: this.angularMomentum,
+        rateP: this.rateP,
+        rateQ: this.rateQ,
+        rateR: this.rateR,
+      },
+      pointForces,
+      gravityBody,
+      dt,
+      this.distributedPointsConfig,
+    );
 
+    // Re-express the just-integrated body-axis velocity in the inertial frame.
+    // The attitude must advance FIRST and the conversion must use the NEW
+    // axes: the Euler equation already removed the frame-rotation term
+    // (dv/dt = F/m − ω×v), and cancelling it requires rotating the basis by
+    // the same ω·dt. Converting with the start-of-step axes leaves a spurious
+    // −ω×v·dt in the world velocity, which drags the flight path opposite to
+    // every body rotation (nose up ⇒ flight path forced down) and inflates
+    // alpha by ~2x the accumulated rotation.
+    this.angularMomentum = integrated.angularMomentum;
+    this.rateP = integrated.rateP;
+    this.rateQ = integrated.rateQ;
+    this.rateR = integrated.rateR;
     this.attitude = this.attitude.integrateBodyRates(
-      this.rateP, this.rateQ, this.rateR, dt);
-    return diag;
+      this.rateP, this.rateQ, this.rateR, dt,
+    );
+    const [forwardNew, leftNew, upNew] = this.bodyAxes;
+    this.velocity = forwardNew.scale(integrated.velocity.x)
+      .add(leftNew.scale(integrated.velocity.y))
+      .add(upNew.scale(integrated.velocity.z));
+    this.position = this.position.add(this.velocity.scale(dt));
+    this.simulationTime += dt;
+    return aero.diag;
   }
 }

@@ -2,17 +2,17 @@
  * THE STUDENT'S BRAIN — eight tensors connected by synapses into a
  * pulsating dynamic system, the servo policy being the assembly.
  *
- *   LocationTensor   alt x hsi | prev x element x skill
+ *   NavigationTensor   alt x hsi | prev x element x skill
  *                     -> the LOCATION CLASS (192: 8 alt bands x 24
  *                        heading bands — "cruising at 3000 ft, heading
  *                        west"; action-independent: where the plane is)
- *   EnergyTensor     alt x asi x vsi x pitch x rpm | prev x element
+ *   InteroceptiveTensor     alt x asi x vsi x pitch x rpm | prev x element
  *                     x skill -> the ENERGY CLASS (16 named classes:
  *                        "incipient stall", "developed stall",
  *                        "gaining speed and losing altitude", "climbing",
  *                        "high angle of attack not enough speed"… — for
  *                        the recovery / target-altitude decisions)
- *   FlightTensor     vsi x asi x pitch x bank x turn | prev x element
+ *   InertialTensor     vsi x asi x pitch x bank x turn | prev x element
  *                     x skill -> the FLIGHT CLASS (16 fine classes:
  *                        "yawing right, need left rudder", "banking
  *                        left, losing altitude"… — what to correct)
@@ -2237,7 +2237,7 @@ export class TensorNetwork {
                     CONTROLS_CLASS_AXIS];
     const labels = [labelLocationClass, labelEnergyClass, labelFlightClass,
                     labelControlsClass];
-    const names = ["LocationTensor", "EnergyTensor", "FlightTensor",
+    const names = ["NavigationTensor", "InteroceptiveTensor", "InertialTensor",
                    "ControlsTensor"];
     const sensors: TensorSensorView[] = [];
     for (let i = 0; i < 4; i++) {

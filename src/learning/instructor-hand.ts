@@ -19,11 +19,15 @@
  */
 export class InstructorHand {
   readonly commands: Float64Array;
-  /** The DEMO hand moves at the student's own speed; the RECOVERY
-   *  hand (the swarm's stabilizer) moves four times firmer — taking
-   *  over a dive at demo speed is arriving late with good manners. */
-  private static readonly DEMO_RATES = [0.25, 0.25, 0.25, 0.25];
-  private static readonly FIRM_RATES = [1.0, 1.0, 1.0, 1.0];
+  /** The DEMO hand moves slowly and gently; the RECOVERY hand (the
+   *  swarm's stabilizer) moves a little firmer — taking over a dive at
+   *  demo speed is arriving late with good manners. */
+  private static readonly DEMO_RATES = [0.4, 0.2, 0.4, 0.25];
+  private static readonly FIRM_RATES = [0.5, 0.5, 0.5, 0.5];
+  /** Untaught entry demonstrations (stall/spin entry) move smoothly but
+   *  deliberately so the pro-spin yoke/rudder deflection is established
+   *  without a violent step. */
+  private static readonly ENTRY_RATES = [0.8, 0.8, 0.8, 0.8];
   private readonly rates: readonly number[];
 
   constructor(commands: ArrayLike<number>, rates?: readonly number[]) {
@@ -36,10 +40,18 @@ export class InstructorHand {
     return InstructorHand.FIRM_RATES;
   }
 
-  /** One tick of easing toward the raw targets. */
-  easeToward(targets: ArrayLike<number>, dt: number): Float64Array {
+  /** The deterministic entry-demonstration hand (stall/spin entry). */
+  static entry(): readonly number[] {
+    return InstructorHand.ENTRY_RATES;
+  }
+
+  /** One tick of easing toward the raw targets. Optional per-tick rates
+   *  let untaught entry phases move firmly while taught phases stay at
+   *  the student's hand speed. */
+  easeToward(targets: ArrayLike<number>, dt: number,
+             rates: readonly number[] = this.rates): Float64Array {
     for (let channel = 0; channel < 4; channel++) {
-      const rate = this.rates[channel] * dt;
+      const rate = (rates[channel] ?? this.rates[channel]!) * dt;
       const delta = Math.max(-rate,
         Math.min(rate, targets[channel] - this.commands[channel]));
       this.commands[channel] += delta;

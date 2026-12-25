@@ -70,11 +70,20 @@ export interface ProfileInput {
   readonly fuzzySpeedErrorCentresMps?: readonly number[];
   readonly fuzzyVsErrorCentresMps?: readonly number[];
   readonly fuzzyIntegralCentres?: readonly number[];
-  // Fuzzy EnergyTensor stall classification: ASI vs BANK-dependent Vstall.
+  // Fuzzy InteroceptiveTensor stall classification: ASI vs BANK-dependent Vstall.
   readonly fuzzyStallSpeed1gMps?: number;
   readonly fuzzyStallSpeedRiskMargin?: number;
   readonly fuzzyStallMinCosBank?: number;
   readonly fuzzyVerticalSignScaleMps?: number;
+  // Intuition expected-anomaly window and developed hazard override.
+  readonly interoceptiveIncipientThreshold?: number;
+  readonly interoceptiveDevelopedThreshold?: number;
+  // C172 VSI full-scale indications: +2000 / -2000 ft/min.
+  readonly maxVsiMps?: number;
+  readonly minVsiMps?: number;
+  // C172 turn coordinator full-scale: +/-3 standard rates (normalized +/-1).
+  readonly maxTurnCoord?: number;
+  readonly minTurnCoord?: number;
   // Synthetic-model envelope (deterministic guard; never trainable).
   readonly envelope?: {
     readonly maxBankRad: number;
@@ -152,6 +161,12 @@ export class AircraftProfile {
   readonly fuzzyStallSpeedRiskMargin: number;
   readonly fuzzyStallMinCosBank: number;
   readonly fuzzyVerticalSignScaleMps: number;
+  readonly interoceptiveIncipientThreshold: number;
+  readonly interoceptiveDevelopedThreshold: number;
+  readonly maxVsiMps: number;
+  readonly minVsiMps: number;
+  readonly maxTurnCoord: number;
+  readonly minTurnCoord: number;
   readonly envelope: {
     readonly maxBankRad: number;
     readonly minPitchRad: number;
@@ -229,10 +244,16 @@ export class AircraftProfile {
     this.invertedBankRad = input.invertedBankRad ?? 120 * deg;
     this.missionAltitudeDeltaCentresM = input.missionAltitudeDeltaCentresM
       ?? [-500, -250, -100, 0, 100, 250, 500];
+    // C172 VSI full-scale: +2000 / -2000 ft/min = +/-10.16 m/s.
+    const c172VsiFullScaleMps = 2000 * 0.3048 / 60;
+    this.maxVsiMps = input.maxVsiMps ?? c172VsiFullScaleMps;
+    this.minVsiMps = input.minVsiMps ?? -c172VsiFullScaleMps;
+    this.maxTurnCoord = input.maxTurnCoord ?? 1.0;
+    this.minTurnCoord = input.minTurnCoord ?? -1.0;
     this.fuzzySpeedCentresMps = input.fuzzySpeedCentresMps
       ?? [18, 22, 26, 30, 34, 38, 42, 46, 50, 58, 66];
     this.fuzzyVerticalSpeedCentresMps = input.fuzzyVerticalSpeedCentresMps
-      ?? [-8, -6, -4, -2, -1, 0, 1, 2, 4, 6, 8];
+      ?? [this.minVsiMps, -8, -6, -4, -2, -1, 0, 1, 2, 4, 6, 8, this.maxVsiMps];
     this.fuzzyPitchCentresRad = input.fuzzyPitchCentresRad
       ?? Array.from({ length: 13 }, (_, i) => -1.5 + i * 0.25);
     this.fuzzyBankCentresRad = input.fuzzyBankCentresRad
@@ -264,6 +285,10 @@ export class AircraftProfile {
     this.fuzzyStallSpeedRiskMargin = input.fuzzyStallSpeedRiskMargin ?? 1.4;
     this.fuzzyStallMinCosBank = input.fuzzyStallMinCosBank ?? 0.2;
     this.fuzzyVerticalSignScaleMps = input.fuzzyVerticalSignScaleMps ?? 0.25;
+    this.interoceptiveIncipientThreshold =
+      input.interoceptiveIncipientThreshold ?? 0.5;
+    this.interoceptiveDevelopedThreshold =
+      input.interoceptiveDevelopedThreshold ?? 0.9;
     this.envelope = input.envelope ?? {
       maxBankRad: 50 * deg,       // guardian DANGER_BANK_RAD (synthetic)
       minPitchRad: -15 * deg,     // guardian DANGER_PITCH_RAD (synthetic)
@@ -350,6 +375,21 @@ export class AircraftProfile {
     }
     if (!(this.fuzzyVerticalSignScaleMps > 0)) {
       throw new ProfileError("fuzzyVerticalSignScaleMps must be positive");
+    }
+    if (!(this.interoceptiveIncipientThreshold > 0
+          && this.interoceptiveIncipientThreshold
+            < this.interoceptiveDevelopedThreshold
+          && this.interoceptiveDevelopedThreshold <= 1)) {
+      throw new ProfileError(
+        "interoceptive thresholds must satisfy 0 < incipient < developed <= 1");
+    }
+    if (!(this.maxVsiMps > 0) || !(this.minVsiMps < 0)
+        || !(this.minVsiMps < this.maxVsiMps)) {
+      throw new ProfileError("VSI full-scale bounds must straddle zero");
+    }
+    if (!(this.maxTurnCoord > 0) || !(this.minTurnCoord < 0)
+        || !(this.minTurnCoord < this.maxTurnCoord)) {
+      throw new ProfileError("turn coordinator bounds must straddle zero");
     }
     if (!(this.maneuverHysteresisS >= 0)) {
       throw new ProfileError("maneuverHysteresisS must be non-negative");

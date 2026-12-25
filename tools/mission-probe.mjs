@@ -49,7 +49,7 @@ const seat = (flankSign) =>
       // the runway seat: the centre of the lane's own half, at the
       // same threshold the conveyor launches from
       startPosition: new Vec3(RUNWAY.near + 50.0,
-        flankSign * RUNWAY.half * 0.5, SYLLABUS.runwayM),
+        -flankSign * RUNWAY.half * 0.5, SYLLABUS.runwayM),
       mode: "both-suggest",        // the scenario's default: Pair: Instructor
     });
 
@@ -142,33 +142,35 @@ for (const [name, r] of [["left", sorties[0]], ["right", sorties[1]]]) {
         `${name}: rotates around 60 mph (${r.rotated?.toFixed(1)})`);
   check(!r.earlyYoke, `${name}: no yoke pull before rotation speed`);
   const s = r.flankSign;
+  // Right-handed FLU headings are CCW toward +Y (left): the left flank's
+  // HSI -45 is +45 rad, and its left spin has rateR > 0.
   check(r.startX >= RUNWAY.near && r.startX <= RUNWAY.far
-        && Math.abs(r.startY - s * RUNWAY.half * 0.5) <= 0.01,
+        && Math.abs(r.startY + s * RUNWAY.half * 0.5) <= 0.01,
         `${name}: starts ON the runway at the centre of its half ` +
         `(${r.startX.toFixed(0)}, ${r.startY.toFixed(1)})`);
   check(Math.abs(r.takeoffTurn * DEG) <= 25.0,
         `${name}: the takeoff rolls and climbs straight, no circles ` +
         `(${(r.takeoffTurn * DEG).toFixed(1)} deg of turn)`);
-  check(r.splitTurn * s * DEG >= 25.0 && r.splitTurn * s * DEG <= 65.0,
+  check(r.splitTurn * -s * DEG >= 25.0 && r.splitTurn * -s * DEG <= 65.0,
         `${name}: the split peels own side onto HSI ` +
         `${s < 0 ? "-" : "+"}45 (${(r.splitTurn * DEG).toFixed(1)} deg)`);
   check(r.flankDev * DEG <= 12.0,
         `${name}: the flank climb-out holds the flank heading ` +
         `(max ${(r.flankDev * DEG).toFixed(1)} deg off)`);
-  check(Math.abs(splitDelta - s * 45.0) <= 8.0,
+  check(Math.abs(splitDelta + s * 45.0) <= 8.0,
         `${name}: the split lands on HSI ${s < 0 ? "-" : "+"}45 (${splitDelta.toFixed(1)})`);
   check(Math.abs((r.flankAlt * FT) - 3000.0) <= 200.0,
         `${name}: the level moment at 3000 ft (${(r.flankAlt * FT).toFixed(0)} ft)`);
-  check(Math.abs(attackDelta - (-s * 90.0)) <= 10.0,
+  check(Math.abs(attackDelta - s * 90.0) <= 10.0,
         `${name}: the attack turn lands on HSI ${-s < 0 ? "-" : "+"}90 (${attackDelta.toFixed(1)})`);
   check(Math.abs((r.attackAlt * FT) - 500.0) <= 150.0,
         `${name}: the attack ends at 500 ft (${(r.attackAlt * FT).toFixed(0)} ft)`);
-  check(Math.abs(rallyDelta - s * 45.0) <= 10.0,
+  check(Math.abs(rallyDelta + s * 45.0) <= 10.0,
         `${name}: the rally returns onto the flank heading HSI ` +
         `${s < 0 ? "-" : "+"}45 (${rallyDelta.toFixed(1)})`);
   check(Math.abs((r.rallyAlt * FT) - 1500.0) <= 250.0,
         `${name}: the rally reaches 1500 ft (${(r.rallyAlt * FT).toFixed(0)} ft)`);
-  check((r.spinRateR ?? 0) * s > 0.05,
+  check((r.spinRateR ?? 0) * -s > 0.05,
         `${name}: the spin is own-side (rateR ${(r.spinRateR ?? 0).toFixed(2)})`);
   check(r.enteredWill, `${name}: the mission ends in the will phase`);
   check(r.maxR < 9000.0, `${name}: stayed inside the area (${r.maxR.toFixed(0)} m)`);

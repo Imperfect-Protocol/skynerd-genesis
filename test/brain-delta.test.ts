@@ -133,7 +133,7 @@ section("delta rules implement `when A - B > C then output K`");
     unknown.fires(rules[0]) === null && unknown.output() === null);
 
   const tensor = new DeltaRuleTensor(["pitch", "bank"], terms, rules,
-    "DeltaTensor");
+    "TemporalTensor");
   const frame = tensor.observeValues(3, { pitch: 0.5, bank: 0.1 },
     frameId("delta-rule-test"));
   const axis = frame.activation(tensor.rulesAxis.id);
