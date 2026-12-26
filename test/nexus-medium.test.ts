@@ -1575,7 +1575,7 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && pana2D.vertical.start.x === 320 && pana2D.vertical.end.x === 320
     && FLARE_ASPECT === 4 / 3
     && Math.abs(FLARE_VERTICAL_SQUASH - 3 / 4) < 1e-12
-    && FLARE_SIZE_SCALE === 1.5
+    && FLARE_SIZE_SCALE === 1.2
     && Math.abs(FLARE_ANGULAR.michaelbay.ringRadius
       - 0.105 * FLARE_SIZE_SCALE) < 1e-12
     && Math.abs(FLARE_ANGULAR.michaelbay.horizontalHalf

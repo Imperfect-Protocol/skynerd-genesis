@@ -81,9 +81,9 @@ export const GHOST_SIZE_PATTERN: readonly number[] =
 export const BIG_GHOST_RING_FRACTION = 0.36;
 
 /** Fixed angular sizes (radians) — independent of brightness/exposure. */
-/** Ring/streak geometry growth applied to the flare (150% of prior size);
+/** Ring/streak geometry growth applied to the flare (120% of prior size);
  *  the hot centre (core/halo) stays at its current size. */
-export const FLARE_SIZE_SCALE = 1.5;
+export const FLARE_SIZE_SCALE = 1.2;
 
 export const FLARE_ANGULAR: Readonly<
   Record<Exclude<LensFlare, "none">, FlareAngularGeometry>

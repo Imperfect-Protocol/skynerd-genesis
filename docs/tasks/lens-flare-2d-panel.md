@@ -35,7 +35,7 @@ whole-panel X,Y with the active projection law, drew all flare components as
 2D Canvas ink on a single full-panel additive `#flareCanvas` (perfect ring
 circles and straight streaks), squashed only the MichaelNerd ring to 4:3, added small-medium-big-medium-small
 ghost sizing with a hollow 36%-of-ring big reflection, matched ghost aspect to
-4:3, grew ring/streak geometry to 150% while keeping the hot centre size,
+4:3, grew ring/streak geometry to 120% while keeping the hot centre size,
 anchored flare at the actual sun centre, and added a terrain stencil cutout
 for only the hot centre, shifted NERDVision blue and
 MichaelNerd purple, disabled the GPU per-pixel flare, and sped up the visibility EMA to
