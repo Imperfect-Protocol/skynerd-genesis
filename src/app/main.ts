@@ -46,9 +46,7 @@ import {
 } from "./astra-monitor.js";
 import type { Aircraft } from "../physics/aircraft.js";
 import type { BootPretrainRow } from "./unified-boot-pretrainer.js";
-import {
-  GeneticClassroom, type GaProgress,
-} from "../learning/genetic-classroom.js";
+import { PretrainOrchestrator, type PretrainProgress } from "./pretrain-orchestrator.js";
 import { FlightSchool, elementNameOf, RNG0_STATE, RNG0_INC }
   from "../learning/school.js";
 import { NumpyPcg64 } from "../core/rng.js";
@@ -1832,43 +1830,58 @@ async function fetchJson(url: string): Promise<any> {
 
 /** Map old boot training rows into the unified tensor rows shown in the
  *  pretrain dialog details table. */
-/** The genetic classroom's boot table: one row per student (its fitness
- *  this generation), plus a generation summary row. */
-function gaBootRows(progress: GaProgress): BootPretrainRow[] {
+/** THE PRE-TRAINING TABLE — the tensors and the flight lessons, with
+ *  the real numbers: per lesson the TOTAL samples (all students, all
+ *  classes) and the samples completed in the CURRENT class (one class
+ *  = one iteration = the whole pool), and per tensor the memory
+ *  updates (fires) through it. `iteration` is the classes-done count
+ *  everywhere; the bar's accuracy column is the class's fill. */
+const TENSOR_ROW_NAMES = [
+  "Navigation (location)", "Interoceptive (energy)", "Inertial (flight)",
+  "Controls", "Goal (intention)", "Perception panel (left skills)",
+  "Execution panel (right skills)", "Servo (the hand)",
+] as const;
+
+function pretrainBootRows(progress: PretrainProgress): BootPretrainRow[] {
   const status = progress.done ? "done" as const : "training" as const;
-  const best = Math.max(1.0, ...progress.students.map((s) => s.fitness));
-  const rows: BootPretrainRow[] = [{
-    group: 0, groupLabel: "GENETIC PRE-TRAINING", kind: "lesson",
-    label: `generation ${progress.generation}`,
-    detail: `N=${progress.students.length} students · top-5 survive · `
-      + `crossover + mutation`,
-    iteration: progress.generation, target: 1, sample: progress.generation,
-    samples: progress.generation, accuracy: progress.fraction, status,
-  }];
-  for (const student of progress.students) {
+  const rows: BootPretrainRow[] = [];
+  const classFires = progress.tensorFires.classFires;
+  const totalFires = progress.tensorFires.total;
+  for (let t = 0; t < TENSOR_ROW_NAMES.length; t++) {
     rows.push({
-      group: 0, groupLabel: "GENETIC PRE-TRAINING", kind: "tensor",
-      label: `Student ${student.id}`,
-      detail: student.flying ? "at the controls" : "waiting",
-      iteration: student.generationsFlown,
+      group: 0, groupLabel: "TENSORS", kind: "tensor",
+      label: TENSOR_ROW_NAMES[t],
+      detail: `${totalFires[t].toLocaleString()} memory updates`,
+      iteration: progress.iterations,
       target: 1,
-      sample: Math.round(student.fitness * 10) / 10,
-      samples: Math.round(best * 10) / 10,
-      accuracy: Math.min(1.0, student.fitness / best),
+      sample: classFires[t],
+      samples: totalFires[t],
+      accuracy: progress.fraction,
+      status,
+    });
+  }
+  for (const lesson of progress.lessons) {
+    rows.push({
+      group: 1, groupLabel: "FLIGHT LESSONS", kind: "lesson",
+      label: lesson.name,
+      detail: `${lesson.total.toLocaleString()} samples total`
+        + ` · ${lesson.current.toLocaleString()} this class`,
+      iteration: progress.iterations,
+      target: 1,
+      sample: lesson.current,
+      samples: lesson.total,
+      accuracy: progress.fraction,
       status,
     });
   }
   return rows;
 }
 
-/** The genetic classroom's cube activity: average fitness fill. */
-function gaBootActivity(progress: GaProgress): Record<string, number> {
-  const best = Math.max(1.0, ...progress.students.map((s) => s.fitness));
-  const avg = progress.students
-    .reduce((sum, s) => sum + s.fitness / best, 0.0)
-    / Math.max(1, progress.students.length);
+/** The pre-training cube activity: the class's sample fill. */
+function pretrainBootActivity(progress: PretrainProgress):
+  Record<string, number> {
   return Object.fromEntries(
-    ASTRA_CUBE_SPOTS.map((spot) => [spot.id, avg]));
+    ASTRA_CUBE_SPOTS.map((spot) => [spot.id, progress.fraction]));
 }
 
 function renderBootTable(rows: readonly BootPretrainRow[]): void {  let printedGroup = -1;
@@ -1941,9 +1954,11 @@ async function bootTraining(): Promise<void> {
   }
   els.bootLog.textContent =
     "skynerd genesis \u2014 genetic pre-training: 10 students, "
-    + "top-5 survive\n";
+    + "4 workers, classes of the whole pool; the GA breeds between "
+    + "classes\n";
   els.bootFill.style.width = "0%";
-  const trainer = new GeneticClassroom();
+  const trainer = new PretrainOrchestrator();
+  await trainer.start();
   const iterationsParam =
     new URLSearchParams(location.search).get("pretrain_iterations");
   const parsedIterations = iterationsParam === null
@@ -1954,27 +1969,28 @@ async function bootTraining(): Promise<void> {
   // THE DONE BUTTON: freeze the pool, rank it, and fly the top-5 —
   // the only way out of the genetic classroom.
   let requestedDone = false;
-  els.bootDone.disabled = false;
-  els.bootDone.onclick = () => { requestedDone = true; trainer.finishNow(); };
   let done = false;
-  let iterations = 0;
+  els.bootDone.disabled = false;
+  els.bootDone.onclick = () => {
+    requestedDone = true;
+    done = true;
+  };
   const t0 = performance.now();
   const bootActivity: Record<string, number> = {};
   while (!done) {
-    // Chunked: the browser keeps painting the dialog between chunks —
-    // the cubes rotate and the synapses pulse while the tensors fill.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    if (requestedDone) trainer.finishNow();
+    // The WORKERS fly the class in the background; the main thread
+    // keeps painting the dialog between ticks — the cubes rotate and
+    // the synapses pulse while the four cores fill the table.
     const progress = await trainer.advanceChunk(14.0);
-    renderBootTable(gaBootRows(progress));
+    renderBootTable(pretrainBootRows(progress));
     els.bootFill.style.width = `${(progress.fraction * 100.0).toFixed(1)}%`;
-    const accuracyLabel = `GENERATION ${progress.generation} · `
-      + `best ${(Math.max(...progress.students.map((s) => s.fitness)))
-        .toFixed(1)} pts`;
+    const accuracyLabel = `CLASS ${progress.currentClass} · `
+      + `${progress.iterations} classes done · `
+      + `${progress.gpu.map((g) => g.backend).join(", ") || "starting"}`;
     els.bootFill.parentElement!.setAttribute("title", accuracyLabel);
     els.bootFill.parentElement!.setAttribute("aria-label", accuracyLabel);
     // The unified tensor cubes fill from the live training progress.
-    const unifiedActivity = gaBootActivity(progress);
+    const unifiedActivity = pretrainBootActivity(progress);
     for (const spot of ASTRA_CUBE_SPOTS) {
       const previous = bootActivity[spot.id] ?? 0.0;
       bootActivity[spot.id] = previous
@@ -1982,24 +1998,25 @@ async function bootTraining(): Promise<void> {
     }
     drawBrainView(els.bootBrain, (performance.now() - t0) / 1000.0,
                   bootActivity);
-    iterations += 1;
-    if (maxIterations !== null && iterations >= maxIterations) {
+    if (maxIterations !== null && progress.iterations >= maxIterations) {
       requestedDone = true;
-      trainer.finishNow();
+      done = true;
     }
-    done = progress.done || requestedDone;
   }
-  // THE SURVIVORS: the top-k students become the selectable brains.
-  // The legacy brain slot takes the best student so every mode has a
-  // sensible fallback; the pool keeps each student's own memory.
-  const survivors = trainer.finish();
+  // THE SURVIVORS: the top-k students become the selectable brains —
+  // and they KEEP LEARNING while they fly. The legacy brain slot takes
+  // the best student so every mode has a sensible fallback.
+  const survivors = await trainer.finish();
+  trainer.dispose();
   const brain = survivors[0] ?? new ServoPolicy();
   state.brain = brain;
   state.students = survivors;
   state.golden = [];
-  state.school = new FlightSchoolShow(trainer.school, brain, true,
+  const school = new FlightSchool(new FlightInstruments(TRIM_SPEED),
+    undefined, { gustSeed: 0 });
+  state.school = new FlightSchoolShow(school, brain, true,
     playRecorder, survivors);
-  populateScenarioDropdown([...trainer.school.lessons.keys()]);
+  populateScenarioDropdown([...school.lessons.keys()]);
   populateControlsDropdown(survivors.length);
   els.boot.classList.add("hidden");
   setScenario(els.scenario.value || DEFAULT_SCENARIO);

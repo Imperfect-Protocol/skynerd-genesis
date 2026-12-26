@@ -62,6 +62,12 @@ export interface WorkerProgress {
     flushes: number;
     samples: number;
   };
+  /** Per-tensor memory updates (fires) summed over this worker's
+   *  students: total, and the current class's. TENSOR_NODE order. */
+  tensorFires: {
+    readonly total: readonly number[];
+    readonly classFires: readonly number[];
+  };
 }
 
 export interface WorkerClassDone {
@@ -97,6 +103,9 @@ interface StudentRuntime {
   fitness: number;
   /** Cumulative ticks this student has flown, every class. */
   lifetimeSamples: number;
+  /** The tensors' fire counts when the current class began (the class
+   *  fires = now − this). */
+  firesAtClassStart: number[];
 }
 
 const ctx = self as unknown as {
@@ -140,6 +149,7 @@ function studentRuntime(spec: WorkerStudentSpec): StudentRuntime {
     best: new Map(),
     fitness: 0.0,
     lifetimeSamples: 0,
+    firesAtClassStart: new Array(8).fill(0),
   };
 }
 
@@ -243,6 +253,16 @@ function finishClass(): void {
 }
 
 function progress(): WorkerProgress {
+  const classFires = new Array(8).fill(0);
+  const totalFires = new Array(8).fill(0);
+  for (const student of students) {
+    const counts = student.policy.tensorFireCounts();
+    const atClassStart = student.firesAtClassStart;
+    for (let t = 0; t < 8; t++) {
+      totalFires[t] += counts[t];
+      classFires[t] += counts[t] - (atClassStart[t] ?? 0);
+    }
+  }
   return {
     type: "progress",
     students: students.map((student) => ({
@@ -261,6 +281,7 @@ function progress(): WorkerProgress {
       flushes: gpu.stats.flushes,
       samples: gpu.stats.samples,
     },
+    tensorFires: { total: totalFires, classFires },
   };
 }
 
@@ -303,6 +324,7 @@ ctx.onmessage = (event: MessageEvent) => {
         student.lessonIndex = 0;
         student.flight = null;
         student.twin = null;
+        student.firesAtClassStart = student.policy.tensorFireCounts();
       }
       classFlying = true;
       break;

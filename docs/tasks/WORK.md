@@ -176,6 +176,15 @@
 - **Details:** [docs/tasks/mixed-backprop-hebbian-learning.md](mixed-backprop-hebbian-learning.md)
 - **Summary:** Implemented the mixed backpropagation + Hebbian learning across all eight tensors. `TensorNetwork.decide` now materializes a `FiredTrace` (the sensors' classified cells, the goal's held self-loop, both panels' wire companies + bridge, the servo's moved levers) with every decision; `ServoPolicy.reinforce` fires ALL of them with the signed, eligibility-decayed reward — positive = Hebbian promote, negative = anti-Hebbian noise cancellation. The error wave's hops now attenuate multiplicatively by the local error (the weighted negated difference, the chain rule) instead of the old additive growth, and `teach()` returns its error size. Solo flight learns: `AiPilot.step` runs the twin's error wave and turns the same delta into Hebbian credit (±0.5, matched = promote, deviated = cancel) — previously solo `ai` mode learned nothing. New `test/mixed-learning.test.ts` (8 checks); full suite green except the documented brain-control-chart takeoff-cap failure.
 
+## worker-gpu-pretraining
+
+- **Who:** ASI:One (ASI:Work)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/worker-gpu-pretraining.md](worker-gpu-pretraining.md)
+- **Summary:** Pre-training now runs on a fixed pool of 4 Web Workers (the M2's performance cores): `pretrain-worker.ts` flies each worker's student slice on ShadowFlights (error wave + per-observation Hebbian/anti-Hebbian every window), `pretrain-orchestrator.ts` dispatches classes with a fresh random sample budget per class (the GA's mix-and-match trigger), breeds between classes (top-5 elites survive, N−5 rebred via crossover + mutation), and the boot table shows tensors (real per-tensor memory-update counts) and flight lessons (total samples, current-class samples, iterations) — no student rows. Done freezes the k-best into the classroom, still learning in flight. Offline weights training untouched (classic backprop). GPU: memory-gather kernel + resident banks + CPU-fallback parity landed in `src/brain/gpu`; the sparse-map recall oracle is the documented remaining step (see the task doc's honest caveat). 13 new checks; suite green except the documented brain-control-chart failure.
+
 ## player-flaps-wheel-brakes
 
 - **Who:** OpenCode (DeepSeek)

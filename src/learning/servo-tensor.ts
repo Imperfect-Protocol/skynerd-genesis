@@ -695,11 +695,19 @@ export class ServoPolicy {
 
   /** One sensor's tensor, by index (0 loc, 1 energy, 2 flight,
    *  3 controls) — the runtime's firing laws read their own tensor. */
-  sensorTensorOf(sensorIndex: number): PulseNeuron {
-    return sensorIndex === 0 ? this.locationTensor
+  sensorTensorOf(sensorIndex: number): PulseNeuron {    return sensorIndex === 0 ? this.locationTensor
          : sensorIndex === 1 ? this.energyTensor
          : sensorIndex === 2 ? this.flightTensor
          : this.controlsTensor;
+  }
+
+  /** The eight tensors' fire counts, TENSOR_NODE order — the boot
+   *  table's tensor rows (real memory updates through each tensor). */
+  tensorFireCounts(): number[] {
+    return [this.locationTensor.fires, this.energyTensor.fires,
+      this.flightTensor.fires, this.controlsTensor.fires,
+      this.goalTensor.fires, this.leftSkillTensor.fires,
+      this.rightSkillTensor.fires, this.servoTensor.fires];
   }
 
   // --- THE SENSORS: Aircraft panel -> situation signals -------------------

@@ -87,6 +87,9 @@ export class PulseNeuron {
    *  incremental pass's work list (consolidate spreads only what the
    *  training actually touched, never the whole brain). */
   readonly dirty = new Set<number>();
+  /** Total fires this tensor has taken (the boot table's tensor-row
+   *  "samples" — real memory updates, not wall clock). */
+  fires = 0;
 
   constructor(spec: NeuronSpec) {
     this.name = spec.name;
@@ -154,6 +157,7 @@ export class PulseNeuron {
     if (amount === 0.0) {
       return;
     }
+    this.fires += 1;
     const index = this.keyIndex(key);
     this.dirty.add(index);
     let layers = this.values.get(index);
