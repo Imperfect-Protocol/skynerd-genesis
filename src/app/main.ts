@@ -34,8 +34,8 @@
  */
 import { mphOf, vsHundredsOf, altFtOf, rpmOf } from "./units.js";
 import {
-  drawCockpitView, drawControlsView, drawSideViewport,
-  droneViewOf, type DroneView,
+  HEADING_INDICATION_BOTTOM, drawCockpitView, drawControlsView,
+  drawSideViewport, droneViewOf, type DroneView,
 } from "./cockpit.js";
 import {
   PROJECTION_FOV, clampProjectionFov, focalForFov,
@@ -904,7 +904,7 @@ function drawPanel(): void {
   const viewH = els.cockpitCanvas.clientHeight;
   const stripH = els.controlsCanvas.clientHeight;
   const centerY = stripH > 0 && stripH < viewH
-    ? (viewH - stripH) * 0.5 : viewH * 0.5;
+    ? ((viewH - stripH) + HEADING_INDICATION_BOTTOM) * 0.5 : viewH * 0.5;
   drawCockpitView(els.cockpitCanvas, title, view, [], foot,
                   els.cockpitTitle, els.cockpitFoot, gpuWorld,
                   els.lightCanvas, focal, els.glareCanvas,

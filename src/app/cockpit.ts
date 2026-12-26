@@ -1398,6 +1398,9 @@ function drawWorldObjects(ctx: CanvasRenderingContext2D, cam: Camera,
 
 /** The HDG tape across the top: ticks and cardinal letters, the current
  * heading boxed at the centre. */
+/** Bottom edge of the HUD heading indication (tape + heading box), px. */
+export const HEADING_INDICATION_BOTTOM = 30;
+
 function drawHeadingTape(ctx: CanvasRenderingContext2D, W: number,
                          heading: number): void {
   const h = 18;

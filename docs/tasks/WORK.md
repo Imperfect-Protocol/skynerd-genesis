@@ -444,3 +444,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/pilot-eye-viewport-centre.md](pilot-eye-viewport-centre.md)
 - **Summary:** Moved the pilot eye line / projection centre from the full cockpit canvas centre to the centre of the visible central viewport above the controls strip. Added centerY through CPU cameras, HUD/tapes, curved pane rays and side viewports, and an off-centre pinhole + viewCenter uniform on GPU so all panes and seams stay aligned. Added ray tests; builds, docs-check and full suite green.
+
+
+## pilot-eye-hud-midpoint
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/pilot-eye-hud-midpoint.md](pilot-eye-hud-midpoint.md)
+- **Summary:** Lowered the pilot eye line to the midpoint between the controls panel's upper edge and the HUD heading indication's bottom edge (`HEADING_INDICATION_BOTTOM = 30`). Added constant/test; builds, docs-check and full suite green.

@@ -1516,6 +1516,7 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && cockpitSource.includes("projection === \"three-view\"")
     && mainSource.includes("stripH")
     && mainSource.includes("centerY")
+    && mainSource.includes("HEADING_INDICATION_BOTTOM")
     && cockpitSource.includes("cy = cam.cy")
     && gpuSource.includes("frame.viewCenter"));
   check("GPU old world-polar flare stays disabled; eye-polar shader flare active",
