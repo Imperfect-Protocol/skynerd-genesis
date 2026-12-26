@@ -584,3 +584,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/free-flight-seating-defaults.md](free-flight-seating-defaults.md)
 - **Summary:** Added per-scenario seating defaults so Free Flight applies PIC Player / Second Seat None (other scenarios use AI / Instructor), applied on scenario switches and auto-advance; updated tests.
+
+
+## rendering-overlay-on-splash
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/rendering-overlay-on-splash.md](rendering-overlay-on-splash.md)
+- **Summary:** Splash fade now starts world entry immediately with the Rendering overlay on top of the fading splash (z-index 160), matching the Train Done transition; updated flight-readiness tests and docs.

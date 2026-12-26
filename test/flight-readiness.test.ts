@@ -105,11 +105,11 @@ section("T19 overlay DOM, style and wiring");
     && html.includes('id="flightLoadingProgress"')
     && html.includes('role="progressbar"')
     && html.includes('id="flightLoadingFill"'));
-  check("overlay CSS dims/blurs with ring spin, progress, fade and z-index between boot and splash",
+  check("overlay CSS dims/blurs with ring spin, progress, fade and z-index above boot/splash",
     css.includes(".flight-loading {")
     && css.includes("position: fixed")
     && css.includes("inset: 0")
-    && css.includes("z-index: 140")
+    && css.includes("z-index: 160")
     && css.includes("rgba(4, 7, 11, 0.78)")
     && css.includes("backdrop-filter: blur(8px)")
     && css.includes("width: 42px")
@@ -128,12 +128,12 @@ section("T19 overlay DOM, style and wiring");
     && main.includes("flightLoadingFirstFrame")
     && main.includes("aria-hidden")
     && main.includes("setTimeout"));
-  check("overlay stays visible after splash and through Train Done rebuild",
+  check("overlay stays visible on top of fading splash and Train Done rebuild",
     FLIGHT_LOADING_MIN_VISIBLE_MS > 0
     && main.includes("FLIGHT_LOADING_MIN_VISIBLE_MS")
-    && main.includes("splashHidden")
-    && main.includes("await splashHidden")
-    && main.includes("markSplashHidden()")
+    && main.includes("splashDismissed")
+    && main.includes("await splashDismissed")
+    && main.includes("markSplashDismissed()")
     && main.includes("completeFlightEntry()")
     && main.includes("flightLoadingEntryPending")
     && main.includes("await nextPaint()"));

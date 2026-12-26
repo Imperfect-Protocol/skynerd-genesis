@@ -1712,28 +1712,28 @@ const playRecorder: PlayRecorder | null = RECORD ? new PlayRecorder() : null;
 (window as unknown as { __skynerdPlay?: PlayRecorder }).__skynerdPlay
   = playRecorder ?? undefined;
 
-/** Resolves once the splash has fully faded (so the readiness overlay
- *  is not hidden underneath it during initial boot). */
-let resolveSplashHidden: (() => void) | null = null;
-const splashHidden = new Promise<void>((resolve) => {
-  resolveSplashHidden = resolve;
+/** Resolves when the splash starts fading so the readiness overlay can
+ *  appear on top of it while the world builds. */
+let resolveSplashDismissed: (() => void) | null = null;
+const splashDismissed = new Promise<void>((resolve) => {
+  resolveSplashDismissed = resolve;
 });
-function markSplashHidden(): void {
-  if (resolveSplashHidden !== null) {
-    const resolve = resolveSplashHidden;
-    resolveSplashHidden = null;
+function markSplashDismissed(): void {
+  if (resolveSplashDismissed !== null) {
+    const resolve = resolveSplashDismissed;
+    resolveSplashDismissed = null;
     resolve();
   }
 }
 
 /** THE SPLASH SCREEN: the poster's own moment — the page loads behind
  *  the full-bleed splash.png, it holds a beat, then fades out (the
- *  vite app's law). A click dismisses it at once; the developer's
- *  ?boot=skip fast path (and every probe that rides it) never sees
- *  it at all. */
+ *  vite app's law) while the Rendering overlay shows on top of it. A
+ *  click dismisses it at once; the developer's ?boot=skip fast path (and
+ *  every probe that rides it) never sees it at all. */
 (function mountSplash(): void {
   const splash = els.splash;
-  if (splash === null) { markSplashHidden(); return; }
+  if (splash === null) { markSplashDismissed(); return; }
   let clock: ReturnType<typeof setTimeout> | null = null;
   let dismissed = false;
   const dismiss = (): void => {
@@ -1741,14 +1741,14 @@ function markSplashHidden(): void {
     dismissed = true;
     if (clock !== null) { clearTimeout(clock); }
     splash.classList.add("fading");
+    markSplashDismissed();
     setTimeout(() => {
       splash.classList.add("gone");
-      markSplashHidden();
     }, 900);
   };
   if (BOOT_SKIP || NO_AI) {
     splash.classList.add("gone");
-    markSplashHidden();
+    markSplashDismissed();
     return;
   }
   clock = setTimeout(dismiss, 2600);
@@ -2524,7 +2524,7 @@ async function boot(): Promise<void> {
   if (NO_AI) {
     await preloadUnifiedNetwork();
     configureNoAiUi();
-    await splashHidden;
+    await splashDismissed;
     await startUntrainedWorld();
     return;
   }
@@ -2537,8 +2537,8 @@ async function boot(): Promise<void> {
   const seed42 = rngRef.seeds.find((s: { seed: number }) => s.seed === 42);
   state.seed = seed42 ?? rngRef.seeds[0];
   // Straight to the in-flight screen: pre-training is on demand via Train.
-  // Wait for the splash to clear so the Rendering overlay is visible.
-  await splashHidden;
+  // Once the splash starts fading, show Rendering on top of it.
+  await splashDismissed;
   await startUntrainedWorld();
 }
 

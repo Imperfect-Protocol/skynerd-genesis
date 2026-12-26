@@ -579,7 +579,7 @@ td .na { color: var(--dim); }
 #splash {
   position: fixed;
   inset: 0;
-  z-index: 150;              /* over the boot dialog (100), under nothing */
+  z-index: 150;              /* over the boot dialog (100), under the readiness overlay (160) */
   cursor: pointer;           /* the whole poster is the skip button */
   opacity: 1.0;
   transition: opacity 0.7s ease;
@@ -648,11 +648,11 @@ td .na { color: var(--dim); }
 /* --- in-flight readiness overlay (T19) -------------------------------------
  * Dimmed Syndinerd-style WorldLoading overlay while the in-flight screen's
  * GPU world, side panes and first frame are prepared. Sits above #boot (100)
- * and below #splash (150) so an active splash remains clickable. */
+ * and #splash (150) so it can show over the fading splash during entry. */
 .flight-loading {
   position: fixed;
   inset: 0;
-  z-index: 140;
+  z-index: 160;
   display: grid;
   place-items: center;
   background: rgba(4, 7, 11, 0.78);
