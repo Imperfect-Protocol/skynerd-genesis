@@ -16,6 +16,7 @@ import {
   ARCHITECTURE_EDGES, ARCHITECTURE_NODES, type ArchitectureNodeSpec,
 } from "./architecture-graph.js";
 import { nodeFieldRows } from "./architecture-fields.js";
+import { documentationUrlForNode } from "./documentation.js";
 
 /** Every cube's fill (0..1): the tensor's live activity EMA. */
 export type AstraBrainActivity = Readonly<Record<string, number>>;
@@ -397,13 +398,16 @@ function updateSelectionInfo(spots: readonly CubeSpot[],
   const rows = nodeFieldRows(spot).map((row) =>
     `<div class="bi-row"><span class="bi-key">${row.label}</span> ` +
     `${escapeHtml(row.value)}</div>`).join("");
+  const docLink = `<div class="bi-doc"><a class="bi-doc-link" ` +
+    `href="${escapeHtml(documentationUrlForNode(spot.id))}" ` +
+    `target="_blank" rel="noopener noreferrer">Read documentation →</a></div>`;
   panel.innerHTML =
     `<div class="bi-kicker">${escapeHtml(spot.kind)} &middot; ${escapeHtml(spot.role)}</div>` +
     `<div class="bi-title">${escapeHtml(humanizeLabel(spot.name))}</div>` +
     `<div class="bi-desc">${escapeHtml(spot.description)}</div>` +
     `<div class="bi-meta">${escapeHtml(displayLabelOf(spot))}`
     + `${spot.kind === "tensor" ? "" : ` &middot; ${escapeHtml(spot.dims)}`}</div>` +
-    rows + more;
+    rows + docLink + more;
   panel.hidden = false;
 }
 

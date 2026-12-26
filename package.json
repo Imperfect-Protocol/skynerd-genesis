@@ -39,7 +39,11 @@
     "train:inspect": "npm run build:node && node tools/weights-tool.mjs inspect",
     "train:verify": "npm run build:node && node tools/weights-tool.mjs verify",
     "verify:scenarios": "npm run build:node && node tools/verify-training-scenarios.mjs",
-    "train:backup": "node tools/weights-tool.mjs backup"
+    "train:backup": "node tools/weights-tool.mjs backup",
+    "docs:check": "node tools/docs-check.mjs",
+    "docs:lint": "node tools/docs-check.mjs --lint",
+    "docs:links": "node tools/docs-check.mjs --links",
+    "docs:spell": "node tools/docs-check.mjs --spell"
   },
   "devDependencies": {
     "imperfect-graphics": "file:../imperfect-graphics",

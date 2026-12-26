@@ -41,6 +41,18 @@ import {
   UNIFIED_TENSOR_SPECS, formatTensorDimensions,
 } from "../src/app/unified-tensor-view.js";
 import { ASTRA_CUBE_SPOTS } from "../src/app/boot-brain.js";
+import {
+  DOCUMENTATION_GITHUB_BASE, NODE_DOCUMENTATION_PATHS,
+  documentationIndexUrl, documentationPathForNode, documentationUrlForNode,
+} from "../src/app/documentation.js";
+const fileExists = (path: string): boolean => {
+  try {
+    readFileSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
 import { ARCHITECTURE_NODES } from "../src/app/architecture-graph.js";
 import { nodeFieldRows } from "../src/app/architecture-fields.js";
 
@@ -739,6 +751,87 @@ section("diagram description taxonomy (T10)");
       return node !== undefined
         && JSON.stringify(nodeFieldRows(node)) === JSON.stringify(nodeFieldRows(spot));
     }));
+}
+
+
+section("deep-dive documentation and in-app links (T11)");
+{
+  const repoRoot = new URL("../..", import.meta.url).pathname;
+  const docRoot = `${repoRoot}docs/documentation/`;
+  const docs = readFileSync(`${docRoot}README.md`, "utf8");
+  const headingSlugs = (text: string): Set<string> =>
+    new Set([...text.matchAll(/^#{1,6}\s+(.*?)\s*$/gm)].map((match) =>
+      match[1]!.toLowerCase().replace(/<[^>]+>/g, "")
+        .replace(/[^\p{L}\p{N}\s-]/gu, "").trim().replace(/\s+/g, "-")));
+  check("every diagram node maps to an existing documentation page or anchor",
+    ASTRA_CUBE_SPOTS.every((spot) => {
+      const path = documentationPathForNode(spot.id);
+      const hash = path.indexOf("#");
+      const filePath = hash >= 0 ? path.slice(0, hash) : path;
+      const anchor = hash >= 0 ? path.slice(hash + 1) : null;
+      const full = `${docRoot}${filePath}`;
+      if (path === "README.md" || !fileExists(full)) return false;
+      if (anchor !== null && !headingSlugs(readFileSync(full, "utf8")).has(anchor)) {
+        return false;
+      }
+      return documentationUrlForNode(spot.id)
+        === `${DOCUMENTATION_GITHUB_BASE}/${path}`
+        && documentationUrlForNode(spot.id).startsWith(
+          "https://github.com/Imperfect-Protocol/skynerd-genesis/blob/main/docs/documentation/");
+    })
+    && Object.keys(NODE_DOCUMENTATION_PATHS).length
+      >= ASTRA_CUBE_SPOTS.length);
+  check("README links all 11 chapters and they exist",
+    Array.from({ length: 11 }, (_, i) => {
+      const prefix = String(i + 1).padStart(2, "0");
+      const direct = docs.match(new RegExp(
+        `\\(${prefix}-[a-z0-9-]+\\.md\\)`));
+      if (direct !== null) {
+        return fileExists(`${docRoot}${direct[0].slice(1, -1)}`);
+      }
+      const dir = docs.match(new RegExp(
+        `\\(${prefix}-[a-z0-9-]+/README\\.md\\)`));
+      return dir !== null
+        && fileExists(`${docRoot}${dir[0].slice(1, -1)}`);
+    }).every(Boolean)
+    && documentationIndexUrl()
+      === `${DOCUMENTATION_GITHUB_BASE}/README.md`);
+  check("documentation tree includes chapters, per-tensor/fuzzy/ML pages, glossary and review",
+    fileExists(`${docRoot}glossary.md`)
+    && fileExists(`${docRoot}REVIEW_CHECKLIST.md`)
+    && fileExists(`${docRoot}CONTRIBUTING.md`)
+    && ["inertial-tensor.md", "navigation-tensor.md", "interoceptive-tensor.md",
+      "controls-tensor.md", "temporal-tensor.md", "manoeuvre-tensor.md",
+      "intuition-tensor.md", "skills-tensor.md", "executive-tensor.md"]
+      .every((name) => fileExists(`${docRoot}07-tensors-and-fuzzy-components/${name}`))
+    && ["fuzzy-inertial-encoder.md", "fuzzy-navigation-encoder.md",
+      "fuzzy-interoceptive-encoder.md", "fuzzy-controls-encoder.md",
+      "fuzzy-feature-builder-encode.md", "fuzzy-feature-builder-current.md",
+      "fuzzy-feature-builder-temporal-delta.md",
+      "fuzzy-feature-builder-goal-delta.md",
+      "fuzzy-feature-builder-context.md",
+      "fuzzy-feature-builder-intuition-base.md", "plan-executor.md",
+      "manoeuvre-parameter-space.md", "spec-providers.md"]
+      .every((name) => fileExists(`${docRoot}07-tensors-and-fuzzy-components/${name}`))
+    && ["executive-tensor.md", "interoceptive-tensor.md", "intuition-tensor.md",
+      "skills-tensor.md", "manoeuvre-tensor.md", "inertial-tensor.md",
+      "navigation-tensor.md", "controls-tensor.md", "temporal-tensor.md"]
+      .every((name) => fileExists(`${docRoot}08-machine-learning/${name}`)));
+  const html = readFileSync(`${repoRoot}index.html`, "utf8");
+  const bootSource = readFileSync(`${repoRoot}src/app/boot-brain.ts`, "utf8");
+  const css = readFileSync(`${repoRoot}web/style.css`, "utf8");
+  check("boot header has Documentation link and info panel renders Read documentation",
+    html.includes('id="bootDocs"')
+    && html.includes(`${DOCUMENTATION_GITHUB_BASE}/README.md`)
+    && /id="bootDocs"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/.test(html)
+    && bootSource.includes("documentationUrlForNode(spot.id)")
+    && bootSource.includes("Read documentation")
+    && bootSource.includes('target="_blank" rel="noopener noreferrer"')
+    && css.includes(".bi-doc-link")
+    && css.includes(".boot-doc-link"));
+  check("documentation checker script and dictionary exist",
+    fileExists(`${repoRoot}tools/docs-check.mjs`)
+    && fileExists(`${repoRoot}tools/docs-dictionary.txt`));
 }
 
 finish("nexus-medium.test");

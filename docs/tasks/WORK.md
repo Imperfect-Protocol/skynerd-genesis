@@ -328,3 +328,12 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/diagram-labels-below-balloons.md](diagram-labels-below-balloons.md)
 - **Summary:** Raised the selection info description balloon (`#bootInfo`, z-index 40) and hover balloon (`.brain-tooltip`, z-index 50) above the diagram label overlay (`#bootLabels`, z-index 20) so labels no longer draw on top of description balloons.
+
+## deep-dive-documentation-and-links
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/deep-dive-documentation-and-links.md](deep-dive-documentation-and-links.md)
+- **Summary:** Created the docs/documentation deep-dive set (README, chapters 01–11, glossary, CONTRIBUTING, REVIEW_CHECKLIST, 07 component pages for all 9 tensors plus fuzzy/plan/spec providers, and 08 per-tensor ML pages) with metadata blocks, T10 taxonomy, audited dimensions, training status, code references and limits. Added `src/app/documentation.ts` node-to-GitHub mapping for every architecture node, `Read documentation →` link in the boot info panel, header `Documentation` link in `index.html`, and CSS. Added `tools/docs-check.mjs` (lint/links/spell) with `tools/docs-dictionary.txt` and npm docs scripts; added T11 mapping/link tests. Node/web builds clean; docs-check all green; suite passes 402 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` failure.
