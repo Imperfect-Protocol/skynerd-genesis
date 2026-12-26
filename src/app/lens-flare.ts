@@ -116,7 +116,7 @@ export class FlareVisibilityEma {
   private centerValue: FlareVec3 = [1, 0, 0];
   private initialized = false;
 
-  constructor(readonly tauSeconds: number = 0.18) {}
+  constructor(readonly tauSeconds: number = 0.6) {}
 
   reset(): void {
     this.scaleValue = 1.0;
