@@ -283,7 +283,8 @@ export class FlightSchoolShow {
    *  carried across attempts. The classroom's default is SOLO: AI —
    *  the student flies alone while the instructor's ideal path stays
    *  invisible beside it for grading and the delta. */
-  controlsMode: ControlMode = "player";
+  controlsMode: ControlMode =
+    resolveSeating(DEFAULT_PIC, DEFAULT_SECOND_SEAT).mode;
   private picChoice: string = DEFAULT_PIC;
   private secondSeatChoice: string = DEFAULT_SECOND_SEAT;
   private freeFlightActive = false;

@@ -150,9 +150,9 @@ section("PIC / Student dropdowns and mapping (PIC always in command)");
     JSON.stringify(secondSeats)
     === JSON.stringify(["None", "Instructor", "Player", "AI",
       "Student 1", "Student 2", "Student 3", "Student 4"]));
-  check("default PIC is Player and default Second Seat is None",
-    DEFAULT_PIC === "player" && DEFAULT_SECOND_SEAT === "none"
-    && resolveSeating(DEFAULT_PIC, DEFAULT_SECOND_SEAT).mode === "player");
+  check("default PIC is AI and default Second Seat is Instructor",
+    DEFAULT_PIC === "ai" && DEFAULT_SECOND_SEAT === "instructor"
+    && resolveSeating(DEFAULT_PIC, DEFAULT_SECOND_SEAT).mode === "ai");
 
   const pics = ["player", "instructor", "ai",
     "student:1", "student:2", "student:3", "student:4"];
@@ -258,13 +258,13 @@ section("FlightSchoolShow: whole-model instances + persistence + PIC/Student");
     show.modelCopies.length === 5
     && show.aiModel === baseline
     && show.studentModels.every((model, i) => model === students[i]));
-  check("the flight school defaults to PIC Player / Student None",
-    show.picValue === "player" && show.studentValue === "none"
-    && show.moment.controlsMode === "player"
-    && show.picModelSnapshot === null);
+  check("the flight school defaults to PIC AI / Second Seat Instructor",
+    show.picValue === "ai" && show.studentValue === "instructor"
+    && show.moment.controlsMode === "ai"
+    && show.picModelSnapshot === show.aiModel);
   show.setPic("instructor");
-  check("changing PIC does not rewrite the Student dropdown",
-    show.picValue === "instructor" && show.studentValue === "none"
+  check("changing PIC does not rewrite the Second Seat dropdown",
+    show.picValue === "instructor" && show.studentValue === "instructor"
     && show.moment.controlsMode === "instructor");
   show.setStudentChoice("student:2");
   check("Student selection does not change the PIC mode",
@@ -602,11 +602,15 @@ section("scenario dropdown order and default PIC in the page");
       .includes("1000 ft to 1500 ft")
     && scenarioOptions(["climb_to_5000", "descend_to_1000"])[1]!.label
       .includes("1500 ft to 1000 ft"));
-  check("index.html has PIC and Second Seat selects with PIC Player default",
+  check("index.html defaults PIC to AI and Second Seat to Instructor",
     html.includes('id="pic"') && html.includes('id="secondSeat"')
     && html.includes('Second Seat')
-    && /<option value="player" selected[^>]*>Player<\/option>/.test(html)
-    && /<option value="none" selected[^>]*>None<\/option>/.test(html));
+    && /<option value="ai" selected>AI<\/option>/.test(html)
+    && /<option value="instructor" selected>Instructor<\/option>/.test(html));
+  const mainSource = readFileSync(
+    new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
+  check("the page opens on Lesson 1: Takeoff",
+    mainSource.includes('const DEFAULT_SCENARIO = "takeoff";'));
 }
 
 section("Drone Attack: pairs, originals for first 3, copies after");
@@ -720,9 +724,9 @@ section("Free Flight: state machine, bounds, ground tolerance");
     body.position = new Vec3(x, y, z);
     body.velocity = new Vec3(vx, vy, vz);
   };
-  check("Free Flight starts on the runway at rest with PIC Player",
+  check("Free Flight starts on the runway at rest with PIC AI",
     show.moment.lessonName === "free_flight"
-    && show.moment.controlsMode === "player"
+    && show.moment.controlsMode === "ai"
     && show.moment.flying === true
     && flight.freeFlightState === "runway-roll"
     && flight.freeFlightElapsedSeconds === 0

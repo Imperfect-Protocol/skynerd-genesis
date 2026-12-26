@@ -13,8 +13,8 @@
  */
 import type { ControlMode } from "../learning/guardian.js";
 
-export const DEFAULT_PIC = "player";
-export const DEFAULT_SECOND_SEAT = "none";
+export const DEFAULT_PIC = "ai";
+export const DEFAULT_SECOND_SEAT = "instructor";
 /** Compatibility alias for the old Student dropdown default. */
 export const DEFAULT_STUDENT = DEFAULT_SECOND_SEAT;
 

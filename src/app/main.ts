@@ -215,8 +215,8 @@ const els = {
     document.getElementById("flightLoadingFill") as HTMLElement | null,
 };
 
-/** The opening classroom scenario: Lesson 11 — Steep Turn Left 180. */
-const DEFAULT_SCENARIO = "steep_turn_left_180";
+/** The opening classroom scenario: Lesson 1 — Takeoff. */
+const DEFAULT_SCENARIO = "takeoff";
 
 // --- the world renderer: the GPU pipeline when the browser grants one
 // (the cockpit falls back to its CPU path per frame otherwise) --------

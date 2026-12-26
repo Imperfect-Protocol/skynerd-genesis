@@ -544,3 +544,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/restore-rendering-overlay.md](restore-rendering-overlay.md)
 - **Summary:** Restored the visible Rendering the world… readiness overlay on initial boot (waits for splash to clear, minimum 450 ms visible, entry-pending gate) and on Train Done (shows immediately over Pre-Train while finishing/rebuilding, then waits for the new flight frame). Updated flight-readiness tests and docs.
+
+
+## game-start-defaults
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/game-start-defaults.md](game-start-defaults.md)
+- **Summary:** Changed game-start defaults to PIC AI, Second Seat Instructor, and Lesson 1: Takeoff; FlightSchoolShow now derives its initial control mode from seating defaults and index.html selects AI/Instructor. Updated tests and docs.
