@@ -1,0 +1,32 @@
+# lens-flare-2d-panel
+
+## Goal
+
+Render lens flares as camera-space 2D effects on the whole cockpit-view panel:
+3D projection math determines the flare centre X,Y, then the entire panel is
+one flat render target (perfect ring circles, straight NERDVision streaks).
+Only the MichaelNerd ring is squashed vertically to a 3:2 ellipse; flare
+streaks stay straight and unsquished.
+NERDVision shifts blue and MichaelNerd shifts purple.
+
+## Files
+
+- `src/app/windshield-projection.ts` (`PanelProjectionLayout`,
+  `projectDirectionToPanel`, centre-aware inverse projection)
+- `src/app/lens-flare.ts` (`FLARE_ASPECT = 2.35`,
+  `FLARE_VERTICAL_SQUASH`, focal/centre-aware 2D geometry)
+- `src/app/cockpit.ts` (`drawPanelLensFlare` + 2D Canvas drawing)
+- `index.html`, `web/style.css`, `src/app/main.ts` (`#flareCanvas` full-panel
+  additive layer, layout wiring)
+- `imperfect-graphics/src/renderer/gpu-world-renderer.ts` /
+  `world-renderer.ts` (per-pixel GPU flare removed/disabled)
+- `test/nexus-medium.test.ts`
+
+## Outcome
+
+Completed 2026-12-26. Projected the flare centre from 3D eye direction to
+whole-panel X,Y with the active projection law, drew all flare components as
+2D Canvas ink on a single full-panel additive `#flareCanvas` (perfect ring
+circles and straight streaks), squashed only the MichaelNerd ring to 3:2, shifted NERDVision blue and
+MichaelNerd purple, disabled the GPU per-pixel flare, and sped up the visibility EMA to
+0.25 s.

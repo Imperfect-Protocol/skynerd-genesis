@@ -155,6 +155,7 @@ export function projectEyeDirectionToPane(
   height: number,
   focal: number,
   frontWidth: number,
+  centerY: number = height * 0.5,
 ): [number, number] | null {
   const [xf, yr, zu] = dirEye;
   if (xf <= 0.05) {
@@ -163,7 +164,7 @@ export function projectEyeDirectionToPane(
   if (kind === "front") {
     return [
       width * 0.5 + focal * (yr / xf),
-      height * 0.5 - focal * (zu / xf),
+      centerY - focal * (zu / xf),
     ];
   }
   const params = curvedSideParams(width, focal, frontWidth);
@@ -175,7 +176,7 @@ export function projectEyeDirectionToPane(
       return null;
     }
     const t = (az - params.edgeAzimuth) / params.spanAzimuth;
-    return [t * width, height * 0.5 - focal * (zu / xf)];
+    return [t * width, centerY - focal * (zu / xf)];
   }
   if (az > -params.edgeAzimuth + 1e-9
       || az < -(params.edgeAzimuth + params.spanAzimuth) - 1e-9) {
@@ -183,7 +184,7 @@ export function projectEyeDirectionToPane(
   }
   const t = (az + params.edgeAzimuth + params.spanAzimuth)
     / params.spanAzimuth;
-  return [t * width, height * 0.5 - focal * (zu / xf)];
+  return [t * width, centerY - focal * (zu / xf)];
 }
 
 export function projectWorldToPane(
@@ -201,4 +202,83 @@ export function projectWorldToPane(
   ];
   return projectEyeDirectionToPane(
     kind, worldToEye(eye, rel), width, height, focal, frontWidth);
+}
+
+
+/** Whole cockpit-view panel projection layout (the flat 2D render target
+ *  used by the screen-space lens flare). */
+export interface PanelProjectionLayout {
+  readonly projection: "flat" | "three-view" | "partly-curved";
+  readonly viewWidth: number;
+  readonly viewHeight: number;
+  readonly centerY: number;
+  readonly focal: number;
+  readonly leftWidth: number;
+  readonly centreWidth: number;
+  readonly rightWidth: number;
+}
+
+/** Project a shared-eye direction to whole-panel pixel coordinates using
+ *  the current pane projection law. Returns null behind the eye. */
+export function projectDirectionToPanel(
+  dirEye: Vec3,
+  layout: PanelProjectionLayout,
+): [number, number] | null {
+  const [xf, yr, zu] = dirEye;
+  if (xf <= 0.05) {
+    return null;
+  }
+  const f = layout.focal;
+  const cy = layout.centerY;
+  if (layout.projection === "flat") {
+    return [
+      layout.viewWidth * 0.5 + f * (yr / xf),
+      cy - f * (zu / xf),
+    ];
+  }
+  const frontW = layout.centreWidth;
+  const leftW = layout.leftWidth;
+  const rightW = layout.rightWidth;
+  const edgeAz = Math.atan((frontW * 0.5) / f);
+  const spanLeft = leftW > 0 ? 2.0 * Math.atan((leftW * 0.5) / f) : 0.0;
+  const spanRight = rightW > 0 ? 2.0 * Math.atan((rightW * 0.5) / f) : 0.0;
+  const az = Math.atan2(yr, xf);
+  const centreOffset = leftW;
+  const rightOffset = leftW + frontW;
+  if (az >= -edgeAz && az <= edgeAz) {
+    return [
+      centreOffset + frontW * 0.5 + f * Math.tan(az),
+      cy - f * (zu / xf),
+    ];
+  }
+  if (az > edgeAz) {
+    if (rightW <= 0) {
+      return [rightOffset + f * Math.tan(az - edgeAz), cy - f * (zu / xf)];
+    }
+    if (layout.projection === "three-view") {
+      const yaw = edgeAz + spanRight * 0.5;
+      const depth = xf * Math.cos(yaw) + yr * Math.sin(yaw);
+      if (depth <= 0.05) {
+        return null;
+      }
+      const local = rightW * 0.5 + f * Math.tan(az - yaw);
+      return [rightOffset + local, cy - f * (zu / depth)];
+    }
+    const t = (az - edgeAz) / spanRight;
+    return [rightOffset + t * rightW, cy - f * (zu / xf)];
+  }
+  if (leftW <= 0) {
+    return [f * Math.tan(az + edgeAz), cy - f * (zu / xf)];
+  }
+  if (layout.projection === "three-view") {
+    const yaw = -(edgeAz + spanLeft * 0.5);
+    const depth = xf * Math.cos(yaw) + yr * Math.sin(yaw);
+    if (depth <= 0.05) {
+      return null;
+    }
+    const local = leftW * 0.5 + f * Math.tan(az - yaw);
+    return [local, cy - f * (zu / depth)];
+  }
+  const t = (az + edgeAz + spanLeft) / spanLeft;
+  return [t * leftW, cy - f * (zu / xf)];
 }

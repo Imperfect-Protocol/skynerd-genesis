@@ -484,3 +484,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/in-flight-readiness-overlay.md](in-flight-readiness-overlay.md)
 - **Summary:** Added the dimmed Syndinerd-style in-flight readiness overlay (spinner ring, title/subtitle, determinate/indeterminate progress, status/aria-live, z-index 140 between boot 100 and splash 150). Wired pure `flightReadiness()` into boot/skip/no-AI entry, GPU/side readiness flags, first-frame settle, CPU/side fallback and safety timeout; fades out with aria-hidden/hidden and pointer-events none. Added T19 helper/DOM/style tests; full suite 608 checks green.
+
+
+## lens-flare-2d-panel
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/lens-flare-2d-panel.md](lens-flare-2d-panel.md)
+- **Summary:** Moved lens flares to a whole-panel flat 2D `#flareCanvas`: 3D projection math gives the flare centre X,Y via `projectDirectionToPanel`, then 2D Canvas draws ring/streaks/ghosts with perfect circles/straight lines squashed only the MichaelNerd ring to 3:2 (`FLARE_ASPECT`). Shifted NERDVision blue and MichaelNerd purple, removed GPU per-pixel eye-polar flare, updated tests, and sped EMA tau to 0.25 s.

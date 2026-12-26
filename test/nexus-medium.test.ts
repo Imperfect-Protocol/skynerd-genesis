@@ -59,14 +59,15 @@ import {
   CONTROL_TOWER_BOXES, buildControlTowerFaces,
 } from "../src/app/cockpit.js";
 import {
-  FLARE_ANGULAR, FlareVisibilityEma, eyePolarFlare, flareAngularGeometry,
+  FLARE_ANGULAR, FLARE_ASPECT, FLARE_COLOURS, FLARE_VERTICAL_SQUASH,
+  FlareVisibilityEma, eyePolarFlare, flareAngularGeometry, flareTintFor,
   flareVisibilityScale, lensFlareGeometry, lensFlareStrength,
   sampleSunVisibility, screenGhosts, screenStreak,
 } from "../src/app/lens-flare.js";
 import {
   PROJECTION_FOV, clampProjectionFov, curvedSideParams, eyeToWorld,
-  focalForFov, frontRay, paneRay, projectEyeDirectionToPane,
-  projectWorldToPane, worldToEye,
+  focalForFov, frontRay, paneRay, projectDirectionToPanel,
+  projectEyeDirectionToPane, projectWorldToPane, worldToEye,
 } from "../src/app/windshield-projection.js";
 import { gustCompensationOf } from "../src/learning/gust-compensation.js";
 import {
@@ -1503,6 +1504,67 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && Math.abs(bigFlare.ringRadius - 2.5 * bay.ringRadius) < 1e-9
     && Math.abs(bigFlare.coreRadius - 2.5 * bay.coreRadius) < 1e-9);
 
+  // 3D -> camera-space centre, then 2D flat whole-panel render target.
+  const panelFocal = 600;
+  const panelH = 480;
+  const panelCY = 210;
+  const panelW = 900;
+  const flatCentre = projectDirectionToPanel([1, 0, 0], {
+    projection: "flat", viewWidth: panelW, viewHeight: panelH,
+    centerY: panelCY, focal: panelFocal,
+    leftWidth: 0, centreWidth: panelW, rightWidth: 0,
+  });
+  const flatEdge = projectDirectionToPanel(frontRay(panelW, 80, panelW,
+    panelH, panelFocal, panelCY), {
+    projection: "flat", viewWidth: panelW, viewHeight: panelH,
+    centerY: panelCY, focal: panelFocal,
+    leftWidth: 0, centreWidth: panelW, rightWidth: 0,
+  });
+  check("panel projection maps 3D direction to flat whole-view X,Y",
+    flatCentre !== null && Math.abs(flatCentre[0] - panelW * 0.5) < 1e-9
+    && Math.abs(flatCentre[1] - panelCY) < 1e-9
+    && flatEdge !== null && Math.abs(flatEdge[0] - panelW) < 1e-9
+    && Math.abs(flatEdge[1] - 80) < 1e-9);
+  const curvedLayout = {
+    projection: "partly-curved" as const, viewWidth: 900, viewHeight: 480,
+    centerY: panelCY, focal: panelFocal,
+    leftWidth: 300, centreWidth: 300, rightWidth: 300,
+  };
+  const curvedSeamDir = frontRay(300, 120, 300, panelH, panelFocal, panelCY);
+  const curvedSeam = projectDirectionToPanel(curvedSeamDir, curvedLayout);
+  check("panel projection joins curved side seams at whole-panel X,Y",
+    curvedSeam !== null && Math.abs(curvedSeam[0] - 600) < 1e-7
+    && Math.abs(curvedSeam[1] - 120) < 1e-7);
+  const threeLayout = { ...curvedLayout, projection: "three-view" as const };
+  const threeSeam = projectDirectionToPanel(curvedSeamDir, threeLayout);
+  check("panel projection maps three-view side seam at whole-panel X",
+    threeSeam !== null && Math.abs(threeSeam[0] - 600) < 1e-7);
+  const flat2D = lensFlareGeometry("michaelbay", 320, 180, 900, 480,
+    1.0, 1.0, 600, 240);
+  const pana2D = lensFlareGeometry("panavision", 320, 180, 900, 480,
+    1.0, 1.0, 600, 240);
+  check("2D flare geometry uses focal scale with circular ring and straight streaks",
+    flat2D !== null && pana2D !== null
+    && Math.abs(flat2D.ringRadius
+      - FLARE_ANGULAR.michaelbay.ringRadius * 600) < 1e-9
+    && flat2D.ringThickness > 0
+    && flat2D.horizontal.start.y === 180
+    && flat2D.horizontal.end.y === 180
+    && flat2D.vertical.start.x === 320 && flat2D.vertical.end.x === 320
+    && pana2D.horizontal.start.y === 180
+    && pana2D.horizontal.end.y === 180
+    && pana2D.vertical.start.x === 320 && pana2D.vertical.end.x === 320
+    && FLARE_ASPECT === 1.5
+    && Math.abs(FLARE_VERTICAL_SQUASH - 2 / 3) < 1e-12);
+  const nerdTint = flareTintFor("panavision", [1, 1, 1]);
+  const bayTint = flareTintFor("michaelbay", [1, 1, 1]);
+  check("NERDVision flare shifts blue and MichaelNerd shifts purple",
+    FLARE_COLOURS.panavision[2] > FLARE_COLOURS.panavision[0]
+    && FLARE_COLOURS.panavision[2] > FLARE_COLOURS.panavision[1]
+    && FLARE_COLOURS.michaelbay[2] > FLARE_COLOURS.michaelbay[1]
+    && FLARE_COLOURS.michaelbay[0] > FLARE_COLOURS.michaelbay[1]
+    && nerdTint[2] > nerdTint[0] && bayTint[0] > bayTint[1]);
+
   // One continuous eye-polar field across flat front and curved side panes.
   const width = 300;
   const height = 240;
@@ -1617,13 +1679,20 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && mainSource.includes("HEADING_INDICATION_BOTTOM")
     && cockpitSource.includes("cy = cam.cy")
     && gpuSource.includes("frame.viewCenter"));
-  check("GPU old world-polar flare stays disabled; eye-polar shader flare active",
+  check("GPU per-pixel flare stays disabled; 2D whole-panel flare active",
     mainSource.includes("GPU_FLARE_MODE = 0")
-    && mainSource.includes("setEyeFlare(flareModeOf(RENDER_STATE.flare))")
+    && !mainSource.includes("setEyeFlare(")
     && !gpuSource.includes("fn polarFlare")
-    && gpuSource.includes("fn eyePolarFlare")
-    && gpuSource.includes("paneRay(frag.xy)")
-    && cockpitSource.includes("drawLensFlare(ctx, cam, visibility.scale")
+    && !gpuSource.includes("fn eyePolarFlare")
+    && !gpuSource.includes("hdr += eyePolarFlare")
+    && cockpitSource.includes("drawPanelLensFlare")
+    && cockpitSource.includes("projectDirectionToPanel")
+    && cockpitSource.includes("lensFlareGeometry(")
+    && cockpitSource.includes("FLARE_VERTICAL_SQUASH")
+    && cockpitSource.includes("ctx.scale(1.0, FLARE_VERTICAL_SQUASH)")
+    && cockpitSource.includes("flareTintFor(RENDER_STATE.flare")
+    && mainSource.includes("drawPanelLensFlare(els.flareCanvas")
+    && html.includes('id="flareCanvas"')
     && cockpitSource.includes("sideCameraOf")
     && cockpitSource.includes("yawedCameraOf")
     && !cockpitSource.includes("setFlareAlign"));

@@ -358,6 +358,13 @@ label select { text-transform: none; }
   pointer-events: none;
   z-index: 3;
 }
+/* THE 2D LENS FLARE: one flat whole-cockpit-view target above the world
+ * light layer and below the HUD instruments; additive screen-space ink. */
+#flareCanvas {
+  mix-blend-mode: plus-lighter;
+  pointer-events: none;
+  z-index: 3;
+}
 /* THE HUD GLASS: the cockpit ink (tapes, ladder, markers) composites
  * ADDITIVELY too — the instruments read like luminous glass over the
  * world, adding their light instead of pasting over the scene. On the

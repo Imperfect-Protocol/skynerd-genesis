@@ -13,6 +13,27 @@ import type { LensFlare } from "./render-state.js";
 
 export type FlareVec3 = readonly [number, number, number];
 
+/** Flare family colour shifts: NERDVision blue, MichaelNerd purple. */
+export const FLARE_COLOURS: Readonly<Record<
+  Exclude<LensFlare, "none">, FlareVec3
+>> = {
+  panavision: [0.36, 0.68, 1.0],
+  michaelbay: [0.72, 0.42, 1.0],
+};
+
+/** Shift the mood's sun tint toward the family colour (blue / purple). */
+export function flareTintFor(mode: LensFlare, sunTint: FlareVec3): FlareVec3 {
+  if (mode === "none") {
+    return sunTint;
+  }
+  const target = FLARE_COLOURS[mode];
+  return [
+    sunTint[0] * 0.25 + target[0] * 0.75,
+    sunTint[1] * 0.25 + target[1] * 0.75,
+    sunTint[2] * 0.25 + target[2] * 0.75,
+  ];
+}
+
 export interface FlarePoint {
   readonly x: number;
   readonly y: number;
@@ -44,6 +65,12 @@ export interface FlareAngularGeometry {
   readonly ghostRadius: number;
   readonly ghostStep: number;
 }
+
+/** MichaelNerd ring aspect (width:height) — only the ring is squashed
+ *  vertically to a 3:2 ellipse; flare streaks stay perfectly straight and
+ *  unsquished. */
+export const FLARE_ASPECT = 3.0 / 2.0;
+export const FLARE_VERTICAL_SQUASH = 1.0 / FLARE_ASPECT;
 
 /** Fixed angular sizes (radians) — independent of brightness/exposure. */
 export const FLARE_ANGULAR: Readonly<
@@ -116,7 +143,7 @@ export class FlareVisibilityEma {
   private centerValue: FlareVec3 = [1, 0, 0];
   private initialized = false;
 
-  constructor(readonly tauSeconds: number = 0.6) {}
+  constructor(readonly tauSeconds: number = 0.25) {}
 
   reset(): void {
     this.scaleValue = 1.0;
@@ -248,6 +275,7 @@ export interface LensFlareGeometry {
   readonly haloRadius: number;
   readonly coreRadius: number;
   readonly ringRadius: number;
+  readonly ringThickness: number;
   readonly ghosts: readonly FlareGhost[];
 }
 
@@ -278,10 +306,11 @@ export function screenGhosts(
   center: FlarePoint,
   height: number,
   step: number = 0.18,
+  scaleOverride?: number,
 ): readonly FlareGhost[] {
   const dx = center.x - sun.x;
   const dy = center.y - sun.y;
-  const scale = height / 0.375;
+  const scale = scaleOverride ?? height / 0.375;
   const radius = FLARE_ANGULAR.michaelbay.ghostRadius * scale;
   const ghosts: FlareGhost[] = [];
   for (let index = 1; index <= 5; index++) {
@@ -311,14 +340,16 @@ export function lensFlareGeometry(
   height: number,
   _strength: number = 1.0,
   sizeScale: number = 1.0,
+  focal?: number,
+  centerY: number = height * 0.5,
 ): LensFlareGeometry | null {
   if (mode === "none") {
     return null;
   }
   const angular = FLARE_ANGULAR[mode];
   const sun = { x: sunX, y: sunY };
-  const center = { x: width * 0.5, y: height * 0.5 };
-  const scale = (height / 0.375) * Math.max(0.0, sizeScale);
+  const center = { x: width * 0.5, y: centerY };
+  const scale = (focal ?? height / 0.375) * Math.max(0.0, sizeScale);
   if (mode === "panavision") {
     return {
       mode,
@@ -331,6 +362,7 @@ export function lensFlareGeometry(
       haloRadius: angular.haloRadius * scale,
       coreRadius: 0,
       ringRadius: 0,
+      ringThickness: 0,
       ghosts: [],
     };
   }
@@ -345,7 +377,8 @@ export function lensFlareGeometry(
     haloRadius: 0,
     coreRadius: angular.coreRadius * scale,
     ringRadius: angular.ringRadius * scale,
-    ghosts: screenGhosts(sun, center, height, angular.ghostStep),
+    ringThickness: Math.max(1.0, angular.ringThickness * scale),
+    ghosts: screenGhosts(sun, center, height, angular.ghostStep, scale),
   };
 }
 

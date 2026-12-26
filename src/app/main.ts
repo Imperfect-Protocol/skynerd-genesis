@@ -35,7 +35,7 @@
 import { mphOf, vsHundredsOf, altFtOf, rpmOf } from "./units.js";
 import {
   HEADING_INDICATION_BOTTOM, drawCockpitView, drawControlsView,
-  drawSideViewport, droneViewOf, type DroneView,
+  drawPanelLensFlare, drawSideViewport, droneViewOf, type DroneView,
 } from "./cockpit.js";
 import {
   PROJECTION_FOV, clampProjectionFov, focalForFov,
@@ -186,6 +186,7 @@ const els = {
   objectsCanvasR: document.getElementById("objectsCanvasR") as HTMLCanvasElement | null,
   lightCanvasL: document.getElementById("lightCanvasL") as HTMLCanvasElement | null,
   lightCanvasR: document.getElementById("lightCanvasR") as HTMLCanvasElement | null,
+  flareCanvas: document.getElementById("flareCanvas") as HTMLCanvasElement | null,
   glareCanvas: document.getElementById("glareCanvas") as HTMLCanvasElement | null,
   glareCanvasL: document.getElementById("glareCanvasL") as HTMLCanvasElement | null,
   glareCanvasR: document.getElementById("glareCanvasR") as HTMLCanvasElement | null,
@@ -253,7 +254,6 @@ let sideWorldsUnavailable = false;
       gpuWorld.setTimeOfDay(RENDER_STATE.tod);
       gpuWorld.setBrightness(RENDER_STATE.brightness);
       gpuWorld.setFlare(GPU_FLARE_MODE);
-      gpuWorld.setEyeFlare(flareModeOf(RENDER_STATE.flare));
       // the side panes: the same world on the same device, one
       // renderer per strip canvas
       const sides = await Promise.all([
@@ -268,7 +268,6 @@ let sideWorldsUnavailable = false;
           side.setTimeOfDay(RENDER_STATE.tod);
           side.setBrightness(RENDER_STATE.brightness);
           side.setFlare(GPU_FLARE_MODE);
-          side.setEyeFlare(flareModeOf(RENDER_STATE.flare));
           sideWorlds.push(side);
         }
       }
@@ -320,21 +319,14 @@ function applyBrightness(): void {
  *  so no flare can rotate with the camera roll or attitude. */
 const GPU_FLARE_MODE = 0;
 
-/** The flare family reaches the eye-polar shader field (mode 0 = none,
- *  1 = panavision, 2 = michaelbay); the old world-polar shader stays 0. */
-function flareModeOf(flare: LensFlare): number {
-  return flare === "panavision" ? 1 : flare === "michaelbay" ? 2 : 0;
-}
-
+/** The 2D lens flare is drawn on the whole-panel flareCanvas, not in the
+ *  GPU world shader; the old world-polar shader stays disabled (mode 0). */
 function applyFlare(): void {
-  const eyeMode = flareModeOf(RENDER_STATE.flare);
   if (gpuWorld !== null) {
     gpuWorld.setFlare(GPU_FLARE_MODE);
-    gpuWorld.setEyeFlare(eyeMode);
   }
   for (const side of sideWorlds) {
     side.setFlare(GPU_FLARE_MODE);
-    side.setEyeFlare(eyeMode);
   }
 }
 
@@ -667,6 +659,7 @@ function layoutSidebar(): void {
     placeCanvas(els.objectsCanvasR, wL + wC, wR, viewH);
     placeCanvas(els.lightCanvasR, wL + wC, wR, viewH);
     placeCanvas(els.glareCanvasR, wL + wC, wR, viewH);
+    placeCanvas(els.flareCanvas, 0, viewW, viewH);
   } else {
     hideCanvas(els.worldCanvasL);
     hideCanvas(els.worldCanvasR);
@@ -681,6 +674,7 @@ function layoutSidebar(): void {
     placeCanvas(els.lightCanvas, 0, viewW, viewH);
     placeCanvas(els.cockpitCanvas, 0, viewW, viewH);
     placeCanvas(els.glareCanvas, 0, viewW, viewH);
+    placeCanvas(els.flareCanvas, 0, viewW, viewH);
   }
   // THE FLOATING CONTROLS: the console slab over the view's bottom —
   // WIDER than the centre pane (it reaches half-way across each side
@@ -957,6 +951,21 @@ function drawPanel(): void {
                    sideWorlds[1] ?? null, 1, focal, centreW,
                    els.glareCanvasR, els.objectsCanvasR, sideProjection,
                    centerY);
+  const threePane = RENDER_STATE.projection !== "flat"
+    && gpuWorld !== null && gpuWorld.ready
+    && sideWorlds.length === 2 && sideWorlds.every((w) => w.ready);
+  drawPanelLensFlare(els.flareCanvas, view, {
+    projection: threePane ? RENDER_STATE.projection : "flat",
+    viewWidth: viewW,
+    viewHeight: viewH,
+    centerY,
+    focal,
+    leftWidth: threePane
+      ? (els.worldCanvasL?.clientWidth ?? 0) : 0,
+    centreWidth: threePane ? centreW : viewW,
+    rightWidth: threePane
+      ? (els.worldCanvasR?.clientWidth ?? 0) : 0,
+  });
 }
 
 // --- narration + status ------------------------------------------------------------

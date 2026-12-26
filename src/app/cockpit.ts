@@ -41,11 +41,13 @@ import type { WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { RENDER_STATE } from "./render-state.js";
 import {
-  FlareVisibilityEma, eyePolarFlare, lensFlareStrength,
-  sampleSunVisibility, type FlareVec3, type SmoothedSunVisibility,
+  FLARE_VERTICAL_SQUASH, FlareVisibilityEma, flareTintFor,
+  lensFlareGeometry, lensFlareStrength, sampleSunVisibility,
+  type FlareVec3, type LensFlareGeometry, type SmoothedSunVisibility,
 } from "./lens-flare.js";
 import {
-  curvedSideParams, paneRay, worldToEye, type EyeAxes,
+  curvedSideParams, paneRay, projectDirectionToPanel, worldToEye,
+  type EyeAxes, type PanelProjectionLayout,
 } from "./windshield-projection.js";
 import { groundRender } from "./ground-render.js";
 
@@ -1177,87 +1179,192 @@ function drawSunGlare(ctx: CanvasRenderingContext2D, cam: Camera,
   ctx.globalCompositeOperation = prev;
 }
 
-/** THE LENS FLARES (the toolbar's dropdown, over the world, under the
- *  instruments). Two families, both classical:
- *  - panavision: the anamorphic cinematographer's flare — one long
- *    horizontal blue streak through the sun, a soft warm halo, a
- *    whisper of a vertical streak. The look of the wide screen.
- *  - michaelbay: the blockbuster's flare — a hot white core, bright
- *    horizontal + vertical streaks, a ring, and a CHAIN OF GHOSTS
- *    marching across the frame through the centre, each a soft disc.
- *  Both live on the HUD canvas (additive ink), gate on how directly
- *  the camera faces the sun, and track the sun's mood (size + tint).
- */
-/** CPU eye-polar flare field: matches the WGSL per-pixel flare. */
-let flareBuffer: {
-  canvas: HTMLCanvasElement;
-  ctx: CanvasRenderingContext2D;
-  img: ImageData;
-  w: number;
-  h: number;
-} | null = null;
-
-function flareBufferOf(w: number, h: number): {
-  canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D;
-  img: ImageData; w: number; h: number;
-} {
-  if (flareBuffer !== null && flareBuffer.w === w && flareBuffer.h === h) {
-    return flareBuffer;
-  }
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-  if (ctx === null) {
-    throw new Error("cockpit flare buffer: no 2d context");
-  }
-  flareBuffer = { canvas, ctx, img: ctx.createImageData(w, h), w, h };
-  return flareBuffer;
+/** THE LENS FLARE (the toolbar's dropdown, over the world, under the
+ *  instruments). A lens flare originates from a 3D light direction but is
+ *  an effect ON CAMERA, not in space: the flare centre is projected to
+ *  whole-cockpit-view X,Y with the current projection law, then the entire
+ *  cockpit view panel is treated as one flat 2D render target. MichaelNerd's
+ *  ring is a perfect circle and NERDVision's streaks are perfect straight
+ *  lines — never warped by curved side panes. */
+function flareRgba(tint: FlareVec3, liftAmount: number,
+                   alpha: number): string {
+  const clamp = (v: number): number => Math.max(0.0, Math.min(1.0, v));
+  const r = Math.round(255.0 * (tint[0] + (1.0 - tint[0]) * liftAmount));
+  const g = Math.round(255.0 * (tint[1] + (1.0 - tint[1]) * liftAmount));
+  const b = Math.round(255.0 * (tint[2] + (1.0 - tint[2]) * liftAmount));
+  return `rgba(${r},${g},${b},${clamp(alpha).toFixed(3)})`;
 }
 
-function drawLensFlare(ctx: CanvasRenderingContext2D, cam: Camera,
-                       flareScale: number = 1.0,
-                       centerDir: FlareVec3 = RENDER_STATE.mood.sunDir): void {
-  const mood = RENDER_STATE.mood;
-  if (mood.brightness <= 0.001 || RENDER_STATE.flare === "none"
-      || flareScale <= 0.0) {
+function flareMix(a: FlareVec3, b: FlareVec3, t: number): FlareVec3 {
+  return [
+    a[0] * (1.0 - t) + b[0] * t,
+    a[1] * (1.0 - t) + b[1] * t,
+    a[2] * (1.0 - t) + b[2] * t,
+  ];
+}
+
+function drawFlareStreak(ctx: CanvasRenderingContext2D,
+                         start: { x: number; y: number },
+                         end: { x: number; y: number },
+                         thickness: number, tint: FlareVec3,
+                         liftAmount: number, alpha: number): void {
+  if (alpha <= 0.0 || thickness <= 0.0) {
     return;
+  }
+  const horizontal = Math.abs(end.y - start.y) < 1e-6;
+  const grad = horizontal
+    ? ctx.createLinearGradient(start.x, 0, end.x, 0)
+    : ctx.createLinearGradient(0, start.y, 0, end.y);
+  grad.addColorStop(0.0, flareRgba(tint, liftAmount, 0));
+  grad.addColorStop(0.5, flareRgba(tint, liftAmount, alpha));
+  grad.addColorStop(1.0, flareRgba(tint, liftAmount, 0));
+  ctx.fillStyle = grad;
+  if (horizontal) {
+    const x0 = Math.min(start.x, end.x);
+    const width = Math.abs(end.x - start.x);
+    ctx.fillRect(x0, start.y - thickness * 0.5, width, thickness);
+  } else {
+    const y0 = Math.min(start.y, end.y);
+    const height = Math.abs(end.y - start.y);
+    ctx.fillRect(start.x - thickness * 0.5, y0, thickness, height);
+  }
+}
+
+function drawFlareDisc(ctx: CanvasRenderingContext2D, x: number, y: number,
+                       radius: number, tint: FlareVec3, liftAmount: number,
+                       alpha: number): void {
+  if (alpha <= 0.0 || radius <= 0.0) {
+    return;
+  }
+  const grad = ctx.createRadialGradient(x, y, 0.0, x, y, radius);
+  grad.addColorStop(0.0, flareRgba(tint, liftAmount, alpha));
+  grad.addColorStop(0.45, flareRgba(tint, liftAmount, alpha * 0.55));
+  grad.addColorStop(1.0, flareRgba(tint, liftAmount, 0));
+  ctx.fillStyle = grad;
+  ctx.fillRect(x - radius, y - radius, radius * 2.0, radius * 2.0);
+}
+
+function drawFlareRing(ctx: CanvasRenderingContext2D, x: number, y: number,
+                       radius: number, thickness: number, tint: FlareVec3,
+                       liftAmount: number, alpha: number): void {
+  if (alpha <= 0.0 || radius <= 0.0) {
+    return;
+  }
+  const halfBand = Math.max(1.0, thickness * 1.5);
+  const inner = Math.max(0.0, radius - halfBand);
+  const outer = radius + halfBand;
+  const grad = ctx.createRadialGradient(x, y, inner, x, y, outer);
+  grad.addColorStop(0.0, flareRgba(tint, liftAmount, 0));
+  grad.addColorStop(0.5, flareRgba(tint, liftAmount, alpha));
+  grad.addColorStop(1.0, flareRgba(tint, liftAmount, 0));
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(x, y, outer, 0, 2.0 * Math.PI);
+  ctx.fill();
+}
+
+function drawFlareGeometry(ctx: CanvasRenderingContext2D,
+                           geometry: LensFlareGeometry, tint: FlareVec3,
+                           strength: number): void {
+  const clampAlpha = (value: number): number =>
+    Math.max(0.0, Math.min(1.0, value));
+  if (geometry.mode === "panavision") {
+    drawFlareStreak(ctx, geometry.horizontal.start, geometry.horizontal.end,
+      geometry.horizontal.thickness, tint, 0.30,
+      clampAlpha(strength * 0.55));
+    drawFlareStreak(ctx, geometry.vertical.start, geometry.vertical.end,
+      geometry.vertical.thickness, tint, 0.50,
+      clampAlpha(strength * 0.18));
+    drawFlareDisc(ctx, geometry.sun.x, geometry.sun.y,
+      geometry.haloRadius, tint, 0.30, clampAlpha(strength * 0.22));
+    return;
+  }
+  drawFlareDisc(ctx, geometry.sun.x, geometry.sun.y,
+    geometry.coreRadius, [1, 1, 1], 0.0, clampAlpha(strength * 0.50));
+  drawFlareStreak(ctx, geometry.horizontal.start, geometry.horizontal.end,
+    geometry.horizontal.thickness, tint, 0.25,
+    clampAlpha(strength * 0.50));
+  drawFlareStreak(ctx, geometry.vertical.start, geometry.vertical.end,
+    geometry.vertical.thickness, tint, 0.25,
+    clampAlpha(strength * 0.30));
+  // Only the MichaelNerd ring is squashed to a 3:2 ellipse; its streaks
+  // and ghost chain stay unsquished (perfect straight lines / circles).
+  ctx.save();
+  ctx.translate(geometry.sun.x, geometry.sun.y);
+  ctx.scale(1.0, FLARE_VERTICAL_SQUASH);
+  ctx.translate(-geometry.sun.x, -geometry.sun.y);
+  drawFlareRing(ctx, geometry.sun.x, geometry.sun.y,
+    geometry.ringRadius, geometry.ringThickness, tint, 0.30,
+    clampAlpha(strength * 0.10));
+  ctx.restore();
+  const ghostCols: readonly FlareVec3[] = [
+    [tint[0] + (1 - tint[0]) * 0.10,
+      tint[1] + (1 - tint[1]) * 0.10, tint[2] + (1 - tint[2]) * 0.10],
+    flareMix(tint, [120 / 255, 190 / 255, 255 / 255], 0.45),
+    flareMix(tint, [200 / 255, 140 / 255, 255 / 255], 0.45),
+  ];
+  for (const ghost of geometry.ghosts) {
+    const col = ghostCols[(ghost.index + (ghost.side === 1 ? 0 : 1)) % 3]!;
+    drawFlareDisc(ctx, ghost.x, ghost.y, ghost.radius, col, 0.0,
+      clampAlpha(strength * 0.10));
+  }
+}
+
+/** Draw the whole-panel 2D lens flare at its projected camera-space X,Y. */
+export function drawPanelLensFlare(canvas: HTMLCanvasElement | null,
+                                   view: DroneView,
+                                   layout: PanelProjectionLayout): void {
+  if (canvas === null) {
+    return;
+  }
+  const ctx = fitCanvas(canvas);
+  const W = canvas.clientWidth;
+  const H = canvas.clientHeight;
+  ctx.clearRect(0, 0, W, H);
+  const mood = RENDER_STATE.mood;
+  const visibility = flareVisibility;
+  if (mood.brightness <= 0.001 || RENDER_STATE.flare === "none"
+      || visibility === null || visibility.scale <= 0.0) {
+    return;
+  }
+  const cam = cameraOf(view, layout.centreWidth, layout.viewHeight,
+    layout.centerY);
+  if (layout.focal > 0) {
+    cam.f = layout.focal;
   }
   const align = sunAlign(cam);
   if (align <= 0.05) {
     return;
   }
-  const strength = lensFlareStrength(align, mood.discSize, iris.exposure,
-    RENDER_STATE.brightness, GLARE_BOOST);
+  const strength = lensFlareStrengthSafe(align, mood.discSize);
   if (strength <= 0.0) {
     return;
   }
   const eye = cameraEyeAxes(cam);
-  const sunEye = worldToEye(eye, centerDir);
-  const tint = [
-    mood.disc[0] / 255.0, mood.disc[1] / 255.0, mood.disc[2] / 255.0,
-  ] as const;
-  const w = Math.max(2, Math.ceil(cam.W));
-  const h = Math.max(2, Math.ceil(cam.H));
-  const buf = flareBufferOf(w, h);
-  const data = buf.img.data;
-  for (let py = 0; py < h; py++) {
-    for (let px = 0; px < w; px++) {
-      const ray = cameraPaneRay(cam, px + 0.5, py + 0.5);
-      const col = eyePolarFlare(ray, sunEye, RENDER_STATE.flare,
-        strength, tint, flareScale);
-      const o = (py * w + px) * 4;
-      data[o] = Math.max(0, Math.min(255, Math.round(col[0] * 255)));
-      data[o + 1] = Math.max(0, Math.min(255, Math.round(col[1] * 255)));
-      data[o + 2] = Math.max(0, Math.min(255, Math.round(col[2] * 255)));
-      data[o + 3] = 255;
-    }
+  const dirEye = worldToEye(eye, visibility.center);
+  const panel = projectDirectionToPanel(dirEye, layout);
+  if (panel === null) {
+    return;
   }
-  buf.ctx.putImageData(buf.img, 0, 0);
+  const geometry = lensFlareGeometry(RENDER_STATE.flare,
+    panel[0], panel[1], W, H, 1.0, visibility.scale, layout.focal,
+    H * 0.5);
+  if (geometry === null) {
+    return;
+  }
+  const sunTint: FlareVec3 = [
+    mood.disc[0] / 255.0, mood.disc[1] / 255.0, mood.disc[2] / 255.0,
+  ];
+  const tint = flareTintFor(RENDER_STATE.flare, sunTint);
   const prev = ctx.globalCompositeOperation;
   ctx.globalCompositeOperation = "lighter";
-  ctx.drawImage(buf.canvas, 0, 0, cam.W, cam.H);
+  drawFlareGeometry(ctx, geometry, tint, strength);
   ctx.globalCompositeOperation = prev;
+}
+
+function lensFlareStrengthSafe(align: number, discSize: number): number {
+  return lensFlareStrength(align, discSize, iris.exposure,
+    RENDER_STATE.brightness, GLARE_BOOST);
 }
 
 /** One cloud: a cluster of soft puffs at its fixed world spot, its flat
@@ -1677,9 +1784,8 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
     world!.setExposure(iris.exposure * glareFactor(cam, world!.featuresOf.glare));
     world!.renderFrame(cam, eyeHeight);    // the sun and glare veil: light ink on the additive layer
     // — the sky's own glow family, ADDED to the world's own glare.
-    // The GPU tone pass renders the continuous eye-polar flare per
-    // pixel (old world-polar flare mode stays 0), so no 2D flare is
-    // drawn here on the GPU path.
+    // The 2D lens flare is drawn once on the whole-panel flareCanvas
+    // after all panes have rendered (camera-space, not in-space).
     const ink = lightCtx ?? ctx;
     if (ink === ctx) {
       ctx.globalCompositeOperation = "lighter";
@@ -1696,7 +1802,6 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
     // the CPU reference path: the sun, flare and glare add onto the
     // world painted in THIS canvas (their own lighter composite)
     drawSun(ctx, cam, visibility.scale, visibility.center);
-    drawLensFlare(ctx, cam, visibility.scale, visibility.center);
     if (groundRender.glare) {
       drawSunGlare(glareCtx ?? ctx, cam, visibility.scale,
         visibility.center);
