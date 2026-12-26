@@ -38,6 +38,7 @@ import {
   NEUTRAL_AUXILIARY_TARGETS,
 } from "./auxiliary-controls.js";
 import type { AircraftController } from "../learning/aircraft-controller.js";
+import type { CollisionWorld } from "./collision.js";
 
 /**
  * The controlling hand's decisions, for the panel: the last per-channel
@@ -116,14 +117,15 @@ export class Aircraft {
 
   /** One physics tick: the body answers its actuators. */
   step(dt: number, agl: number,
-       terrainHeight?: (x: number, y: number) => number): void {
+       terrainHeight?: (x: number, y: number) => number,
+       collision: CollisionWorld | null = null): void {
     const auxiliary: AuxiliaryControls = {
       flapRad: this.flapActuator.positionRad,
       brakeLeft: this.wheelBrakeActuator.left,
       brakeRight: this.wheelBrakeActuator.right,
     };
     this.body.step(this.actuators, dt, GRAVITY, RHO_SEA_LEVEL, agl,
-      auxiliary, terrainHeight);
+      auxiliary, terrainHeight, collision);
   }
 
   /** The inputs last commanded through command() — a copy, sealed. */

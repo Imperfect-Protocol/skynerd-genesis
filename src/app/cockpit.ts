@@ -68,6 +68,8 @@ export interface DroneView {
   elev: number;
   rud: number;
   alive: boolean;
+  /** True when the airframe sank in water (blue `sunk` postmortem). */
+  sunk: boolean;
   /**
    * THE PILOT'S DECISIONS — the overlay on top of the machine's state:
    *  - handChoices: the student's last per-channel decision, the
@@ -126,6 +128,7 @@ export function droneViewOf(entry: SceneAircraft): DroneView {
     brakeLeft: machine.brakeLeft,
     brakeRight: machine.brakeRight,
     alive: !entry.dead,
+    sunk: entry.sunk === true,
   };
 }
 
@@ -546,31 +549,12 @@ interface WorldObject {
 /** The shared flora, reading the ground's own land-use plan. */
 const flora = new Flora(ground.land);
 
-/** The control tower: a true 3D three-box assembly beside the runway —
- *  a two-storey base building, a tall narrow shaft and a wider glass cab
- *  with a roof slab. */
-export interface TowerBox {
-  readonly id: "base" | "shaft" | "cab";
-  readonly x: number;
-  readonly y: number;
-  /** Height above local terrain, metres. */
-  readonly baseZ: number;
-  readonly width: number;
-  readonly depth: number;
-  readonly height: number;
-  readonly storeys?: number;
-  readonly glass?: boolean;
-}
-
-export const CONTROL_TOWER_POSITION = { x: 260.0, y: -95.0 } as const;
-export const CONTROL_TOWER_BOXES: readonly TowerBox[] = [
-  { id: "base", x: CONTROL_TOWER_POSITION.x, y: CONTROL_TOWER_POSITION.y,
-    baseZ: 0.0, width: 16.0, depth: 12.0, height: 8.0, storeys: 2 },
-  { id: "shaft", x: CONTROL_TOWER_POSITION.x, y: CONTROL_TOWER_POSITION.y,
-    baseZ: 8.0, width: 6.0, depth: 6.0, height: 22.0 },
-  { id: "cab", x: CONTROL_TOWER_POSITION.x, y: CONTROL_TOWER_POSITION.y,
-    baseZ: 30.0, width: 12.0, depth: 12.0, height: 4.0, glass: true },
-];
+import {
+  CONTROL_TOWER_BOXES, CONTROL_TOWER_POSITION, type TowerBox,
+} from "./tower.js";
+export {
+  CONTROL_TOWER_BOXES, CONTROL_TOWER_POSITION, type TowerBox,
+} from "./tower.js";
 
 export interface TowerFace {
   readonly depth: number;
@@ -1900,22 +1884,25 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   drawSpeedTape(ctx, W, H, mphOf(s.speed), cy);
   drawAltTape(ctx, W, H, altFtOf(s.z), vsHundredsOf(s.vs), cy);
 
-  // crashed overlay: the postmortem view
+  // postmortem overlay: red crashed / blue sunk
   if (!s.alive) {
-    ctx.fillStyle = "rgba(255,58,48,0.18)";
+    ctx.fillStyle = s.sunk
+      ? "rgba(48,140,255,0.20)" : "rgba(255,58,48,0.18)";
     ctx.fillRect(0, cy - 15, W, 30);
-    ctx.fillStyle = "#ff4a3a";
+    ctx.fillStyle = s.sunk ? "#4aa8ff" : "#ff4a3a";
     ctx.font = "bold 15px Rajdhani, 'SF Mono', monospace";
     ctx.textAlign = "center";
-    ctx.fillText("CRASHED", cx, cy + 5);
+    ctx.fillText(s.sunk ? "SUNK" : "CRASHED", cx, cy + 5);
     ctx.textAlign = "left";
   }
 
   if (titleEl !== undefined) {
     titleEl.textContent = title;
+    titleEl.style.color = !s.alive ? (s.sunk ? "#4aa8ff" : "") : "";
   }
   if (footEl !== undefined) {
     footEl.textContent = foot;
+    footEl.style.color = !s.alive && s.sunk ? "#4aa8ff" : "";
   }
   void foot;
 }
@@ -2447,11 +2434,12 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   gradeControlsVeil(ctx, W, H);
 
   if (!s.alive) {
-    ctx.fillStyle = "rgba(255,58,48,0.16)";
+    ctx.fillStyle = s.sunk
+      ? "rgba(48,140,255,0.18)" : "rgba(255,58,48,0.16)";
     ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = "#ff4a3a";
+    ctx.fillStyle = s.sunk ? "#4aa8ff" : "#ff4a3a";
     ctx.font = "bold 13px Rajdhani, 'SF Mono', monospace";
-    ctx.fillText("CONTROLS FROZEN", W / 2, midY + H * 0.32);
+    ctx.fillText(s.sunk ? "SUNK" : "CONTROLS FROZEN", W / 2, midY + H * 0.32);
   }
   ctx.restore();                 // the dashboard's shape ends here
   // the console's lit edge: the highlight rides the sill's TOP and

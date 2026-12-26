@@ -849,10 +849,11 @@ function drawAircraftTop(ctx: CanvasRenderingContext2D, entry: SceneAircraft,
   const py = sy(body.position.x);
   const [fwdX, fwdY] = entry.aircraft.forward;
   const heading = Math.atan2(fwdY, fwdX);
+  const deadColour = entry.sunk === true ? "#4aa8ff" : "#ff4a3a";
   drawDroneTriangle(ctx, px, py, heading, size,
-                    entry.dead ? "#ff4a3a" : altitudeTint(body.position.z));
+                    entry.dead ? deadColour : altitudeTint(body.position.z));
   if (entry.dead) {
-    ctx.strokeStyle = "#ff4a3a";
+    ctx.strokeStyle = deadColour;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(px - 6, py - 6);
@@ -879,13 +880,15 @@ function drawPanel(): void {
   }
   const view = droneViewOf(entry);
   const title = `${entry.label.toUpperCase()} \u00b7 ` +
-    `${view.alive ? "AIRBORNE" : "DOWN"}`;
+    `${view.alive ? "AIRBORNE" : view.sunk ? "SUNK" : "DOWN"}`;
   const foot = view.alive
     ? `${altFtOf(view.z).toFixed(0)} ft \u00b7 ` +
       `${view.vs >= 0 ? "+" : ""}${vsHundredsOf(view.vs).toFixed(1)}\u00d7100fpm \u00b7 ` +
       `${mphOf(view.speed).toFixed(0)} mph \u00b7 ` +
       `${rpmOf(view.throttle, view.engineOn).toFixed(0)} rpm`
-    : "crashed \u2014 the flight ended on the ground";
+    : view.sunk
+      ? "sunk \u2014 the aircraft is under water"
+      : "crashed \u2014 the flight ended on the ground";
   // THE CURVED WINDSHIELD: the view is three seamless panes — left,
   // centre, right — one eye, one shared focal (the whole view spans
   // the 90° law, so every pane renders at the same px-per-degree and
@@ -956,7 +959,8 @@ function renderNarration(): void {
   }
   const moment = school.moment;
   els.narration.textContent = moment.narration;
-  els.narration.className = `narration stage-${moment.stage}`;
+  els.narration.className = moment.sunk
+    ? "narration stage-sunk" : `narration stage-${moment.stage}`;
   const attempt = moment.attempt > 1 ? ` \u00b7 attempt ${moment.attempt}` : "";
   const score = school.scores.get(moment.lessonName);
   const scoreText = score === undefined ? "" : ` \u00b7 last flight ${score.toFixed(2)}/6`;

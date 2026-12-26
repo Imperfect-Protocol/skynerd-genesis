@@ -454,3 +454,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/pilot-eye-hud-midpoint.md](pilot-eye-hud-midpoint.md)
 - **Summary:** Lowered the pilot eye line to the midpoint between the controls panel's upper edge and the HUD heading indication's bottom edge (`HEADING_INDICATION_BOTTOM = 30`). Added constant/test; builds, docs-check and full suite green.
+
+
+## terrain-object-collision-physics
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/terrain-object-collision-physics.md](terrain-object-collision-physics.md)
+- **Summary:** Added physics-first terrain/object collision (shared LandUse height/water map, Flora trees/boulders/houses, tower boxes) with hull/gear/obstacle spring-damper-friction contacts, physics damage model, water buoyancy/drag and `sunk` outcome. Removed scripted off-runway crash, enabled gentle grass landings, and added blue SUNK vs red CRASHED UI. Added deterministic T17 tests; full suite 591 checks green.

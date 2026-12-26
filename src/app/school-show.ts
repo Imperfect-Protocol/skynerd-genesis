@@ -42,6 +42,7 @@ import {
   DEFAULT_PIC, DEFAULT_SECOND_SEAT, resolveSeating, seatingFromLegacy,
   resolveSecondSeat,
 } from "./seating.js";
+import { LandscapeCollision } from "./landscape-collision.js";
 
 const TRAIL_CAP = 1200;
 function picLabelOf(value: string): string {
@@ -154,6 +155,8 @@ export interface SchoolMoment {
   /** The instructor's hand is on the levers right now (a takeover in
    *  the guarded mode included). */
   instructorAtControls: boolean;
+  /** The flight ended in water (`sunk`, blue) rather than crash/landed. */
+  sunk: boolean;
 }
 
 /** Attempt cap for player-only flights (no demonstration pass to time against). */
@@ -319,9 +322,12 @@ export class FlightSchoolShow {
 
     this.lessonNames = [...school.lessons.keys()];
     this.lesson = school.lessons.values().next().value!;
+    const collision = new LandscapeCollision();
+    school.world.setCollision(collision);
     this.freeFlightSchool = new FlightSchool(school.instruments, undefined, {
       gustSeed: school.gustSeed, halfExtent: 9000.0,
     });
+    this.freeFlightSchool.world.setCollision(collision);
     this.freeFlightLesson = makeFreeFlightLesson(this.freeFlightSchool.gustSeed);
     this.student = new AiPilot({ seedRng: this.rng,
       decisionEvery: DECISION_EVERY, spring: springStickTowardNeutral });
@@ -373,7 +379,7 @@ export class FlightSchoolShow {
       label: "Aircraft",
       aircraft: this.flight.aircraft,
       hand: { choices: null, fresh: false },
-      trail: [], flying: true, dead: false,
+      trail: [], flying: true, dead: false, sunk: false,
     });
   }
 
@@ -750,7 +756,9 @@ export class FlightSchoolShow {
           ? "Free Flight \u2014 30 min time cap"
           : this.freeFlightFailureReason === "out-of-bounds"
             ? "Free Flight \u2014 left mission area"
-            : "Free Flight \u2014 crashed";
+            : this.freeFlightFailureReason === "sunk"
+              ? "Free Flight \u2014 sunk"
+              : "Free Flight \u2014 crashed";
       } else {
         narration = flying ? `free flight \u00b7 ${whoText}`
           : "free flight \u2014 ready";
@@ -790,6 +798,10 @@ export class FlightSchoolShow {
       secondSeatLabel: secondSeatLabelOf(this.secondSeatChoice),
       studentLabel: secondSeatLabelOf(this.secondSeatChoice),
       instructorAtControls: instructorHolds,
+      sunk: this.freeFlightActive
+        ? this.freeFlightFailureReason === "sunk"
+          || this.entry.sunk === true
+        : this.entry.sunk === true,
     };
   }
 
@@ -848,12 +860,15 @@ export class FlightSchoolShow {
           this.freeFlightFailureReason = flight.freeFlightFailureReason;
           this.entry.dead = flight.freeFlightFailed
             && flight.freeFlightFailureReason !== "out-of-bounds";
+          this.entry.sunk = flight.freeFlightFailureReason === "sunk"
+            || flight.aircraft.body.sunk;
           this.lastScore = null;
           this.lastScoreByInstructor = false;
           this.flight = null;
           this.hold = 0;
         } else {
           this.entry.dead = this.school.grounded(flight.aircraft.body);
+          this.entry.sunk = flight.aircraft.body.sunk;
           const byInstructor = flight.controlsMode === "instructor";
           const score = flight.goalScore;
           const name = this.lesson.name;

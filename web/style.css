@@ -423,6 +423,7 @@ label.cb input {
 #narration.stage-waves { color: var(--amber); }
 #narration.stage-flight { color: #7fdcff; }
 #narration.stage-hold { color: var(--dim); }
+#narration.stage-sunk { color: #4aa8ff; }
 
 /* --- results panel (bottom edge, ending at the sidebar's left edge) -------- */
 #results {

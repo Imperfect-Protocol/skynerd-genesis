@@ -54,6 +54,7 @@
  */
 import { Vec3 } from "../core/vec.js";
 import { World } from "../core/world.js";
+import type { CollisionWorld } from "../physics/collision.js";
 import { NumpyPcg64 } from "../core/rng.js";
 import { Aircraft, HandDecisions } from "../physics/aircraft.js";
 import { RigidBody } from "../physics/rigid-body.js";
@@ -476,6 +477,7 @@ export interface MissionOptions {
   readonly worldHalfExtent?: number;
   /** Deterministic gust seed for this drone's air texture. */
   readonly gustSeed?: number;
+  readonly collision?: CollisionWorld;
 }
 
 /**
@@ -554,7 +556,7 @@ export class MissionFlight implements MachineHost {
     this.epoch = epoch;
     this.flankSign = options.flankSign;
     this.world = new World({ halfExtent: options.worldHalfExtent
-      ?? MISSION_AREA_M });
+      ?? MISSION_AREA_M, collision: options.collision });
     // THE RUNWAY SEAT: parked on the gear at 100 ft, wings level, still
     // — the takeoff roll is the mission's first element.
     this.aircraft = new Aircraft(new RigidBody(options.startPosition,
@@ -713,8 +715,7 @@ export class MissionFlight implements MachineHost {
   /** Ground contact (the machine-tick's ground judgment, the same law
    *  the classroom's FlightSchool applies). */
   grounded(body: RigidBody): boolean {
-    return body.position.z
-      <= this.world.terrainHeight(body.position.x, body.position.y) + 1.0;
+    return body.crashed || body.sunk;
   }
 
   /** THE MISSION TOKEN the drone is flying right now — the leg of the
@@ -849,7 +850,8 @@ export class MissionFlight implements MachineHost {
       this.aircraft.step(this.dt, this.aircraft.body.position.z
         - this.world.terrainHeight(this.aircraft.body.position.x,
                                     this.aircraft.body.position.y),
-        (x, y) => this.world.terrainHeight(x, y));
+        (x, y) => this.world.terrainHeight(x, y),
+        this.world.collisionWorld);
       this.tick += 1;
       this.commands = this.controller.relax(this.commands, this.dt);
       this.pendingReward += this.dense.tick(this.aircraft.body) + 0.0005;

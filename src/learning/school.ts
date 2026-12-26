@@ -25,7 +25,8 @@ export function stepMachine(host: MachineHost, aircraft: Aircraft,
     - host.world.terrainHeight(aircraft.body.position.x,
                                aircraft.body.position.y);
   aircraft.step(host.dt, agl,
-    (x, y) => host.world.terrainHeight(x, y));
+    (x, y) => host.world.terrainHeight(x, y),
+    host.world.collisionWorld);
   const phase = cursor.current;
   cursor.advance(aircraft.body);
   if (host.grounded(aircraft.body) && phase.pin !== true) {
@@ -150,6 +151,7 @@ export class InstructorTwin {
  */
 import { Vec3 } from "../core/vec.js";
 import { World, RUNWAY, isOnRunway } from "../core/world.js";
+import type { CollisionWorld } from "../physics/collision.js";
 import { NumpyPcg64 } from "../core/rng.js";
 import { RigidBody } from "../physics/rigid-body.js";
 import { SurfacesState, SURFACE_LIMITS } from "../physics/surfaces.js";
@@ -2417,7 +2419,8 @@ export const FREE_FLIGHT_TIME_CAP_S = 30 * 60;
 export type FreeFlightState =
   | "runway-roll" | "rotate" | "climb-to-1000" | "air-time"
   | "land-on-runway" | "stopped" | "failed";
-export type FreeFlightFailure = "time-cap" | "out-of-bounds" | "crashed";
+export type FreeFlightFailure =
+  | "time-cap" | "out-of-bounds" | "crashed" | "sunk";
 export { RUNWAY, isOnRunway };
 
 export class SoloFlight extends ExamFlight {
@@ -2799,12 +2802,12 @@ export class SoloFlight extends ExamFlight {
       if (!(this.patternBrain !== null && !this.controller.heldByInstructor)) {
         this.commandsNow = this.controller.relax(this.commandsNow, dt);
       }
-      if (!machineFlying) {
+      const outcome = this.advanceFreeFlight(dt);
+      if (outcome !== "flying") {
         this.release();
         return false;
       }
-      const outcome = this.advanceFreeFlight(dt);
-      if (outcome !== "flying") {
+      if (!machineFlying) {
         this.release();
         return false;
       }
@@ -2829,19 +2832,21 @@ export class SoloFlight extends ExamFlight {
     const body = this.body;
     const terrain = this.school.world.terrainHeight(
       body.position.x, body.position.y);
-    const onGround = this.school.grounded(body)
+    const onGround = body.onGround
       || body.position.z <= terrain + 2.0;
     const airborne = !onGround;
-    const onRunway = isOnRunway(body.position.x, body.position.y);
     const horizontal = Math.hypot(body.velocity.x, body.velocity.y);
+    if (body.sunk) {
+      return this.failFreeFlight("sunk");
+    }
+    if (body.crashed) {
+      return this.failFreeFlight("crashed");
+    }
     if (!this.school.world.isInsideBounds(body.position)) {
       return this.failFreeFlight("out-of-bounds");
     }
     if (this.freeFlightElapsed >= FREE_FLIGHT_TIME_CAP_S) {
       return this.failFreeFlight("time-cap");
-    }
-    if (onGround && !onRunway) {
-      return this.failFreeFlight("crashed");
     }
     switch (this.freeFlightStateValue) {
       case "runway-roll":
@@ -2860,15 +2865,15 @@ export class SoloFlight extends ExamFlight {
         if (airborne && body.position.z >= SYLLABUS.climbToM) {
           this.freeFlightCheckpoint = true;
           this.freeFlightStateValue = "air-time";
-        } else if (!airborne && onRunway) {
+        } else if (!airborne) {
           // Landing before the 1000 ft checkpoint is not a completed
-          // mission; allow a retry from the runway.
+          // mission; allow a retry from the ground.
           this.freeFlightStateValue = this.aircraft.asi >= SYLLABUS.rotateMps
             ? "rotate" : "runway-roll";
         }
         break;
       case "air-time":
-        if (!airborne && onRunway) {
+        if (!airborne) {
           this.freeFlightStateValue = "land-on-runway";
           this.stopTicks = 0;
         }
@@ -2877,12 +2882,17 @@ export class SoloFlight extends ExamFlight {
         if (airborne) {
           this.freeFlightStateValue = "air-time";
           this.stopTicks = 0;
-        } else if (onRunway && horizontal <= FREE_FLIGHT_STOP_SPEED_MPS) {
+        } else if (horizontal <= FREE_FLIGHT_STOP_SPEED_MPS) {
           this.stopTicks += 1;
         } else {
           this.stopTicks = 0;
         }
         if (this.stopTicks >= FREE_FLIGHT_STOP_HOLD_TICKS) {
+          const [, , up] = body.bodyAxes;
+          if (body.damage >= 0.5 || up.z < 0.5
+              || body.lastGearDiag.length === 0) {
+            return this.failFreeFlight("crashed");
+          }
           this.aircraft.body.velocity = new Vec3(0.0, 0.0, 0.0);
           this.freeFlightStateValue = "stopped";
           this.landedStoppedState = true;
@@ -2951,9 +2961,13 @@ export class FlightSchool {
                 readonly instructorData?: InstructorDataFile | null;
                 readonly instructorPath?: string;
                 readonly halfExtent?: number;
+                readonly collision?: CollisionWorld;
               } = {}) {
     this.instruments = instruments;
-    this.world = world ?? new World({ halfExtent: options.halfExtent ?? 800.0 });
+    this.world = world ?? new World({
+      halfExtent: options.halfExtent ?? 800.0,
+      collision: options.collision,
+    });
     this.gustSeed = options.gustSeed ?? 0;
     this.defineCurriculum();
     for (const [name, lesson] of this.lessons) {
@@ -3249,10 +3263,10 @@ export class FlightSchool {
     }
   }
 
-  /** Ground contact ends every classroom flight. */
+  /** Physics crash or water sinking ends a classroom flight; a safe
+   *  wheels-on-ground roll does not. */
   grounded(body: RigidBody): boolean {
-    return body.position.z
-      <= this.world.terrainHeight(body.position.x, body.position.y) + 1.0;
+    return body.crashed || body.sunk;
   }
 
   /**

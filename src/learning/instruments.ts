@@ -541,7 +541,8 @@ export class DenseReward {
 /** How a flight ended. Named states, always. */
 export const EpisodeOutcome = {
   ALIVE: "alive",            // reached the time horizon still flying
-  CRASHED: "crashed",        // ground contact
+  CRASHED: "crashed",        // damage / catastrophic contact
+  SUNK: "sunk",              // water immersion
   STALLED: "stalled",        // too slow for too long
   OUT_OF_BOUNDS: "out_of_bounds",
 } as const;
@@ -554,8 +555,10 @@ export type EpisodeOutcomeName = typeof EpisodeOutcome[keyof typeof EpisodeOutco
 export function classifyOutcome(body: RigidBody, world: World, _elapsed: number,
                                 stallSpeed = 4.0, slowLimit = 1.5,
                                 dt = 0.02): string | null {
-  const ground = world.terrainHeight(body.position.x, body.position.y);
-  if (body.position.z <= ground + 1.0) {
+  if (body.sunk) {
+    return EpisodeOutcome.SUNK;
+  }
+  if (body.crashed) {
     return EpisodeOutcome.CRASHED;
   }
   if (body.velocity.length() < stallSpeed) {

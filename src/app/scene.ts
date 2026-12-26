@@ -32,8 +32,10 @@ export interface SceneAircraft {
   trail: SceneSample[];
   /** Whether this aircraft is the one being simulated right now. */
   flying: boolean;
-  /** Whether it ended its flight dead on the ground. */
+  /** Whether it ended its flight dead on the ground or in water. */
   dead: boolean;
+  /** Whether the airframe sank in water (blue `sunk` outcome). */
+  sunk?: boolean;
 }
 
 /** The world right now: all aircraft, one selected. */
