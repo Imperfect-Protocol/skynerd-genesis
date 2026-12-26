@@ -60,3 +60,21 @@ export function scenarioDefaultsFor(scenario: string): ScenarioDefaults {
     secondSeat: freeFlight ? "none" : DEFAULT_SECOND_SEAT,
   };
 }
+
+export interface SeatingChoice {
+  readonly pic: string;
+  readonly secondSeat: string;
+}
+
+/** Apply scenario seating defaults only to seats the user has not changed. */
+export function resolveSeatingDefaults(
+  defaults: ScenarioDefaults,
+  current: SeatingChoice,
+  picChanged: boolean,
+  secondSeatChanged: boolean,
+): SeatingChoice {
+  return {
+    pic: picChanged ? current.pic : defaults.pic,
+    secondSeat: secondSeatChanged ? current.secondSeat : defaults.secondSeat,
+  };
+}

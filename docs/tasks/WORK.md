@@ -614,3 +614,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/terrain-seams-and-tower-shadow.md](terrain-seams-and-tower-shadow.md)
 - **Summary:** Removed the tower's elliptical ground shadow; fixed curved-pane terrain reconstruction using pane ray + exact forward depth instead of height-refinement artifacts; cleared skipped far-field slots and guarded the tile index against stale/size-0 quads.
+
+
+## seating-defaults-only-if-untouched
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/seating-defaults-only-if-untouched.md](seating-defaults-only-if-untouched.md)
+- **Summary:** Scenario seating defaults now apply only to PIC / Second Seat dropdowns the user has not manually changed; touched choices persist across scenario switches and training rebuilds. Added resolver tests and docs.

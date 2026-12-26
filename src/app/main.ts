@@ -87,7 +87,9 @@ import {
 } from "./scenario-options.js";
 import { PANEL_HIDE_PX, dragPanelWidth } from "./panel-layout.js";
 import { syncLessonScenario } from "./scenario-sync.js";
-import { scenarioDefaultsFor } from "./scenario-defaults.js";
+import {
+  resolveSeatingDefaults, scenarioDefaultsFor,
+} from "./scenario-defaults.js";
 import { preloadInstructorData } from "../learning/instructor-data.js";
 import type { UnifiedNetworkSnapshot } from "../brain/learning/unified-network.js";
 import { cloneUnifiedSnapshot } from "../brain/learning/unified-network.js";
@@ -404,12 +406,19 @@ function applyFlareSelection(flare: LensFlare): void {
   }
 }
 
+let picUserChosen = false;
+let secondSeatUserChosen = false;
+
 function applyScenarioDefaults(id: string): void {
   const defaults = scenarioDefaultsFor(id);
   applyTimeOfDaySelection(defaults.tod);
   applyFlareSelection(defaults.flare);
-  if (id !== WAVES_SCENARIO) {
-    applySeatingDefaults(defaults.pic, defaults.secondSeat);
+  if (!NO_AI && id !== WAVES_SCENARIO) {
+    const seating = resolveSeatingDefaults(defaults, {
+      pic: els.pic.value,
+      secondSeat: els.secondSeat.value,
+    }, picUserChosen, secondSeatUserChosen);
+    applySeatingDefaults(seating.pic, seating.secondSeat);
   }
 }
 
@@ -1836,10 +1845,15 @@ function renderSeatOptions(options: readonly {
 }
 
 function populateSeatingDropdowns(studentCount: number): void {
+  const defaultPic = NO_AI ? "player" : DEFAULT_PIC;
+  const defaultSecond = NO_AI ? "none" : DEFAULT_SECOND_SEAT;
+  const pic = picUserChosen ? els.pic.value : defaultPic;
+  const secondSeat = secondSeatUserChosen
+    ? els.secondSeat.value : defaultSecond;
   els.pic.innerHTML = renderSeatOptions(picOptions(studentCount));
   els.secondSeat.innerHTML = renderSeatOptions(secondSeatOptions(studentCount));
-  els.pic.value = DEFAULT_PIC;
-  els.secondSeat.value = DEFAULT_SECOND_SEAT;
+  els.pic.value = pic;
+  els.secondSeat.value = secondSeat;
 }
 
 // --- controls -------------------------------------------------------------------------
@@ -1967,6 +1981,11 @@ els.aircraft.addEventListener("change", () => {
  *  command (Player/Instructor/AI/Student i), Student selects the
  *  student brain beside (None/AI/Student i). */
 function applySeatingDefaults(pic: string, secondSeat: string): void {
+  if (els.pic.value === pic && els.secondSeat.value === secondSeat
+      && state.school?.picValue === pic
+      && state.school?.secondSeatValue === secondSeat) {
+    return;
+  }
   playerInput.clear();
   els.pic.value = pic;
   els.secondSeat.value = secondSeat;
@@ -1983,8 +2002,14 @@ function applySeatingSelection(): void {
   }
   state.school?.setSeating(pic, secondSeat);
 }
-els.pic.addEventListener("change", applySeatingSelection);
-els.secondSeat.addEventListener("change", applySeatingSelection);
+els.pic.addEventListener("change", () => {
+  picUserChosen = true;
+  applySeatingSelection();
+});
+els.secondSeat.addEventListener("change", () => {
+  secondSeatUserChosen = true;
+  applySeatingSelection();
+});
 
 /** Keep the two dropdowns honest: the flight school reports its own
  *  sticky selection; a selected Drone Attack drone maps its mode back. */

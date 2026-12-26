@@ -38,7 +38,8 @@ import { RNG0_STATE, RNG0_INC, SYLLABUS } from "../src/learning/school.js";
 import { PANEL_HIDE_PX, dragPanelWidth } from "../src/app/panel-layout.js";
 import { syncLessonScenario } from "../src/app/scenario-sync.js";
 import {
-  MOOD_DEFAULT_FLARE, SCENARIO_TIME_OF_DAY, scenarioDefaultsFor,
+  MOOD_DEFAULT_FLARE, SCENARIO_TIME_OF_DAY, resolveSeatingDefaults,
+  scenarioDefaultsFor,
 } from "../src/app/scenario-defaults.js";
 import {
   UNIFIED_TENSOR_SPECS, formatTensorDimensions,
@@ -615,6 +616,23 @@ section("scenario dropdown order and default PIC in the page");
     new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
   check("the page opens on Lesson 1: Takeoff",
     mainSource.includes('const DEFAULT_SCENARIO = "takeoff";'));
+  const freeDefaults = scenarioDefaultsFor(FREE_FLIGHT_SCENARIO);
+  const lessonDefaults = scenarioDefaultsFor("takeoff");
+  const untouched = resolveSeatingDefaults(freeDefaults,
+    { pic: "student:2", secondSeat: "ai" }, false, false);
+  const picChanged = resolveSeatingDefaults(lessonDefaults,
+    { pic: "student:2", secondSeat: "ai" }, true, false);
+  const secondChanged = resolveSeatingDefaults(lessonDefaults,
+    { pic: "student:2", secondSeat: "ai" }, false, true);
+  check("seating defaults apply only to seats the user did not change",
+    untouched.pic === "player" && untouched.secondSeat === "none"
+    && picChanged.pic === "student:2"
+    && picChanged.secondSeat === DEFAULT_SECOND_SEAT
+    && secondChanged.pic === DEFAULT_PIC
+    && secondChanged.secondSeat === "ai"
+    && mainSource.includes("picUserChosen")
+    && mainSource.includes("secondSeatUserChosen")
+    && mainSource.includes("resolveSeatingDefaults(defaults"));
 }
 
 section("Drone Attack: pairs, originals for first 3, copies after");
