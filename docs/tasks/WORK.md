@@ -384,3 +384,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/physics-first-gear-stall-spin-repair.md](physics-first-gear-stall-spin-repair.md)
 - **Summary:** Removed `stepMachine()` runway-pin attitude/position/velocity/rate rewrites and `holdGroundDeck`; implemented per-wheel height-map gear contact with local ground normal, spring/damper loads, tyre friction and physical nose-wheel steering (zero speed = no yaw). Removed all named ad-hoc aero hacks and replaced them with coherent physical parameters: high-lift wing CL envelope/curvature preserving low-alpha slope, dynamic aileron-to-wing stall coupling, separated-flow damping reduction, fin/rudder geometry, and fixed local-air wind double-counting. Tuned instructor takeoff rotation/cross-track/gust/level-hold laws and validated calm/crosswind/gusty takeoff, steep turns, stall sequence and gust/aileron/spin persistence/recovery. Added gear spring/height-map/stationary-rudder/rolling-steering and source-audit tests; regenerated frozen physics reference and instructor ticks. Node/web builds clean; docs-check green; full suite 562 checks green.
+
+
+## eye-polar-flares-and-curved-side-panes
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/eye-polar-flares-and-curved-side-panes.md](eye-polar-flares-and-curved-side-panes.md)
+- **Summary:** Replaced per-pane screen-space flares with a shared eye-polar angular field (fixed angular geometry; brightness/exposure scale only intensity), rendered per pixel in the GPU tone pass and matching CPU helper; kept old GPU world-polar flare disabled at mode 0. Added curved eye-centred spherical projection for left/right panes only (front remains flat pinhole), with seam-exact rays, curved overlays/objects, and matching WGSL pane ray/projection functions. Updated T15/T16 tests and bookkeeping; node/web builds, docs-check and full 567-check suite green.

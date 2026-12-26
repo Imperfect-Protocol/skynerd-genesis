@@ -59,8 +59,13 @@ import {
   CONTROL_TOWER_BOXES, buildControlTowerFaces,
 } from "../src/app/cockpit.js";
 import {
-  lensFlareGeometry, screenGhosts, screenStreak,
+  FLARE_ANGULAR, eyePolarFlare, flareAngularGeometry,
+  lensFlareGeometry, lensFlareStrength, screenGhosts, screenStreak,
 } from "../src/app/lens-flare.js";
+import {
+  curvedSideParams, eyeToWorld, frontRay, paneRay,
+  projectEyeDirectionToPane, projectWorldToPane, worldToEye,
+} from "../src/app/windshield-projection.js";
 import { gustCompensationOf } from "../src/learning/gust-compensation.js";
 import {
   DOCUMENTATION_GITHUB_BASE, NODE_DOCUMENTATION_PATHS,
@@ -1297,7 +1302,7 @@ section("instructor procedures, idle RPM, stall and spin physics (T13)");
     Math.abs(stopped.endRateR) < 0.25);
 }
 
-section("screen-space 2D lens flares (T15)");
+section("eye-polar lens flares and curved side panes (T15/T16)");
 {
   const sun = { x: 220, y: 140 };
   const center = { x: 400, y: 300 };
@@ -1317,27 +1322,100 @@ section("screen-space 2D lens flares (T15)");
     && ghosts.some((ghost) => ghost.side === 1 && ghost.index === 5)
     && ghosts.some((ghost) => ghost.side === -1 && ghost.index === 5)
     && ghosts.every((ghost) => ghost.radius >= 4));
-  const pana = lensFlareGeometry("panavision", sun.x, sun.y, 800, 600, 0.8);
-  const bay = lensFlareGeometry("michaelbay", sun.x, sun.y, 800, 600, 0.8);
-  check("2D flare geometry covers both families and none is empty",
-    pana !== null && bay !== null
+
+  const pana = lensFlareGeometry("panavision", sun.x, sun.y, 800, 600, 0.1);
+  const panaBright = lensFlareGeometry("panavision", sun.x, sun.y, 800, 600, 9.0);
+  const bay = lensFlareGeometry("michaelbay", sun.x, sun.y, 800, 600, 0.1);
+  const bayBright = lensFlareGeometry("michaelbay", sun.x, sun.y, 800, 600, 9.0);
+  check("flare geometry sizes are fixed, independent of brightness/exposure",
+    pana !== null && panaBright !== null && bay !== null && bayBright !== null
     && pana.horizontal.start.y === sun.y
     && pana.vertical.start.x === sun.x
-    && bay.horizontal.start.y === sun.y
-    && bay.vertical.start.x === sun.x
-    && bay.ghosts.length === 10
+    && pana.horizontal.end.x - pana.horizontal.start.x
+      === panaBright.horizontal.end.x - panaBright.horizontal.start.x
+    && pana.haloRadius === panaBright.haloRadius
+    && bay.ringRadius === bayBright.ringRadius
+    && bay.coreRadius === bayBright.coreRadius
+    && bay.ghosts.every((ghost, index) =>
+      ghost.radius === bayBright.ghosts[index]!.radius)
     && lensFlareGeometry("none", sun.x, sun.y, 800, 600, 0.8) === null);
+  const strengthLow = lensFlareStrength(0.9, 0.05, 0.8, 0.3, 10);
+  const strengthHigh = lensFlareStrength(0.9, 0.05, 0.8, 0.6, 10);
+  check("brightness/exposure scales flare intensity only",
+    strengthHigh === strengthLow * 2
+    && FLARE_ANGULAR.michaelbay.ringRadius
+      === flareAngularGeometry("michaelbay")!.ringRadius
+    && flareAngularGeometry("none") === null);
+
+  // One continuous eye-polar field across flat front and curved side panes.
+  const width = 300;
+  const height = 240;
+  const focal = 450;
+  const frontWidth = width;
+  const y = 96;
+  const frontEdgeRight = frontRay(frontWidth, y, frontWidth, height, focal);
+  const frontEdgeLeft = frontRay(0, y, frontWidth, height, focal);
+  const sideSeamRight = paneRay("right", 0, y, width, height, focal, frontWidth);
+  const sideSeamLeft = paneRay("left", width, y, width, height, focal, frontWidth);
+  const dirError = (a: readonly number[], b: readonly number[]): number =>
+    Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
+  check("curved side panes meet the flat front seam ray exactly",
+    dirError(frontEdgeRight, sideSeamRight) < 1e-12
+    && dirError(frontEdgeLeft, sideSeamLeft) < 1e-12);
+  const params = curvedSideParams(width, focal, frontWidth);
+  const outer = paneRay("right", width, y, width, height, focal, frontWidth);
+  check("curved side mapping is continuous with no seam/zoom jump",
+    Math.abs(params.edgeAzimuth - Math.atan((frontWidth / 2) / focal)) < 1e-12
+    && Math.abs(params.spanAzimuth
+      - 2 * Math.atan((width / 2) / focal)) < 1e-12
+    && outer[0]! > 0 && Math.abs(Math.hypot(...outer) - 1) < 1e-12);
+  const eye = {
+    forward: [1, 0, 0] as const,
+    right: [0, 1, 0] as const,
+    up: [0, 0, 1] as const,
+  };
+  const sunWorld = eyeToWorld(eye, [0.98, 0.12, 0.15]);
+  const seamPixel = projectWorldToPane("right", eye,
+    eyeToWorld(eye, sideSeamRight), [0, 0, 0], width, height, focal, frontWidth);
+  check("front projection matches the previous pinhole law",
+    (() => {
+      const p = projectEyeDirectionToPane("front",
+        frontRay(210, 80, width, height, focal), width, height, focal, frontWidth);
+      return p !== null && Math.abs(p[0] - 210) < 1e-9
+        && Math.abs(p[1] - 80) < 1e-9;
+    })()
+    && seamPixel !== null && Math.abs(seamPixel[0]) < 1e-7
+    && Math.abs(seamPixel[1] - y) < 1e-7
+    && worldToEye(eye, sunWorld)[0]! > 0.9);
+  const flareFront = eyePolarFlare(frontEdgeRight,
+    worldToEye(eye, sunWorld), "michaelbay", 1.0, [1, 0.8, 0.6]);
+  const flareSide = eyePolarFlare(sideSeamRight,
+    worldToEye(eye, sunWorld), "michaelbay", 1.0, [1, 0.8, 0.6]);
+  const flareRepeat = eyePolarFlare(frontEdgeRight,
+    worldToEye(eye, sunWorld), "michaelbay", 1.0, [1, 0.8, 0.6]);
+  check("eye-polar flare is continuous across panes and never viewport-rotated",
+    Math.hypot(flareFront[0] - flareSide[0],
+      flareFront[1] - flareSide[1], flareFront[2] - flareSide[2]) < 1e-12
+    && Math.hypot(flareFront[0] - flareRepeat[0],
+      flareFront[1] - flareRepeat[1], flareFront[2] - flareRepeat[2]) < 1e-12);
+
   const mainSource = readFileSync(
     new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
   const cockpitSource = readFileSync(
     new URL("../../src/app/cockpit.ts", import.meta.url).pathname, "utf8");
-  check("GPU world-polar flare is disabled and both paths draw 2D flare",
+  const gpuSource = readFileSync(
+    new URL("../../imperfect-graphics/src/renderer/gpu-world-renderer.ts",
+      import.meta.url).pathname, "utf8");
+  check("GPU old world-polar flare stays disabled; eye-polar shader flare active",
     mainSource.includes("GPU_FLARE_MODE = 0")
-    && !mainSource.includes("flareModeOf")
-    && !cockpitSource.includes("setFlareAlign")
-    && cockpitSource.includes("drawLensFlare(ink, cam)")
+    && mainSource.includes("setEyeFlare(flareModeOf(RENDER_STATE.flare))")
+    && !gpuSource.includes("fn polarFlare")
+    && gpuSource.includes("fn eyePolarFlare")
+    && gpuSource.includes("paneRay(frag.xy)")
     && cockpitSource.includes("drawLensFlare(ctx, cam)")
-    && cockpitSource.includes("lensFlareGeometry"));
+    && cockpitSource.includes("sideCameraOf")
+    && !cockpitSource.includes("yawedCameraOf")
+    && !cockpitSource.includes("setFlareAlign"));
 }
 
 section("solid buildings and 3D control tower (T12)");

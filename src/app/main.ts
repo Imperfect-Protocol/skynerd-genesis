@@ -227,6 +227,7 @@ const sideWorlds: GpuWorldRenderer[] = [];
       gpuWorld.setTimeOfDay(RENDER_STATE.tod);
       gpuWorld.setBrightness(RENDER_STATE.brightness);
       gpuWorld.setFlare(GPU_FLARE_MODE);
+      gpuWorld.setEyeFlare(flareModeOf(RENDER_STATE.flare));
       // the side panes: the same world on the same device, one
       // renderer per strip canvas
       const sides = await Promise.all([
@@ -241,6 +242,7 @@ const sideWorlds: GpuWorldRenderer[] = [];
           side.setTimeOfDay(RENDER_STATE.tod);
           side.setBrightness(RENDER_STATE.brightness);
           side.setFlare(GPU_FLARE_MODE);
+          side.setEyeFlare(flareModeOf(RENDER_STATE.flare));
           sideWorlds.push(side);
         }
       }
@@ -283,12 +285,21 @@ function applyBrightness(): void {
  *  so no flare can rotate with the camera roll or attitude. */
 const GPU_FLARE_MODE = 0;
 
+/** The flare family reaches the eye-polar shader field (mode 0 = none,
+ *  1 = panavision, 2 = michaelbay); the old world-polar shader stays 0. */
+function flareModeOf(flare: LensFlare): number {
+  return flare === "panavision" ? 1 : flare === "michaelbay" ? 2 : 0;
+}
+
 function applyFlare(): void {
+  const eyeMode = flareModeOf(RENDER_STATE.flare);
   if (gpuWorld !== null) {
     gpuWorld.setFlare(GPU_FLARE_MODE);
+    gpuWorld.setEyeFlare(eyeMode);
   }
   for (const side of sideWorlds) {
     side.setFlare(GPU_FLARE_MODE);
+    side.setEyeFlare(eyeMode);
   }
 }
 
@@ -830,15 +841,11 @@ function drawPanel(): void {
     spinRight: snapshot.interoceptive.spinRight,
   });
   const centreW = els.cockpitCanvas.clientWidth;
-  const sideW = els.worldCanvasL !== null
-    ? els.worldCanvasL.clientWidth : 0;
-  const yawDeg = (Math.atan(centreW / (2.0 * focal))
-                  + Math.atan(sideW / (2.0 * focal))) * 180.0 / Math.PI;
   drawSideViewport(els.worldCanvasL, els.lightCanvasL, view,
-                   sideWorlds[0] ?? null, -yawDeg, focal,
+                   sideWorlds[0] ?? null, -1, focal, centreW,
                    els.glareCanvasL, els.objectsCanvasL);
   drawSideViewport(els.worldCanvasR, els.lightCanvasR, view,
-                   sideWorlds[1] ?? null, yawDeg, focal,
+                   sideWorlds[1] ?? null, 1, focal, centreW,
                    els.glareCanvasR, els.objectsCanvasR);
 }
 

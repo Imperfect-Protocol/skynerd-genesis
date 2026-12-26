@@ -1,11 +1,17 @@
-/** Pure 2D screen-space lens-flare geometry.
+/** Pure eye-polar lens-flare geometry and field.
  *
- * Every streak, halo, ring and ghost is laid out in canvas pixels along
- * the fixed screen axes (+X right, +Y down). Nothing here takes a camera
- * orientation, roll, pitch or world-up vector, so a flare can never
- * rotate with the aircraft: it only follows the projected sun position.
+ * The flare is one continuous optical field around the sun direction in
+ * the shared eye frame (forward/right/up). Every pane evaluates the same
+ * field from its own eye ray, so centre + curved side panes meet
+ * seamlessly. Geometry sizes are fixed angular constants — brightness,
+ * attenuation and exposure scale only the colour/intensity, never the
+ * streak/ring/ghost radii or lengths. The reference tangent is fixed to
+ * the eye's right axis (not a viewport's screen orientation), so rolling,
+ * pitching or yawing the aircraft never rotates the flare.
  */
 import type { LensFlare } from "./render-state.js";
+
+export type FlareVec3 = readonly [number, number, number];
 
 export interface FlarePoint {
   readonly x: number;
@@ -26,6 +32,67 @@ export interface FlareGhost {
   readonly side: -1 | 1;
 }
 
+export interface FlareAngularGeometry {
+  readonly horizontalHalf: number;
+  readonly horizontalThickness: number;
+  readonly verticalHalf: number;
+  readonly verticalThickness: number;
+  readonly haloRadius: number;
+  readonly coreRadius: number;
+  readonly ringRadius: number;
+  readonly ringThickness: number;
+  readonly ghostRadius: number;
+  readonly ghostStep: number;
+}
+
+/** Fixed angular sizes (radians) — independent of brightness/exposure. */
+export const FLARE_ANGULAR: Readonly<
+  Record<Exclude<LensFlare, "none">, FlareAngularGeometry>
+> = {
+  panavision: {
+    horizontalHalf: 0.60,
+    horizontalThickness: 0.0025,
+    verticalHalf: 0.0825,
+    verticalThickness: 0.0012,
+    haloRadius: 0.0375,
+    coreRadius: 0,
+    ringRadius: 0,
+    ringThickness: 0,
+    ghostRadius: 0,
+    ghostStep: 0,
+  },
+  michaelbay: {
+    horizontalHalf: 0.367,
+    horizontalThickness: 0.0030,
+    verticalHalf: 0.150,
+    verticalThickness: 0.0030,
+    haloRadius: 0,
+    coreRadius: 0.01875,
+    ringRadius: 0.105,
+    ringThickness: 0.00375,
+    ghostRadius: 0.01125,
+    ghostStep: 0.18,
+  },
+};
+
+export function flareAngularGeometry(
+  mode: LensFlare,
+): FlareAngularGeometry | null {
+  return mode === "none" ? null : FLARE_ANGULAR[mode];
+}
+
+/** The scalar alpha/intensity multiplier; never feeds geometry sizes. */
+export function lensFlareStrength(
+  align: number,
+  discSize: number,
+  exposure: number,
+  brightness: number,
+  boost: number = 10 ** (20 / 20),
+): number {
+  const s = Math.min(1.0, Math.max(0.0, (discSize - 0.035) / 0.055));
+  return align * align * (0.75 + 0.6 * s) * exposure * brightness * boost;
+}
+
 export interface LensFlareGeometry {
   readonly mode: Exclude<LensFlare, "none">;
   readonly sun: FlarePoint;
@@ -38,8 +105,7 @@ export interface LensFlareGeometry {
   readonly ghosts: readonly FlareGhost[];
 }
 
-/** A screen-axis-aligned streak through the sun. Horizontal streaks share
- *  one screen y; vertical streaks share one screen x. */
+/** A screen-axis-aligned streak through the sun. */
 export function screenStreak(
   sun: FlarePoint,
   length: number,
@@ -60,25 +126,26 @@ export function screenStreak(
   };
 }
 
-/** The MichaelNerd ghost chain: discs marching along the screen-space
- *  line through the sun and the frame centre. The offsets use only the
- *  screen centre and the sun's screen position. */
+/** Ghost discs along the screen-space line through the sun and centre. */
 export function screenGhosts(
   sun: FlarePoint,
   center: FlarePoint,
   height: number,
+  step: number = 0.18,
 ): readonly FlareGhost[] {
   const dx = center.x - sun.x;
   const dy = center.y - sun.y;
+  const scale = height / 0.375;
+  const radius = FLARE_ANGULAR.michaelbay.ghostRadius * scale;
   const ghosts: FlareGhost[] = [];
   for (let index = 1; index <= 5; index++) {
     for (const side of [-1, 1] as const) {
-      const offset = side * 0.18 * index;
+      const offset = side * step * index;
       ghosts.push({
         x: sun.x + dx * (1 + offset),
         y: sun.y + dy * (1 + offset),
         radius: Math.max(4.0,
-          height * 0.030 * (0.85 + 0.2 * ((index * 3) % 4))),
+          radius * (0.85 + 0.2 * ((index * 3) % 4))),
         index,
         side,
       });
@@ -87,48 +154,201 @@ export function screenGhosts(
   return ghosts;
 }
 
-/** Full 2D flare layout for one pane at its own projected sun position. */
+/** Pixel-space geometry helper (legacy drawing/tests): sizes come from
+ *  the fixed angular constants × the screen's focal scale only, never
+ *  from strength/brightness/exposure. */
 export function lensFlareGeometry(
   mode: LensFlare,
   sunX: number,
   sunY: number,
   width: number,
   height: number,
-  strength: number,
+  _strength: number = 1.0,
 ): LensFlareGeometry | null {
   if (mode === "none") {
     return null;
   }
+  const angular = FLARE_ANGULAR[mode];
   const sun = { x: sunX, y: sunY };
   const center = { x: width * 0.5, y: height * 0.5 };
+  const scale = height / 0.375;          // px per radian at the reference aspect
   if (mode === "panavision") {
-    const length = width * 0.9 * strength;
-    const thickness = Math.max(1.5, height * 0.006);
     return {
       mode,
       sun,
       center,
-      horizontal: screenStreak(sun, length, thickness, "horizontal"),
-      vertical: screenStreak(sun, height * 0.22 * strength,
-        Math.max(1.0, height * 0.003), "vertical"),
-      haloRadius: Math.max(12.0, height * 0.10 * strength),
+      horizontal: screenStreak(sun, angular.horizontalHalf * scale,
+        Math.max(1.5, angular.horizontalThickness * scale), "horizontal"),
+      vertical: screenStreak(sun, angular.verticalHalf * scale,
+        Math.max(1.0, angular.verticalThickness * scale), "vertical"),
+      haloRadius: angular.haloRadius * scale,
       coreRadius: 0,
       ringRadius: 0,
       ghosts: [],
     };
   }
-  const thickness = Math.max(2.0, height * 0.008);
   return {
     mode,
     sun,
     center,
-    horizontal: screenStreak(sun, width * 0.55 * strength,
-      thickness, "horizontal"),
-    vertical: screenStreak(sun, height * 0.4 * strength,
-      thickness, "vertical"),
+    horizontal: screenStreak(sun, angular.horizontalHalf * scale,
+      Math.max(2.0, angular.horizontalThickness * scale), "horizontal"),
+    vertical: screenStreak(sun, angular.verticalHalf * scale,
+      Math.max(2.0, angular.verticalThickness * scale), "vertical"),
     haloRadius: 0,
-    coreRadius: Math.max(6.0, height * 0.05 * strength),
-    ringRadius: Math.max(30.0, height * 0.28 * strength),
-    ghosts: screenGhosts(sun, center, height),
+    coreRadius: angular.coreRadius * scale,
+    ringRadius: angular.ringRadius * scale,
+    ghosts: screenGhosts(sun, center, height, angular.ghostStep),
   };
+}
+
+function clamp01(value: number): number {
+  return Math.max(0.0, Math.min(1.0, value));
+}
+
+function normalize3(v: FlareVec3): FlareVec3 {
+  const len = Math.hypot(v[0], v[1], v[2]);
+  return len > 1e-12 ? [v[0] / len, v[1] / len, v[2] / len] : [1, 0, 0];
+}
+
+function dot3(a: FlareVec3, b: FlareVec3): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function cross3(a: FlareVec3, b: FlareVec3): FlareVec3 {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+
+function lift(tint: FlareVec3, amount: number): FlareVec3 {
+  return [
+    tint[0] + (1.0 - tint[0]) * amount,
+    tint[1] + (1.0 - tint[1]) * amount,
+    tint[2] + (1.0 - tint[2]) * amount,
+  ];
+}
+
+function mix3(a: FlareVec3, b: FlareVec3, t: number): FlareVec3 {
+  return [
+    a[0] * (1 - t) + b[0] * t,
+    a[1] * (1 - t) + b[1] * t,
+    a[2] * (1 - t) + b[2] * t,
+  ];
+}
+
+/** Evaluate the continuous eye-polar flare field for one eye ray.
+ *  `rayEye` and `sunEye` are unit directions in the shared eye frame
+ *  (x forward, y right, z up); `tint` is normalised RGB; `intensity` is
+ *  the alpha/gain scalar (geometry never changes with it). */
+export function eyePolarFlare(
+  rayEye: FlareVec3,
+  sunEye: FlareVec3,
+  mode: LensFlare,
+  intensity: number,
+  tint: FlareVec3,
+): FlareVec3 {
+  const geometry = flareAngularGeometry(mode);
+  if (geometry === null || intensity <= 0.0) {
+    return [0, 0, 0];
+  }
+  const ray = normalize3(rayEye);
+  const sun = normalize3(sunEye);
+  const theta = Math.acos(Math.max(-1.0, Math.min(1.0, dot3(ray, sun))));
+  // Fixed eye reference tangent: the eye's right axis (fallback up when
+  // the sun is exactly on the right axis). Independent of pane yaw/roll.
+  const reference: FlareVec3 = Math.abs(sun[1]) > 0.999
+    ? [0, 0, 1] : [0, 1, 0];
+  let tangent: FlareVec3 = [
+    reference[0] - sun[0] * dot3(reference, sun),
+    reference[1] - sun[1] * dot3(reference, sun),
+    reference[2] - sun[2] * dot3(reference, sun),
+  ];
+  tangent = normalize3(tangent);
+  const bitangent = normalize3(cross3(sun, tangent));
+  const rel = [
+    ray[0] - sun[0] * dot3(ray, sun),
+    ray[1] - sun[1] * dot3(ray, sun),
+    ray[2] - sun[2] * dot3(ray, sun),
+  ] as const;
+  const phi = Math.atan2(dot3(rel, bitangent), dot3(rel, tangent));
+  const u = theta * Math.cos(phi);
+  const v = theta * Math.sin(phi);
+
+  const add = (base: FlareVec3, c: FlareVec3, scale: number): FlareVec3 => [
+    base[0] + c[0] * scale,
+    base[1] + c[1] * scale,
+    base[2] + c[2] * scale,
+  ];
+  let colour: FlareVec3 = [0, 0, 0];
+  if (mode === "panavision") {
+    const along = Math.max(1.0 - Math.abs(u) / geometry.horizontalHalf, 0.0);
+    const crossV = Math.exp(-(v * v)
+      / Math.max(geometry.horizontalThickness ** 2, 1e-10));
+    colour = add(colour, lift(tint, 0.30),
+      Math.pow(along, 1.6) * crossV * 0.55 * intensity);
+    const haloR = Math.exp(-(theta * theta)
+      / Math.max(geometry.haloRadius ** 2, 1e-10));
+    colour = add(colour, lift(tint, 0.30), haloR * 0.22 * intensity);
+    const valong = Math.max(1.0 - Math.abs(v) / geometry.verticalHalf, 0.0);
+    const ucross = Math.exp(-(u * u)
+      / Math.max(geometry.verticalThickness ** 2, 1e-10));
+    colour = add(colour, lift(tint, 0.50),
+      Math.pow(valong, 1.6) * ucross * 0.18 * intensity);
+    return colour;
+  }
+  // MichaelNerd family.
+  const coreR = Math.exp(-(theta * theta)
+    / Math.max(geometry.coreRadius ** 2, 1e-10));
+  colour = add(colour, [1, 1, 1], coreR * 0.50 * intensity);
+  const halong = Math.max(1.0 - Math.abs(u) / geometry.horizontalHalf, 0.0);
+  const hcross = Math.exp(-(v * v)
+    / Math.max(geometry.horizontalThickness ** 2, 1e-10));
+  colour = add(colour, lift(tint, 0.25),
+    Math.pow(halong, 1.4) * hcross * 0.50 * intensity);
+  const valong = Math.max(1.0 - Math.abs(v) / geometry.verticalHalf, 0.0);
+  const vcross = Math.exp(-(u * u)
+    / Math.max(geometry.verticalThickness ** 2, 1e-10));
+  colour = add(colour, lift(tint, 0.25),
+    Math.pow(valong, 1.4) * vcross * 0.30 * intensity);
+  const ringD = (theta - geometry.ringRadius)
+    / Math.max(geometry.ringThickness, 1e-6);
+  const ring = Math.exp(-(ringD * ringD));
+  colour = add(colour, lift(tint, 0.30), ring * 0.10 * intensity);
+
+  const forward: FlareVec3 = [1, 0, 0];
+  const forwardDot = dot3(forward, sun);
+  const forwardTheta = Math.acos(Math.max(-1.0, Math.min(1.0, forwardDot)));
+  let uc = 0.0;
+  let vc = 0.0;
+  if (Math.abs(forwardDot) < 0.999999) {
+    const relF = [
+      forward[0] - sun[0] * forwardDot,
+      forward[1] - sun[1] * forwardDot,
+      forward[2] - sun[2] * forwardDot,
+    ] as const;
+    const phiF = Math.atan2(dot3(relF, bitangent), dot3(relF, tangent));
+    uc = forwardTheta * Math.cos(phiF);
+    vc = forwardTheta * Math.sin(phiF);
+  }
+  const ghostCols: readonly FlareVec3[] = [
+    lift(tint, 0.10),
+    mix3(tint, [120 / 255, 190 / 255, 255 / 255], 0.45),
+    mix3(tint, [200 / 255, 140 / 255, 255 / 255], 0.45),
+  ];
+  for (let index = 1; index <= 5; index++) {
+    for (const side of [-1, 1] as const) {
+      const offset = side * geometry.ghostStep * index;
+      const gu = uc * (1.0 + offset);
+      const gv = vc * (1.0 + offset);
+      const d2 = (u - gu) * (u - gu) + (v - gv) * (v - gv);
+      const g = Math.exp(-d2 / Math.max(geometry.ghostRadius ** 2, 1e-10));
+      const col = ghostCols[(index + (side === 1 ? 0 : 1)) % 3]!;
+      colour = add(colour, col, g * 0.10 * intensity);
+    }
+  }
+  void clamp01;
+  return colour;
 }

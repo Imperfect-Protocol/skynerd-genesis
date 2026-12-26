@@ -40,7 +40,10 @@ import { SURFACE_LIMITS } from "../physics/surfaces.js";
 import type { WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { RENDER_STATE } from "./render-state.js";
-import { lensFlareGeometry } from "./lens-flare.js";
+import { eyePolarFlare, lensFlareStrength } from "./lens-flare.js";
+import {
+  curvedSideParams, paneRay, worldToEye, type EyeAxes,
+} from "./windshield-projection.js";
 import { groundRender } from "./ground-render.js";
 
 /** One aircraft's instantaneous reading, for the cockpit and controls. */
@@ -178,6 +181,12 @@ export interface Camera {
   f: number;                             // focal length, px
   cx: number; cy: number;                // viewport centre, px
   W: number; H: number;                  // viewport size, px
+  /** Curved side-pane projection metadata; absent for the flat front pane. */
+  curvedSide?: -1 | 1;
+  curvedFrontWidth?: number;
+  curvedEdgeTan?: number;
+  curvedSpan?: number;
+  curvedElevationDen?: number;
 }
 
 /** The camera from one aircraft's reading: heading, deck pitch, bank. */
@@ -205,26 +214,40 @@ function cameraOf(s: DroneView, W: number, H: number): Camera {
   };
 }
 
-/** The camera of one aircraft's reading, yawed about its own up axis
- *  by `deg` — the side viewport panes: the pilot's head turned left
- *  (deg < 0) or right (deg > 0) while the airframe's attitude stands.
- *  Position, up axis and focal law are untouched; only the forward and
- *  right axes rotate (v' = cos·v + sin·(up × v)). */
-function yawedCameraOf(s: DroneView, W: number, H: number,
-                       deg: number): Camera {
+/** The camera of a curved side viewport: the SAME shared eye position and
+ *  aircraft-attitude axes as the front pane (never a per-pane yaw), with the
+ *  curved azimuth/elevation projection metadata attached. */
+function sideCameraOf(s: DroneView, W: number, H: number,
+                      side: -1 | 1, focal: number,
+                      frontWidth: number): Camera {
   const cam = cameraOf(s, W, H);
-  const a = (deg * Math.PI) / 180;
-  const c = Math.cos(a);
-  const sn = Math.sin(a);
+  cam.f = focal;
+  const params = curvedSideParams(W, focal, frontWidth);
+  cam.curvedSide = side;
+  cam.curvedFrontWidth = frontWidth;
+  cam.curvedEdgeTan = Math.tan(params.edgeAzimuth);
+  cam.curvedSpan = params.spanAzimuth;
+  cam.curvedElevationDen = params.elevationDenominator;
+  return cam;
+}
+
+function cameraEyeAxes(cam: Camera): EyeAxes {
   return {
-    ...cam,
-    fx: c * cam.fx + sn * cam.rx,
-    fy: c * cam.fy + sn * cam.ry,
-    fz: c * cam.fz + sn * cam.rz,
-    rx: c * cam.rx - sn * cam.fx,
-    ry: c * cam.ry - sn * cam.fy,
-    rz: c * cam.rz - sn * cam.fz,
+    forward: [cam.fx, cam.fy, cam.fz],
+    right: [cam.rx, cam.ry, cam.rz],
+    up: [cam.ux, cam.uy, cam.uz],
   };
+}
+
+function cameraPaneKind(cam: Camera): "front" | "left" | "right" {
+  return cam.curvedSide === -1 ? "left"
+    : cam.curvedSide === 1 ? "right" : "front";
+}
+
+function cameraPaneRay(cam: Camera, x: number, y: number):
+    readonly [number, number, number] {
+  const frontWidth = cam.curvedFrontWidth ?? cam.W;
+  return paneRay(cameraPaneKind(cam), x, y, cam.W, cam.H, cam.f, frontWidth);
 }
 
 /** Project a world POINT into the viewport; null when behind the camera. */
@@ -237,9 +260,28 @@ function projectPoint(cam: Camera, x: number, y: number,
   if (depth <= 0.2) {
     return null;
   }
-  const sx = cam.cx + cam.f * (dx * cam.rx + dy * cam.ry + dz * cam.rz) / depth;
-  const sy = cam.cy - cam.f * (dx * cam.ux + dy * cam.uy + dz * cam.uz) / depth;
-  return [sx, sy];
+  if (cam.curvedSide === undefined) {
+    const sx = cam.cx + cam.f * (dx * cam.rx + dy * cam.ry + dz * cam.rz) / depth;
+    const sy = cam.cy - cam.f * (dx * cam.ux + dy * cam.uy + dz * cam.uz) / depth;
+    return [sx, sy];
+  }
+  const eyeDir = worldToEye(cameraEyeAxes(cam), [dx, dy, dz]);
+  const [xf, yr, zu] = eyeDir;
+  if (xf <= 0.05) {
+    return null;
+  }
+  const side = cam.curvedSide;
+  const edgeTan = cam.curvedEdgeTan ?? 0.0;
+  const span = cam.curvedSpan ?? 1.0;
+  const elevDen = cam.curvedElevationDen ?? 1.0;
+  const az = Math.atan2(yr, xf);
+  const edgeAz = Math.atan(edgeTan);
+  const t = side > 0
+    ? (az - edgeAz) / span
+    : (az + edgeAz + span) / span;
+  const el = Math.atan2(zu, Math.hypot(xf, yr));
+  const b = Math.tan(el) * elevDen;
+  return [t * cam.W, cam.H * 0.5 - cam.f * b];
 }
 
 /** Project a world DIRECTION — a point at infinity: the horizon line, the
@@ -250,9 +292,28 @@ function projectDir(cam: Camera, dx: number, dy: number,
   if (depth <= 0.2) {
     return null;
   }
-  const sx = cam.cx + cam.f * (dx * cam.rx + dy * cam.ry + dz * cam.rz) / depth;
-  const sy = cam.cy - cam.f * (dx * cam.ux + dy * cam.uy + dz * cam.uz) / depth;
-  return [sx, sy];
+  if (cam.curvedSide === undefined) {
+    const sx = cam.cx + cam.f * (dx * cam.rx + dy * cam.ry + dz * cam.rz) / depth;
+    const sy = cam.cy - cam.f * (dx * cam.ux + dy * cam.uy + dz * cam.uz) / depth;
+    return [sx, sy];
+  }
+  const eyeDir = worldToEye(cameraEyeAxes(cam), [dx, dy, dz]);
+  const [xf, yr, zu] = eyeDir;
+  if (xf <= 0.05) {
+    return null;
+  }
+  const side = cam.curvedSide;
+  const edgeTan = cam.curvedEdgeTan ?? 0.0;
+  const span = cam.curvedSpan ?? 1.0;
+  const elevDen = cam.curvedElevationDen ?? 1.0;
+  const az = Math.atan2(yr, xf);
+  const edgeAz = Math.atan(edgeTan);
+  const t = side > 0
+    ? (az - edgeAz) / span
+    : (az + edgeAz + span) / span;
+  const el = Math.atan2(zu, Math.hypot(xf, yr));
+  const b = Math.tan(el) * elevDen;
+  return [t * cam.W, cam.H * 0.5 - cam.f * b];
 }
 
 // --- the world: sky + the ground's textured squares, per pixel ------------
@@ -1082,147 +1143,73 @@ function drawSunGlare(ctx: CanvasRenderingContext2D, cam: Camera): void {
  *  Both live on the HUD canvas (additive ink), gate on how directly
  *  the camera faces the sun, and track the sun's mood (size + tint).
  */
+/** CPU eye-polar flare field: matches the WGSL per-pixel flare. */
+let flareBuffer: {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  img: ImageData;
+  w: number;
+  h: number;
+} | null = null;
+
+function flareBufferOf(w: number, h: number): {
+  canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D;
+  img: ImageData; w: number; h: number;
+} {
+  if (flareBuffer !== null && flareBuffer.w === w && flareBuffer.h === h) {
+    return flareBuffer;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (ctx === null) {
+    throw new Error("cockpit flare buffer: no 2d context");
+  }
+  flareBuffer = { canvas, ctx, img: ctx.createImageData(w, h), w, h };
+  return flareBuffer;
+}
+
 function drawLensFlare(ctx: CanvasRenderingContext2D, cam: Camera): void {
   const mood = RENDER_STATE.mood;
-  if (mood.brightness <= 0.001) {
-    return;                                 // no sun: nothing to flare
-  }
-  const at = sunScreen(cam);
-  if (at === null) {
+  if (mood.brightness <= 0.001 || RENDER_STATE.flare === "none") {
     return;
   }
-  // Each pane's flare is aligned to ITS OWN view of the sun: the
-  // strength follows this camera's alignment and the position follows
-  // this camera's projection, so side panes never inherit the centre
-  // pane's glare angle.
   const align = sunAlign(cam);
   if (align <= 0.05) {
-    return;                                 // facing away
-  }
-  const [sx, sy] = at;
-  const tint = mood.disc;
-  const W = cam.W;
-  const H = cam.H;
-  // the flare blooms with the hour: stronger at the low glaring sun
-  const s = Math.min(1.0, Math.max(0.0, (mood.discSize - 0.035) / 0.055));
-  const strength = align ** 2 * (0.75 + 0.6 * s)
-                    * iris.exposure * RENDER_STATE.brightness * GLARE_BOOST;
-  const geometry = lensFlareGeometry(RENDER_STATE.flare, sx, sy,
-    W, H, strength);
-  if (geometry === null) {
     return;
   }
-  // THE FLARE'S INK IS THE SKY'S GLARE FAMILY: the same colour the sky's
-  // glow uses (the disc tint lifted toward white — skyFs's mix(tint,
-  // 1.0, 0.25)), so the streaks and ghosts belong to the light that
-  // made them: warm orange streaks at sunset, near-white at noon —
-  // never a foreign blue line over a burning sky
-  const glare = (lift: number): readonly [number, number, number] => [
-    Math.round(tint[0] + (255 - tint[0]) * lift),
-    Math.round(tint[1] + (255 - tint[1]) * lift),
-    Math.round(tint[2] + (255 - tint[2]) * lift),
-  ];
-  const css = (c: readonly number[], a: number): string =>
-    `rgba(${c[0]},${c[1]},${c[2]},${a.toFixed(3)})`;
-  ctx.globalCompositeOperation = "lighter";
-  if (geometry.mode === "panavision") {
-    // THE ANAMORPHIC STREAK: long, thin — the panavision stamp, worn
-    // in the sky's own glare colour. Screen-axis aligned: both ends
-    // share the sun's screen y.
-    const h = geometry.horizontal;
-    const edge = glare(0.25);
-    const mid = glare(0.40);
-    const grad = ctx.createLinearGradient(
-      h.start.x, h.start.y, h.end.x, h.end.y);
-    grad.addColorStop(0.0, css(edge, 0));
-    grad.addColorStop(0.35, css(edge, 0.35 * strength));
-    grad.addColorStop(0.5, css(mid, 0.55 * strength));
-    grad.addColorStop(0.65, css(edge, 0.35 * strength));
-    grad.addColorStop(1.0, css(edge, 0));
-    ctx.fillStyle = grad;
-    ctx.fillRect(h.start.x, sy - h.thickness,
-      h.end.x - h.start.x, h.thickness * 2.0);
-    // the soft halo around the source itself — the sky's glow family
-    const halo = geometry.haloRadius;
-    const g2 = ctx.createRadialGradient(sx, sy, 0.0, sx, sy, halo);
-    g2.addColorStop(0.0, css(glare(0.30), 0.22 * strength));
-    g2.addColorStop(1.0, css(glare(0.30), 0));
-    ctx.fillStyle = g2;
-    ctx.fillRect(sx - halo, sy - halo, halo * 2.0, halo * 2.0);
-    // the whisper of a vertical streak (the lens's true axis)
-    const v = geometry.vertical;
-    const g3 = ctx.createLinearGradient(
-      v.start.x, v.start.y, v.end.x, v.end.y);
-    g3.addColorStop(0.0, css(mid, 0));
-    g3.addColorStop(0.5, css(glare(0.50), 0.18 * strength));
-    g3.addColorStop(1.0, css(mid, 0));
-    ctx.fillStyle = g3;
-    ctx.fillRect(sx - v.thickness, v.start.y,
-      v.thickness * 2.0, v.end.y - v.start.y);
-  } else if (geometry.mode === "michaelbay") {
-    // THE BLOCKBUSTER: hot core + cross streaks + ring + ghost chain
-    const core = geometry.coreRadius;
-    const g1 = ctx.createRadialGradient(sx, sy, 0.0, sx, sy, core);
-    g1.addColorStop(0.0, `rgba(255,255,255,${(0.5 * strength).toFixed(3)})`);
-    g1.addColorStop(0.5, css(glare(0.45), 0.28 * strength));
-    g1.addColorStop(1.0, css(glare(0.45), 0));
-    ctx.fillStyle = g1;
-    ctx.fillRect(sx - core, sy - core, core * 2.0, core * 2.0);
-    // the cross: two bright streaks through the source, in the glare
-    // family (the same colour the sky's glow carries)
-    const h = geometry.horizontal;
-    const streak = glare(0.25);
-    const gh = ctx.createLinearGradient(
-      h.start.x, h.start.y, h.end.x, h.end.y);
-    gh.addColorStop(0.0, css(streak, 0));
-    gh.addColorStop(0.5, css(streak, 0.5 * strength));
-    gh.addColorStop(1.0, css(streak, 0));
-    ctx.fillStyle = gh;
-    ctx.fillRect(h.start.x, sy - h.thickness,
-      h.end.x - h.start.x, h.thickness * 2.0);
-    const v = geometry.vertical;
-    const gv = ctx.createLinearGradient(
-      v.start.x, v.start.y, v.end.x, v.end.y);
-    gv.addColorStop(0.0, css(streak, 0));
-    gv.addColorStop(0.5, css(streak, 0.3 * strength));
-    gv.addColorStop(1.0, css(streak, 0));
-    ctx.fillStyle = gv;
-    ctx.fillRect(sx - v.thickness, v.start.y,
-      v.thickness * 2.0, v.end.y - v.start.y);
-    // the ring, wide around the source
-    ctx.strokeStyle = css(glare(0.30), 0.10 * strength);
-    ctx.lineWidth = Math.max(2.0, H * 0.01);
-    ctx.beginPath();
-    ctx.arc(sx, sy, geometry.ringRadius, 0.0, 2.0 * Math.PI);
-    ctx.stroke();
-    // THE GHOST CHAIN: discs marching through the frame centre, their
-    // hues DERIVED FROM THE SUN'S TINT (warm lifts and cool/violet
-    // mixes of it — bokeh of the same light, never fixed RGB)
-    const mix3 = (a: readonly number[], b: readonly number[], t: number):
-        readonly number[] => [
-      Math.round(a[0] * (1 - t) + b[0] * t),
-      Math.round(a[1] * (1 - t) + b[1] * t),
-      Math.round(a[2] * (1 - t) + b[2] * t),
-    ];
-    const ghostCols = [
-      glare(0.10),                                   // the warm echo
-      mix3(tint, [120, 190, 255], 0.45),             // tinted cool
-      mix3(tint, [200, 140, 255], 0.45),             // tinted violet
-    ];
-    for (const ghost of geometry.ghosts) {
-      const gx = ghost.x;
-      const gy = ghost.y;
-      const gr = ghost.radius;
-      const gg = ctx.createRadialGradient(gx, gy, 0.0, gx, gy, gr);
-      const col = ghostCols[(ghost.index
-        + (ghost.side === 1 ? 0 : 1)) % 3];
-      gg.addColorStop(0.0, css(col, 0.10 * strength));
-      gg.addColorStop(1.0, css(col, 0));
-      ctx.fillStyle = gg;
-      ctx.fillRect(gx - gr, gy - gr, gr * 2.0, gr * 2.0);
+  const strength = lensFlareStrength(align, mood.discSize, iris.exposure,
+    RENDER_STATE.brightness, GLARE_BOOST);
+  if (strength <= 0.0) {
+    return;
+  }
+  const eye = cameraEyeAxes(cam);
+  const sunEye = worldToEye(eye, RENDER_STATE.mood.sunDir);
+  const tint = [
+    mood.disc[0] / 255.0, mood.disc[1] / 255.0, mood.disc[2] / 255.0,
+  ] as const;
+  const w = Math.max(2, Math.ceil(cam.W));
+  const h = Math.max(2, Math.ceil(cam.H));
+  const buf = flareBufferOf(w, h);
+  const data = buf.img.data;
+  for (let py = 0; py < h; py++) {
+    for (let px = 0; px < w; px++) {
+      const ray = cameraPaneRay(cam, px + 0.5, py + 0.5);
+      const col = eyePolarFlare(ray, sunEye, RENDER_STATE.flare,
+        strength, tint);
+      const o = (py * w + px) * 4;
+      data[o] = Math.max(0, Math.min(255, Math.round(col[0] * 255)));
+      data[o + 1] = Math.max(0, Math.min(255, Math.round(col[1] * 255)));
+      data[o + 2] = Math.max(0, Math.min(255, Math.round(col[2] * 255)));
+      data[o + 3] = 255;
     }
   }
-  ctx.globalCompositeOperation = "source-over";
+  buf.ctx.putImageData(buf.img, 0, 0);
+  const prev = ctx.globalCompositeOperation;
+  ctx.globalCompositeOperation = "lighter";
+  ctx.drawImage(buf.canvas, 0, 0, cam.W, cam.H);
+  ctx.globalCompositeOperation = prev;
 }
 
 /** One cloud: a cluster of soft puffs at its fixed world spot, its flat
@@ -1632,11 +1619,10 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
     world!.setExposure(iris.exposure * glareFactor(cam, world!.featuresOf.glare));
     world!.renderFrame(cam, eyeHeight);    // the sun and glare veil: light ink on the additive layer
     // — the sky's own glow family, ADDED to the world's own glare.
-    // The lens flare is a 2D screen-space effect on the additive light
-    // layer for BOTH render paths; the GPU world's polar flare stays
-    // disabled (mode 0), so nothing rotates with the airframe.
+    // The GPU tone pass renders the continuous eye-polar flare per
+    // pixel (old world-polar flare mode stays 0), so no 2D flare is
+    // drawn here on the GPU path.
     const ink = lightCtx ?? ctx;
-    drawLensFlare(ink, cam);
     if (ink === ctx) {
       ctx.globalCompositeOperation = "lighter";
     }
@@ -1890,8 +1876,9 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
                                  inkCanvas: HTMLCanvasElement | null,
                                  view: DroneView,
                                  world: WorldRenderer | null,
-                                 deg: number,
+                                 side: -1 | 1,
                                  focal: number,
+                                 frontWidth: number,
                                  glareCanvas?: HTMLCanvasElement | null,
                                  objectsCanvas?: HTMLCanvasElement | null):
                                  void {
@@ -1921,11 +1908,10 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
     }
     return;                          // the pane is hidden: nothing to do
   }
-  const cam = yawedCameraOf(view, W, H, deg);
-  cam.f = focal;                     // the shared windshield focal
+  const cam = sideCameraOf(view, W, H, side, focal, frontWidth);
   // the world, the iris, the eye height — the windshield's own laws.
-  // Each pane projects the sun through its own yawed camera and draws
-  // the 2D screen-space flare on its own additive ink layer.
+  // The side pane shares the front pane's eye axes and samples the same
+  // eye-polar flare field through its curved projection.
   world.setGlare(glareAmount(cam, world.featuresOf.glare));
   world.setExposure(iris.exposure * glareFactor(cam, world.featuresOf.glare));
   const eyeHeight = cam.pz - ground.heightAt(cam.px, cam.py);
@@ -1947,7 +1933,6 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
   }
   drawSolidObjects(objectCtx ?? ink, cam, false);
   drawCloudLayer(ink, cam);
-  drawLensFlare(ink, cam);
   // THE PANE'S GLARE: its own top layer, separate from the light ink.
   if (glareCanvas !== null && glareCanvas !== undefined) {
     const glare = fitCanvas(glareCanvas);
