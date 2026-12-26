@@ -8,7 +8,11 @@ one flat render target (perfect ring circles, straight NERDVision streaks).
 Only the MichaelNerd ring is squashed vertically to a 4:3 ellipse; flare
 streaks stay straight and unsquished. MichaelNerd ghost reflections follow a
 small-medium-big-medium-small size pattern, with the big reflection 36% of
-the outer ring radius and hollow inside via a soft radial gradient.
+the outer ring radius and hollow inside via a soft radial gradient. Ghost
+reflections share the ring's 4:3 aspect. The flare centre is always the actual
+sun centre; a terrain stencil ray-mask cuts out only the hot centre (core /
+halo) when terrain occludes the sun, with feathered/bleeding edges through
+mountain silhouettes, leaving rings, streaks and ghosts intact.
 NERDVision shifts blue and MichaelNerd shifts purple.
 
 ## Files
@@ -30,6 +34,8 @@ Completed 2026-12-26. Projected the flare centre from 3D eye direction to
 whole-panel X,Y with the active projection law, drew all flare components as
 2D Canvas ink on a single full-panel additive `#flareCanvas` (perfect ring
 circles and straight streaks), squashed only the MichaelNerd ring to 4:3, added small-medium-big-medium-small
-ghost sizing with a hollow 36%-of-ring big reflection, shifted NERDVision blue and
+ghost sizing with a hollow 36%-of-ring big reflection, matched ghost aspect to
+4:3, anchored flare at the actual sun centre, and added a terrain stencil cutout
+for only the hot centre, shifted NERDVision blue and
 MichaelNerd purple, disabled the GPU per-pixel flare, and sped up the visibility EMA to
 0.25 s.

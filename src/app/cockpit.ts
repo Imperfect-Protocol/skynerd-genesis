@@ -1279,9 +1279,116 @@ function drawFlareRing(ctx: CanvasRenderingContext2D, x: number, y: number,
   ctx.fill();
 }
 
+const FLARE_STENCIL_RES = 24;
+let flareStencilBuffer: {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+} | null = null;
+
+function flareStencilOf(): {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+} {
+  if (flareStencilBuffer !== null) {
+    return flareStencilBuffer;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = FLARE_STENCIL_RES;
+  canvas.height = FLARE_STENCIL_RES;
+  const ctx = canvas.getContext("2d");
+  if (ctx === null) {
+    throw new Error("cockpit flare stencil: no 2d context");
+  }
+  flareStencilBuffer = { canvas, ctx };
+  return flareStencilBuffer;
+}
+
+/** Draw a hot flare centre through a terrain stencil: cast eye rays for the
+ *  core pixels and cut out the ones the terrain occludes (the ring, streaks
+ *  and ghost reflections stay unmasked). */
+function drawStenciledFlareDisc(ctx: CanvasRenderingContext2D,
+                                x: number, y: number, radius: number,
+                                tint: FlareVec3, liftAmount: number,
+                                alpha: number, cam: Camera,
+                                sunDir: FlareVec3): void {
+  if (alpha <= 0.0 || radius <= 0.0) {
+    return;
+  }
+  const stencil = flareStencilOf();
+  const res = FLARE_STENCIL_RES;
+  stencil.ctx.clearRect(0, 0, res, res);
+  drawFlareDisc(stencil.ctx, res * 0.5, res * 0.5, res * 0.5,
+    tint, liftAmount, alpha);
+  const image = stencil.ctx.getImageData(0, 0, res, res);
+  const data = image.data;
+  const sun = [
+    sunDir[0] / Math.hypot(sunDir[0], sunDir[1], sunDir[2]),
+    sunDir[1] / Math.hypot(sunDir[0], sunDir[1], sunDir[2]),
+    sunDir[2] / Math.hypot(sunDir[0], sunDir[1], sunDir[2]),
+  ] as const;
+  const focal = Math.max(1.0, cam.f);
+  // Binary terrain stencil: 1 = visible ray, 0 = terrain-blocked.
+  const visible = new Float32Array(res * res);
+  for (let py = 0; py < res; py++) {
+    for (let px = 0; px < res; px++) {
+      const dx = ((px + 0.5) - res * 0.5) / (res * 0.5) * radius;
+      const dy = ((py + 0.5) - res * 0.5) / (res * 0.5) * radius;
+      const dir = [
+        sun[0] + cam.rx * (dx / focal) - cam.ux * (dy / focal),
+        sun[1] + cam.ry * (dx / focal) - cam.uy * (dy / focal),
+        sun[2] + cam.rz * (dx / focal) - cam.uz * (dy / focal),
+      ] as const;
+      const len = Math.hypot(dir[0], dir[1], dir[2]) || 1.0;
+      const ray = [dir[0] / len, dir[1] / len, dir[2] / len] as const;
+      const blocked = ray[2] < 0.0
+        || ground.intersectRay(cam.px, cam.py, cam.pz,
+          ray[0], ray[1], ray[2]) !== null;
+      visible[py * res + px] = blocked ? 0.0 : 1.0;
+    }
+  }
+  // Feather/bleed the stencil edges (separable 5-tap gaussian) so the hot
+  // centre glows slightly through mountain silhouettes instead of a hard cut.
+  const kernel = [1 / 16, 4 / 16, 6 / 16, 4 / 16, 1 / 16] as const;
+  const temp = new Float32Array(res * res);
+  const blurred = new Float32Array(res * res);
+  for (let y = 0; y < res; y++) {
+    for (let x = 0; x < res; x++) {
+      let sum = 0.0;
+      for (let k = -2; k <= 2; k++) {
+        const sx = Math.max(0, Math.min(res - 1, x + k));
+        sum += visible[y * res + sx]! * kernel[k + 2]!;
+      }
+      temp[y * res + x] = sum;
+    }
+  }
+  for (let y = 0; y < res; y++) {
+    for (let x = 0; x < res; x++) {
+      let sum = 0.0;
+      for (let k = -2; k <= 2; k++) {
+        const sy = Math.max(0, Math.min(res - 1, y + k));
+        sum += temp[sy * res + x]! * kernel[k + 2]!;
+      }
+      blurred[y * res + x] = sum;
+    }
+  }
+  for (let i = 0; i < res * res; i++) {
+    const o = i * 4;
+    if (data[o + 3] === 0) {
+      continue;
+    }
+    // Slight bleed boost on the soft edge (never above full alpha).
+    const mask = Math.min(1.0, blurred[i]! * 1.15);
+    data[o + 3] = Math.round(data[o + 3]! * mask);
+  }
+  stencil.ctx.putImageData(image, 0, 0);
+  ctx.drawImage(stencil.canvas, x - radius, y - radius,
+    radius * 2.0, radius * 2.0);
+}
+
 function drawFlareGeometry(ctx: CanvasRenderingContext2D,
                            geometry: LensFlareGeometry, tint: FlareVec3,
-                           strength: number): void {
+                           strength: number, cam: Camera,
+                           sunDir: FlareVec3): void {
   const clampAlpha = (value: number): number =>
     Math.max(0.0, Math.min(1.0, value));
   if (geometry.mode === "panavision") {
@@ -1291,12 +1398,14 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
     drawFlareStreak(ctx, geometry.vertical.start, geometry.vertical.end,
       geometry.vertical.thickness, tint, 0.50,
       clampAlpha(strength * 0.18));
-    drawFlareDisc(ctx, geometry.sun.x, geometry.sun.y,
-      geometry.haloRadius, tint, 0.30, clampAlpha(strength * 0.22));
+    drawStenciledFlareDisc(ctx, geometry.sun.x, geometry.sun.y,
+      geometry.haloRadius, tint, 0.30, clampAlpha(strength * 0.22),
+      cam, sunDir);
     return;
   }
-  drawFlareDisc(ctx, geometry.sun.x, geometry.sun.y,
-    geometry.coreRadius, [1, 1, 1], 0.0, clampAlpha(strength * 0.50));
+  drawStenciledFlareDisc(ctx, geometry.sun.x, geometry.sun.y,
+    geometry.coreRadius, [1, 1, 1], 0.0, clampAlpha(strength * 0.50),
+    cam, sunDir);
   drawFlareStreak(ctx, geometry.horizontal.start, geometry.horizontal.end,
     geometry.horizontal.thickness, tint, 0.25,
     clampAlpha(strength * 0.50));
@@ -1321,6 +1430,11 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
   ];
   for (const ghost of geometry.ghosts) {
     const col = ghostCols[(ghost.index + (ghost.side === 1 ? 0 : 1)) % 3]!;
+    // Ghost reflections share the outer ring's 4:3 aspect ratio.
+    ctx.save();
+    ctx.translate(ghost.x, ghost.y);
+    ctx.scale(1.0, FLARE_VERTICAL_SQUASH);
+    ctx.translate(-ghost.x, -ghost.y);
     if (ghost.hollow) {
       drawFlareHollowDisc(ctx, ghost.x, ghost.y, ghost.radius, col, 0.0,
         clampAlpha(strength * 0.12));
@@ -1328,6 +1442,7 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
       drawFlareDisc(ctx, ghost.x, ghost.y, ghost.radius, col, 0.0,
         clampAlpha(strength * 0.10));
     }
+    ctx.restore();
   }
 }
 
@@ -1362,7 +1477,8 @@ export function drawPanelLensFlare(canvas: HTMLCanvasElement | null,
     return;
   }
   const eye = cameraEyeAxes(cam);
-  const dirEye = worldToEye(eye, visibility.center);
+  const sunDir = mood.sunDir;
+  const dirEye = worldToEye(eye, sunDir);
   const panel = projectDirectionToPanel(dirEye, layout);
   if (panel === null) {
     return;
@@ -1379,7 +1495,7 @@ export function drawPanelLensFlare(canvas: HTMLCanvasElement | null,
   const tint = flareTintFor(RENDER_STATE.flare, sunTint);
   const prev = ctx.globalCompositeOperation;
   ctx.globalCompositeOperation = "lighter";
-  drawFlareGeometry(ctx, geometry, tint, strength);
+  drawFlareGeometry(ctx, geometry, tint, strength, cam, sunDir);
   ctx.globalCompositeOperation = prev;
 }
 
