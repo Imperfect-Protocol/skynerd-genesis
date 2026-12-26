@@ -13,6 +13,7 @@ import "./mixed-learning.test.js";
 import "./pretrain-orchestrator.test.js";
 import "./nexus-medium.test.js";
 import "./terrain-collision.test.js";
+import "./flight-readiness.test.js";
 import "./brain-control-chart.test.js";
 import "./brain-delta.test.js";
 import "./brain-tensor-map.test.js";

@@ -638,6 +638,83 @@ td .na { color: var(--dim); }
   #splash { transition-duration: 0.15s; }
 }
 
+/* --- in-flight readiness overlay (T19) -------------------------------------
+ * Dimmed Syndinerd-style WorldLoading overlay while the in-flight screen's
+ * GPU world, side panes and first frame are prepared. Sits above #boot (100)
+ * and below #splash (150) so an active splash remains clickable. */
+.flight-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  display: grid;
+  place-items: center;
+  background: rgba(4, 7, 11, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  opacity: 1.0;
+  transition: opacity 280ms ease;
+}
+.flight-loading[hidden] { display: none; }
+.flight-loading.fading { opacity: 0.0; pointer-events: none; }
+.flight-loading-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+  padding: 28px 36px;
+}
+.flight-loading-ring {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.14);
+  border-top-color: var(--accent);
+  animation: flight-loading-spin 900ms linear infinite;
+}
+.flight-loading-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.55);
+}
+.flight-loading-sub {
+  margin: 0;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+}
+.flight-loading-progress {
+  width: min(320px, 70vw);
+  height: 4px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.12);
+}
+.flight-loading-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  transition: width 220ms ease;
+}
+.flight-loading.indeterminate .flight-loading-fill {
+  width: 35%;
+  animation: flight-loading-slide 1.15s ease-in-out infinite;
+}
+@keyframes flight-loading-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes flight-loading-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(310%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flight-loading-ring { animation-duration: 1.8s; }
+  .flight-loading-fill { transition-duration: 0.1s; }
+}
+
 /* --- full-screen pretraining page -----------------------------------------
  * The architecture graph fills the page; the training log streams while
  * the bar fills left to right. Vanishes when the tensors are trained. */

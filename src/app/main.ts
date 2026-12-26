@@ -111,6 +111,10 @@ import {
   type LensFlare, type ProjectionMode,
 } from "./render-state.js";
 import { groundRender } from "./ground-render.js";
+import {
+  FLIGHT_LOADING_PREPARING_TITLE, FLIGHT_LOADING_RENDERING_TITLE,
+  FLIGHT_LOADING_SUBTITLE, FLIGHT_LOADING_TIMEOUT_MS, flightReadiness,
+} from "./readiness.js";
 
 interface GoldenLesson {
   lesson: string;
@@ -194,6 +198,15 @@ const els = {
   bootExpand: document.getElementById("bootExpand") as HTMLButtonElement,
   bootDone: document.getElementById("bootDone") as HTMLButtonElement,
   splash: document.getElementById("splash") as HTMLElement,
+  flightLoading: document.getElementById("flightLoading") as HTMLElement | null,
+  flightLoadingTitle:
+    document.getElementById("flightLoadingTitle") as HTMLElement | null,
+  flightLoadingSub:
+    document.getElementById("flightLoadingSub") as HTMLElement | null,
+  flightLoadingProgress:
+    document.getElementById("flightLoadingProgress") as HTMLElement | null,
+  flightLoadingFill:
+    document.getElementById("flightLoadingFill") as HTMLElement | null,
 };
 
 /** The opening classroom scenario: Lesson 11 — Steep Turn Left 180. */
@@ -210,6 +223,9 @@ let gpuTensorEngine: GpuTensorEngine | null = null;
  *  empty until then (and forever on the CPU-path machines — the
  *  strips stay hidden without a GPU world). */
 const sideWorlds: GpuWorldRenderer[] = [];
+let gpuWorldUnavailable = false;
+let sideWorldsReady = false;
+let sideWorldsUnavailable = false;
 {
   const world = new LandUse();   // the plan's own arrays, shared
   const textures = {
@@ -222,6 +238,8 @@ const sideWorlds: GpuWorldRenderer[] = [];
     .then(async (renderer) => {
       gpuWorld = renderer;
       if (gpuWorld === null) {
+        gpuWorldUnavailable = true;
+        sideWorldsUnavailable = true;
         return;
       }
       if (!NO_AI) {
@@ -254,6 +272,15 @@ const sideWorlds: GpuWorldRenderer[] = [];
           sideWorlds.push(side);
         }
       }
+      sideWorldsReady = sides.length === 2
+        && sides.every((side) => side !== null && side.ready);
+      sideWorldsUnavailable = !sideWorldsReady;
+    })
+    .catch(() => {
+      gpuWorld = null;
+      gpuWorldUnavailable = true;
+      sideWorldsReady = false;
+      sideWorldsUnavailable = true;
     });
 }
 
@@ -1411,6 +1438,121 @@ function refreshAircraftDropdown(): void {
   }
 }
 
+// --- the in-flight readiness overlay (T19) -------------------------------------------
+
+let flightLoadingVisible = false;
+let flightLoadingShownAt = 0;
+let flightLoadingFirstFrame = false;
+let flightLoadingTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+let flightLoadingFadeTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Show the dimmed readiness overlay for a new in-flight entry. */
+function showFlightLoading(): void {
+  const overlay = els.flightLoading;
+  if (overlay === null) {
+    return;
+  }
+  if (flightLoadingTimeoutTimer !== null) {
+    clearTimeout(flightLoadingTimeoutTimer);
+    flightLoadingTimeoutTimer = null;
+  }
+  if (flightLoadingFadeTimer !== null) {
+    clearTimeout(flightLoadingFadeTimer);
+    flightLoadingFadeTimer = null;
+  }
+  overlay.hidden = false;
+  overlay.classList.remove("fading", "hidden");
+  overlay.setAttribute("aria-hidden", "false");
+  if (els.flightLoadingTitle !== null) {
+    els.flightLoadingTitle.textContent = FLIGHT_LOADING_PREPARING_TITLE;
+  }
+  if (els.flightLoadingSub !== null) {
+    els.flightLoadingSub.textContent = FLIGHT_LOADING_SUBTITLE;
+  }
+  if (els.flightLoadingFill !== null) {
+    els.flightLoadingFill.style.width = "0%";
+  }
+  if (els.flightLoadingProgress !== null) {
+    els.flightLoadingProgress.setAttribute("aria-valuenow", "0");
+  }
+  flightLoadingVisible = true;
+  flightLoadingFirstFrame = false;
+  flightLoadingShownAt = performance.now();
+  // Safety timeout: the overlay can never hang even if the world/frame loop
+  // fails or a GPU device stalls forever.
+  flightLoadingTimeoutTimer = setTimeout(() => {
+    flightLoadingTimeoutTimer = null;
+    refreshFlightLoading(performance.now());
+  }, FLIGHT_LOADING_TIMEOUT_MS + 25);
+}
+
+function hideFlightLoading(): void {
+  const overlay = els.flightLoading;
+  if (overlay === null || !flightLoadingVisible) {
+    return;
+  }
+  flightLoadingVisible = false;
+  if (flightLoadingTimeoutTimer !== null) {
+    clearTimeout(flightLoadingTimeoutTimer);
+    flightLoadingTimeoutTimer = null;
+  }
+  overlay.setAttribute("aria-hidden", "true");
+  overlay.classList.remove("indeterminate");
+  overlay.classList.add("fading");
+  if (els.flightLoadingFill !== null) {
+    els.flightLoadingFill.style.width = "100%";
+  }
+  if (els.flightLoadingProgress !== null) {
+    els.flightLoadingProgress.setAttribute("aria-valuenow", "100");
+  }
+  flightLoadingFadeTimer = setTimeout(() => {
+    flightLoadingFadeTimer = null;
+    overlay.classList.remove("fading");
+    overlay.classList.add("hidden");
+    overlay.hidden = true;
+  }, 320);
+}
+
+function refreshFlightLoading(nowMs: number): void {
+  if (!flightLoadingVisible) {
+    return;
+  }
+  const status = flightReadiness({
+    gpuAttempted: true,
+    gpuReady: gpuWorld !== null && gpuWorld.ready,
+    gpuUnavailable: gpuWorldUnavailable,
+    sidesAttempted: gpuWorld !== null,
+    sidesReady: sideWorldsReady && sideWorlds.length === 2
+      && sideWorlds.every((world) => world.ready),
+    sidesUnavailable: sideWorldsUnavailable,
+    needsSides: RENDER_STATE.projection !== "flat",
+    firstFrame: flightLoadingFirstFrame,
+    elapsedMs: nowMs - flightLoadingShownAt,
+    timeoutMs: FLIGHT_LOADING_TIMEOUT_MS,
+  });
+  const overlay = els.flightLoading;
+  if (overlay !== null) {
+    overlay.classList.toggle("indeterminate", status.indeterminate);
+  }
+  if (els.flightLoadingTitle !== null) {
+    els.flightLoadingTitle.textContent = status.title;
+  }
+  if (els.flightLoadingSub !== null) {
+    els.flightLoadingSub.textContent = status.subtitle;
+  }
+  if (els.flightLoadingFill !== null && !status.indeterminate) {
+    els.flightLoadingFill.style.width =
+      `${Math.round(status.progress * 100)}%`;
+  }
+  if (els.flightLoadingProgress !== null) {
+    els.flightLoadingProgress.setAttribute("aria-valuenow",
+      String(Math.round(status.progress * 100)));
+  }
+  if (status.ready) {
+    hideFlightLoading();
+  }
+}
+
 // --- the clock -----------------------------------------------------------------------
 
 let lastTs = 0;
@@ -1440,6 +1582,12 @@ function frame(ts: number): void {
   refreshSeatingDropdowns();
   refreshScenarioDropdown();
   updateCorrectionDownloads();
+  if (flightLoadingVisible) {
+    if (!flightLoadingFirstFrame) {
+      flightLoadingFirstFrame = true;
+    }
+    refreshFlightLoading(performance.now());
+  }
   requestAnimationFrame(frame);
 }
 
@@ -1541,6 +1689,7 @@ function startUntrainedWorld(): void {
   }
   populateScenarioDropdown([...curriculum.lessons.keys()]);
   populateSeatingDropdowns(students.length);
+  showFlightLoading();
   els.boot.classList.add("hidden");
   setScenario(els.scenario.value || DEFAULT_SCENARIO);
   if (!frameRunning) {
@@ -2204,6 +2353,7 @@ async function bootTraining(): Promise<void> {
     playRecorder, survivors);
   populateScenarioDropdown([...school.lessons.keys()]);
   populateSeatingDropdowns(survivors.length);
+  showFlightLoading();
   els.boot.classList.add("hidden");
   setScenario(els.scenario.value || DEFAULT_SCENARIO);
   if (!frameRunning) {

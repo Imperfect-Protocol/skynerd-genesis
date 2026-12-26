@@ -474,3 +474,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/spin-recovery-instructor-update.md](spin-recovery-instructor-update.md)
 - **Summary:** Updated instructor spin recovery: antiSpin holds full opposite rudder constant by spin sign until rotation stops (neutral yoke, no rateR sign flip), spin entry holds a deeper 40–45 mph stall with stronger nose-up/pro-spin controls, recovery stays idle through dive and firm pullout to level before full throttle and 3000 ft level-off. Regenerated `weights/instructor-phase-ticks.json` (spin left 17,903 / right 19,856 / comprehensive 84,260 ticks, 0 capped) and added T18 tests; full suite 597 checks green.
+
+
+## in-flight-readiness-overlay
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/in-flight-readiness-overlay.md](in-flight-readiness-overlay.md)
+- **Summary:** Added the dimmed Syndinerd-style in-flight readiness overlay (spinner ring, title/subtitle, determinate/indeterminate progress, status/aria-live, z-index 140 between boot 100 and splash 150). Wired pure `flightReadiness()` into boot/skip/no-AI entry, GPU/side readiness flags, first-frame settle, CPU/side fallback and safety timeout; fades out with aria-hidden/hidden and pointer-events none. Added T19 helper/DOM/style tests; full suite 608 checks green.
