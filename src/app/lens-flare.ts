@@ -119,6 +119,14 @@ export interface FlareStreak {
   readonly thickness: number;
 }
 
+export interface FlareSmallStreak {
+  readonly start: FlarePoint;
+  readonly end: FlarePoint;
+  readonly thickness: number;
+  readonly colour: FlareVec3;
+  readonly index: number;
+}
+
 export interface FlareGhost {
   readonly x: number;
   readonly y: number;
@@ -153,6 +161,16 @@ export const FLARE_VERTICAL_SQUASH = 1.0 / FLARE_ASPECT;
 export const GHOST_SIZE_PATTERN: readonly number[] =
   [0.45, 0.70, 1.0, 0.70, 0.45];
 export const BIG_GHOST_RING_FRACTION = 0.36;
+
+/** Seven small radial streaks: length = 50% of the outer ring radius,
+ *  cycling blue / gold / purple for both flare families. */
+export const SMALL_STREAK_COUNT = 7;
+export const SMALL_STREAK_RING_FRACTION = 0.5;
+export const SMALL_STREAK_COLOURS: readonly FlareVec3[] = [
+  [0.36, 0.68, 1.0],   // blue
+  [1.0, 0.78, 0.28],   // gold
+  [0.72, 0.42, 1.0],   // purple
+];
 
 /** Fixed angular sizes (radians) — independent of brightness/exposure. */
 /** Ring/streak geometry growth applied to the flare (120% of prior size);
@@ -414,6 +432,7 @@ export interface LensFlareGeometry {
   readonly ringRadius: number;
   readonly ringThickness: number;
   readonly ghosts: readonly FlareGhost[];
+  readonly smallStreaks: readonly FlareSmallStreak[];
 }
 
 /** A screen-axis-aligned streak through the sun. */
@@ -468,6 +487,29 @@ export function screenGhosts(
   return ghosts;
 }
 
+export function smallFlareStreaks(
+  center: FlarePoint,
+  outerRingRadius: number,
+  scale: number,
+): readonly FlareSmallStreak[] {
+  const length = SMALL_STREAK_RING_FRACTION * outerRingRadius;
+  const thickness = Math.max(1.2, 0.0018 * scale);
+  const streaks: FlareSmallStreak[] = [];
+  for (let i = 0; i < SMALL_STREAK_COUNT; i++) {
+    const angle = (i / SMALL_STREAK_COUNT) * Math.PI * 2.0;
+    const dx = Math.cos(angle) * length * 0.5;
+    const dy = Math.sin(angle) * length * 0.5;
+    streaks.push({
+      start: { x: center.x - dx, y: center.y - dy },
+      end: { x: center.x + dx, y: center.y + dy },
+      thickness,
+      colour: SMALL_STREAK_COLOURS[i % SMALL_STREAK_COLOURS.length]!,
+      index: i,
+    });
+  }
+  return streaks;
+}
+
 /** Pixel-space geometry helper (legacy drawing/tests): sizes come from
  *  the fixed angular constants × the screen's focal scale only, never
  *  from strength/brightness/exposure. */
@@ -489,6 +531,8 @@ export function lensFlareGeometry(
   const sun = { x: sunX, y: sunY };
   const center = { x: width * 0.5, y: centerY };
   const scale = (focal ?? height / 0.375) * Math.max(0.0, sizeScale);
+  const outerRingRadius = FLARE_ANGULAR.michaelbay.ringRadius * scale;
+  const smallStreaks = smallFlareStreaks(sun, outerRingRadius, scale);
   if (mode === "panavision") {
     return {
       mode,
@@ -503,6 +547,7 @@ export function lensFlareGeometry(
       ringRadius: 0,
       ringThickness: 0,
       ghosts: [],
+      smallStreaks,
     };
   }
   return {
@@ -518,6 +563,7 @@ export function lensFlareGeometry(
     ringRadius: angular.ringRadius * scale,
     ringThickness: Math.max(1.0, angular.ringThickness * scale),
     ghosts: screenGhosts(sun, center, height, angular.ghostStep, scale),
+    smallStreaks,
   };
 }
 

@@ -12,7 +12,9 @@ the outer ring radius and hollow inside via a soft radial gradient. Ghost
 reflections share the ring's 4:3 aspect. The flare centre is always the actual
 sun centre; a terrain stencil ray-mask cuts out only the hot centre (core /
 halo) when terrain occludes the sun, with feathered/bleeding edges through
-mountain silhouettes, leaving rings, streaks and ghosts intact. The flare is shown only when the central sun ray is
+mountain silhouettes, leaving rings, streaks and ghosts intact. Seven small radial streaks (length 50% of the outer ring radius) cycle
+blue/gold/purple for both MichaelNerd and NERDVision. The flare is shown only
+when the central sun ray is
 unoccluded, its strength scales with the number of unoccluded rays (1..5),
 and it is always drawn centred on the actual sun. Dynamic HDR exposure dimming
 also scales with the unoccluded ray count: 5 rays = max dim, 1 ray = 0 dB,

@@ -61,7 +61,8 @@ import {
 import {
   BIG_GHOST_RING_FRACTION, ExposureEma, FLARE_ANGULAR, FLARE_ASPECT,
   FLARE_COLOURS, FLARE_SIZE_SCALE, FLARE_VERTICAL_SQUASH, FlareVisibilityEma,
-  GHOST_SIZE_PATTERN,
+  GHOST_SIZE_PATTERN, SMALL_STREAK_COLOURS, SMALL_STREAK_COUNT,
+  SMALL_STREAK_RING_FRACTION,
   eyePolarFlare, flareAngularGeometry, flareRayExposureGain, flareRayStrength,
   flareTintFor,
   flareVisibleCentreOffset, flareVisibilityScale, lensFlareGeometry,
@@ -1607,6 +1608,26 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && Math.abs(flareVisibleCentreOffset(allVisible, 5)!.x) < 1e-9
     && Math.abs(flareVisibleCentreOffset(allVisible, 5)!.y) < 1e-9
     && flareVisibleCentreOffset(noneVisible, 5) === null);
+  const smallCheck = lensFlareGeometry("michaelbay", 320, 180, 900, 480,
+    1.0, 1.0, 600, 240);
+  const panaSmall = lensFlareGeometry("panavision", 320, 180, 900, 480,
+    1.0, 1.0, 600, 240);
+  const smallLength = (s: { start: { x: number; y: number };
+    end: { x: number; y: number } }): number =>
+    Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y);
+  check("7 small radial streaks are 50% of outer ring with blue/gold/purple colours",
+    smallCheck !== null && panaSmall !== null
+    && smallCheck.smallStreaks.length === SMALL_STREAK_COUNT
+    && panaSmall.smallStreaks.length === SMALL_STREAK_COUNT
+    && smallCheck.smallStreaks.every((s) => Math.abs(smallLength(s)
+      - SMALL_STREAK_RING_FRACTION * smallCheck.ringRadius) < 1e-9)
+    && SMALL_STREAK_COLOURS.length === 3
+    && smallCheck.smallStreaks[0]!.colour === SMALL_STREAK_COLOURS[0]
+    && smallCheck.smallStreaks[1]!.colour === SMALL_STREAK_COLOURS[1]
+    && smallCheck.smallStreaks[2]!.colour === SMALL_STREAK_COLOURS[2]
+    && smallCheck.smallStreaks[3]!.colour === SMALL_STREAK_COLOURS[0]
+    && smallCheck.smallStreaks.every((s, i) =>
+      Math.abs(smallLength(s) - smallLength(panaSmall.smallStreaks[i]!)) < 1e-9));
   const flat2D = lensFlareGeometry("michaelbay", 320, 180, 900, 480,
     1.0, 1.0, 600, 240);
   const pana2D = lensFlareGeometry("panavision", 320, 180, 900, 480,
@@ -1767,6 +1788,7 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && cockpitSource.includes("ctx.scale(1.0, FLARE_VERTICAL_SQUASH)")
     && cockpitSource.includes("flareTintFor(RENDER_STATE.flare")
     && cockpitSource.includes("drawFlareHollowDisc")
+    && cockpitSource.includes("geometry.smallStreaks")
     && cockpitSource.includes("drawStenciledFlareDisc")
     && cockpitSource.includes("terrainStencilOf")
     && !cockpitSource.includes("flareVisibleCentreOffset")

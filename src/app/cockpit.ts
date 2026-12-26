@@ -1449,6 +1449,12 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
     start: { x: streakCenter.x, y: streakCenter.y - verticalHalf },
     end: { x: streakCenter.x, y: streakCenter.y + verticalHalf },
   };
+  // Seven small radial streaks (50% of the outer ring), cycling
+  // blue / gold / purple, for both MichaelNerd and NERDVision.
+  for (const streak of geometry.smallStreaks) {
+    drawFlareStreak(ctx, streak.start, streak.end, streak.thickness,
+      streak.colour, 0.0, clampAlpha(strength * 0.32));
+  }
   if (geometry.mode === "panavision") {
     drawFlareStreak(ctx, horizontal.start, horizontal.end,
       geometry.horizontal.thickness, tint, 0.30,
