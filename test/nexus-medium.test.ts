@@ -59,8 +59,8 @@ import {
   CONTROL_TOWER_BOXES, buildControlTowerFaces,
 } from "../src/app/cockpit.js";
 import {
-  BIG_GHOST_RING_FRACTION, FLARE_ANGULAR, FLARE_ASPECT, FLARE_COLOURS,
-  FLARE_SIZE_SCALE, FLARE_VERTICAL_SQUASH, FlareVisibilityEma,
+  BIG_GHOST_RING_FRACTION, ExposureEma, FLARE_ANGULAR, FLARE_ASPECT,
+  FLARE_COLOURS, FLARE_SIZE_SCALE, FLARE_VERTICAL_SQUASH, FlareVisibilityEma,
   GHOST_SIZE_PATTERN,
   eyePolarFlare, flareAngularGeometry, flareRayExposureGain, flareRayStrength,
   flareTintFor,
@@ -1492,6 +1492,14 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && flareRayExposureGain(2, baseDim) > flareRayExposureGain(3, baseDim)
     && flareRayExposureGain(3, baseDim) > flareRayExposureGain(4, baseDim)
     && flareRayExposureGain(4, baseDim) > flareRayExposureGain(5, baseDim));
+  const exposureEma = new ExposureEma(2.0);
+  const firstExposure = exposureEma.update(0.4, 0.016);
+  const earlyExposure = exposureEma.update(1.0, 0.1);
+  const laterExposure = exposureEma.update(1.0, 0.1);
+  check("HDR exposure change uses a long EMA",
+    firstExposure === 0.4 && earlyExposure > 0.4
+    && earlyExposure < 0.5 && laterExposure > earlyExposure
+    && laterExposure < 1.0);
   const sunUp = [0, 0, 1] as const;
   const clearSample = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
     () => false);
@@ -1768,6 +1776,7 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && cockpitSource.includes("flareRayStrength")
     && cockpitSource.includes("dynamicExposureFactor")
     && cockpitSource.includes("unoccludedRayCount")
+    && cockpitSource.includes("ExposureEma(2.0)")
     && cockpitSource.includes("worldToEye(eye, sunDir)")
     && cockpitSource.includes("ground.intersectRay(cam.px")
     && cockpitSource.includes("Feather/bleed the stencil edges")

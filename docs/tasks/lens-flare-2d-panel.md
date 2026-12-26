@@ -16,7 +16,8 @@ mountain silhouettes, leaving rings, streaks and ghosts intact. The flare is sho
 unoccluded, its strength scales with the number of unoccluded rays (1..5),
 and it is always drawn centred on the actual sun. Dynamic HDR exposure dimming
 also scales with the unoccluded ray count: 5 rays = max dim, 1 ray = 0 dB,
-0 rays = +2 dB. EMA tau is 0.12 s. The hot core/halo itself stays at the actual sun centre
+0 rays = +2 dB, eased with a long 2.0 s exposure EMA. Visibility EMA tau is
+0.12 s. The hot core/halo itself stays at the actual sun centre
 and is masked by the feathered terrain stencil.
 NERDVision shifts blue and MichaelNerd shifts purple.
 

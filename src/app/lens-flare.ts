@@ -276,6 +276,33 @@ export function flareVisibilityScale(centerHit: boolean,
   return 1.0 + (totalRays - 1) * (1.5 / 4.0);
 }
 
+/** Long exponential moving average for HDR exposure changes (ray-count
+ *  dimming), so brightness eases over seconds instead of stepping. */
+export class ExposureEma {
+  private value: number | null = null;
+
+  constructor(readonly tauSeconds: number = 2.0) {}
+
+  reset(): void {
+    this.value = null;
+  }
+
+  update(target: number, dtSeconds: number): number {
+    if (!Number.isFinite(target) || target <= 0.0) {
+      return this.value ?? 1.0;
+    }
+    if (this.value === null) {
+      this.value = target;
+      return this.value;
+    }
+    const dt = Math.max(0.0,
+      Number.isFinite(dtSeconds) ? Math.min(0.1, dtSeconds) : 0.0);
+    const alpha = 1.0 - Math.exp(-dt / Math.max(1e-4, this.tauSeconds));
+    this.value += (target - this.value) * alpha;
+    return this.value;
+  }
+}
+
 /** Dynamic HDR exposure gain from the number of unoccluded sun rays:
  *  0 rays -> +2 dB, 1 ray -> 0 dB, 2..4 rays -> interpolate toward baseDim,
  *  5 rays -> baseDim (max dim). */

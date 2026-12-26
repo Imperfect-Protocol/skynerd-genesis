@@ -41,9 +41,9 @@ import type { WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { RENDER_STATE } from "./render-state.js";
 import {
-  FLARE_VERTICAL_SQUASH, FlareVisibilityEma, flareRayExposureGain,
-  flareRayStrength, flareTintFor, lensFlareGeometry, lensFlareStrength,
-  sampleSunVisibility,
+  ExposureEma, FLARE_VERTICAL_SQUASH, FlareVisibilityEma,
+  flareRayExposureGain, flareRayStrength, flareTintFor, lensFlareGeometry,
+  lensFlareStrength, sampleSunVisibility,
   type FlareVec3, type LensFlareGeometry, type SmoothedSunVisibility,
 } from "./lens-flare.js";
 import {
@@ -1054,11 +1054,24 @@ function unoccludedRayCount(): number {
     + Math.max(0, Math.min(4, visibility.edgeHits));
 }
 
+const hdrExposureEma = new ExposureEma(2.0);
+let hdrExposureLastMs: number | null = null;
+
 /** Dynamic HDR exposure: iris/glare dimming scaled by the unoccluded ray
- *  count (0 rays +2 dB, 1 ray 0 dB, 5 rays max dim). */
+ *  count (0 rays +2 dB, 1 ray 0 dB, 5 rays max dim), eased with a long EMA. */
 function dynamicExposureFactor(cam: Camera, glareEnabled: boolean): number {
   const baseDim = iris.exposure * glareFactor(cam, glareEnabled);
-  return flareRayExposureGain(unoccludedRayCount(), baseDim);
+  const target = flareRayExposureGain(unoccludedRayCount(), baseDim);
+  const clock = (globalThis as { performance?: { now(): number } }).performance;
+  const now = clock !== undefined ? clock.now() : 0.0;
+  const dt = hdrExposureLastMs === null
+    ? 0.0
+    : clock === undefined
+      ? 1.0 / 60.0
+      : Math.min(0.1, Math.max(0.0,
+        (now - hdrExposureLastMs) / 1000.0));
+  hdrExposureLastMs = now;
+  return hdrExposureEma.update(target, dt);
 }
 
 /** CPU twin of the WGSL hdrGlare tone curve: lift shadows and desaturate
