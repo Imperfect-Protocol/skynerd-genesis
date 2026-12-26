@@ -188,10 +188,19 @@ label select { text-transform: none; }
 }
 /* dragged shut by the grip: a zero-width column with no padding sliver */
 #cockpit.collapsed { padding-left: 0; padding-right: 0; }
-/* THE MAP'S HIDE LAW: dragging the grip far enough left (the sidebar
- * grows past the map's own 10% floor) hides the MAP column — the
- * sidebar then owns the whole width below the toolbar */
-#app.map-hidden { grid-template-columns: 0px 7px auto 7px auto; }
+/* THE PANEL HIDE LAWS: crossing below 64 px collapses the panel
+ * completely; the grips stay as reopen tracks. */
+#app.map-hidden {
+  grid-template-columns: 0px 7px minmax(0, 1fr) 7px var(--plots-w, 20vw);
+}
+#app.map-hidden #stage { display: none; }
+#app.plots-hidden {
+  grid-template-columns: var(--map-w, 20vw) 7px minmax(0, 1fr) 7px 0px;
+}
+#app.plots-hidden #leftPanel { display: none; }
+#app.map-hidden.plots-hidden {
+  grid-template-columns: 0px 7px minmax(0, 1fr) 7px 0px;
+}
 
 /* --- full screen mode -------------------------------------------------------
  * The 3D cockpit view owns the whole screen; the live plots layer over the
@@ -229,8 +238,9 @@ label select { text-transform: none; }
   width: 20vw;
   z-index: 20;
   padding: 10px 8px;
-  background: rgba(8, 19, 29, 0.78);
-  backdrop-filter: blur(3px);
+  background: rgba(8, 19, 29, 0.20);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 #app.fullscreen.plots-closed #leftPanel,
 #app.fullscreen.plots-closed #fullscreenControls { display: none; }
@@ -761,7 +771,7 @@ td .na { color: var(--dim); }
   position: absolute;
   right: 16px;
   bottom: 16px;
-  z-index: 2;
+  z-index: 40;
   width: min(360px, calc(100% - 32px));
   max-height: calc(100% - 32px);
   overflow-y: auto;
@@ -927,7 +937,7 @@ td .na { color: var(--dim); }
  * type, inputs and outputs spelled out. */
 .brain-tooltip {
   position: absolute;
-  z-index: 30;
+  z-index: 50;
   max-width: 300px;
   padding: 10px 12px;
   pointer-events: none;

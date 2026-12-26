@@ -73,12 +73,14 @@ import { deltaWingBackgroundSvg } from "./delta-wing-art.js";
 import { UNIFIED_TENSOR_IDS } from "./unified-tensor-view.js";
 import { getAiBaselineSnapshot, preloadUnifiedNetwork } from "./weights-store.js";
 import {
-  DEFAULT_PIC, DEFAULT_STUDENT, picOptions, resolveSeating,
-  seatingFromMode, studentOptions,
+  DEFAULT_PIC, DEFAULT_SECOND_SEAT, picOptions, resolveSeating,
+  seatingFromMode, secondSeatOptions,
 } from "./seating.js";
 import {
   FREE_FLIGHT_SCENARIO, WAVES_SCENARIO, scenarioOptions,
 } from "./scenario-options.js";
+import { PANEL_HIDE_PX, dragPanelWidth } from "./panel-layout.js";
+import { syncLessonScenario } from "./scenario-sync.js";
 import { preloadInstructorData } from "../learning/instructor-data.js";
 import type { UnifiedNetworkSnapshot } from "../brain/learning/unified-network.js";
 import { cloneUnifiedSnapshot } from "../brain/learning/unified-network.js";
@@ -129,7 +131,7 @@ const els = {
     document.getElementById("fullscreenScenario") as HTMLSelectElement | null,
   aircraft: document.getElementById("aircraft") as HTMLSelectElement,
   pic: document.getElementById("pic") as HTMLSelectElement,
-  student: document.getElementById("student") as HTMLSelectElement,
+  secondSeat: document.getElementById("secondSeat") as HTMLSelectElement,
   next: document.getElementById("next") as HTMLButtonElement,
   restart: document.getElementById("restart") as HTMLButtonElement,
   zoomIn: document.getElementById("zoomIn") as HTMLButtonElement,
@@ -475,6 +477,9 @@ function autoSelect(): void {
  *  column sizes itself to its panels). */
 let leftWidth: number | null = null;
 let mapWidth: number | null = null;
+let mapHidden = false;
+let plotsHidden = false;
+let plotsDataVisible = true;
 let fullscreenMode = false;
 
 function layoutSidebar(): void {
@@ -856,7 +861,7 @@ function renderNarration(): void {
   const finishedText = moment.finished ? " \u00b7 flight finished" : "";
   const byText = moment.scoreByInstructor ? " (the instructor's hands)" : "";
   const whoText = `PIC: ${moment.picLabel} at the controls`
-    + ` \u00b7 Student: ${moment.studentLabel}`;
+    + ` \u00b7 Second Seat: ${moment.secondSeatLabel}`;
   const maneuverText = moment.lessonName === "free_flight"
     ? "free flight"
     : `maneuver ${moment.lessonIndex}/${moment.lessonCount} \u00b7 ${moment.lessonName}`;
@@ -1192,9 +1197,8 @@ function renderTabs(): void {
   if (NO_AI) {
     // No AI/tensor logs, but the physics plots (controls + surface AoA) stay.
     const trace = state.school?.controlTrace ?? null;
-    els.leftPanel.hidden = trace === null;
-    els.leftGrip.hidden = trace === null;
-    els.aiControlPanel.hidden = trace === null;
+    plotsDataVisible = trace !== null;
+    syncPlotsVisibility();
     if (trace !== null) {
       drawControlCharts(els.aiControlsChart, trace);
     }
@@ -1234,9 +1238,8 @@ function renderTabs(): void {
   const trace = state.scenario === WAVES_SCENARIO
     ? state.waves?.controlTrace ?? null
     : state.school?.controlTrace ?? null;
-  els.leftPanel.hidden = trace === null;
-  els.leftGrip.hidden = trace === null;
-  els.aiControlPanel.hidden = trace === null;
+  plotsDataVisible = trace !== null;
+  syncPlotsVisibility();
   if (trace !== null) {
     drawControlCharts(els.aiControlsChart, trace);
   }
@@ -1327,6 +1330,7 @@ function frame(ts: number): void {
   renderTabs();
   refreshAircraftDropdown();
   refreshSeatingDropdowns();
+  refreshScenarioDropdown();
   requestAnimationFrame(frame);
 }
 
@@ -1486,9 +1490,9 @@ function renderSeatOptions(options: readonly {
 
 function populateSeatingDropdowns(studentCount: number): void {
   els.pic.innerHTML = renderSeatOptions(picOptions(studentCount));
-  els.student.innerHTML = renderSeatOptions(studentOptions(studentCount));
+  els.secondSeat.innerHTML = renderSeatOptions(secondSeatOptions(studentCount));
   els.pic.value = DEFAULT_PIC;
-  els.student.value = DEFAULT_STUDENT;
+  els.secondSeat.value = DEFAULT_SECOND_SEAT;
 }
 
 // --- controls -------------------------------------------------------------------------
@@ -1517,8 +1521,28 @@ els.next.addEventListener("click", () => {
       && state.scenario !== FREE_FLIGHT_SCENARIO
       && state.school !== null) {
     state.school.skipToNextManeuver();
+    refreshScenarioDropdown();
   }
 });
+
+/** Mirror the school's auto-advanced lesson into the Scenario dropdown
+ *  and state (never fires a change event or calls setScenario). */
+function refreshScenarioDropdown(): void {
+  if (state.scenario === WAVES_SCENARIO
+      || state.scenario === FREE_FLIGHT_SCENARIO) {
+    return;
+  }
+  const school = state.school;
+  if (school === null) {
+    return;
+  }
+  const changed = syncLessonScenario(state, els,
+    school.currentScenario(), false);
+  if (changed) {
+    state.reportKey = "";
+    els.next.disabled = false;
+  }
+}
 els.scenario.addEventListener("change", () => setScenario(els.scenario.value));
 els.fullscreenScenario?.addEventListener("change", () => {
   setScenario(els.fullscreenScenario!.value);
@@ -1535,7 +1559,7 @@ els.aircraft.addEventListener("change", () => {
     if (mode !== null) {
       const seating = seatingFromMode(mode);
       els.pic.value = seating.pic;
-      els.student.value = seating.student;
+      els.secondSeat.value = seating.student;
     }
   }
 });
@@ -1548,15 +1572,15 @@ els.aircraft.addEventListener("change", () => {
 function applySeatingSelection(): void {
   playerInput.clear();
   const pic = els.pic.value;
-  const student = els.student.value;
+  const secondSeat = els.secondSeat.value;
   if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
-    state.waves.setControlsMode(resolveSeating(pic, student).mode);
+    state.waves.setControlsMode(resolveSeating(pic, secondSeat).mode);
     return;
   }
-  state.school?.setSeating(pic, student);
+  state.school?.setSeating(pic, secondSeat);
 }
 els.pic.addEventListener("change", applySeatingSelection);
-els.student.addEventListener("change", applySeatingSelection);
+els.secondSeat.addEventListener("change", applySeatingSelection);
 
 /** Keep the two dropdowns honest: the flight school reports its own
  *  sticky selection; a selected Drone Attack drone maps its mode back. */
@@ -1573,8 +1597,8 @@ function refreshSeatingDropdowns(): void {
   if (els.pic.value !== school.picValue) {
     els.pic.value = school.picValue;
   }
-  if (els.student.value !== school.studentValue) {
-    els.student.value = school.studentValue;
+  if (els.secondSeat.value !== school.secondSeatValue) {
+    els.secondSeat.value = school.secondSeatValue;
   }
 }
 els.sky.addEventListener("click", (event) => {
@@ -1674,19 +1698,35 @@ function layoutBottom(): void {
   }
 }
 
-/** Apply the two outer panel widths to the grid tracks. */
+/** Apply the two outer panel widths + drag-collapse classes to the grid. */
 function applyPanelWidths(): void {
-  if (mapWidth !== null) {
+  if (mapHidden) {
+    els.app.style.setProperty("--map-w", "0px");
+  } else if (mapWidth !== null) {
     els.app.style.setProperty("--map-w", `${Math.round(mapWidth)}px`);
   } else {
     els.app.style.removeProperty("--map-w");
   }
-  if (leftWidth !== null) {
+  if (plotsHidden) {
+    els.app.style.setProperty("--plots-w", "0px");
+  } else if (leftWidth !== null) {
     els.app.style.setProperty("--plots-w", `${Math.round(leftWidth)}px`);
   } else {
     els.app.style.removeProperty("--plots-w");
   }
+  els.app.classList.toggle("map-hidden", mapHidden);
+  els.app.classList.toggle("plots-hidden", plotsHidden);
+  syncPlotsVisibility();
   layoutSidebar();
+}
+
+/** One visibility owner for the plots panel: data-driven hide (no
+ *  trace) and drag-collapse stay independent. */
+function syncPlotsVisibility(): void {
+  const visible = plotsDataVisible && !plotsHidden;
+  els.leftPanel.hidden = !visible;
+  els.leftGrip.hidden = !plotsDataVisible;
+  els.aiControlPanel.hidden = !plotsDataVisible;
 }
 
 /** Wire one grip: pointer-captured drags call back with (delta, start),
@@ -1731,24 +1771,32 @@ gripDrag(els.bottomGrip, "y",
 // The map panel lives on the LEFT of its grip: dragging right (dx < 0)
 // grows it.
 gripDrag(els.sideGrip, "x",
-  () => ({ w: mapWidth ?? els.stage.offsetWidth }),
+  () => ({ w: mapHidden ? 0 : (mapWidth ?? els.stage.offsetWidth),
+    hidden: mapHidden }),
   (dx, start): void => {
     const sw = window.innerWidth;
-    const plotsW = leftWidth ?? els.leftPanel.offsetWidth;
-    const maxW = Math.max(120, sw - plotsW - 2 * GRIP_PX - 180);
-    mapWidth = Math.max(120, Math.min(maxW, start.w - dx));
+    const plotsW = plotsHidden ? 0 : (leftWidth ?? els.leftPanel.offsetWidth);
+    const maxW = Math.max(PANEL_HIDE_PX,
+      sw - plotsW - 2 * GRIP_PX - 180);
+    const result = dragPanelWidth(start.w, -dx, maxW, start.hidden);
+    mapWidth = result.width;
+    mapHidden = result.hidden;
     applyPanelWidths();
   });
 
 // The plots panel lives on the RIGHT of its grip: dragging left (dx > 0)
 // grows it.
 gripDrag(els.leftGrip, "x",
-  () => ({ w: leftWidth ?? els.leftPanel.offsetWidth }),
+  () => ({ w: plotsHidden ? 0 : (leftWidth ?? els.leftPanel.offsetWidth),
+    hidden: plotsHidden }),
   (dx, start): void => {
     const sw = window.innerWidth;
-    const mapW = mapWidth ?? els.stage.offsetWidth;
-    const maxW = Math.max(120, sw - mapW - 2 * GRIP_PX - 180);
-    leftWidth = Math.max(120, Math.min(maxW, start.w + dx));
+    const mapW = mapHidden ? 0 : (mapWidth ?? els.stage.offsetWidth);
+    const maxW = Math.max(PANEL_HIDE_PX,
+      sw - mapW - 2 * GRIP_PX - 180);
+    const result = dragPanelWidth(start.w, dx, maxW, start.hidden);
+    leftWidth = result.width;
+    plotsHidden = result.hidden;
     applyPanelWidths();
   });
 
@@ -1796,17 +1844,18 @@ els.zoomReset.addEventListener("click", () => {
   state.camera.tracking = true;   // the view returns to the action
 });
 window.addEventListener("resize", () => {
-  // the window changed: the panels re-fit, the grips' fractions re-apply
+  // the window changed: the panels re-fit, the grips' fractions re-apply;
+  // drag-collapsed panels stay hidden.
   const sw = window.innerWidth;
-  if (leftWidth !== null) {
-    const mapW = mapWidth ?? els.stage.offsetWidth;
-    const maxW = Math.max(120, sw - mapW - 2 * GRIP_PX - 180);
-    leftWidth = Math.max(120, Math.min(maxW, leftWidth));
+  if (leftWidth !== null && !plotsHidden) {
+    const mapW = mapHidden ? 0 : (mapWidth ?? els.stage.offsetWidth);
+    const maxW = Math.max(PANEL_HIDE_PX, sw - mapW - 2 * GRIP_PX - 180);
+    leftWidth = Math.max(PANEL_HIDE_PX, Math.min(maxW, leftWidth));
   }
-  if (mapWidth !== null) {
-    const plotsW = leftWidth ?? els.leftPanel.offsetWidth;
-    const maxW = Math.max(120, sw - plotsW - 2 * GRIP_PX - 180);
-    mapWidth = Math.max(120, Math.min(maxW, mapWidth));
+  if (mapWidth !== null && !mapHidden) {
+    const plotsW = plotsHidden ? 0 : (leftWidth ?? els.leftPanel.offsetWidth);
+    const maxW = Math.max(PANEL_HIDE_PX, sw - plotsW - 2 * GRIP_PX - 180);
+    mapWidth = Math.max(PANEL_HIDE_PX, Math.min(maxW, mapWidth));
   }
   applyPanelWidths();
   layoutBottom();
@@ -2011,9 +2060,9 @@ async function bootTraining(): Promise<void> {
 /** The ?no_ai=1 UI: only the human pilot, and no tensor panels. */
 function configureNoAiUi(): void {
   els.pic.value = "player";
-  els.student.value = "none";
+  els.secondSeat.value = "none";
   els.pic.disabled = true;
-  els.student.disabled = true;
+  els.secondSeat.disabled = true;
   const aiTab = document.querySelector<HTMLButtonElement>(`.tab[data-tab="ai"]`);
   if (aiTab !== null) {
     aiTab.hidden = true;

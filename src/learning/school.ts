@@ -2344,6 +2344,8 @@ export class SoloFlight extends ExamFlight {
   private readonly timeEpoch: number;
   private patternBrain: PatternBrain | null;
   private studentBrain: PatternBrain | null;
+  private secondSeatKind: "none" | "instructor" | "passenger" | "model"
+    = "none";
   private studentProposal: Float64Array | null = null;
   private patternControls: Float64Array | null = null;
   private patternPreviousControls: Float64Array;
@@ -2380,7 +2382,9 @@ export class SoloFlight extends ExamFlight {
               twin?: InstructorTwin, patternBrain?: PatternBrain,
               examCapSeconds?: number, learnEnabled: boolean = true,
               freeFlight: boolean = false,
-              studentBrain?: PatternBrain | null) {
+              studentBrain?: PatternBrain | null,
+              secondSeatKind: "none" | "instructor" | "passenger" | "model"
+                = studentBrain ? "model" : "none") {
     // THE ATTEMPT CAP — the show's safety: an attempt that never
     // completes (an AI stuck on the runway, a cursor that cannot
     // advance) ends after 2.2x the demonstration's length, graded
@@ -2398,6 +2402,7 @@ export class SoloFlight extends ExamFlight {
     this.ai = ai;
     this.patternBrain = patternBrain ?? null;
     this.studentBrain = studentBrain ?? null;
+    this.secondSeatKind = secondSeatKind;
     this.patternPreviousControls = Float64Array.from(
       startCommandsFor(lesson.startKind));
     this.patternBrain?.reset(startCommandsFor(lesson.startKind));
@@ -2435,7 +2440,7 @@ export class SoloFlight extends ExamFlight {
   setBrains(patternBrain: PatternBrain | null,
             studentBrain: PatternBrain | null): void {
     this.setPicBrain(patternBrain);
-    this.setStudentBrain(studentBrain);
+    this.setSecondSeat(studentBrain === null ? "none" : "model", studentBrain);
   }
 
   setPicBrain(patternBrain: PatternBrain | null): void {
@@ -2443,10 +2448,16 @@ export class SoloFlight extends ExamFlight {
     this.patternBrain?.reset(this.commandsNow);
   }
 
-  setStudentBrain(studentBrain: PatternBrain | null): void {
-    this.studentBrain = studentBrain;
+  setSecondSeat(kind: "none" | "instructor" | "passenger" | "model",
+                studentBrain: PatternBrain | null): void {
+    this.secondSeatKind = kind;
+    this.studentBrain = kind === "model" ? studentBrain : null;
     this.studentBrain?.reset(this.commandsNow);
     this.studentProposal = null;
+  }
+
+  setStudentBrain(studentBrain: PatternBrain | null): void {
+    this.setSecondSeat(studentBrain === null ? "none" : "model", studentBrain);
   }
 
   /** The PIC's actual lever commands at this tick (the blue plot line). */
@@ -2457,6 +2468,12 @@ export class SoloFlight extends ExamFlight {
   /** The learning-only Student's proposed levers (the orange plot line),
    *  or null when Student = None. Never sent to the aircraft. */
   get studentControls(): Float64Array | null {
+    if (this.secondSeatKind === "instructor") {
+      return Float64Array.from(this.twin.hand.commands);
+    }
+    if (this.secondSeatKind !== "model") {
+      return null;
+    }
     return this.studentProposal === null ? null
       : Float64Array.from(this.studentProposal);
   }
@@ -2619,11 +2636,13 @@ export class SoloFlight extends ExamFlight {
       const proposal = this.studentBrain.predict(this.tick, this.aircraft,
         this.school.world, this.cursor, controlsBefore, dt);
       this.studentProposal = Float64Array.from(proposal.controls);
-      const rawTargets = this.twin.rawTargets;
-      if (rawTargets !== null && this.tick % DECISION_EVERY === 0
+      // Second Seat Student i learns continuously from the PIC's actual
+      // lever commands (PIC stays fully in control; AI never learns).
+      if (this.tick % DECISION_EVERY === 0
           && this.studentBrain.learnFromInstructor !== undefined) {
         this.studentBrain.learnFromInstructor(this.tick, this.aircraft,
-          this.school.world, this.cursor, rawTargets, dt);
+          this.school.world, this.cursor,
+          Float64Array.from(this.commandsNow), dt);
       }
     }
     if (this.mode === "both-player") {

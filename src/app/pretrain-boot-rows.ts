@@ -49,7 +49,8 @@ export function pretrainBootRows(
     rows.push({
       group: 0, groupLabel: "TENSORS POST-TRAINED", kind: "tensor",
       label: spec.label,
-      detail: `${(value * 100).toFixed(0)}% diagram activity · ${spec.role}`,
+      detail: `${(value * 100).toFixed(0)}% diagram activity · ${spec.role}`
+        + ` · ${spec.dims}`,
       iteration: Math.max(0, progress.currentClass - 1),
       target: 1,
       sample: null,

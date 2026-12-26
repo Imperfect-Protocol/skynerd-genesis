@@ -256,3 +256,75 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/whole-model-pic-student-and-freeflight.md](whole-model-pic-student-and-freeflight.md)
 - **Summary:** Switched the AI/Student brain path to whole `UnifiedNetworkSnapshot` models (`cloneUnifiedSnapshot` deep-copies every bank; `getAiBaselineSnapshot` returns a fresh clone of the loaded CSV model; pre-training fine-tunes students through `UnifiedManoeuvreBrain` and GA recombines/mutates whole-model banks only). Made PIC the sole controller selector (`Player`/`Instructor`/`AI`/`Student i`, no `both-*`), with Student as a separate learning-only brain whose updates persist on canonical student instances without affecting PIC; added live PIC/Student brain swapping, active-model `AstraMonitor` snapshots, and PIC-vs-Student control trace/chart fields and labels (`Student=None` hides the orange series). Updated Drone Attack to store whole-model copies, seat stored originals for pairs 1–3 and fresh copies from pair 4 onward, and isolate per-drone working brains. Fixed Free Flight bounds with a 9000 m mission area, non-dead bounded-mission narration, and removed the runwayM+0.5 ground tolerance so flight near 100 ft is airborne. Updated tests for whole-model equality/isolation, PIC×Student invariants, early-Done AI vs Student 1 equivalence, Drone Attack source rules, and Free Flight bounds. Full suite green except the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## second-seat-dropdown
+
+- **Who:** Nexus Medium (revised planner pass)
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/second-seat-dropdown.md](second-seat-dropdown.md)
+- **Summary:** Renamed the second dropdown to `Second Seat` with the 8 options `None`, `Instructor`, `Passenger`, `AI`, `Student 1..4`; PIC remains the sole controller selector. `Second Seat = Instructor` plots the deterministic instructor hand as the orange comparison line, `Passenger`/`None` hide the orange line/band, and `AI`/`Student i` remain separate learning-only whole-model brains. Updated `seating.ts`, `index.html`, `main.ts`, `school-show.ts`, `SoloFlight`, tests, and probes. Node/web builds clean; suite passes 378 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## panel-collapse-scenario-sync
+
+- **Who:** Nexus Medium (revised planner pass)
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/panel-collapse-scenario-sync.md](panel-collapse-scenario-sync.md)
+- **Summary:** Added the pure `dragPanelWidth()` 64 px collapse/reopen law for the map and plots grips (`map-hidden`/`plots-hidden` classes, independent `syncPlotsVisibility()` for data-driven hides, resize preserves hidden state) and changed full-screen `#leftPanel` to `rgba(8, 19, 29, 0.20)` with no backdrop blur. Added `FlightSchoolShow.currentScenario()` and `refreshScenarioDropdown()` using pure `syncLessonScenario()` so auto/manual Next Manoeuvre keeps `state.scenario`, `els.scenario`, and the fullscreen mirror in sync while leaving Drone Attack and Free Flight untouched. Node/web builds clean; suite passes 385 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## ai-pristine-second-seat-learning
+
+- **Who:** Nexus Medium (final revised planner pass)
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/ai-pristine-second-seat-learning.md](ai-pristine-second-seat-learning.md)
+- **Summary:** Enforced that instance 0 (`AI`) never learns anywhere: `Second Seat = AI` now uses the pristine snapshot with learning disabled (comparison-only orange line), while `Second Seat = Student i` learns continuously from the PIC's actual lever commands and persists in `students[i - 1]`; `Instructor`/`Passenger`/`None` update no weights. Added an AI-pristine Second Seat check. Node/web builds clean; suite passes 386 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## tensor-dimension-notation
+
+- **Who:** Nexus Medium (quick visual pass)
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/tensor-dimension-notation.md](tensor-dimension-notation.md)
+- **Summary:** Added `formatTensorShape()` / `formatTensorDimensions()` and audited numeric input/output axes for all 9 tensors in `UNIFIED_TENSOR_SPECS`; tensor cube labels now render one canonical `input shape -> output shape` string (e.g. `5×1 -> 33×1`, `2×1 -> 32×1`, `21×1 -> 21×1`), with rank/dims derived from axes and no duplicated `· dims` in info/hover/cube labels. NavigationTensor's audited input stays 2 raw readings -> 32 fuzzy classes. Node/web builds clean; suite passes 390 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## tensor-actual-dimensions
+
+- **Who:** Nexus Medium (T9 revised pass)
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/tensor-actual-dimensions.md](tensor-actual-dimensions.md)
+- **Summary:** Updated tensor dimensionality to show audited actual stored shapes: relays Inertial/Navigation/Controls render `63×1`, `32×1`, `42×1` with no arrow; Temporal `480×1`, Manoeuvre `21×67`, Skills `21×21` own-shape only; genuine vector tensors render `596×1 -> 5×1` (Interoceptive), `372×1 -> 1×1` (Intuition), `546×1 -> 4×1` (Executive). `formatTensorDimensions` handles empty input axes as own-shape only. Node/web builds clean; suite passes 391 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## diagram-description-taxonomy
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/diagram-description-taxonomy.md](diagram-description-taxonomy.md)
+- **Summary:** Added ordered `READINGS`/`PARAMETERS`/`INPUTS`/`STORES`/`OUTPUTS` node field taxonomy (`architecture-fields.ts`) and populated honest fields for every architecture node. Fuzzy encoders now show readings/parameters/outputs; relay and derived tensors show `STORES` only (NavigationTensor: `ReLU fuzzy classes: ALT, HEAD`); genuine tensor consumers show `INPUTS`; spec providers show `PARAMETERS`. Selection info panel and hover balloon both render the same ordered rows via `nodeFieldRows`, omitting empty fields. Node/web builds clean; suite passes 396 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` failure.
+
+## diagram-field-dimensions-and-training-status
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/diagram-field-dimensions-and-training-status.md](diagram-field-dimensions-and-training-status.md)
+- **Summary:** Completed the expanded T10 requirements: added `PASS-THROUGH` and `TRAINING` rows (ordered after `OUTPUTS`) and dimensions on every non-training listed item across all architecture nodes. `IntuitionTensor` now shows its stored `21×372 -> 21×1` per-manoeuvre bank, the explicit 372-feature `INPUTS` breakdown (284 current+delta, 22 Skills, 66 Manoeuvre), `1×1` urgency output, and `PASS-THROUGH` metadata (parameters 66×1, manoeuvreIndex/phaseIndex/headTo 1×1). Every node's `TRAINING` row and description state deterministic vs learned/evolved/online-trained status with rationale and fixed safety guards. Node/web builds clean; suite passes 397 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` failure.
+
+## diagram-labels-below-balloons
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/diagram-labels-below-balloons.md](diagram-labels-below-balloons.md)
+- **Summary:** Raised the selection info description balloon (`#bootInfo`, z-index 40) and hover balloon (`.brain-tooltip`, z-index 50) above the diagram label overlay (`#bootLabels`, z-index 20) so labels no longer draw on top of description balloons.

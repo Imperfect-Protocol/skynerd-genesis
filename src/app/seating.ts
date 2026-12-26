@@ -14,12 +14,22 @@
 import type { ControlMode } from "../learning/guardian.js";
 
 export const DEFAULT_PIC = "player";
-export const DEFAULT_STUDENT = "none";
+export const DEFAULT_SECOND_SEAT = "none";
+/** Compatibility alias for the old Student dropdown default. */
+export const DEFAULT_STUDENT = DEFAULT_SECOND_SEAT;
 
 export interface SeatOption {
   readonly value: string;
   readonly label: string;
   readonly title?: string;
+}
+
+export type SecondSeatKind = "none" | "instructor" | "passenger" | "model";
+
+export interface ResolvedSecondSeat {
+  readonly kind: SecondSeatKind;
+  /** 0 = AI, i = Student i; null for none/instructor/passenger. */
+  readonly brainIndex: number | null;
 }
 
 export interface ResolvedSeating {
@@ -28,8 +38,11 @@ export interface ResolvedSeating {
   readonly mode: ControlMode;
   /** 0 = AI baseline (loaded whole model); i = Student i (1-based). */
   readonly brainIndex: number;
-  /** The separate learning-only Student selection: null = None,
-   *  0 = AI, i = Student i. Never takes the levers. */
+  /** Second Seat kind: none/instructor/passenger/model. */
+  readonly secondSeatKind: SecondSeatKind;
+  /** Second Seat model index (0 = AI, i = Student i) or null. */
+  readonly secondSeatBrainIndex: number | null;
+  /** Compatibility alias for secondSeatBrainIndex. */
   readonly studentBrainIndex: number | null;
 }
 
@@ -67,10 +80,15 @@ export function picOptions(studentCount: number): SeatOption[] {
   return options;
 }
 
-/** The Student dropdown's options for a pool of N students. */
-export function studentOptions(studentCount: number): SeatOption[] {
+/** The Second Seat dropdown's 8 options (N = 4): None, Instructor,
+ *  Passenger, AI, Student 1..N. */
+export function secondSeatOptions(studentCount: number): SeatOption[] {
   const options: SeatOption[] = [
     { value: "none", label: "None" },
+    { value: "instructor", label: "Instructor",
+      title: "deterministic instructor hand as a comparison reference" },
+    { value: "passenger", label: "Passenger",
+      title: "passive occupant: no lever output and no weight updates" },
     { value: "ai", label: "AI", title: "the trained-weights brain from file" },
   ];
   for (let i = 1; i <= studentCount; i++) {
@@ -82,35 +100,59 @@ export function studentOptions(studentCount: number): SeatOption[] {
   return options;
 }
 
-/** The Student dropdown's separate learning-only brain index:
- *  null = None, 0 = AI, i = Student i. */
-export function resolveStudentBrain(student: string): number | null {
-  if (student === "none") {
-    return null;
+/** Compatibility alias for the renamed Second Seat dropdown. */
+export function studentOptions(studentCount: number): SeatOption[] {
+  return secondSeatOptions(studentCount);
+}
+
+/** Resolve the Second Seat dropdown's comparison/learning source. */
+export function resolveSecondSeat(value: string): ResolvedSecondSeat {
+  if (value === "none") {
+    return { kind: "none", brainIndex: null };
   }
-  const index = brainIndexOf(student);
-  return index >= 0 ? index : null;
+  if (value === "instructor") {
+    return { kind: "instructor", brainIndex: null };
+  }
+  if (value === "passenger") {
+    return { kind: "passenger", brainIndex: null };
+  }
+  const index = brainIndexOf(value);
+  if (index >= 0) {
+    return { kind: "model", brainIndex: index };
+  }
+  return { kind: "none", brainIndex: null };
+}
+
+/** Compatibility alias: model brain index (0 = AI, i = Student i) or
+ *  null for None/Instructor/Passenger. */
+export function resolveStudentBrain(student: string): number | null {
+  return resolveSecondSeat(student).brainIndex;
 }
 
 /** Derive the effective controller mode + flying brain from PIC alone.
  *  Student NEVER changes the mode or the flying brain; it only selects
  *  the separate learning-only brain. */
-export function resolveSeating(pic: string, student: string): ResolvedSeating {
-  const studentBrainIndex = resolveStudentBrain(student);
+export function resolveSeating(pic: string, secondSeat: string): ResolvedSeating {
+  const second = resolveSecondSeat(secondSeat);
+  const base = {
+    secondSeatKind: second.kind,
+    secondSeatBrainIndex: second.brainIndex,
+    studentBrainIndex: second.brainIndex,
+  };
   if (pic === "player") {
-    return { mode: "player", brainIndex: 0, studentBrainIndex };
+    return { mode: "player", brainIndex: 0, ...base };
   }
   if (pic === "instructor") {
-    return { mode: "instructor", brainIndex: 0, studentBrainIndex };
+    return { mode: "instructor", brainIndex: 0, ...base };
   }
   if (pic === "ai") {
-    return { mode: "ai", brainIndex: 0, studentBrainIndex };
+    return { mode: "ai", brainIndex: 0, ...base };
   }
   const picBrain = brainIndexOf(pic);
   if (picBrain > 0) {
-    return { mode: "ai", brainIndex: picBrain, studentBrainIndex };
+    return { mode: "ai", brainIndex: picBrain, ...base };
   }
-  return { mode: "player", brainIndex: 0, studentBrainIndex };
+  return { mode: "player", brainIndex: 0, ...base };
 }
 
 /** Legacy `mode#i` values (the old single Controls dropdown) mapped to

@@ -122,7 +122,7 @@ const elements = {
   scenario: Object.assign(makeElement("scenario"), { value: "takeoff" }),
   aircraft: Object.assign(makeElement("aircraft"), { dataset: {} }),
   pic: Object.assign(makeElement("pic"), { value: "player" }),
-  student: Object.assign(makeElement("student"), { value: "none" }),
+  secondSeat: Object.assign(makeElement("secondSeat"), { value: "none" }),
   next: makeElement("next"),
   results: makeElement("results"),
   restart: makeElement("restart"),
@@ -231,7 +231,7 @@ check("status names the classroom's default hands (PIC Player)",
 
 // the PIC / Student dropdowns: whose hands are on the ONE aircraft's levers
 elements.pic.value = "ai";
-elements.student.value = "none";
+elements.secondSeat.value = "none";
 elements.pic.change();
 stepFrames(3, 60);
 check("the PIC dropdown hands the levers to the AI",

@@ -7,8 +7,9 @@
 import { check, section, finish } from "./harness.js";
 import { readFileSync } from "node:fs";
 import {
-  DEFAULT_PIC, DEFAULT_STUDENT, picOptions, studentOptions,
-  resolveSeating, resolveStudentBrain, seatingFromLegacy, seatingFromMode,
+  DEFAULT_PIC, DEFAULT_SECOND_SEAT, picOptions, secondSeatOptions,
+  resolveSeating, resolveSecondSeat, resolveStudentBrain,
+  seatingFromLegacy, seatingFromMode,
 } from "../src/app/seating.js";
 import {
   FREE_FLIGHT_SCENARIO, WAVES_SCENARIO, scenarioOptions,
@@ -34,6 +35,14 @@ import { TRIM_SPEED } from "../src/learning/flight.js";
 import { Vec3 } from "../src/core/vec.js";
 import { NumpyPcg64 } from "../src/core/rng.js";
 import { RNG0_STATE, RNG0_INC, SYLLABUS } from "../src/learning/school.js";
+import { PANEL_HIDE_PX, dragPanelWidth } from "../src/app/panel-layout.js";
+import { syncLessonScenario } from "../src/app/scenario-sync.js";
+import {
+  UNIFIED_TENSOR_SPECS, formatTensorDimensions,
+} from "../src/app/unified-tensor-view.js";
+import { ASTRA_CUBE_SPOTS } from "../src/app/boot-brain.js";
+import { ARCHITECTURE_NODES } from "../src/app/architecture-graph.js";
+import { nodeFieldRows } from "../src/app/architecture-fields.js";
 
 // SYLLABUS re-exported from school for convenience in tests.
 const loaded = getUnifiedNetwork();
@@ -86,42 +95,49 @@ section("PIC / Student dropdowns and mapping (PIC always in command)");
     JSON.stringify(pic4)
     === JSON.stringify(["Player", "Instructor", "AI",
       "Student 1", "Student 2", "Student 3", "Student 4"]));
-  const student4 = studentOptions(PRETRAIN_STUDENTS)
+  const secondSeats = secondSeatOptions(PRETRAIN_STUDENTS)
     .map((option) => option.label);
-  check("Student options are None, AI, Student 1..4 (6 options)",
-    JSON.stringify(student4)
-    === JSON.stringify(["None", "AI", "Student 1", "Student 2",
-      "Student 3", "Student 4"]));
-  check("default PIC is Player and default Student is None",
-    DEFAULT_PIC === "player" && DEFAULT_STUDENT === "none"
-    && resolveSeating(DEFAULT_PIC, DEFAULT_STUDENT).mode === "player");
+  check("Second Seat options are None, Instructor, Passenger, AI, Student 1..4 (8)",
+    JSON.stringify(secondSeats)
+    === JSON.stringify(["None", "Instructor", "Passenger", "AI",
+      "Student 1", "Student 2", "Student 3", "Student 4"]));
+  check("default PIC is Player and default Second Seat is None",
+    DEFAULT_PIC === "player" && DEFAULT_SECOND_SEAT === "none"
+    && resolveSeating(DEFAULT_PIC, DEFAULT_SECOND_SEAT).mode === "player");
 
   const pics = ["player", "instructor", "ai",
     "student:1", "student:2", "student:3", "student:4"];
-  const studentChoices = ["none", "ai", "student:1", "student:2",
-    "student:3", "student:4"];
+  const studentChoices = ["none", "instructor", "passenger", "ai",
+    "student:1", "student:2", "student:3", "student:4"];
   let invariant = true;
   for (const pic of pics) {
     const expectedMode = pic === "player" ? "player"
       : pic === "instructor" ? "instructor" : "ai";
     const expectedPicBrain = pic.startsWith("student:")
       ? Number.parseInt(pic.slice(8), 10) : 0;
-    for (const student of studentChoices) {
-      const resolved = resolveSeating(pic, student);
+    for (const secondSeat of studentChoices) {
+      const resolved = resolveSeating(pic, secondSeat);
       if (resolved.mode !== expectedMode
           || resolved.mode.startsWith("both-")
           || resolved.brainIndex !== expectedPicBrain
-          || resolved.studentBrainIndex !== resolveStudentBrain(student)) {
+          || resolved.secondSeatKind !== resolveSecondSeat(secondSeat).kind
+          || resolved.secondSeatBrainIndex
+            !== resolveSecondSeat(secondSeat).brainIndex) {
         invariant = false;
       }
     }
   }
-  check("all PIC × Student combinations depend on PIC only and never use both-*",
+  check("all PIC × Second Seat combinations depend on PIC only and never use both-*",
     invariant);
-  check("Student dropdown selects a separate learning brain (None=null)",
-    resolveStudentBrain("none") === null
-    && resolveStudentBrain("ai") === 0
-    && resolveStudentBrain("student:2") === 2);
+  check("Second Seat distinguishes None/Instructor/Passenger/model",
+    resolveSecondSeat("none").kind === "none"
+    && resolveSecondSeat("instructor").kind === "instructor"
+    && resolveSecondSeat("passenger").kind === "passenger"
+    && resolveSecondSeat("ai").brainIndex === 0
+    && resolveSecondSeat("student:2").brainIndex === 2
+    && resolveStudentBrain("none") === null
+    && resolveStudentBrain("instructor") === null
+    && resolveStudentBrain("passenger") === null);
   check("legacy selection/mode helpers stay mapped onto full-control PIC",
     seatingFromLegacy("ai#2").pic === "student:2"
     && seatingFromLegacy("both-player#1").pic === "player"
@@ -251,14 +267,39 @@ section("FlightSchoolShow: whole-model instances + persistence + PIC/Student");
     show.studentModels[2] === student3Ref
     && modelJson(show.studentModels[2]) === student3After);
 
-  // Student = None hides the Student series.
+  // Second Seat None / Passenger hide the orange series.
   show.setPic("player");
-  show.setStudentChoice("none");
+  show.setSecondSeat("none");
   show.flyLesson("level_cruise");
   for (let tick = 0; tick < 5; tick++) show.step();
   const noneFrame = show.controlTrace.frames[show.controlTrace.frames.length - 1];
-  check("Student = None produces no orange series",
+  check("Second Seat None produces no orange series",
     noneFrame !== undefined && noneFrame.student === null);
+  show.setSecondSeat("passenger");
+  for (let tick = 0; tick < 5; tick++) show.step();
+  const passengerFrame = show.controlTrace.frames[
+    show.controlTrace.frames.length - 1];
+  check("Second Seat Passenger produces no orange series or band",
+    passengerFrame !== undefined && passengerFrame.student === null);
+  show.setPic("ai");
+  show.setSecondSeat("instructor");
+  show.flyLesson("level_cruise");
+  for (let tick = 0; tick < 25; tick++) show.step();
+  const instructorFrame = show.controlTrace.frames[
+    show.controlTrace.frames.length - 1];
+  check("Second Seat Instructor plots the deterministic instructor hand",
+    instructorFrame !== undefined && instructorFrame.student !== null
+    && instructorFrame.student.length === 4
+    && show.picModelSnapshot === show.aiModel);
+  // AI as Second Seat is comparison-only: instance 0 never learns.
+  const aiPristine = modelJson(show.aiModel);
+  show.setSecondSeat("ai");
+  show.flyLesson("level_cruise");
+  for (let tick = 0; tick < 80; tick++) show.step();
+  check("Second Seat AI proposes without ever updating instance 0",
+    modelJson(show.aiModel) === aiPristine
+    && show.controlTrace.frames[show.controlTrace.frames.length - 1]?.student
+      !== null);
 }
 
 section("early-Done equivalence: PIC AI vs PIC Student 1 trajectories");
@@ -303,8 +344,9 @@ section("scenario dropdown order and default PIC in the page");
     && options[3]!.value === FREE_FLIGHT_SCENARIO
     && options[3]!.label === "Scenario 2: Free Flight");
   const html = readFileSync(new URL("../../index.html", import.meta.url).pathname, "utf8");
-  check("index.html has independent PIC and Student selects with PIC Player default",
-    html.includes('id="pic"') && html.includes('id="student"')
+  check("index.html has PIC and Second Seat selects with PIC Player default",
+    html.includes('id="pic"') && html.includes('id="secondSeat"')
+    && html.includes('Second Seat')
     && /<option value="player" selected[^>]*>Player<\/option>/.test(html)
     && /<option value="none" selected[^>]*>None<\/option>/.test(html));
 }
@@ -525,6 +567,178 @@ section("Free Flight: state machine, bounds, ground tolerance");
     && show.moment.finished === true
     && show.moment.narration.includes("30 min time cap")
     && show.aircraftEntry.dead === true);
+}
+
+
+section("panel splitter collapse law + full-screen plots transparency");
+{
+  check("panels stay visible at 64 px and collapse below 64 px",
+    PANEL_HIDE_PX === 64
+    && dragPanelWidth(200, -136, 800, false).width === 64
+    && dragPanelWidth(200, -136, 800, false).hidden === false
+    && dragPanelWidth(200, -137, 800, false).hidden === true
+    && dragPanelWidth(200, -137, 800, false).width === 0);
+  check("hidden panels need a >64 px reverse pull to reopen and track the pointer",
+    dragPanelWidth(0, 64, 800, true).hidden === true
+    && dragPanelWidth(0, 65, 800, true).hidden === false
+    && dragPanelWidth(0, 65, 800, true).width === 65
+    && dragPanelWidth(0, 300, 800, true).width === 300
+    && dragPanelWidth(0, 2000, 800, true).width === 800);
+  const css = readFileSync(
+    new URL("../../web/style.css", import.meta.url).pathname, "utf8");
+  check("full-screen plots panel is 80% transparent without blur",
+    /#app\.fullscreen #leftPanel \{[^}]*background: rgba\(8, 19, 29, 0\.20\);[^}]*backdrop-filter: none;/s.test(css));
+  check("collapsed panel classes hide stage and left panel",
+    css.includes("#app.map-hidden #stage { display: none; }")
+    && css.includes("#app.plots-hidden #leftPanel { display: none; }"));
+}
+
+section("scenario dropdown follows auto-advanced lesson");
+{
+  const show = FlightSchoolShow.withFreshPolicy();
+  const first = show.currentScenario();
+  show.skipToNextManeuver();
+  const second = show.currentScenario();
+  let wrapped = false;
+  for (let i = 0; i < show.lessonNames.length; i++) {
+    show.skipToNextManeuver();
+    if (show.currentScenario() === first) wrapped = true;
+  }
+  check("skipToNextManeuver advances currentScenario and wraps",
+    first === "takeoff" && second !== first && wrapped);
+  const mainSelect = { value: "takeoff" };
+  const fullSelect = { value: "takeoff" };
+  const syncState = { scenario: "takeoff" };
+  const syncEls = { scenario: mainSelect, fullscreenScenario: fullSelect };
+  const changed = syncLessonScenario(syncState, syncEls, second, false);
+  check("syncLessonScenario mirrors the school's new lesson into both selects",
+    changed && syncState.scenario === second
+    && mainSelect.value === second && fullSelect.value === second);
+  const wavesState = { scenario: WAVES_SCENARIO };
+  const freeState = { scenario: FREE_FLIGHT_SCENARIO };
+  const wavesEls = { scenario: { value: WAVES_SCENARIO },
+    fullscreenScenario: { value: WAVES_SCENARIO } };
+  const freeEls = { scenario: { value: FREE_FLIGHT_SCENARIO },
+    fullscreenScenario: { value: FREE_FLIGHT_SCENARIO } };
+  check("syncLessonScenario leaves Drone Attack / Free Flight untouched",
+    syncLessonScenario(wavesState, wavesEls, "takeoff", true) === false
+    && wavesState.scenario === WAVES_SCENARIO
+    && syncLessonScenario(freeState, freeEls, "takeoff", true) === false
+    && freeState.scenario === FREE_FLIGHT_SCENARIO
+    && syncLessonScenario(syncState, syncEls, second, false) === false);
+}
+
+
+section("tensor dimensionality notation (T9)");
+{
+  check("formatter renders relay/vector/table shapes canonically",
+    formatTensorDimensions([4], [3]) === "4\u00d71 -> 3\u00d71"
+    && formatTensorDimensions([2, 3], [4, 5, 6])
+      === "2\u00d73 -> 4\u00d75\u00d76"
+    && formatTensorDimensions([], [32]) === "32\u00d71");
+  const tensorSpots = ASTRA_CUBE_SPOTS.filter((spot) =>
+    spot.kind === "tensor");
+  const labelOf = (id: string): string =>
+    tensorSpots.find((spot) => spot.id === id)?.label ?? "";
+  check("relay vectors show only their actual stored dimensions (no arrow)",
+    labelOf("InertialTensor") === "63\u00d71"
+    && labelOf("NavigationTensor") === "32\u00d71"
+    && labelOf("ControlsTensor") === "42\u00d71");
+  check("all 9 tensor labels show their audited actual dimensions",
+    labelOf("InertialTensor") === "63\u00d71"
+    && labelOf("NavigationTensor") === "32\u00d71"
+    && labelOf("InteroceptiveTensor") === "596\u00d71 -> 5\u00d71"
+    && labelOf("ControlsTensor") === "42\u00d71"
+    && labelOf("TemporalTensor") === "480\u00d71"
+    && labelOf("ManoeuvreTensor") === "21\u00d767"
+    && labelOf("IntuitionTensor") === "21\u00d7372 -> 21\u00d71"
+    && labelOf("SkillsTensor") === "21\u00d721"
+    && labelOf("ExecutiveTensor") === "546\u00d71 -> 4\u00d71");
+  check("every tensor label equals the formatter output for its audited axes",
+    UNIFIED_TENSOR_SPECS.every((spec) => {
+      const spot = tensorSpots.find((entry) => entry.id === spec.id);
+      return spot !== undefined
+        && spec.dims === formatTensorDimensions(spec.inputAxes, spec.outputAxes)
+        && spot.label === spec.dims
+        && spot.dims === spec.dims;
+    }));
+  check("tensor labels have no duplicated dims or ASCII x",
+    tensorSpots.every((spot) =>
+      !spot.label.includes(" \u00b7 ")
+      && !/[a-z]x/i.test(spot.label)
+      && spot.label.length > 0));
+}
+
+
+section("diagram description taxonomy (T10)");
+{
+  const nodeOf = (id: string) =>
+    ARCHITECTURE_NODES.find((node) => node.id === id);
+  const navFuzzy = nodeOf("FuzzyNavigationTensor.encode()");
+  check("FuzzyNavigationTensor.encode shows READINGS/PARAMETERS/OUTPUTS/TRAINING",
+    navFuzzy !== undefined
+    && (navFuzzy.readings ?? "").startsWith("altitude (1\u00d71), heading (1\u00d71)")
+    && (navFuzzy.parameters ?? "").includes("AircraftProfile centres")
+    && (navFuzzy.outputs ?? "").startsWith("ReLU fuzzy classes: ALT, HEAD")
+    && (navFuzzy.outputs ?? "").includes("32\u00d71")
+    && navFuzzy.inputs === undefined
+    && navFuzzy.stores === undefined
+    && (navFuzzy.training ?? "").startsWith("Deterministic")
+    && nodeFieldRows(navFuzzy).map((row) => row.label).join(",")
+      === "READINGS,PARAMETERS,OUTPUTS,TRAINING");
+  const navTensor = nodeOf("NavigationTensor");
+  check("NavigationTensor shows only STORES: ReLU fuzzy classes: ALT, HEAD (32×1)",
+    navTensor !== undefined
+    && navTensor.stores === "ReLU fuzzy classes: ALT, HEAD (32\u00d71)"
+    && navTensor.inputs === undefined
+    && navTensor.outputs === undefined
+    && navTensor.readings === undefined
+    && navTensor.parameters === undefined
+    && navTensor.passThrough === undefined
+    && nodeFieldRows(navTensor).map((row) => row.label).join(",")
+      === "STORES,TRAINING");
+  check("relay and derived tensors have no misleading INPUTS row",
+    ["InertialTensor", "NavigationTensor", "InteroceptiveTensor",
+      "ControlsTensor", "TemporalTensor", "ManoeuvreTensor", "SkillsTensor"]
+      .every((id) => nodeOf(id)?.inputs === undefined)
+    && ["IntuitionTensor", "ExecutiveTensor"].every((id) =>
+      (nodeOf(id)?.inputs ?? "").includes("Tensor")));
+  check("nodeFieldRows emits all seven fields in taxonomy order and omits empties",
+    nodeFieldRows({
+      training: "train", passThrough: "pass", outputs: "out",
+      stores: "store", inputs: "in", parameters: "params", readings: "read",
+    }).map((row) => row.label).join(",")
+      === "READINGS,PARAMETERS,INPUTS,STORES,OUTPUTS,PASS-THROUGH,TRAINING"
+    && nodeFieldRows({ outputs: "out", readings: "  " }).length === 1
+    && nodeFieldRows({}).length === 0);
+  const intuition = nodeOf("IntuitionTensor");
+  check("IntuitionTensor shows 21×372 bank, 372 breakdown, urgency and pass-through",
+    intuition !== undefined
+    && intuition.dims === "21\u00d7372 -> 21\u00d71"
+    && (intuition.inputs ?? "").includes("284\u00d71 = 142 current + 142 delta")
+    && (intuition.inputs ?? "").includes("SkillsTensor (22\u00d71 = 21 element weights + 1 expected anomaly)")
+    && (intuition.inputs ?? "").includes("ManoeuvreTensor (66\u00d71 parameters) = 372\u00d71")
+    && (intuition.outputs ?? "").includes("1\u00d71")
+    && (intuition.passThrough ?? "").includes("manoeuvreIndex (1\u00d71")
+    && (intuition.passThrough ?? "").includes("phaseIndex (1\u00d71")
+    && (intuition.passThrough ?? "").includes("headTo (1\u00d71")
+    && (intuition.passThrough ?? "").includes("parameters (66\u00d71)")
+    && (intuition.parameters ?? "").includes("thresholds")
+    && !(intuition.parameters ?? "").includes("expected anomaly")
+    && (intuition.training ?? "").startsWith("Learned/evolved"));
+  check("every architecture node has honest field rows, training status and cube spots mirror them",
+    ARCHITECTURE_NODES.every((node) =>
+      nodeFieldRows(node).length > 0
+      && (node.training ?? "").length > 0
+      && /deterministic|learned|evolved|trained/i.test(node.description)
+      && nodeFieldRows(node)
+        .filter((row) => row.label !== "TRAINING")
+        .every((row) => row.value.includes("\u00d7")))
+    && ASTRA_CUBE_SPOTS.every((spot) => {
+      const node = nodeOf(spot.id);
+      return node !== undefined
+        && JSON.stringify(nodeFieldRows(node)) === JSON.stringify(nodeFieldRows(spot));
+    }));
 }
 
 finish("nexus-medium.test");

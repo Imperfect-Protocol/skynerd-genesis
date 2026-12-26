@@ -36,8 +36,8 @@ import {
 import { PRETRAIN_STUDENTS } from "./pretrain-orchestrator.js";
 import { PlayRecorder } from "./play-recorder.js";
 import {
-  DEFAULT_PIC, DEFAULT_STUDENT, resolveSeating, seatingFromLegacy,
-  resolveStudentBrain,
+  DEFAULT_PIC, DEFAULT_SECOND_SEAT, resolveSeating, seatingFromLegacy,
+  resolveSecondSeat,
 } from "./seating.js";
 
 const TRAIL_CAP = 1200;
@@ -49,8 +49,10 @@ function picLabelOf(value: string): string {
   return value;
 }
 
-function studentLabelOf(value: string): string {
+function secondSeatLabelOf(value: string): string {
   if (value === "none") return "None";
+  if (value === "instructor") return "Instructor";
+  if (value === "passenger") return "Passenger";
   if (value === "ai") return "AI";
   if (value.startsWith("student:")) return `Student ${value.slice(8)}`;
   return value;
@@ -141,8 +143,10 @@ export interface SchoolMoment {
   flying: boolean;
   /** Whose hands the controls dropdown put on the levers. */
   controlsMode: ControlMode;
-  /** Human labels of the independent PIC / Student selections. */
+  /** Human labels of the independent PIC / Second Seat selections. */
   picLabel: string;
+  secondSeatLabel: string;
+  /** Compatibility alias for secondSeatLabel. */
   studentLabel: string;
   /** The instructor's hand is on the levers right now (a takeover in
    *  the guarded mode included). */
@@ -220,7 +224,7 @@ export class FlightSchoolShow {
    *  invisible beside it for grading and the delta. */
   controlsMode: ControlMode = "player";
   private picChoice: string = DEFAULT_PIC;
-  private studentChoice: string = DEFAULT_STUDENT;
+  private secondSeatChoice: string = DEFAULT_SECOND_SEAT;
   private freeFlightActive = false;
   private freeFlightLanded = false;
   private freeFlightFailed = false;
@@ -300,7 +304,8 @@ export class FlightSchoolShow {
                                  this.aiEnabled ? undefined : PLAYER_ONLY_CAP_S,
                                  this.aiEnabled && !this.freeFlightActive,
                                  this.freeFlightActive,
-                                 brains.studentBrain);
+                                 brains.studentBrain,
+                                 brains.secondSeatKind);
     this.entry = this.scene.replace(this.entry, {
       label: "Aircraft",
       aircraft: this.flight.aircraft,
@@ -328,16 +333,19 @@ export class FlightSchoolShow {
     return snapshot === undefined ? null : this.makeBrain(snapshot, true);
   }
 
-  private buildStudentBrain(): ReturnType<typeof makeUnifiedBrainFromSnapshot> {
-    if (!this.aiEnabled) {
-      return null;
+  private buildSecondSeat(): {
+    kind: "none" | "instructor" | "passenger" | "model";
+    brain: ReturnType<typeof makeUnifiedBrainFromSnapshot>;
+  } {
+    const second = resolveSecondSeat(this.secondSeatChoice);
+    if (second.kind !== "model" || second.brainIndex === null
+        || !this.aiEnabled) {
+      return { kind: second.kind, brain: null };
     }
-    const studentIndex = resolveStudentBrain(this.studentChoice);
-    if (studentIndex === null) {
-      return null;
-    }
+    const studentIndex = second.brainIndex;
     if (studentIndex === 0) {
-      return this.makeBrain(this.aiLearningModel, true);
+      // AI is comparison-only and permanently pristine: no learning.
+      return { kind: "model", brain: this.makeBrain(this.aiModel, false) };
     }
     const sameAsPic = this.controlsMode === "ai"
       && studentIndex === this.activePicIndex;
@@ -349,11 +357,21 @@ export class FlightSchoolShow {
           : cloneUnifiedSnapshot(source);
         this.ephemeralStudentIndex = studentIndex;
       }
-      return this.ephemeralStudentModel === null ? null
-        : this.makeBrain(this.ephemeralStudentModel, true);
+      return {
+        kind: "model",
+        brain: this.ephemeralStudentModel === null ? null
+          : this.makeBrain(this.ephemeralStudentModel, true),
+      };
     }
     const snapshot = this.studentModels[studentIndex - 1];
-    return snapshot === undefined ? null : this.makeBrain(snapshot, true);
+    return {
+      kind: "model",
+      brain: snapshot === undefined ? null : this.makeBrain(snapshot, true),
+    };
+  }
+
+  private buildStudentBrain(): ReturnType<typeof makeUnifiedBrainFromSnapshot> {
+    return this.buildSecondSeat().brain;
   }
 
   /** PIC determines the flying whole model; Student selects a separate
@@ -361,10 +379,13 @@ export class FlightSchoolShow {
   private buildBrains(): {
     picBrain: ReturnType<typeof makeUnifiedBrainFromSnapshot>;
     studentBrain: ReturnType<typeof makeUnifiedBrainFromSnapshot>;
+    secondSeatKind: "none" | "instructor" | "passenger" | "model";
   } {
+    const second = this.buildSecondSeat();
     return {
       picBrain: this.buildPicBrain(),
-      studentBrain: this.buildStudentBrain(),
+      studentBrain: second.brain,
+      secondSeatKind: second.kind,
     };
   }
 
@@ -424,6 +445,11 @@ export class FlightSchoolShow {
     this.flyLesson(name);
   }
 
+  /** Single source of truth for the school's current maneuver id. */
+  currentScenario(): string {
+    return this.lesson.name;
+  }
+
   /** The controls dropdown: whose hands are on the ONE aircraft's
    * levers. Sticky — it survives every attempt and every switch. */
   setControlsMode(mode: ControlMode): void {
@@ -442,18 +468,18 @@ export class FlightSchoolShow {
     const index = this.activePicIndex;
     switch (mode) {
       case "player":
-        this.picChoice = "player"; this.studentChoice = "none"; break;
+        this.picChoice = "player"; this.secondSeatChoice = "none"; break;
       case "instructor":
-        this.picChoice = "instructor"; this.studentChoice = "none"; break;
+        this.picChoice = "instructor"; this.secondSeatChoice = "none"; break;
       case "ai":
         this.picChoice = index > 0 ? `student:${index}` : "ai";
-        this.studentChoice = "none"; break;
+        this.secondSeatChoice = "none"; break;
       case "both-player":
-        this.picChoice = "player"; this.studentChoice = "ai"; break;
+        this.picChoice = "player"; this.secondSeatChoice = "ai"; break;
       case "both-suggest":
-        this.picChoice = "instructor"; this.studentChoice = "ai"; break;
+        this.picChoice = "instructor"; this.secondSeatChoice = "ai"; break;
       case "both-guarded":
-        this.picChoice = "ai"; this.studentChoice = "ai"; break;
+        this.picChoice = "ai"; this.secondSeatChoice = "ai"; break;
     }
   }
 
@@ -461,8 +487,13 @@ export class FlightSchoolShow {
     return this.picChoice;
   }
 
+  get secondSeatValue(): string {
+    return this.secondSeatChoice;
+  }
+
+  /** Compatibility alias for secondSeatValue. */
   get studentValue(): string {
-    return this.studentChoice;
+    return this.secondSeatChoice;
   }
 
   setPic(value: string): void {
@@ -470,34 +501,41 @@ export class FlightSchoolShow {
     this.applySeating("pic");
   }
 
-  setStudentChoice(value: string): void {
-    this.studentChoice = value;
-    this.applySeating("student");
+  setSecondSeat(value: string): void {
+    this.secondSeatChoice = value;
+    this.applySeating("second");
   }
 
-  setSeating(pic: string, student: string): void {
+  /** Compatibility alias for setSecondSeat. */
+  setStudentChoice(value: string): void {
+    this.setSecondSeat(value);
+  }
+
+  setSeating(pic: string, secondSeat: string): void {
     this.picChoice = pic;
-    this.studentChoice = student;
+    this.secondSeatChoice = secondSeat;
     this.applySeating("both");
   }
 
-  private applySeating(changed: "pic" | "student" | "both"): void {
-    const resolved = resolveSeating(this.picChoice, this.studentChoice);
+  private applySeating(changed: "pic" | "second" | "both"): void {
+    const resolved = resolveSeating(this.picChoice, this.secondSeatChoice);
     const max = this.studentModels.length;
     this.activePicIndex = resolved.brainIndex > 0
       && resolved.brainIndex <= max ? resolved.brainIndex : 0;
-    const studentIndex = resolved.studentBrainIndex;
+    const studentIndex = resolved.secondSeatBrainIndex;
     this.activeStudentIndex = studentIndex !== null && studentIndex > 0
       && studentIndex <= max ? studentIndex : studentIndex;
     this.applyControlMode(resolved.mode);
     if (this.flight !== null) {
       if (changed === "pic") {
         this.flight.setPicBrain(this.buildPicBrain());
-      } else if (changed === "student") {
-        this.flight.setStudentBrain(this.buildStudentBrain());
+      } else if (changed === "second") {
+        const second = this.buildSecondSeat();
+        this.flight.setSecondSeat(second.kind, second.brain);
       } else {
         const brains = this.buildBrains();
         this.flight.setBrains(brains.picBrain, brains.studentBrain);
+        this.flight.setSecondSeat(brains.secondSeatKind, brains.studentBrain);
       }
     }
   }
@@ -512,7 +550,7 @@ export class FlightSchoolShow {
   setControlsSelection(value: string): void {
     const seating = seatingFromLegacy(value);
     this.picChoice = seating.pic;
-    this.studentChoice = seating.student;
+    this.secondSeatChoice = seating.student;
     this.applySeating("both");
   }
 
@@ -532,11 +570,11 @@ export class FlightSchoolShow {
     if (this.controlsMode === "ai" && this.activePicIndex > 0) {
       return this.studentModels[this.activePicIndex - 1] ?? this.aiModel;
     }
-    const studentIndex = resolveStudentBrain(this.studentChoice);
-    if (studentIndex !== null && studentIndex > 0) {
-      return this.studentModels[studentIndex - 1] ?? this.aiModel;
+    const second = resolveSecondSeat(this.secondSeatChoice);
+    if (second.brainIndex !== null && second.brainIndex > 0) {
+      return this.studentModels[second.brainIndex - 1] ?? this.aiModel;
     }
-    if (studentIndex === 0) {
+    if (second.brainIndex === 0) {
       return this.aiLearningModel;
     }
     return this.aiModel;
@@ -683,7 +721,8 @@ export class FlightSchoolShow {
       flying,
       controlsMode: mode,
       picLabel: picLabelOf(this.picChoice),
-      studentLabel: studentLabelOf(this.studentChoice),
+      secondSeatLabel: secondSeatLabelOf(this.secondSeatChoice),
+      studentLabel: secondSeatLabelOf(this.secondSeatChoice),
       instructorAtControls: instructorHolds,
     };
   }

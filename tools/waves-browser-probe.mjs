@@ -35,9 +35,9 @@ await page.waitForTimeout(1000);
 
 // the in-flight selection defaults: PIC Player, Student None
 const pic = await page.locator("#pic").inputValue();
-const student = await page.locator("#student").inputValue();
-check(pic === "player" && student === "none",
-      `the PIC/Student defaults are Player/None (${pic}/${student})`);
+const secondSeat = await page.locator("#secondSeat").inputValue();
+check(pic === "player" && secondSeat === "none",
+      `the PIC/Second Seat defaults are Player/None (${pic}/${secondSeat})`);
 
 // 10x speed, then let the conveyor roll
 await page.locator("#speed").selectOption("10");
