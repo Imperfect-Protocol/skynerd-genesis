@@ -1454,13 +1454,18 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
   for (const streak of geometry.smallStreaks) {
     const glowWidth = Math.max(streak.thickness * 2.0,
       streak.glowRadius * 2.0);
+    const blurPx = Math.max(1.0, Math.min(6.0, streak.glowRadius * 0.15));
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.filter = `blur(${blurPx.toFixed(2)}px)`;
     drawFlareStreak(ctx, streak.start, streak.end, glowWidth,
-      streak.colour, 0.0, clampAlpha(strength * 0.045));
+      streak.colour, 0.0, clampAlpha(strength * 0.022));
     drawFlareStreak(ctx, streak.start, streak.end,
       Math.max(streak.thickness * 1.5, streak.glowRadius),
-      streak.colour, 0.0, clampAlpha(strength * 0.08));
+      streak.colour, 0.0, clampAlpha(strength * 0.04));
     drawFlareStreak(ctx, streak.start, streak.end, streak.thickness,
-      streak.colour, 0.0, clampAlpha(strength * 0.20));
+      streak.colour, 0.0, clampAlpha(strength * 0.10));
+    ctx.restore();
   }
   if (geometry.mode === "panavision") {
     drawFlareStreak(ctx, horizontal.start, horizontal.end,

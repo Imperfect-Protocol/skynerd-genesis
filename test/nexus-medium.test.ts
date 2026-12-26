@@ -1809,6 +1809,7 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && cockpitSource.includes("drawFlareHollowDisc")
     && cockpitSource.includes("geometry.smallStreaks")
     && cockpitSource.includes("glowWidth")
+    && cockpitSource.includes('ctx.globalCompositeOperation = "lighter"')
     && cockpitSource.includes("H * 0.5, view.bank / 3.0")
     && !cockpitSource.includes("-view.bank")
     && cockpitSource.includes("drawStenciledFlareDisc")
