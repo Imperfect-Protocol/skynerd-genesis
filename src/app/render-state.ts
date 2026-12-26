@@ -10,6 +10,9 @@ import { SKY_MOODS, DEFAULT_TIME_OF_DAY,
 /** The lens flare families (the dropdown's choices). */
 export type LensFlare = "none" | "panavision" | "michaelbay";
 
+/** The cockpit projection modes (the Projection dropdown). */
+export type ProjectionMode = "flat" | "three-view" | "partly-curved";
+
 export const RENDER_STATE = {
   /** The sky mood the world wears (uniform on GPU, constants on CPU). */
   tod: DEFAULT_TIME_OF_DAY as TimeOfDay,
@@ -18,10 +21,14 @@ export const RENDER_STATE = {
   mood: SKY_MOODS[DEFAULT_TIME_OF_DAY] as SkyMood,
   /** The flare family drawn over the world, under the instruments. */
   flare: "michaelbay" as LensFlare,
+  /** The cockpit projection mode. */
+  projection: "partly-curved" as ProjectionMode,
+  /** Whole-view horizontal field of view in degrees. */
+  fov: 120,
   /** The biome checkerboard (the GPU uniform's extras.x). */
   checker: false,
-  /** HDR brightness multiplier (toolbar slider, default -6 dB). */
-  brightness: 10 ** (-6 / 20),
+  /** HDR brightness multiplier (toolbar slider, default -3 dB). */
+  brightness: 10 ** (-3 / 20),
 };
 
 /** The dropdown changed: swap the mood. */

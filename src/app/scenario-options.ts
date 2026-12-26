@@ -9,6 +9,11 @@ export interface ScenarioOption {
   readonly label: string;
 }
 
+const SCENARIO_LABEL_OVERRIDES: Readonly<Record<string, string>> = {
+  climb_to_5000: "Climb 1000 ft to 1500 ft",
+  descend_to_1000: "Descend 1500 ft to 1000 ft",
+};
+
 function lessonTitleOf(name: string): string {
   const small = new Set(["to", "for", "and", "of", "in"]);
   return name.replace(/_/g, " ").split(" ")
@@ -22,7 +27,8 @@ export function scenarioOptions(lessons: readonly string[]):
   ScenarioOption[] {
   const options: ScenarioOption[] = lessons.map((name, i) => ({
     value: name,
-    label: `Lesson ${i + 1}: ${lessonTitleOf(name)}`,
+    label: `Lesson ${i + 1}: ${
+      SCENARIO_LABEL_OVERRIDES[name] ?? lessonTitleOf(name)}`,
   }));
   options.push({
     value: WAVES_SCENARIO, label: "Scenario 1: Drone Attack",

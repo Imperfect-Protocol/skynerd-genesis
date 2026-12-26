@@ -16,6 +16,7 @@ import { RigidBody } from "../physics/rigid-body.js";
 import {
   AILERON, ELEVATOR, RUDDER, THROTTLE,
 } from "../physics/surfaces.js";
+import { rpmOf } from "../core/rpm.js";
 
 export const ERROR_BINS = 8;
 const MPH_PER_MPS = 2.23694;
@@ -471,8 +472,9 @@ export class FlightInstruments {
     const asiMph = body.velocity.length() * MPH_PER_MPS;
     const vsiFpm = body.velocity.z * FPM_PER_MPS;
     const heading = targetBearing === null ? 0.0 : this.headingErr(body, targetBearing);
-    // The engine gauge: RPM idles at 700 and redlines at 2700.
-    const rpm = 700.0 + 2000.0 * controls[THROTTLE];
+    // The engine gauge shares the cockpit RPM law: idle 700, redline 2700,
+    // and 0 only when the engine is shut off.
+    const rpm = rpmOf(controls[THROTTLE] ?? 0.0, body.engineOn);
     return {
       location: [
         ALT_GAUGE.bin(altFt),
@@ -539,7 +541,8 @@ export class DenseReward {
 /** How a flight ended. Named states, always. */
 export const EpisodeOutcome = {
   ALIVE: "alive",            // reached the time horizon still flying
-  CRASHED: "crashed",        // ground contact
+  CRASHED: "crashed",        // damage / catastrophic contact
+  SUNK: "sunk",              // water immersion
   STALLED: "stalled",        // too slow for too long
   OUT_OF_BOUNDS: "out_of_bounds",
 } as const;
@@ -552,8 +555,10 @@ export type EpisodeOutcomeName = typeof EpisodeOutcome[keyof typeof EpisodeOutco
 export function classifyOutcome(body: RigidBody, world: World, _elapsed: number,
                                 stallSpeed = 4.0, slowLimit = 1.5,
                                 dt = 0.02): string | null {
-  const ground = world.terrainHeight(body.position.x, body.position.y);
-  if (body.position.z <= ground + 1.0) {
+  if (body.sunk) {
+    return EpisodeOutcome.SUNK;
+  }
+  if (body.crashed) {
     return EpisodeOutcome.CRASHED;
   }
   if (body.velocity.length() < stallSpeed) {

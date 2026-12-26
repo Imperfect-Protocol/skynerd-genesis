@@ -7,6 +7,7 @@
  * (Genesis Milestone 3) and is intentionally not here yet.
  */
 import { GRAVITY, RHO_SEA_LEVEL } from "../physics/aero.js";
+import type { CollisionWorld, ObstacleCollider } from "../physics/collision.js";
 import { Vec3 } from "./vec.js";
 
 export { RHO_SEA_LEVEL, GRAVITY } from "../physics/aero.js";
@@ -56,6 +57,8 @@ export interface WorldOptions {
   readonly gravity?: Vec3;
   readonly rho?: number;
   readonly halfExtent?: number;
+  /** Shared visual/physics terrain collision surface (optional). */
+  readonly collision?: CollisionWorld;
 }
 
 export class World {
@@ -63,18 +66,33 @@ export class World {
   readonly gravity: Vec3;
   readonly rho: number;
   readonly halfExtent: number;
+  private collision: CollisionWorld | null;
 
   constructor(options: WorldOptions = {}) {
     this.hills = options.hills ?? [];
     this.gravity = options.gravity ?? GRAVITY;
     this.rho = options.rho ?? RHO_SEA_LEVEL;
     this.halfExtent = options.halfExtent ?? 1000.0;
+    this.collision = options.collision ?? null;
+  }
+
+  /** Attach the shared landscape collision surface (height map, water,
+   *  object colliders). Null restores the legacy analytic ground. */
+  setCollision(collision: CollisionWorld | null): void {
+    this.collision = collision;
+  }
+
+  get collisionWorld(): CollisionWorld | null {
+    return this.collision;
   }
   /** The terrain's height at (x, y): the airfield's flat plateau at
    *  95 ft inside its ellipse (the runway and its clear zone — exact,
    *  no rim: nothing the aircraft flies reaches the rim's blend), the
    *  smooth hills outside it. */
   terrainHeight(x: number, y: number): number {
+    if (this.collision !== null) {
+      return this.collision.heightAt(x, y);
+    }
     const fx = (x - AIRFIELD.cx) / AIRFIELD.rx;
     const fy = y / AIRFIELD.ry;
     if (fx * fx + fy * fy < 1.0) {
@@ -87,6 +105,38 @@ export class World {
     }
     return height;
   }
+  /** Local terrain surface normal at (x, y). */
+  terrainNormalAt(x: number, y: number): Vec3 {
+    if (this.collision !== null) {
+      return this.collision.normalAt(x, y);
+    }
+    const eps = 0.25;
+    const dhdx = (this.terrainHeight(x + eps, y)
+      - this.terrainHeight(x - eps, y)) / (2.0 * eps);
+    const dhdy = (this.terrainHeight(x, y + eps)
+      - this.terrainHeight(x, y - eps)) / (2.0 * eps);
+    return new Vec3(-dhdx, -dhdy, 1.0).normalized();
+  }
+
+  /** Water weight 0..1 at (x, y) (0 on dry ground / legacy world). */
+  waterWeightAt(x: number, y: number): number {
+    return this.collision === null ? 0.0
+      : this.collision.waterWeightAt(x, y);
+  }
+
+  /** Water depth in metres at (x, y) (0 on dry ground / legacy world). */
+  waterDepthAt(x: number, y: number): number {
+    return this.collision === null ? 0.0
+      : this.collision.waterDepthAt(x, y);
+  }
+
+  collidersNear(x0: number, y0: number, x1: number, y1: number,
+                out: ObstacleCollider[]): void {
+    if (this.collision !== null) {
+      this.collision.collidersNear(x0, y0, x1, y1, out);
+    }
+  }
+
   isInsideBounds(position: Vec3): boolean {
     return (
       Math.abs(position.x) <= this.halfExtent &&

@@ -36,9 +36,13 @@ import {
 import { PRETRAIN_STUDENTS } from "./pretrain-orchestrator.js";
 import { PlayRecorder } from "./play-recorder.js";
 import {
+  CorrectionRecorder, type CorrectionRowInput,
+} from "./correction-recorder.js";
+import {
   DEFAULT_PIC, DEFAULT_SECOND_SEAT, resolveSeating, seatingFromLegacy,
   resolveSecondSeat,
 } from "./seating.js";
+import { LandscapeCollision } from "./landscape-collision.js";
 
 const TRAIL_CAP = 1200;
 function picLabelOf(value: string): string {
@@ -52,7 +56,7 @@ function picLabelOf(value: string): string {
 function secondSeatLabelOf(value: string): string {
   if (value === "none") return "None";
   if (value === "instructor") return "Instructor";
-  if (value === "passenger") return "Passenger";
+  if (value === "player") return "Player";
   if (value === "ai") return "AI";
   if (value.startsWith("student:")) return `Student ${value.slice(8)}`;
   return value;
@@ -63,8 +67,8 @@ function secondSeatLabelOf(value: string): string {
 export const LESSON_PHRASES: Record<string, string> = {
   takeoff: "takeoff",
   level_cruise: "level cruise",
-  climb_to_5000: "climb to 5000 ft",
-  descend_to_1000: "descend to 1000 ft",
+  climb_to_5000: "climb 1000 ft to 1500 ft",
+  descend_to_1000: "descend 1500 ft to 1000 ft",
   turn_left_180: "turn left",
   turn_right_180: "turn right",
   head_to: "head to the target heading",
@@ -91,8 +95,8 @@ export const LESSON_PHRASES: Record<string, string> = {
 export const GOAL_PHRASES: Record<string, string> = {
   takeoff: "take off from the runway",
   level_cruise: "hold level cruise",
-  climb_to_5000: "climb to 5000 ft",
-  descend_to_1000: "descend to 1000 ft",
+  climb_to_5000: "climb 1000 ft to 1500 ft",
+  descend_to_1000: "descend 1500 ft to 1000 ft",
   turn_left_180: "turn left 180\u00b0",
   turn_right_180: "turn right 180\u00b0",
   head_to: "capture and hold an absolute heading",
@@ -151,6 +155,8 @@ export interface SchoolMoment {
   /** The instructor's hand is on the levers right now (a takeover in
    *  the guarded mode included). */
   instructorAtControls: boolean;
+  /** The flight ended in water (`sunk`, blue) rather than crash/landed. */
+  sunk: boolean;
 }
 
 /** Attempt cap for player-only flights (no demonstration pass to time against). */
@@ -193,6 +199,58 @@ function playSample(flight: SoloFlight, lesson: string,
   };
 }
 
+/** One 100 Hz correction-recording row while Second Seat = Player is active. */
+function correctionSample(
+  flight: SoloFlight, lessonName: string, scenario: string,
+  picChoice: string, secondSeatChoice: string, attemptId: string,
+  surfaceAoA: Readonly<Record<string, number>>,
+): CorrectionRowInput {
+  const aircraft = flight.aircraft;
+  const body = aircraft.body;
+  const diag = body.lastDiag;
+  const stall: Record<string, number> = {};
+  for (const surface of diag?.surfaces ?? []) {
+    stall[surface.name] = surface.stalled ? 1 : 0;
+  }
+  const hand = flight.handInputs;
+  const gust = body.gustSample();
+  const controls = (values: ArrayLike<number>): [number, number, number, number] =>
+    [values[0] ?? 0, values[1] ?? 0, values[2] ?? 0, values[3] ?? 0];
+  const vec3 = (values: ArrayLike<number>): [number, number, number] =>
+    [values[0] ?? 0, values[1] ?? 0, values[2] ?? 0];
+  return {
+    tick: flight.tick,
+    time: flight.seconds,
+    lesson: lessonName,
+    scenario,
+    picChoice,
+    secondSeatChoice,
+    attemptId,
+    picControls: controls(flight.picControls),
+    playerCorrection: controls(flight.playerCorrection),
+    finalControls: controls(aircraft.handCommands),
+    surfaces: controls(aircraft.surfacePositions),
+    position: vec3([body.position.x, body.position.y, body.position.z]),
+    velocity: vec3([body.velocity.x, body.velocity.y, body.velocity.z]),
+    attitude: [aircraft.pitch, body.bank, aircraft.heading],
+    rates: [body.rateP, body.rateQ, body.rateR],
+    asi: aircraft.asi,
+    alpha: diag?.alpha ?? 0.0,
+    beta: diag?.beta ?? 0.0,
+    altitude: aircraft.altitude,
+    vsi: aircraft.vsi,
+    surfaceAoA: { ...surfaceAoA },
+    stall,
+    flapSelector: aircraft.flapSelector,
+    flapPositionDeg: aircraft.flapPositionDegrees,
+    brakeLeft: aircraft.brakeLeft,
+    brakeRight: aircraft.brakeRight,
+    trim: hand.trim ?? 0.0,
+    gustWind: vec3([gust.wind.x, gust.wind.y, gust.wind.z]),
+    gustAlpha: { ...gust.surfaceAlpha },
+  };
+}
+
 /**
  * The flight school show: ONE aircraft, one controls dropdown choice.
  */
@@ -205,6 +263,9 @@ export class FlightSchoolShow {
   readonly scores = new Map<string, number>();
   readonly goalReports = new Map<string, GoalReportRow[]>();
   readonly attempts = new Map<string, number>();
+  /** Deterministic correction recorder for Second Seat = Player sessions. */
+  readonly correctionRecorder = new CorrectionRecorder();
+  private currentAttemptId = "";
   private flight: SoloFlight | null = null;
   /** Ticks the finished result holds before the next attempt. */
   private hold = 0;
@@ -222,7 +283,8 @@ export class FlightSchoolShow {
    *  carried across attempts. The classroom's default is SOLO: AI —
    *  the student flies alone while the instructor's ideal path stays
    *  invisible beside it for grading and the delta. */
-  controlsMode: ControlMode = "player";
+  controlsMode: ControlMode =
+    resolveSeating(DEFAULT_PIC, DEFAULT_SECOND_SEAT).mode;
   private picChoice: string = DEFAULT_PIC;
   private secondSeatChoice: string = DEFAULT_SECOND_SEAT;
   private freeFlightActive = false;
@@ -261,9 +323,12 @@ export class FlightSchoolShow {
 
     this.lessonNames = [...school.lessons.keys()];
     this.lesson = school.lessons.values().next().value!;
+    const collision = new LandscapeCollision();
+    school.world.setCollision(collision);
     this.freeFlightSchool = new FlightSchool(school.instruments, undefined, {
       gustSeed: school.gustSeed, halfExtent: 9000.0,
     });
+    this.freeFlightSchool.world.setCollision(collision);
     this.freeFlightLesson = makeFreeFlightLesson(this.freeFlightSchool.gustSeed);
     this.student = new AiPilot({ seedRng: this.rng,
       decisionEvery: DECISION_EVERY, spring: springStickTowardNeutral });
@@ -297,8 +362,13 @@ export class FlightSchoolShow {
     const twin = new InstructorTwin(this.lesson);
     const brains = this.buildBrains();
     const school = this.freeFlightActive ? this.freeFlightSchool : this.school;
+    const attemptEpoch = this.demoEpoch++;
+    this.currentAttemptId = `${this.lesson.name}-${attemptEpoch}`;
+    if (this.correctionRecorder.active) {
+      this.correctionRecorder.endRun("new-flight");
+    }
     this.flight = new SoloFlight(school, this.lesson, this.student,
-                                 this.rng, this.demoEpoch++,
+                                 this.rng, attemptEpoch,
                                  this.controlsMode, twin,
                                  brains.picBrain ?? undefined,
                                  this.aiEnabled ? undefined : PLAYER_ONLY_CAP_S,
@@ -310,7 +380,7 @@ export class FlightSchoolShow {
       label: "Aircraft",
       aircraft: this.flight.aircraft,
       hand: { choices: null, fresh: false },
-      trail: [], flying: true, dead: false,
+      trail: [], flying: true, dead: false, sunk: false,
     });
   }
 
@@ -334,7 +404,7 @@ export class FlightSchoolShow {
   }
 
   private buildSecondSeat(): {
-    kind: "none" | "instructor" | "passenger" | "model";
+    kind: "none" | "instructor" | "player" | "model";
     brain: ReturnType<typeof makeUnifiedBrainFromSnapshot>;
   } {
     const second = resolveSecondSeat(this.secondSeatChoice);
@@ -379,7 +449,7 @@ export class FlightSchoolShow {
   private buildBrains(): {
     picBrain: ReturnType<typeof makeUnifiedBrainFromSnapshot>;
     studentBrain: ReturnType<typeof makeUnifiedBrainFromSnapshot>;
-    secondSeatKind: "none" | "instructor" | "passenger" | "model";
+    secondSeatKind: "none" | "instructor" | "player" | "model";
   } {
     const second = this.buildSecondSeat();
     return {
@@ -526,6 +596,9 @@ export class FlightSchoolShow {
     this.activeStudentIndex = studentIndex !== null && studentIndex > 0
       && studentIndex <= max ? studentIndex : studentIndex;
     this.applyControlMode(resolved.mode);
+    if (changed === "second" && this.correctionRecorder.active) {
+      this.correctionRecorder.endRun("second-seat-changed");
+    }
     if (this.flight !== null) {
       if (changed === "pic") {
         this.flight.setPicBrain(this.buildPicBrain());
@@ -684,7 +757,9 @@ export class FlightSchoolShow {
           ? "Free Flight \u2014 30 min time cap"
           : this.freeFlightFailureReason === "out-of-bounds"
             ? "Free Flight \u2014 left mission area"
-            : "Free Flight \u2014 crashed";
+            : this.freeFlightFailureReason === "sunk"
+              ? "Free Flight \u2014 sunk"
+              : "Free Flight \u2014 crashed";
       } else {
         narration = flying ? `free flight \u00b7 ${whoText}`
           : "free flight \u2014 ready";
@@ -724,6 +799,10 @@ export class FlightSchoolShow {
       secondSeatLabel: secondSeatLabelOf(this.secondSeatChoice),
       studentLabel: secondSeatLabelOf(this.secondSeatChoice),
       instructorAtControls: instructorHolds,
+      sunk: this.freeFlightActive
+        ? this.freeFlightFailureReason === "sunk"
+          || this.entry.sunk === true
+        : this.entry.sunk === true,
     };
   }
 
@@ -747,6 +826,33 @@ export class FlightSchoolShow {
       this.controlTrace.sample(flight.tick, flight.picControls,
         flight.studentControls, outputs, surfaceAoA);
       this.recorder?.sample(playSample(flight, this.lesson.name, surfaceAoA));
+      if (flight.secondSeatIsPlayer) {
+        const active = this.correctionRecorder.activeRun;
+        if (active === null
+            || active.metadata.attemptId !== this.currentAttemptId
+            || active.metadata.secondSeatChoice !== this.secondSeatChoice
+            || active.metadata.picChoice !== this.picChoice) {
+          this.correctionRecorder.beginRun({
+            lesson: this.lesson.name,
+            scenario: this.freeFlightActive ? "free_flight" : this.lesson.name,
+            picChoice: this.picChoice,
+            secondSeatChoice: this.secondSeatChoice,
+            attemptId: this.currentAttemptId,
+            gustSeed: this.lesson.gustSeed,
+            sampleRateHz: 100,
+          });
+        }
+        this.correctionRecorder.record(correctionSample(
+          flight, this.lesson.name,
+          this.freeFlightActive ? "free_flight" : this.lesson.name,
+          this.picChoice, this.secondSeatChoice, this.currentAttemptId,
+          surfaceAoA));
+        if (!alive) {
+          this.correctionRecorder.endRun("flight-ended");
+        }
+      } else if (this.correctionRecorder.active) {
+        this.correctionRecorder.endRun("second-seat-inactive");
+      }
       if (!alive) {
         this.entry.flying = false;
         if (this.freeFlightActive) {
@@ -755,12 +861,15 @@ export class FlightSchoolShow {
           this.freeFlightFailureReason = flight.freeFlightFailureReason;
           this.entry.dead = flight.freeFlightFailed
             && flight.freeFlightFailureReason !== "out-of-bounds";
+          this.entry.sunk = flight.freeFlightFailureReason === "sunk"
+            || flight.aircraft.body.sunk;
           this.lastScore = null;
           this.lastScoreByInstructor = false;
           this.flight = null;
           this.hold = 0;
         } else {
           this.entry.dead = this.school.grounded(flight.aircraft.body);
+          this.entry.sunk = flight.aircraft.body.sunk;
           const byInstructor = flight.controlsMode === "instructor";
           const score = flight.goalScore;
           const name = this.lesson.name;

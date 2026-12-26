@@ -28,7 +28,7 @@ import {
   getAiBaselineSnapshot, getUnifiedNetwork,
 } from "../src/app/weights-store.js";
 import {
-  FlightSchool, SoloFlight, RUNWAY,
+  FlightSchool, SoloFlight, RUNWAY, InstructorTwin,
 } from "../src/learning/school.js";
 import { FlightInstruments } from "../src/learning/instruments.js";
 import { TRIM_SPEED } from "../src/learning/flight.js";
@@ -38,9 +38,46 @@ import { RNG0_STATE, RNG0_INC, SYLLABUS } from "../src/learning/school.js";
 import { PANEL_HIDE_PX, dragPanelWidth } from "../src/app/panel-layout.js";
 import { syncLessonScenario } from "../src/app/scenario-sync.js";
 import {
+  MOOD_DEFAULT_FLARE, SCENARIO_TIME_OF_DAY, scenarioDefaultsFor,
+} from "../src/app/scenario-defaults.js";
+import {
   UNIFIED_TENSOR_SPECS, formatTensorDimensions,
 } from "../src/app/unified-tensor-view.js";
 import { ASTRA_CUBE_SPOTS } from "../src/app/boot-brain.js";
+import {
+  PlayerInput, PlayerOverlay, PlayerPilot, playerInput,
+} from "../src/learning/player-pilot.js";
+import {
+  buildCorrectionExport, correctionsJson, correctionFilename, snapshotHash,
+} from "../src/app/correction-recorder.js";
+import { RigidBody } from "../src/physics/rigid-body.js";
+import { SurfacesState } from "../src/physics/surfaces.js";
+import { GustField, CALM_WIND_SCENARIO } from "../src/physics/gusts.js";
+import { SURFACE_LIMITS } from "../src/physics/surfaces.js";
+import type { PilotSighting } from "../src/learning/pilot-contracts.js";
+import {
+  windScenarioForCondition, conditionsForLesson,
+} from "../src/learning/training-scenarios.js";
+import {
+  CONTROL_TOWER_BOXES, buildControlTowerFaces,
+} from "../src/app/cockpit.js";
+import {
+  BIG_GHOST_RING_FRACTION, ExposureEma, FLARE_ANGULAR, FLARE_ASPECT,
+  FLARE_COLOURS, FLARE_SIZE_SCALE, FLARE_VERTICAL_SQUASH, FlareVisibilityEma,
+  GHOST_SIZE_PATTERN, SMALL_STREAK_COLOURS, SMALL_STREAK_COUNT,
+  SMALL_STREAK_GLOW_MULTIPLIER, SMALL_STREAK_RING_FRACTION,
+  eyePolarFlare, flareAngularGeometry, flareRayExposureGain, flareRayStrength,
+  flareTintFor,
+  flareVisibleCentreOffset, flareVisibilityScale, lensFlareGeometry,
+  lensFlareStrength,
+  sampleSunVisibility, screenGhosts, screenStreak,
+} from "../src/app/lens-flare.js";
+import {
+  PROJECTION_FOV, clampProjectionFov, curvedSideParams, eyeToWorld,
+  focalForFov, frontRay, paneRay, projectDirectionToPanel,
+  projectEyeDirectionToPane, projectWorldToPane, worldToEye,
+} from "../src/app/windshield-projection.js";
+import { gustCompensationOf } from "../src/learning/gust-compensation.js";
 import {
   DOCUMENTATION_GITHUB_BASE, NODE_DOCUMENTATION_PATHS,
   documentationIndexUrl, documentationPathForNode, documentationUrlForNode,
@@ -109,17 +146,17 @@ section("PIC / Student dropdowns and mapping (PIC always in command)");
       "Student 1", "Student 2", "Student 3", "Student 4"]));
   const secondSeats = secondSeatOptions(PRETRAIN_STUDENTS)
     .map((option) => option.label);
-  check("Second Seat options are None, Instructor, Passenger, AI, Student 1..4 (8)",
+  check("Second Seat options are None, Instructor, Player, AI, Student 1..4 (8)",
     JSON.stringify(secondSeats)
-    === JSON.stringify(["None", "Instructor", "Passenger", "AI",
+    === JSON.stringify(["None", "Instructor", "Player", "AI",
       "Student 1", "Student 2", "Student 3", "Student 4"]));
-  check("default PIC is Player and default Second Seat is None",
-    DEFAULT_PIC === "player" && DEFAULT_SECOND_SEAT === "none"
-    && resolveSeating(DEFAULT_PIC, DEFAULT_SECOND_SEAT).mode === "player");
+  check("default PIC is AI and default Second Seat is Instructor",
+    DEFAULT_PIC === "ai" && DEFAULT_SECOND_SEAT === "instructor"
+    && resolveSeating(DEFAULT_PIC, DEFAULT_SECOND_SEAT).mode === "ai");
 
   const pics = ["player", "instructor", "ai",
     "student:1", "student:2", "student:3", "student:4"];
-  const studentChoices = ["none", "instructor", "passenger", "ai",
+  const studentChoices = ["none", "instructor", "player", "ai",
     "student:1", "student:2", "student:3", "student:4"];
   let invariant = true;
   for (const pic of pics) {
@@ -141,15 +178,15 @@ section("PIC / Student dropdowns and mapping (PIC always in command)");
   }
   check("all PIC × Second Seat combinations depend on PIC only and never use both-*",
     invariant);
-  check("Second Seat distinguishes None/Instructor/Passenger/model",
+  check("Second Seat distinguishes None/Instructor/Player/model",
     resolveSecondSeat("none").kind === "none"
     && resolveSecondSeat("instructor").kind === "instructor"
-    && resolveSecondSeat("passenger").kind === "passenger"
+    && resolveSecondSeat("player").kind === "player"
     && resolveSecondSeat("ai").brainIndex === 0
     && resolveSecondSeat("student:2").brainIndex === 2
     && resolveStudentBrain("none") === null
     && resolveStudentBrain("instructor") === null
-    && resolveStudentBrain("passenger") === null);
+    && resolveStudentBrain("player") === null);
   check("legacy selection/mode helpers stay mapped onto full-control PIC",
     seatingFromLegacy("ai#2").pic === "student:2"
     && seatingFromLegacy("both-player#1").pic === "player"
@@ -221,13 +258,13 @@ section("FlightSchoolShow: whole-model instances + persistence + PIC/Student");
     show.modelCopies.length === 5
     && show.aiModel === baseline
     && show.studentModels.every((model, i) => model === students[i]));
-  check("the flight school defaults to PIC Player / Student None",
-    show.picValue === "player" && show.studentValue === "none"
-    && show.moment.controlsMode === "player"
-    && show.picModelSnapshot === null);
+  check("the flight school defaults to PIC AI / Second Seat Instructor",
+    show.picValue === "ai" && show.studentValue === "instructor"
+    && show.moment.controlsMode === "ai"
+    && show.picModelSnapshot === show.aiModel);
   show.setPic("instructor");
-  check("changing PIC does not rewrite the Student dropdown",
-    show.picValue === "instructor" && show.studentValue === "none"
+  check("changing PIC does not rewrite the Second Seat dropdown",
+    show.picValue === "instructor" && show.studentValue === "instructor"
     && show.moment.controlsMode === "instructor");
   show.setStudentChoice("student:2");
   check("Student selection does not change the PIC mode",
@@ -279,7 +316,7 @@ section("FlightSchoolShow: whole-model instances + persistence + PIC/Student");
     show.studentModels[2] === student3Ref
     && modelJson(show.studentModels[2]) === student3After);
 
-  // Second Seat None / Passenger hide the orange series.
+  // Second Seat None hides the orange series; Player shows final corrected controls.
   show.setPic("player");
   show.setSecondSeat("none");
   show.flyLesson("level_cruise");
@@ -287,12 +324,13 @@ section("FlightSchoolShow: whole-model instances + persistence + PIC/Student");
   const noneFrame = show.controlTrace.frames[show.controlTrace.frames.length - 1];
   check("Second Seat None produces no orange series",
     noneFrame !== undefined && noneFrame.student === null);
-  show.setSecondSeat("passenger");
+  show.setSecondSeat("player");
   for (let tick = 0; tick < 5; tick++) show.step();
-  const passengerFrame = show.controlTrace.frames[
+  const playerFrame = show.controlTrace.frames[
     show.controlTrace.frames.length - 1];
-  check("Second Seat Passenger produces no orange series or band",
-    passengerFrame !== undefined && passengerFrame.student === null);
+  check("Second Seat Player shows the final corrected controls",
+    playerFrame !== undefined && playerFrame.student !== null
+    && playerFrame.student.length === 4);
   show.setPic("ai");
   show.setSecondSeat("instructor");
   show.flyLesson("level_cruise");
@@ -312,6 +350,181 @@ section("FlightSchoolShow: whole-model instances + persistence + PIC/Student");
     modelJson(show.aiModel) === aiPristine
     && show.controlTrace.frames[show.controlTrace.frames.length - 1]?.student
       !== null);
+}
+
+section("Second Seat Player overlay + downloadable corrections (T14)");
+{
+  // Pure overlay math on top of a base PIC command.
+  const input = new PlayerInput();
+  const overlay = new PlayerOverlay(input);
+  const sighting = { dt: 0.01 } as PilotSighting;
+  const base = [0.10, 0.05, 0.02, 0.50];
+  input.setKey("ArrowRight", true);
+  input.setKey("ArrowDown", true);
+  input.setKey("KeyX", true);
+  input.setKey("KeyQ", true);
+  let out = Float64Array.from(base);
+  for (let tick = 0; tick < 100; tick++) out = overlay.step(sighting, base);
+  check("PlayerOverlay adds bounded corrections on top of base PIC levers",
+    out[0]! > base[0]! && out[1]! > base[1]!
+    && out[2]! > base[2]! && out[3]! > base[3]!
+    && overlay.correction[0]! > 0 && overlay.correction[1]! > 0
+    && overlay.correction[2]! > 0 && overlay.correction[3]! > 0);
+  input.setKey("ArrowRight", false);
+  input.setKey("ArrowDown", false);
+  input.setKey("KeyX", false);
+  input.setKey("KeyQ", false);
+  input.setKey("KeyF", true);
+  input.setKey("KeyC", true);
+  input.setKey("KeyD", true);
+  out = overlay.step(sighting, base);
+  check("PlayerOverlay carries trim, flap and wheel-brake auxiliary inputs",
+    overlay.trim > 0 && overlay.auxiliaryTargets.flapSelector === 1
+    && overlay.auxiliaryTargets.brakeLeft === 1
+    && out[1]! > base[1]!);
+  const clamped = overlay.step(sighting, [0.35, 0.35, 0.31, 0.98]);
+  check("PlayerOverlay clamps final commands to mechanical limits",
+    clamped[0]! <= 0.349 && clamped[1]! <= 0.489
+    && clamped[2]! <= 0.31 && clamped[3]! <= 1.0);
+  input.clear();
+
+  // PIC Instructor + Second Seat Player: keyboard corrects instructor and records.
+  const show = FlightSchoolShow.withFreshPolicy();
+  show.setPic("instructor");
+  show.setSecondSeat("player");
+  show.flyLesson("level_cruise");
+  playerInput.clear();
+  playerInput.setKey("ArrowRight", true);
+  for (let tick = 0; tick < 30; tick++) show.step();
+  playerInput.clear();
+  const frame = show.controlTrace.frames[show.controlTrace.frames.length - 1];
+  const runs = show.correctionRecorder.runs;
+  const firstRun = runs[0];
+  check("PIC Instructor + Second Seat Player overlays keyboard corrections",
+    frame !== undefined && frame.student !== null
+    && frame.student[0] !== frame.pic[0]
+    && runs.length === 1 && firstRun !== undefined
+    && firstRun.rows.length === 30
+    && firstRun.metadata.picChoice === "instructor"
+    && firstRun.metadata.secondSeatChoice === "player"
+    && firstRun.rows.some((row) => row.playerCorrection[0] !== 0));
+  const row = firstRun?.rows[firstRun.rows.length - 1];
+  check("correction recorder captures base, correction, final controls and state",
+    row !== undefined && row.runId === firstRun!.metadata.runId
+    && row.picControls.length === 4 && row.playerCorrection.length === 4
+    && row.finalControls.length === 4 && row.surfaces.length === 4
+    && row.position.length === 3 && row.velocity.length === 3
+    && row.attitude.length === 3 && row.rates.length === 3
+    && Number.isFinite(row.asi) && Number.isFinite(row.alpha)
+    && Number.isFinite(row.beta) && Number.isFinite(row.altitude)
+    && Number.isFinite(row.vsi) && row.gustWind !== null
+    && row.gustAlpha !== null
+    && Object.keys(row.surfaceAoA).length === 10
+    && Object.keys(row.stall).length === 10);
+
+  // Multi-run persistence across lesson switch/restart; export includes Students + AI.
+  show.flyLesson("takeoff");
+  for (let tick = 0; tick < 5; tick++) show.step();
+  const afterLesson = show.correctionRecorder.runs;
+  check("lesson switch creates a new run and never erases earlier runs",
+    afterLesson.length === 2 && afterLesson[0]!.rows.length === 30
+    && afterLesson[1]!.rows.length === 5
+    && afterLesson[0]!.metadata.runId !== afterLesson[1]!.metadata.runId
+    && afterLesson[0]!.metadata.endedAt !== null);
+  const countBeforeExport = show.correctionRecorder.count;
+  const exported = buildCorrectionExport(show.correctionRecorder, {
+    students: show.studentModels.map((snapshot, index) => ({
+      id: index + 1, snapshot,
+    })),
+    ai: show.aiModel,
+    pretraining: { checkpoint: "weights/unified-tensor-network.csv" },
+    exportedAt: "2026-12-26T10:00:00Z",
+  });
+  const parsed = JSON.parse(correctionsJson(exported));
+  check("JSON export is corrections/2 with all runs, Students and pristine AI metadata",
+    parsed.schemaVersion === "corrections/2"
+    && parsed.exportedAt === "2026-12-26T10:00:00Z"
+    && parsed.runs.length === 2
+    && parsed.runs[0].rows.length === 30
+    && parsed.runs[1].rows.length === 5
+    && parsed.students.length === 4
+    && parsed.students.every((entry: { id: number; order: number;
+      hash: string; snapshot: unknown }, index: number) =>
+      entry.id === index + 1 && entry.order === index + 1
+      && typeof entry.hash === "string" && entry.snapshot !== null)
+    && parsed.students[0].hash === snapshotHash(show.studentModels[0]!)
+    && parsed.ai.id === 0 && parsed.ai.pristine === true
+    && parsed.ai.referenceHash === snapshotHash(show.aiModel)
+    && parsed.pretraining.checkpoint === "weights/unified-tensor-network.csv"
+    && show.correctionRecorder.count === countBeforeExport);
+  check("JSON filename is safe and timestamped",
+    correctionFilename("2026-12-26T10:00:00Z")
+      === "skynerd-corrections-2026-12-26T10-00-00Z.json");
+
+  // PIC AI + Second Seat Player: corrections apply, AI instance 0 stays pristine.
+  show.setPic("ai");
+  show.setSecondSeat("player");
+  show.flyLesson("level_cruise");
+  const aiBefore = modelJson(show.aiModel);
+  playerInput.setKey("ArrowLeft", true);
+  for (let tick = 0; tick < 20; tick++) show.step();
+  playerInput.clear();
+  const aiFrame = show.controlTrace.frames[show.controlTrace.frames.length - 1];
+  check("PIC AI + Second Seat Player corrects AI controls without changing AI weights",
+    aiFrame !== undefined && aiFrame.student !== null
+    && aiFrame.student[0] !== aiFrame.pic[0]
+    && modelJson(show.aiModel) === aiBefore);
+
+  // Restart and Second-Seat changes start fresh runs without erasing any.
+  show.flyLesson("level_cruise");
+  for (let tick = 0; tick < 3; tick++) show.step();
+  const afterRestart = show.correctionRecorder.runs;
+  check("restart creates a new run and preserves all earlier runs",
+    afterRestart.length === 4
+    && afterRestart[2]!.rows.length === 20
+    && afterRestart[3]!.rows.length === 3
+    && afterRestart[2]!.metadata.endedAt !== null
+    && afterRestart[3]!.metadata.endedAt === null);
+  show.setSecondSeat("none");
+  const afterSeatChange = show.correctionRecorder.runs;
+  check("Second-Seat change ends the active run without clearing history",
+    afterSeatChange.length === 4
+    && afterSeatChange[3]!.metadata.endedAt !== null
+    && afterSeatChange[3]!.metadata.endReason === "second-seat-changed"
+    && show.correctionRecorder.count === 58);
+
+  // PIC Player + Second Seat Player: one keyboard stream, no double application.
+  const noDouble = (secondSeat: string): Float64Array => {
+    const s = FlightSchoolShow.withFreshPolicy();
+    s.setSeating("player", secondSeat);
+    s.flyLesson("level_cruise");
+    playerInput.clear();
+    playerInput.setKey("ArrowRight", true);
+    for (let tick = 0; tick < 25; tick++) s.step();
+    playerInput.clear();
+    return Float64Array.from(s.aircraftEntry.aircraft.handCommands);
+  };
+  const single = noDouble("none");
+  const doubled = noDouble("player");
+  check("PIC Player + Second Seat Player does not double-apply the keyboard",
+    single.every((value, index) => value === doubled[index]));
+
+  const html = readFileSync(new URL("../../index.html", import.meta.url).pathname, "utf8");
+  const mainSource = readFileSync(new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
+  check("toolbar and fullscreen expose one JSON correction download button",
+    html.includes('id="downloadCorrections"')
+    && html.includes('id="fullscreenDownloadCorrections"')
+    && !html.includes('id="downloadCsv"')
+    && !html.includes('id="downloadJson"')
+    && html.includes('<option value="player">Player</option>')
+    && !html.includes("passenger")
+    && mainSource.includes("downloadCorrections")
+    && mainSource.includes("buildCorrectionExport")
+    && mainSource.includes("correctionsJson")
+    && mainSource.includes("state.students")
+    && mainSource.includes("state.brain")
+    && mainSource.includes("URL.createObjectURL")
+    && mainSource.includes("URL.revokeObjectURL"));
 }
 
 section("early-Done equivalence: PIC AI vs PIC Student 1 trajectories");
@@ -356,11 +569,52 @@ section("scenario dropdown order and default PIC in the page");
     && options[3]!.value === FREE_FLIGHT_SCENARIO
     && options[3]!.label === "Scenario 2: Free Flight");
   const html = readFileSync(new URL("../../index.html", import.meta.url).pathname, "utf8");
-  check("index.html has PIC and Second Seat selects with PIC Player default",
+  check("scenario defaults map every scenario to its mood and flare",
+    SCENARIO_TIME_OF_DAY.takeoff === "dawn"
+    && SCENARIO_TIME_OF_DAY.level_cruise === "night"
+    && SCENARIO_TIME_OF_DAY.climb_to_5000 === "noon"
+    && SCENARIO_TIME_OF_DAY.descend_to_1000 === "sunset"
+    && SCENARIO_TIME_OF_DAY.turn_left_180 === "sunset"
+    && SCENARIO_TIME_OF_DAY.turn_right_180 === "sunrise"
+    && SCENARIO_TIME_OF_DAY.head_to === "night"
+    && SCENARIO_TIME_OF_DAY.steep_turn_left_180 === "sunset"
+    && SCENARIO_TIME_OF_DAY.steep_turn_right_180 === "sunrise"
+    && SCENARIO_TIME_OF_DAY.steep_climbing_turn_left_180 === "noon"
+    && SCENARIO_TIME_OF_DAY.steep_climbing_turn_right_180 === "night"
+    && SCENARIO_TIME_OF_DAY.steep_descending_turn_left_180 === "dusk"
+    && SCENARIO_TIME_OF_DAY.steep_descending_turn_right_180 === "dawn"
+    && SCENARIO_TIME_OF_DAY.stall_recovery === "noon"
+    && SCENARIO_TIME_OF_DAY.spin_recovery_left === "sunrise"
+    && SCENARIO_TIME_OF_DAY.spin_recovery_right === "sunset"
+    && SCENARIO_TIME_OF_DAY.comprehensive === "noon"
+    && SCENARIO_TIME_OF_DAY[WAVES_SCENARIO] === "dusk"
+    && SCENARIO_TIME_OF_DAY[FREE_FLIGHT_SCENARIO] === "dawn"
+    && MOOD_DEFAULT_FLARE.sunset === "michaelbay"
+    && MOOD_DEFAULT_FLARE.sunrise === "michaelbay"
+    && MOOD_DEFAULT_FLARE.dusk === "panavision"
+    && MOOD_DEFAULT_FLARE.dawn === "panavision"
+    && MOOD_DEFAULT_FLARE.noon === "panavision"
+    && scenarioDefaultsFor("takeoff").tod === "dawn"
+    && scenarioDefaultsFor("takeoff").flare === "panavision"
+    && scenarioDefaultsFor("takeoff").pic === DEFAULT_PIC
+    && scenarioDefaultsFor("takeoff").secondSeat === DEFAULT_SECOND_SEAT
+    && scenarioDefaultsFor(FREE_FLIGHT_SCENARIO).pic === "player"
+    && scenarioDefaultsFor(FREE_FLIGHT_SCENARIO).secondSeat === "none");
+  check("climb and descend lessons use 1000->1500 and 1500->1000 altitudes",
+    options.length >= 2
+    && scenarioOptions(["climb_to_5000", "descend_to_1000"])[0]!.label
+      .includes("1000 ft to 1500 ft")
+    && scenarioOptions(["climb_to_5000", "descend_to_1000"])[1]!.label
+      .includes("1500 ft to 1000 ft"));
+  check("index.html defaults PIC to AI and Second Seat to Instructor",
     html.includes('id="pic"') && html.includes('id="secondSeat"')
     && html.includes('Second Seat')
-    && /<option value="player" selected[^>]*>Player<\/option>/.test(html)
-    && /<option value="none" selected[^>]*>None<\/option>/.test(html));
+    && /<option value="ai" selected>AI<\/option>/.test(html)
+    && /<option value="instructor" selected>Instructor<\/option>/.test(html));
+  const mainSource = readFileSync(
+    new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
+  check("the page opens on Lesson 1: Takeoff",
+    mainSource.includes('const DEFAULT_SCENARIO = "takeoff";'));
 }
 
 section("Drone Attack: pairs, originals for first 3, copies after");
@@ -474,9 +728,9 @@ section("Free Flight: state machine, bounds, ground tolerance");
     body.position = new Vec3(x, y, z);
     body.velocity = new Vec3(vx, vy, vz);
   };
-  check("Free Flight starts on the runway at rest with PIC Player",
+  check("Free Flight starts on the runway at rest with PIC AI",
     show.moment.lessonName === "free_flight"
-    && show.moment.controlsMode === "player"
+    && show.moment.controlsMode === "ai"
     && show.moment.flying === true
     && flight.freeFlightState === "runway-roll"
     && flight.freeFlightElapsedSeconds === 0
@@ -832,6 +1086,856 @@ section("deep-dive documentation and in-app links (T11)");
   check("documentation checker script and dictionary exist",
     fileExists(`${repoRoot}tools/docs-check.mjs`)
     && fileExists(`${repoRoot}tools/docs-dictionary.txt`));
+}
+
+
+section("instructor procedures, idle RPM, stall and spin physics (T13)");
+{
+  const school = new FlightSchool(new FlightInstruments(TRIM_SPEED), undefined, {
+    instructorData: null,
+  });
+  const conditionOf = (lessonName: string, name: string) =>
+    windScenarioForCondition(conditionsForLesson(lessonName)
+      .find((condition) => condition.name === name)!);
+
+  // Gust feedforward signs/strength: a lateral wind toward +Y (left)
+  // asks for left rudder (negative), an updraft asks nose-down, and
+  // asymmetric wing lift asks for counter-roll aileron.
+  const gustComp = gustCompensationOf({
+    lateral: 8.0, vertical: 4.0, longitudinal: 0.0,
+    wingRoll: 0.5, wingAlphaRoll: 0.02,
+  });
+  check("gust compensation counters lateral, vertical and wing-roll disturbances",
+    gustComp.rudder < -0.1 && gustComp.elevator < -0.05
+    && gustComp.aileron < -0.01
+    && Math.abs(gustCompOfLateral(-8.0) - (-gustCompOfLateral(8.0))) < 1e-9);
+  function gustCompOfLateral(lateral: number): number {
+    return gustCompensationOf({
+      lateral, vertical: 0, longitudinal: 0,
+      wingRoll: 0, wingAlphaRoll: 0,
+    }).rudder;
+  }
+
+  const schoolSource = readFileSync(
+    new URL("../../src/learning/school.ts", import.meta.url).pathname, "utf8");
+  const gearSource = readFileSync(
+    new URL("../../src/physics/gear.ts", import.meta.url).pathname, "utf8");
+  const aeroSource = readFileSync(
+    new URL("../../src/physics/aero.ts", import.meta.url).pathname, "utf8");
+  check("no attitude teleport or ad-hoc gear/aero hacks remain",
+    !schoolSource.includes("holdGroundDeck")
+    && !schoolSource.includes("body.attitude =")
+    && !schoolSource.includes("body.position =")
+    && !gearSource.includes("0.45 * totalNormal")
+    && !aeroSource.includes("spinRateScale")
+    && !aeroSource.includes("gustAlphaScale")
+    && !aeroSource.includes("addRollYawMoment")
+    && !aeroSource.includes("highAlphaLiftBoost")
+    && !aeroSource.includes("thrustMax = 3000"));
+
+  // Takeoff: centered roll/rotation, 60-65 mph rotation, gust/crosswind safe.
+  for (const conditionName of ["calm", "crosswind-left", "crosswind-right"]) {
+    const lesson = school.lessons.get("takeoff")!;
+    lesson.windScenario = conditionName === "calm"
+      ? CALM_WIND_SCENARIO : conditionOf("takeoff", conditionName);
+    const twin = new InstructorTwin(lesson);
+    let tick = 0;
+    let maxRollY = 0;
+    let maxRotateY = 0;
+    let liftY = 0;
+    let rotateAsi = 0;
+    let seenRotate = false;
+    while (tick < 20000 && twin.flying) {
+      twin.observe();
+      twin.step(school);
+      const readings = twin.cursor.readings(twin.aircraft.body);
+      const phase = twin.cursor.current.name;
+      if (phase === "roll") maxRollY = Math.max(maxRollY, Math.abs(readings.y));
+      if (phase === "rotate") {
+        if (!seenRotate) {
+          seenRotate = true;
+          rotateAsi = readings.airspeed * 2.23694;
+        }
+        maxRotateY = Math.max(maxRotateY, Math.abs(readings.y));
+        if (liftY === 0 && readings.altitudeM > SYLLABUS.runwayM + 0.1) {
+          liftY = Math.abs(readings.y);
+        }
+      }
+      tick += 1;
+    }
+    check(`instructor takeoff stays centered and rotates 60-65 mph (${conditionName})`,
+      !twin.flying && maxRollY < RUNWAY.half && maxRotateY < RUNWAY.half
+      && liftY < RUNWAY.half
+      && rotateAsi >= 60 && rotateAsi <= 65);
+  }
+
+  // Steep climbing turns: 60 deg bank, full opposite rudder, positive VSI.
+  for (const gusty of [false, true]) {
+    for (const name of ["steep_climbing_turn_left_180",
+      "steep_climbing_turn_right_180"]) {
+      const lesson = school.lessons.get(name)!;
+      lesson.windScenario = gusty
+        ? conditionOf("steep_turn_left_180", "gusty-steep")
+        : CALM_WIND_SCENARIO;
+      const twin = new InstructorTwin(lesson);
+      let tick = 0;
+      let samples = 0;
+      let sumVs = 0;
+      let maxBank = 0;
+      let maxRud = 0;
+      let minPitch = Infinity;
+      while (tick < 20000 && twin.flying) {
+        twin.observe();
+        twin.step(school);
+        const readings = twin.cursor.readings(twin.aircraft.body);
+        if (twin.cursor.current.name === "climbing turn") {
+          samples += 1;
+          sumVs += readings.vsMps;
+          maxBank = Math.max(maxBank, Math.abs(readings.bank));
+          maxRud = Math.max(maxRud, Math.abs(twin.aircraft.rudder));
+          minPitch = Math.min(minPitch, readings.pitch);
+        }
+        tick += 1;
+      }
+      check(`steep climbing turn holds 60 deg bank, full opposite rudder and positive VSI (${name}${gusty ? ", gusty" : ""})`,
+        !twin.flying && samples > 100 && sumVs / samples > 0.2
+        && maxBank >= 0.85 * SYLLABUS.bankSteep
+        && maxBank <= 1.15 * SYLLABUS.bankSteep
+        && maxRud >= 0.9 * SURFACE_LIMITS[2][1]
+        && minPitch > 0.05);
+    }
+  }
+
+  // Stall procedure: 40-45 mph stall, neutral nose drop, neutral to 80 mph,
+  // gentle pull to 0 deg, then full throttle climb/level.
+  {
+    const lesson = school.lessons.get("stall_recovery")!;
+    lesson.windScenario = CALM_WIND_SCENARIO;
+    const twin = new InstructorTwin(lesson);
+    let tick = 0;
+    let minAsi = Infinity;
+    let lastPhase = "";
+    const transitions: string[] = [];
+    let waitMaxBank = 0;
+    let breakMaxControl = 0;
+    let breakMinAsi = Infinity;
+    let breakMaxAsi = 0;
+    let pushMaxThrottle = 0;
+    let pushEndPitch = 0;
+    let climbMaxThrottle = 0;
+    while (tick < 20000 && twin.flying) {
+      twin.observe();
+      twin.step(school);
+      const readings = twin.cursor.readings(twin.aircraft.body);
+      const phase = twin.cursor.current.name;
+      const asi = readings.airspeed * 2.23694;
+      if (phase !== lastPhase) {
+        transitions.push(phase);
+        if (lastPhase === "push") pushEndPitch = readings.pitch;
+        lastPhase = phase;
+      }
+      minAsi = Math.min(minAsi, asi);
+      if (phase === "wait") waitMaxBank = Math.max(waitMaxBank, Math.abs(readings.bank));
+      if (phase === "break") {
+        breakMinAsi = Math.min(breakMinAsi, asi);
+        breakMaxAsi = Math.max(breakMaxAsi, asi);
+        breakMaxControl = Math.max(breakMaxControl,
+          Math.abs(twin.aircraft.aileron), Math.abs(twin.aircraft.elevator),
+          Math.abs(twin.aircraft.rudder));
+      }
+      if (phase === "push") pushMaxThrottle = Math.max(pushMaxThrottle,
+        twin.aircraft.throttle);
+      if (phase === "climb") climbMaxThrottle = Math.max(climbMaxThrottle,
+        twin.aircraft.throttle);
+      tick += 1;
+    }
+    check("stall demonstration reaches 40-45 mph with neutral nose drop",
+      !twin.flying && minAsi >= 40 && minAsi <= 45
+      && waitMaxBank < 0.3 && breakMaxControl < 0.02);
+    check("stall neutral dive builds to 80 mph then gentle pull to 0 deg and full throttle",
+      breakMinAsi <= 46 && breakMaxAsi >= 79
+      && pushMaxThrottle < 0.05 && Math.abs(pushEndPitch) <= 0.05
+      && climbMaxThrottle > 0.95
+      && transitions.join(">") === "stall entry>wait>break>push>climb>level off");
+  }
+
+  // Spin recovery left/right: run-5 update — deep entry, held full
+  // opposite rudder without sign flip, idle through dive/pullout, firm
+  // pullout to level, full throttle after level, complete 3000 ft.
+  for (const [name, spinSign] of [
+    ["spin_recovery_left", -1], ["spin_recovery_right", 1],
+  ] as const) {
+    const lesson = school.lessons.get(name)!;
+    lesson.windScenario = CALM_WIND_SCENARIO;
+    const twin = new InstructorTwin(lesson);
+    const rudderLimit = SURFACE_LIMITS[2][1];
+    let tick = 0;
+    let lastPhase = "";
+    const transitions: string[] = [];
+    let minSpinAsi = Infinity;
+    let maxSpinBank = 0;
+    let maxSpinRateR = 0;
+    let maxEntryElevator = 0;
+    let maxEntryAileron = 0;
+    let antiSignOk = true;
+    let antiMagnitudeOk = true;
+    let antiYokeOk = true;
+    let antiActualFlip = false;
+    let antiTicks = 0;
+    let idleThroughRecovery = true;
+    let climbThrottleAfterLevel = false;
+    let climbMaxThrottle = 0;
+    let pushEndPitch = 0;
+    while (tick < 40000 && twin.flying) {
+      twin.observe();
+      const raw = twin.rawTargets!;
+      const phaseBefore = twin.cursor.current.name;
+      twin.step(school);
+      const readings = twin.cursor.readings(twin.aircraft.body);
+      const phase = phaseBefore;
+      if (phase !== lastPhase) {
+        transitions.push(phase);
+        if (lastPhase === "push") pushEndPitch = readings.pitch;
+        lastPhase = phase;
+      }
+      const asiMph = readings.airspeed * 2.23694;
+      if (phase === "stall entry" || phase === "wait"
+          || phase === "drop wing" || phase === "spin") {
+        minSpinAsi = Math.min(minSpinAsi, asiMph);
+      }
+      if (phase === "wait" || phase === "drop wing" || phase === "spin") {
+        maxEntryElevator = Math.max(maxEntryElevator, Math.abs(raw[1]!));
+        maxEntryAileron = Math.max(maxEntryAileron, Math.abs(raw[0]!));
+      }
+      if (phase === "spin") {
+        maxSpinBank = Math.max(maxSpinBank, Math.abs(readings.bank));
+        maxSpinRateR = Math.max(maxSpinRateR, Math.abs(readings.rateR));
+      }
+      if (phase === "opposite rudder") {
+        const expected = -spinSign * rudderLimit;
+        if (Math.sign(raw[2]!) !== Math.sign(expected)) antiSignOk = false;
+        if (Math.abs(raw[2]!) < 0.95 * rudderLimit) antiMagnitudeOk = false;
+        if (Math.abs(raw[0]!) > 1e-9 || Math.abs(raw[1]!) > 1e-9) {
+          antiYokeOk = false;
+        }
+        antiTicks += 1;
+        const actual = twin.aircraft.rudder;
+        if (antiTicks > 2
+            && (spinSign < 0 ? actual < -1e-6 : actual > 1e-6)) {
+          antiActualFlip = true;
+        }
+      }
+      if (phase === "opposite rudder" || phase === "dive"
+          || phase === "push") {
+        if (twin.aircraft.throttle > 0.02) idleThroughRecovery = false;
+      }
+      if (phase === "climb") {
+        climbMaxThrottle = Math.max(climbMaxThrottle,
+          twin.aircraft.throttle);
+        if (twin.aircraft.throttle > 0.5
+            && Math.abs(readings.pitch) <= 0.15
+            && Math.abs(readings.bank) <= 0.4) {
+          climbThrottleAfterLevel = true;
+        }
+      }
+      tick += 1;
+    }
+    const finalReadings = twin.cursor.readings(twin.aircraft.body);
+    check(`spin recovery ${name}: deep entry and spin established`,
+      minSpinAsi >= 40 && minSpinAsi <= 45
+      && maxSpinBank > 0.8 && maxSpinRateR > 0.5
+      && maxEntryElevator >= 0.2 && maxEntryAileron >= 0.1);
+    check(`spin recovery ${name}: full opposite rudder held, no sign flip, neutral yoke`,
+      antiSignOk && antiMagnitudeOk && antiYokeOk && !antiActualFlip);
+    check(`spin recovery ${name}: idle until level, throttle after level, 3000 ft`,
+      idleThroughRecovery && Math.abs(pushEndPitch) <= 0.08
+      && climbMaxThrottle > 0.95 && climbThrottleAfterLevel
+      && !twin.flying && transitions.includes("opposite rudder")
+      && transitions.includes("dive") && transitions.includes("push")
+      && transitions.includes("climb") && transitions.includes("level off")
+      && Math.abs(finalReadings.altitudeM - SYLLABUS.stallAltM) <= 25.0
+      && Math.abs(finalReadings.bank) <= 0.1);
+  }
+
+  // Engine shutdown/restart on runway + guards.
+  {
+    const groundM = school.world.terrainHeight(0, 0);
+    const makeSighting = (body: RigidBody) => ({
+      dt: 0.01, tick: 0, body, groundM,
+    }) as unknown as PilotSighting;
+    const input = new PlayerInput();
+    const pilot = new PlayerPilot(input);
+    const body = new RigidBody(new Vec3(0, 0, SYLLABUS.runwayM), new Vec3(0, 0, 0));
+    const sighting = makeSighting(body);
+    pilot.step(sighting, Float64Array.of(0, 0, 0, 0));
+    input.setKey("KeyA", true);
+    pilot.step(sighting, Float64Array.of(0, 0, 0, 0));
+    input.setKey("KeyA", false);
+    const shutDown = body.engineOn === false;
+    input.setKey("KeyQ", true);
+    pilot.step(sighting, Float64Array.of(0, 0, 0, 0));
+    input.setKey("KeyQ", false);
+    const restarted = body.engineOn === true;
+    const moving = new RigidBody(new Vec3(0, 0, SYLLABUS.runwayM), new Vec3(4, 0, 0));
+    input.setKey("KeyA", true);
+    pilot.step(makeSighting(moving), Float64Array.of(0, 0, 0, 0));
+    input.setKey("KeyA", false);
+    const airborne = new RigidBody(new Vec3(0, 0, SYLLABUS.runwayM + 50), new Vec3(0, 0, 0));
+    input.setKey("KeyA", true);
+    pilot.step(makeSighting(airborne), Float64Array.of(0, 0, 0, 0));
+    input.setKey("KeyA", false);
+    const offRunway = new RigidBody(new Vec3(0, 50, SYLLABUS.runwayM), new Vec3(0, 0, 0));
+    input.setKey("KeyA", true);
+    pilot.step(makeSighting(offRunway), Float64Array.of(0, 0, 0, 0));
+    input.clear();
+    check("A at idle + stopped on runway shuts engine off; Q restarts it",
+      shutDown && restarted && moving.engineOn && airborne.engineOn
+      && offRunway.engineOn);
+  }
+
+  // Physics: gust-only no spin, full aileron spins, persists, anti-rudder stops.
+  const spinRun = (options: {
+    aileron: number; elevator: number; rudder: number;
+    gustSeed?: number | null; ticks: number;
+    switchAt?: number; switchControls?: readonly [number, number, number, number];
+  }): { maxBank: number; maxRateR: number; lateRateR: number; endRateR: number } => {
+    const speed = 24;
+    const alpha = 0.36;
+    const gust = options.gustSeed === undefined || options.gustSeed === null
+      ? null : new GustField(options.gustSeed);
+    const body = new RigidBody(
+      new Vec3(0, 0, 300),
+      new Vec3(speed * Math.cos(alpha), 0, -speed * Math.sin(alpha)),
+      0, 0, 0.1, null, gust);
+    const servos = new SurfacesState();
+    let maxBank = 0;
+    let maxRateR = 0;
+    let lateRateSum = 0;
+    let lateSamples = 0;
+    for (let tick = 0; tick < options.ticks; tick++) {
+      const switched = options.switchAt !== undefined && tick >= options.switchAt;
+      const controls = switched && options.switchControls !== undefined
+        ? options.switchControls
+        : [options.aileron, options.elevator, options.rudder, 0] as const;
+      servos.command(Float64Array.from(controls), 0.01);
+      body.step(servos, 0.01);
+      maxBank = Math.max(maxBank, Math.abs(body.bank));
+      maxRateR = Math.max(maxRateR, Math.abs(body.rateR));
+      if (tick >= Math.floor(options.ticks * 0.75)) {
+        lateRateSum += Math.abs(body.rateR);
+        lateSamples += 1;
+      }
+    }
+    return {
+      maxBank, maxRateR,
+      lateRateR: lateSamples === 0 ? 0 : lateRateSum / lateSamples,
+      endRateR: body.rateR,
+    };
+  };
+  const gustNeutral = spinRun({
+    aileron: 0, elevator: 0, rudder: 0, gustSeed: 7, ticks: 1200,
+  });
+  const aileronSpin = spinRun({
+    aileron: 0.35, elevator: 0.15, rudder: 0, gustSeed: null, ticks: 900,
+  });
+  const stopped = spinRun({
+    aileron: 0.35, elevator: 0.15, rudder: 0, gustSeed: null,
+    ticks: 1200, switchAt: 300, switchControls: [0, 0, 0.31, 0],
+  });
+  check("gust-only stalled neutral flight does not spin",
+    gustNeutral.maxBank < 0.2 && gustNeutral.maxRateR < 0.2);
+  check("full aileron at stall enters and maintains a spin",
+    aileronSpin.maxBank > 0.8 && aileronSpin.maxRateR > 0.5
+    && aileronSpin.lateRateR > 0.5
+    && Math.abs(aileronSpin.endRateR) > 0.5);
+  check("opposite rudder stops the developed spin",
+    Math.abs(stopped.endRateR) < 0.25);
+}
+
+section("eye-polar lens flares and curved side panes (T15/T16)");
+{
+  const sun = { x: 220, y: 140 };
+  const center = { x: 400, y: 300 };
+  const hStreak = screenStreak(sun, 180, 4, "horizontal");
+  const vStreak = screenStreak(sun, 90, 3, "vertical");
+  check("flare streaks stay screen-axis aligned at the projected sun",
+    hStreak.start.y === sun.y && hStreak.end.y === sun.y
+    && hStreak.start.x < sun.x && hStreak.end.x > sun.x
+    && vStreak.start.x === sun.x && vStreak.end.x === sun.x
+    && vStreak.start.y < sun.y && vStreak.end.y > sun.y);
+  const ghosts = screenGhosts(sun, center, 600);
+  const collinear = ghosts.every((ghost) =>
+    Math.abs((ghost.x - sun.x) * (center.y - sun.y)
+      - (ghost.y - sun.y) * (center.x - sun.x)) < 1e-6);
+  check("MichaelNerd ghost chain marches along the screen sun-centre line",
+    ghosts.length === 10 && collinear
+    && ghosts.some((ghost) => ghost.side === 1 && ghost.index === 5)
+    && ghosts.some((ghost) => ghost.side === -1 && ghost.index === 5)
+    && ghosts.every((ghost) => ghost.radius >= 4));
+  const ghostSide = ghosts.filter((ghost) => ghost.side === 1)
+    .sort((a, b) => a.index - b.index);
+  const ring600 = FLARE_ANGULAR.michaelbay.ringRadius * (600 / 0.375);
+  check("ghost sizes follow small-medium-big-medium-small, big = 36% of ring, hollow",
+    ghostSide.length === 5
+    && ghostSide[0]!.radius < ghostSide[1]!.radius
+    && ghostSide[1]!.radius < ghostSide[2]!.radius
+    && ghostSide[3]!.radius < ghostSide[2]!.radius
+    && ghostSide[4]!.radius < ghostSide[3]!.radius
+    && Math.abs(ghostSide[0]!.radius - ghostSide[4]!.radius) < 1e-9
+    && Math.abs(ghostSide[1]!.radius - ghostSide[3]!.radius) < 1e-9
+    && Math.abs(ghostSide[2]!.radius
+      - BIG_GHOST_RING_FRACTION * ring600) < 1e-9
+    && GHOST_SIZE_PATTERN.length === 5
+    && ghostSide[2]!.hollow && !ghostSide[0]!.hollow
+    && !ghostSide[1]!.hollow && !ghostSide[3]!.hollow
+    && !ghostSide[4]!.hollow);
+
+  const pana = lensFlareGeometry("panavision", sun.x, sun.y, 800, 600, 0.1);
+  const panaBright = lensFlareGeometry("panavision", sun.x, sun.y, 800, 600, 9.0);
+  const bay = lensFlareGeometry("michaelbay", sun.x, sun.y, 800, 600, 0.1);
+  const bayBright = lensFlareGeometry("michaelbay", sun.x, sun.y, 800, 600, 9.0);
+  check("flare geometry sizes are fixed, independent of brightness/exposure",
+    pana !== null && panaBright !== null && bay !== null && bayBright !== null
+    && pana.horizontal.start.y === sun.y
+    && pana.vertical.start.x === sun.x
+    && pana.horizontal.end.x - pana.horizontal.start.x
+      === panaBright.horizontal.end.x - panaBright.horizontal.start.x
+    && pana.haloRadius === panaBright.haloRadius
+    && bay.ringRadius === bayBright.ringRadius
+    && bay.coreRadius === bayBright.coreRadius
+    && bay.ghosts.every((ghost, index) =>
+      ghost.radius === bayBright.ghosts[index]!.radius)
+    && lensFlareGeometry("none", sun.x, sun.y, 800, 600, 0.8) === null);
+  const strengthLow = lensFlareStrength(0.9, 0.05, 0.8, 0.3, 10);
+  const strengthHigh = lensFlareStrength(0.9, 0.05, 0.8, 0.6, 10);
+  check("brightness/exposure scales flare intensity only",
+    strengthHigh === strengthLow * 2
+    && FLARE_ANGULAR.michaelbay.ringRadius
+      === flareAngularGeometry("michaelbay")!.ringRadius
+    && flareAngularGeometry("none") === null);
+
+  check("flare shows only when centre ray is unoccluded; strength scales with ray count",
+    flareVisibilityScale(false, 0) === 0
+    && flareVisibilityScale(false, 1) === 0
+    && flareVisibilityScale(false, 2) === 0
+    && flareVisibilityScale(false, 4) === 0
+    && Math.abs(flareVisibilityScale(true, 0) - 1.0) < 1e-12
+    && Math.abs(flareVisibilityScale(true, 1) - 1.375) < 1e-12
+    && Math.abs(flareVisibilityScale(true, 2) - 1.75) < 1e-12
+    && Math.abs(flareVisibilityScale(true, 3) - 2.125) < 1e-12
+    && Math.abs(flareVisibilityScale(true, 4) - 2.5) < 1e-12
+    && Math.abs(flareRayStrength(true, 0) - 0.2) < 1e-12
+    && Math.abs(flareRayStrength(true, 2) - 0.6) < 1e-12
+    && Math.abs(flareRayStrength(true, 4) - 1.0) < 1e-12
+    && flareRayStrength(false, 4) === 0);
+  const baseDim = 0.4;
+  check("dynamic HDR brightness: 0 rays +2 dB, 1 ray 0 dB, 5 rays max dim",
+    Math.abs(flareRayExposureGain(0, baseDim) - 10 ** (2 / 20)) < 1e-12
+    && flareRayExposureGain(1, baseDim) === 1.0
+    && Math.abs(flareRayExposureGain(5, baseDim) - baseDim) < 1e-12
+    && flareRayExposureGain(2, baseDim) < 1.0
+    && flareRayExposureGain(2, baseDim) > flareRayExposureGain(3, baseDim)
+    && flareRayExposureGain(3, baseDim) > flareRayExposureGain(4, baseDim)
+    && flareRayExposureGain(4, baseDim) > flareRayExposureGain(5, baseDim));
+  const exposureEma = new ExposureEma(2.0);
+  const firstExposure = exposureEma.update(0.4, 0.016);
+  const earlyExposure = exposureEma.update(1.0, 0.1);
+  const laterExposure = exposureEma.update(1.0, 0.1);
+  check("HDR exposure change uses a long EMA",
+    firstExposure === 0.4 && earlyExposure > 0.4
+    && earlyExposure < 0.5 && laterExposure > earlyExposure
+    && laterExposure < 1.0);
+  const sunUp = [0, 0, 1] as const;
+  const clearSample = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
+    () => false);
+  const partialSample = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
+    (_o, dir) => Math.abs(dir[0]) < 1e-6 && Math.abs(dir[1]) < 1e-6);
+  const blockedSample = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
+    () => true);
+  const centreOnlySample = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
+    (_o, dir) => dir[0] !== 0 || dir[1] !== 0);
+  const centrePlusOneEdge = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
+    (_o, dir) => !((dir[0] === 0 && dir[1] === 0)
+      || (dir[0] > 0.01 && dir[1] > 0.01)));
+  check("sun ray sampler casts centre + 4 edge rays and returns visibility",
+    clearSample.centerHit && clearSample.edgeHits === 4
+    && clearSample.scale === 2.5
+    && !partialSample.centerHit && partialSample.edgeHits === 4
+    && partialSample.scale === 0
+    && !blockedSample.centerHit && blockedSample.edgeHits === 0
+    && blockedSample.scale === 0
+    && centreOnlySample.centerHit && centreOnlySample.edgeHits === 0
+    && Math.abs(centreOnlySample.scale - 1.0) < 1e-12
+    && Math.abs(centrePlusOneEdge.scale - 1.375) < 1e-12);
+  const centreOnlyBlocked = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
+    (_o, dir) => dir[0] === 0 && dir[1] === 0);
+  const leftEdgesOnly = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
+    (_o, dir) => dir[0] === 0 && dir[1] === 0 || dir[0] > 0);
+  check("flare anchor is the sun centre when visible, else mean visible edge ray",
+    clearSample.center[0] === 0 && clearSample.center[1] === 0
+    && clearSample.center[2] === 1
+    && centreOnlyBlocked.centerHit === false
+    && Math.hypot(centreOnlyBlocked.center[0], centreOnlyBlocked.center[1],
+      centreOnlyBlocked.center[2]) > 0.999
+    && leftEdgesOnly.edgeHits === 2
+    && leftEdgesOnly.center[0] < -0.01 && leftEdgesOnly.center[1] > 0.005
+    && blockedSample.center[2] === 1);
+  const ema = new FlareVisibilityEma(0.2);
+  const first = ema.update({ centerHit: true, edgeHits: 4, scale: 0.5,
+    center: [1, 0, 0] }, 0.016);
+  const mid = ema.update({ centerHit: false, edgeHits: 4, scale: 2.5,
+    center: [0, 1, 0] }, 0.2);
+  const later = ema.update({ centerHit: false, edgeHits: 4, scale: 2.5,
+    center: [0, 1, 0] }, 0.2);
+  const alpha = 1 - Math.exp(-1);
+  check("flare visibility size, anchor and glare scale ease with EMA",
+    Math.abs(first.scale - 0.5) < 1e-12
+    && Math.abs(mid.scale - (0.5 + 2.0 * alpha)) < 1e-9
+    && later.scale > mid.scale && later.scale < 2.5
+    && mid.center[0] > 0 && mid.center[1] > 0
+    && later.center[1] > mid.center[1]
+    && Math.abs(Math.hypot(later.center[0], later.center[1],
+      later.center[2]) - 1) < 1e-9);
+  const bigFlare = lensFlareGeometry("michaelbay", sun.x, sun.y,
+    800, 600, 0.8, 2.5);
+  check("flare visibility scale grows geometry without touching intensity",
+    bigFlare !== null && bay !== null
+    && Math.abs(bigFlare.ringRadius - 2.5 * bay.ringRadius) < 1e-9
+    && Math.abs(bigFlare.coreRadius - 2.5 * bay.coreRadius) < 1e-9);
+
+  // 3D -> camera-space centre, then 2D flat whole-panel render target.
+  const panelFocal = 600;
+  const panelH = 480;
+  const panelCY = 210;
+  const panelW = 900;
+  const flatCentre = projectDirectionToPanel([1, 0, 0], {
+    projection: "flat", viewWidth: panelW, viewHeight: panelH,
+    centerY: panelCY, focal: panelFocal,
+    leftWidth: 0, centreWidth: panelW, rightWidth: 0,
+  });
+  const flatEdge = projectDirectionToPanel(frontRay(panelW, 80, panelW,
+    panelH, panelFocal, panelCY), {
+    projection: "flat", viewWidth: panelW, viewHeight: panelH,
+    centerY: panelCY, focal: panelFocal,
+    leftWidth: 0, centreWidth: panelW, rightWidth: 0,
+  });
+  check("panel projection maps 3D direction to flat whole-view X,Y",
+    flatCentre !== null && Math.abs(flatCentre[0] - panelW * 0.5) < 1e-9
+    && Math.abs(flatCentre[1] - panelCY) < 1e-9
+    && flatEdge !== null && Math.abs(flatEdge[0] - panelW) < 1e-9
+    && Math.abs(flatEdge[1] - 80) < 1e-9);
+  const curvedLayout = {
+    projection: "partly-curved" as const, viewWidth: 900, viewHeight: 480,
+    centerY: panelCY, focal: panelFocal,
+    leftWidth: 300, centreWidth: 300, rightWidth: 300,
+  };
+  const curvedSeamDir = frontRay(300, 120, 300, panelH, panelFocal, panelCY);
+  const curvedSeam = projectDirectionToPanel(curvedSeamDir, curvedLayout);
+  check("panel projection joins curved side seams at whole-panel X,Y",
+    curvedSeam !== null && Math.abs(curvedSeam[0] - 600) < 1e-7
+    && Math.abs(curvedSeam[1] - 120) < 1e-7);
+  const threeLayout = { ...curvedLayout, projection: "three-view" as const };
+  const threeSeam = projectDirectionToPanel(curvedSeamDir, threeLayout);
+  check("panel projection maps three-view side seam at whole-panel X",
+    threeSeam !== null && Math.abs(threeSeam[0] - 600) < 1e-7);
+  const mask = new Float32Array(25);
+  for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) {
+    mask[y * 5 + x] = x >= 3 ? 1 : 0;
+  }
+  const visibleCentre = flareVisibleCentreOffset(mask, 5);
+  const allVisible = new Float32Array(25).fill(1);
+  const noneVisible = new Float32Array(25);
+  check("flare centres on the centroid of the visible central glow area",
+    visibleCentre !== null && visibleCentre.x > 0.5
+    && Math.abs(visibleCentre.y) < 1e-9
+    && flareVisibleCentreOffset(allVisible, 5) !== null
+    && Math.abs(flareVisibleCentreOffset(allVisible, 5)!.x) < 1e-9
+    && Math.abs(flareVisibleCentreOffset(allVisible, 5)!.y) < 1e-9
+    && flareVisibleCentreOffset(noneVisible, 5) === null);
+  const smallCheck = lensFlareGeometry("michaelbay", 320, 180, 900, 480,
+    1.0, 1.0, 600, 240);
+  const panaSmall = lensFlareGeometry("panavision", 320, 180, 900, 480,
+    1.0, 1.0, 600, 240);
+  const smallLength = (s: { start: { x: number; y: number };
+    end: { x: number; y: number } }): number =>
+    Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y);
+  check("7 small radial streaks emanate from centre at 50% of outer ring, blue/gold/purple",
+    smallCheck !== null && panaSmall !== null
+    && smallCheck.smallStreaks.length === SMALL_STREAK_COUNT
+    && panaSmall.smallStreaks.length === SMALL_STREAK_COUNT
+    && smallCheck.smallStreaks.every((s) => Math.abs(smallLength(s)
+      - SMALL_STREAK_RING_FRACTION * smallCheck.ringRadius) < 1e-9)
+    && smallCheck.smallStreaks.every((s) =>
+      Math.abs(s.start.x - 320) < 1e-9 && Math.abs(s.start.y - 180) < 1e-9)
+    && SMALL_STREAK_COLOURS.length === 3
+    && smallCheck.smallStreaks[0]!.colour === SMALL_STREAK_COLOURS[0]
+    && smallCheck.smallStreaks[1]!.colour === SMALL_STREAK_COLOURS[1]
+    && smallCheck.smallStreaks[2]!.colour === SMALL_STREAK_COLOURS[2]
+    && smallCheck.smallStreaks[3]!.colour === SMALL_STREAK_COLOURS[0]
+    && smallCheck.smallStreaks.every((s, i) =>
+      Math.abs(smallLength(s) - smallLength(panaSmall.smallStreaks[i]!)) < 1e-9)
+    && smallCheck.smallStreaks.every((s) =>
+      Math.abs(s.glowRadius
+        - SMALL_STREAK_GLOW_MULTIPLIER * smallCheck.coreRadius) < 1e-9)
+    && panaSmall.smallStreaks.every((s) =>
+      Math.abs(s.glowRadius
+        - SMALL_STREAK_GLOW_MULTIPLIER * panaSmall.haloRadius) < 1e-9));
+  const rolledCheck = lensFlareGeometry("michaelbay", 320, 180, 900, 480,
+    1.0, 1.0, 600, 240, Math.PI / 2);
+  const baseFirst = smallCheck!.smallStreaks[0]!;
+  const rolledFirst = rolledCheck!.smallStreaks[0]!;
+  const angleOf = (s: { start: { x: number; y: number };
+    end: { x: number; y: number } }): number =>
+    Math.atan2(s.end.y - s.start.y, s.end.x - s.start.x);
+  check("small star streaks rotate with opposite aircraft roll",
+    Math.abs(Math.atan2(Math.sin(angleOf(rolledFirst) - angleOf(baseFirst)
+      - Math.PI / 2), Math.cos(angleOf(rolledFirst) - angleOf(baseFirst)
+      - Math.PI / 2))) < 1e-9);
+  const flat2D = lensFlareGeometry("michaelbay", 320, 180, 900, 480,
+    1.0, 1.0, 600, 240);
+  const pana2D = lensFlareGeometry("panavision", 320, 180, 900, 480,
+    1.0, 1.0, 600, 240);
+  check("2D flare geometry uses focal scale with circular ring and straight streaks",
+    flat2D !== null && pana2D !== null
+    && Math.abs(flat2D.ringRadius
+      - FLARE_ANGULAR.michaelbay.ringRadius * 600) < 1e-9
+    && flat2D.ringThickness > 0
+    && flat2D.horizontal.start.y === 180
+    && flat2D.horizontal.end.y === 180
+    && flat2D.vertical.start.x === 320 && flat2D.vertical.end.x === 320
+    && pana2D.horizontal.start.y === 180
+    && pana2D.horizontal.end.y === 180
+    && pana2D.vertical.start.x === 320 && pana2D.vertical.end.x === 320
+    && FLARE_ASPECT === 4 / 3
+    && Math.abs(FLARE_VERTICAL_SQUASH - 3 / 4) < 1e-12
+    && FLARE_SIZE_SCALE === 1.2
+    && Math.abs(FLARE_ANGULAR.michaelbay.ringRadius
+      - 0.105 * FLARE_SIZE_SCALE) < 1e-12
+    && Math.abs(FLARE_ANGULAR.michaelbay.horizontalHalf
+      - 0.367 * FLARE_SIZE_SCALE) < 1e-12
+    && Math.abs(FLARE_ANGULAR.michaelbay.coreRadius - 0.01875) < 1e-12
+    && Math.abs(FLARE_ANGULAR.panavision.haloRadius - 0.0375) < 1e-12);
+  const nerdTint = flareTintFor("panavision", [1, 1, 1]);
+  const bayTint = flareTintFor("michaelbay", [1, 1, 1]);
+  check("NERDVision flare shifts blue and MichaelNerd shifts purple",
+    FLARE_COLOURS.panavision[2] > FLARE_COLOURS.panavision[0]
+    && FLARE_COLOURS.panavision[2] > FLARE_COLOURS.panavision[1]
+    && FLARE_COLOURS.michaelbay[2] > FLARE_COLOURS.michaelbay[1]
+    && FLARE_COLOURS.michaelbay[0] > FLARE_COLOURS.michaelbay[1]
+    && nerdTint[2] > nerdTint[0] && bayTint[0] > bayTint[1]);
+
+  // One continuous eye-polar field across flat front and curved side panes.
+  const width = 300;
+  const height = 240;
+  const focal = 450;
+  const frontWidth = width;
+  const y = 96;
+  const frontEdgeRight = frontRay(frontWidth, y, frontWidth, height, focal);
+  const frontEdgeLeft = frontRay(0, y, frontWidth, height, focal);
+  const sideSeamRight = paneRay("right", 0, y, width, height, focal, frontWidth);
+  const sideSeamLeft = paneRay("left", width, y, width, height, focal, frontWidth);
+  const dirError = (a: readonly number[], b: readonly number[]): number =>
+    Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
+  check("curved side panes meet the flat front seam ray exactly",
+    dirError(frontEdgeRight, sideSeamRight) < 1e-12
+    && dirError(frontEdgeLeft, sideSeamLeft) < 1e-12);
+  const eyeLineY = 60;
+  const shiftedFront = paneRay("front", width * 0.5, eyeLineY,
+    width, height, focal, width, eyeLineY);
+  const shiftedSeamFront = frontRay(frontWidth, y, frontWidth, height, focal,
+    eyeLineY);
+  const shiftedSeamSide = paneRay("right", 0, y, width, height, focal,
+    frontWidth, eyeLineY);
+  check("pilot eye line shifts to the central viewport centre",
+    Math.abs(shiftedFront[1]) < 1e-12 && Math.abs(shiftedFront[2]) < 1e-12
+    && dirError(shiftedSeamFront, shiftedSeamSide) < 1e-12);
+  const params = curvedSideParams(width, focal, frontWidth);
+  const outer = paneRay("right", width, y, width, height, focal, frontWidth);
+  check("curved side mapping is continuous with no seam/zoom jump",
+    Math.abs(params.edgeAzimuth - Math.atan((frontWidth / 2) / focal)) < 1e-12
+    && Math.abs(params.spanAzimuth
+      - 2 * Math.atan((width / 2) / focal)) < 1e-12
+    && outer[0]! > 0 && Math.abs(Math.hypot(...outer) - 1) < 1e-12);
+  const eye = {
+    forward: [1, 0, 0] as const,
+    right: [0, 1, 0] as const,
+    up: [0, 0, 1] as const,
+  };
+  const sunWorld = eyeToWorld(eye, [0.98, 0.12, 0.15]);
+  const seamPixel = projectWorldToPane("right", eye,
+    eyeToWorld(eye, sideSeamRight), [0, 0, 0], width, height, focal, frontWidth);
+  check("front projection matches the previous pinhole law",
+    (() => {
+      const p = projectEyeDirectionToPane("front",
+        frontRay(210, 80, width, height, focal), width, height, focal, frontWidth);
+      return p !== null && Math.abs(p[0] - 210) < 1e-9
+        && Math.abs(p[1] - 80) < 1e-9;
+    })()
+    && seamPixel !== null && Math.abs(seamPixel[0]) < 1e-7
+    && Math.abs(seamPixel[1] - y) < 1e-7
+    && worldToEye(eye, sunWorld)[0]! > 0.9);
+  const flareFront = eyePolarFlare(frontEdgeRight,
+    worldToEye(eye, sunWorld), "michaelbay", 1.0, [1, 0.8, 0.6]);
+  const flareSide = eyePolarFlare(sideSeamRight,
+    worldToEye(eye, sunWorld), "michaelbay", 1.0, [1, 0.8, 0.6]);
+  const flareRepeat = eyePolarFlare(frontEdgeRight,
+    worldToEye(eye, sunWorld), "michaelbay", 1.0, [1, 0.8, 0.6]);
+  check("eye-polar flare is continuous across panes and never viewport-rotated",
+    Math.hypot(flareFront[0] - flareSide[0],
+      flareFront[1] - flareSide[1], flareFront[2] - flareSide[2]) < 1e-12
+    && Math.hypot(flareFront[0] - flareRepeat[0],
+      flareFront[1] - flareRepeat[1], flareFront[2] - flareRepeat[2]) < 1e-12);
+
+  const mainSource = readFileSync(
+    new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
+  const cockpitSource = readFileSync(
+    new URL("../../src/app/cockpit.ts", import.meta.url).pathname, "utf8");
+  const gpuSource = readFileSync(
+    new URL("../../imperfect-graphics/src/renderer/gpu-world-renderer.ts",
+      import.meta.url).pathname, "utf8");
+  check("Projection FOV ranges/defaults match Flat 67-120/90 and 3-view 90-180/120",
+    PROJECTION_FOV.flat.min === 67 && PROJECTION_FOV.flat.max === 120
+    && PROJECTION_FOV.flat.default === 90
+    && PROJECTION_FOV["three-view"].min === 90
+    && PROJECTION_FOV["three-view"].max === 180
+    && PROJECTION_FOV["three-view"].default === 120
+    && PROJECTION_FOV["partly-curved"].min === 90
+    && PROJECTION_FOV["partly-curved"].max === 180
+    && PROJECTION_FOV["partly-curved"].default === 120
+    && clampProjectionFov("flat", 200) === 120
+    && clampProjectionFov("three-view", 10) === 90);
+  const flatFocal = focalForFov("flat", 90, 1600);
+  const flatFov = 2 * Math.atan((1600 / 2) / flatFocal) * 180 / Math.PI;
+  const pane = 1600 / 3;
+  const threeFocal = focalForFov("three-view", 120, 1600, pane);
+  const threeFov = 6 * Math.atan((pane / 2) / threeFocal) * 180 / Math.PI;
+  const curvedFocal = focalForFov("partly-curved",
+    120, 1600, pane);
+  check("FOV focal maps to the requested whole-view horizontal FOV",
+    Math.abs(flatFov - 90) < 1e-9
+    && Math.abs(threeFov - 120) < 1e-9
+    && Math.abs(6 * Math.atan((pane / 2) / curvedFocal) * 180 / Math.PI
+      - 120) < 1e-9);
+  const html = readFileSync(
+    new URL("../../index.html", import.meta.url).pathname, "utf8");
+  check("Projection dropdown offers Flat, Three-View and Partly Curved",
+    html.includes('id="projection"')
+    && html.includes('id="fullscreenProjection"')
+    && html.includes('<option value="flat">Flat</option>')
+    && html.includes('<option value="three-view">Three-View</option>')
+    && html.includes('<option value="partly-curved" selected>Partly Curved</option>')
+    && html.includes('id="fov"')
+    && html.includes('id="fovOut"')
+    && html.includes('type="range" id="fov" min="90" max="180" step="1" value="120"')
+    && mainSource.includes("RENDER_STATE.projection")
+    && mainSource.includes('RENDER_STATE.projection !== "flat"')
+    && mainSource.includes("syncFovSlider")
+    && mainSource.includes("focalForFov")
+    && cockpitSource.includes("yawedCameraOf")
+    && cockpitSource.includes("projection === \"three-view\"")
+    && mainSource.includes("stripH")
+    && mainSource.includes("centerY")
+    && mainSource.includes("HEADING_INDICATION_BOTTOM")
+    && cockpitSource.includes("cy = cam.cy")
+    && gpuSource.includes("frame.viewCenter"));
+  check("initial boot skips pre-training and Train button opens it on demand",
+    html.includes('id="train"')
+    && html.includes('id="fullscreenTrain"')
+    && html.includes('<div id="boot" class="hidden">')
+    && mainSource.includes("openTrainingScreen")
+    && mainSource.includes("els.train?.addEventListener")
+    && mainSource.includes("els.boot.classList.remove(\"hidden\")")
+    && mainSource.includes("// Straight to the in-flight screen: pre-training is on demand via Train."));
+  check("GPU per-pixel flare stays disabled; 2D whole-panel flare active",
+    mainSource.includes("GPU_FLARE_MODE = 0")
+    && !mainSource.includes("setEyeFlare(")
+    && !gpuSource.includes("fn polarFlare")
+    && !gpuSource.includes("fn eyePolarFlare")
+    && !gpuSource.includes("hdr += eyePolarFlare")
+    && cockpitSource.includes("drawPanelLensFlare")
+    && cockpitSource.includes("projectDirectionToPanel")
+    && cockpitSource.includes("lensFlareGeometry(")
+    && cockpitSource.includes("FLARE_VERTICAL_SQUASH")
+    && cockpitSource.includes("ctx.scale(1.0, FLARE_VERTICAL_SQUASH)")
+    && cockpitSource.includes("flareTintFor(RENDER_STATE.flare")
+    && cockpitSource.includes("drawFlareHollowDisc")
+    && cockpitSource.includes("geometry.smallStreaks")
+    && cockpitSource.includes("glowWidth")
+    && cockpitSource.includes('ctx.globalCompositeOperation = "lighter"')
+    && cockpitSource.includes("ctx.filter = `blur(")
+    && cockpitSource.includes("H * 0.5, view.bank / 3.0")
+    && !cockpitSource.includes("-view.bank")
+    && cockpitSource.includes("drawStenciledFlareDisc")
+    && cockpitSource.includes("terrainStencilOf")
+    && !cockpitSource.includes("flareVisibleCentreOffset")
+    && cockpitSource.includes("flareCentre")
+    && cockpitSource.includes("streakCenter")
+    && cockpitSource.includes("if (!visibility.centerHit)")
+    && cockpitSource.includes("flareRayStrength")
+    && cockpitSource.includes("dynamicExposureFactor")
+    && cockpitSource.includes("unoccludedRayCount")
+    && cockpitSource.includes("ExposureEma(2.0)")
+    && cockpitSource.includes("worldToEye(eye, sunDir)")
+    && cockpitSource.includes("ground.intersectRay(cam.px")
+    && cockpitSource.includes("Feather/bleed the stencil edges")
+    && cockpitSource.includes("ghost.x, ghost.y")
+    && cockpitSource.includes("FLARE_VERTICAL_SQUASH")
+    && mainSource.includes("drawPanelLensFlare(els.flareCanvas")
+    && html.includes('id="flareCanvas"')
+    && cockpitSource.includes("sideCameraOf")
+    && cockpitSource.includes("yawedCameraOf")
+    && !cockpitSource.includes("setFlareAlign"));
+}
+
+section("solid buildings and 3D control tower (T12)");
+{
+  const boxes = CONTROL_TOWER_BOXES;
+  const base = boxes.find((box) => box.id === "base");
+  const shaft = boxes.find((box) => box.id === "shaft");
+  const cab = boxes.find((box) => box.id === "cab");
+  check("control tower is a three-box assembly with two-storey base and wider cab",
+    boxes.length === 3 && base !== undefined && shaft !== undefined
+    && cab !== undefined
+    && base.storeys === 2 && base.height === 8
+    && base.width === 16 && base.depth === 12
+    && shaft.height === 22 && shaft.width === 6 && shaft.depth === 6
+    && cab.width === 12 && cab.depth === 12 && cab.height === 4
+    && cab.width > shaft.width && cab.depth > shaft.depth
+    && shaft.baseZ === base.baseZ + base.height
+    && cab.baseZ === shaft.baseZ + shaft.height);
+  const cam = {
+    px: 100, py: 0, pz: 10, fx: 1, fy: 0, fz: 0,
+    ux: 0, uy: 0, uz: 1, rx: 0, ry: -1, rz: 0,
+    f: 300, cx: 400, cy: 300, W: 800, H: 600,
+  };
+  const faces = buildControlTowerFaces(cam);
+  const countPart = (id: string): number =>
+    faces.filter((face) => face.part === id).length;
+  check("tower faces have expected counts, glass band and far-to-near sorting",
+    faces.length === 18
+    && countPart("base") === 5
+    && countPart("shaft") === 4
+    && countPart("cab") === 9
+    && faces.filter((face) => face.part === "cab" && face.kind === "glass")
+      .length === 4
+    && faces.every((face, index) =>
+      index === 0 || faces[index - 1]!.depth >= face.depth)
+    && faces.every((face) => face.pts.length >= 3));
+  const html = readFileSync(new URL("../../index.html", import.meta.url).pathname, "utf8");
+  const css = readFileSync(new URL("../../web/style.css", import.meta.url).pathname, "utf8");
+  const cockpit = readFileSync(new URL("../../src/app/cockpit.ts", import.meta.url).pathname, "utf8");
+  const main = readFileSync(new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
+  check("solid objects draw on normal-blend object layers in all panes",
+    ["objectsCanvas", "objectsCanvasL", "objectsCanvasR"]
+      .every((id) => html.includes(`id="${id}"`))
+    && /#objectsCanvas, #objectsCanvasL, #objectsCanvasR \{[^}]*mix-blend-mode: normal;/s.test(css)
+    && cockpit.includes('ctx.globalCompositeOperation = "source-over"')
+    && cockpit.includes("drawSolidObjects(solidTarget, cam, !gpuWorld)")
+    && cockpit.includes("drawCloudLayer(gpuWorld ? (lightCtx ?? ctx) : ctx, cam)")
+    && cockpit.includes("drawSolidObjects(objectCtx ?? ink, cam, false)")
+    && cockpit.includes("drawCloudLayer(ink, cam)")
+    && ["objectsCanvas", "objectsCanvasL", "objectsCanvasR"]
+      .every((name) => main.includes(`els.${name}`)));
 }
 
 finish("nexus-medium.test");

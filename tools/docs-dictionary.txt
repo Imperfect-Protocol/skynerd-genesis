@@ -28,6 +28,8 @@ cpu
 csv
 deltifying
 dialog
+download
+downloaded
 encoder
 encoders
 feet
@@ -38,11 +40,13 @@ hebbian
 in-app
 in-repo
 info
+json
 manoeuvre
 manoeuvres
 metadata
 metres
 multi-brain
+multi-run
 normalised
 numeric
 offline

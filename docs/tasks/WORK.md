@@ -337,3 +337,260 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/deep-dive-documentation-and-links.md](deep-dive-documentation-and-links.md)
 - **Summary:** Created the docs/documentation deep-dive set (README, chapters 01–11, glossary, CONTRIBUTING, REVIEW_CHECKLIST, 07 component pages for all 9 tensors plus fuzzy/plan/spec providers, and 08 per-tensor ML pages) with metadata blocks, T10 taxonomy, audited dimensions, training status, code references and limits. Added `src/app/documentation.ts` node-to-GitHub mapping for every architecture node, `Read documentation →` link in the boot info panel, header `Documentation` link in `index.html`, and CSS. Added `tools/docs-check.mjs` (lint/links/spell) with `tools/docs-dictionary.txt` and npm docs scripts; added T11 mapping/link tests. Node/web builds clean; docs-check all green; suite passes 402 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` failure.
+
+## solid-buildings-and-3d-tower
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/solid-buildings-and-3d-tower.md](solid-buildings-and-3d-tower.md)
+- **Summary:** Added normal-blend solid object canvases for centre/side panes (`objectsCanvas`, `objectsCanvasL/R`) layered between world and additive light/HUD, with `drawSolidObjects` source-over and clouds kept additive. Rebuilt the control tower as a 3D three-box assembly (two-storey base 16×12×8 m, 6×6×22 m shaft, wider 12×12×4 m glass cab with roof slab), shaded by orientation and sorted far-to-near via exported `CONTROL_TOWER_BOXES`/`buildControlTowerFaces`/`sortTowerFaces`. Node/web builds clean; full suite 549 checks green (including previously failing brain-control-chart test).
+
+## instructor-procedures-idle-rpm-stall-spin
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/instructor-procedures-idle-rpm-stall-spin.md](instructor-procedures-idle-rpm-stall-spin.md)
+- **Summary:** Added shared RPM law (`IDLE_RPM=700`, full 2700, 0 only engine off, 1/14 bar at idle), `Aircraft`/`RigidBody.engineOn` with thrust/RPM cut, runway stopped idle `A` shutdown and `Q`/restart; player/cockpit/DroneView agree. Made instructor gust-aware with pure `gust-compensation.ts` (global + local wing roll/alpha compensation, consistent lateral/vertical signs) + VSI integral and shared `runwaySteeringRudder()`; removed the `stepMachine()` attitude teleport/yaw-rate zeroing in favour of bounded nosewheel/ground steering in `gear.ts`/`rigid-body.ts`. Validated calm/crosswind takeoff centered and rotating 62 mph, steep climbing turns 60° bank/full opposite rudder/positive VSI (calm + gusty), stall sequence 40-45 mph neutral nose drop → neutral dive to 80 mph → gentle pull to 0° → full throttle → level off. Tuned stall/spin physics and added T13 tests; regenerated physics reference and instructor phase ticks. Node/web builds clean; full suite green.
+
+## second-seat-player-overlay-recording
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/second-seat-player-overlay-recording.md](second-seat-player-overlay-recording.md)
+- **Summary:** Replaced Second Seat `Passenger` with `Player` across seating, UI, types and docs. Added bounded Player overlay corrections on top of PIC Instructor/AI/Student controls (trim/flaps/brakes included), with no double application when PIC is Player and no weight learning. Replaced the single-session recorder with pure multi-run `CorrectionRecorder` (keeps every restart/lesson/scenario/PIC/Second-Seat run, never clears, bounded per-run capacity/dropped count) capturing per-tick metadata, base/correction/final controls, surfaces, aircraft state, surface AoA/stall and gust context. Toolbar/fullscreen expose one JSON-only `download corrections` button exporting `corrections/2` with all runs, all Student 1..4 whole-model snapshots, pristine AI metadata/reference hash and pretraining metadata; download uses Blob/anchor with URL revocation and never clears. Node/web builds clean; docs-check green; full suite green.
+
+
+## screen-space-lens-flares
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/screen-space-lens-flares.md](screen-space-lens-flares.md)
+- **Summary:** Added pure screen-space 2D flare geometry (`src/app/lens-flare.ts`) with screen-axis streaks and screen sun-centre ghost chain independent of camera roll/attitude. `drawLensFlare` now renders on the additive light layer for both CPU and GPU paths and on each side pane's own yawed projection; removed `setFlareAlign` reliance and set `GPU_FLARE_MODE = 0` in `main.ts` so the GPU world-polar rotating flare is permanently disabled. Preserved flare families/tints/strength/exposure additively under instruments; added T15 geometry and wiring tests. Node/web builds clean; docs-check green; full suite green.
+
+
+## physics-first-gear-stall-spin-repair
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/physics-first-gear-stall-spin-repair.md](physics-first-gear-stall-spin-repair.md)
+- **Summary:** Removed `stepMachine()` runway-pin attitude/position/velocity/rate rewrites and `holdGroundDeck`; implemented per-wheel height-map gear contact with local ground normal, spring/damper loads, tyre friction and physical nose-wheel steering (zero speed = no yaw). Removed all named ad-hoc aero hacks and replaced them with coherent physical parameters: high-lift wing CL envelope/curvature preserving low-alpha slope, dynamic aileron-to-wing stall coupling, separated-flow damping reduction, fin/rudder geometry, and fixed local-air wind double-counting. Tuned instructor takeoff rotation/cross-track/gust/level-hold laws and validated calm/crosswind/gusty takeoff, steep turns, stall sequence and gust/aileron/spin persistence/recovery. Added gear spring/height-map/stationary-rudder/rolling-steering and source-audit tests; regenerated frozen physics reference and instructor ticks. Node/web builds clean; docs-check green; full suite 562 checks green.
+
+
+## eye-polar-flares-and-curved-side-panes
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/eye-polar-flares-and-curved-side-panes.md](eye-polar-flares-and-curved-side-panes.md)
+- **Summary:** Replaced per-pane screen-space flares with a shared eye-polar angular field (fixed angular geometry; brightness/exposure scale only intensity), rendered per pixel in the GPU tone pass and matching CPU helper; kept old GPU world-polar flare disabled at mode 0. Added curved eye-centred cylindrical projection for left/right panes only (horizontal angle maps to x, vertical stays flat perspective; front remains flat pinhole), with seam-exact rays, curved overlays/objects, and matching WGSL pane ray/projection functions. Updated T15/T16 tests and bookkeeping; node/web builds, docs-check and full 567-check suite green.
+
+
+## projection-mode-dropdown
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/projection-mode-dropdown.md](projection-mode-dropdown.md)
+- **Summary:** Added the Projection dropdown with Flat (one full-width flat viewport), Three-View (three flat pinhole panes), and Partly Curved (flat centre + curved eye-centred side panes, default). Passed shared eye axes through the GPU uniform so the eye-polar flare stays continuous even across yawed three-view panes, and fixed high-bank side-pane terrain overdraw by routing behind-eye vertices through standard near-plane clipping. Added dropdown/mode tests; fixed early projection initialization so module evaluation reaches splash dismissal and boot; node/web builds, docs-check and full suite green.
+
+
+## flare-visibility-and-projection-polish
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/flare-visibility-and-projection-polish.md](flare-visibility-and-projection-polish.md)
+- **Summary:** Added the Projection dropdown to the full-screen controls (synced with the toolbar). Added deterministic 5-ray eye-to-sun terrain visibility sampling (centre + 4 edge rays): no hits hides flare, one edge ray keeps current size, centre hit expands to 2.5x, edge-only hits interpolate; applied size scaling to CPU/GPU eye-polar flare and scaled the sun's inner glare with a 65% base size. Raised sunrise/sunset/dawn/dusk sun elevation slightly. Node/web builds, docs-check and full suite green.
+
+
+## projection-fov-slider
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/projection-fov-slider.md](projection-fov-slider.md)
+- **Summary:** Added a FOV range slider after the Projection dropdown: Flat 67–120° default 90°, Three-View and Partly Curved 90–180° default 120°. Each mode remembers its value, updates min/max/readout on switch, and focalForFov maps the requested whole-view horizontal FOV to the shared cockpit focal. Added pure range/focal tests; full suite 573 checks green; builds and docs-check green.
+
+
+## flare-ema-visibility
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/flare-ema-visibility.md](flare-ema-visibility.md)
+- **Summary:** Smoothed 5-ray sun visibility with an EMA (size, anchor and glare), anchored the flare at the sun centre when unoccluded or the normalised average of visible edge rays otherwise, and shared the smoothed anchor/scale through the GPU flareCenter uniform, sky glow and CPU glare. Added pure anchor/EMA tests; builds, docs-check and full suite green.
+
+
+## pilot-eye-viewport-centre
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/pilot-eye-viewport-centre.md](pilot-eye-viewport-centre.md)
+- **Summary:** Moved the pilot eye line / projection centre from the full cockpit canvas centre to the centre of the visible central viewport above the controls strip. Added centerY through CPU cameras, HUD/tapes, curved pane rays and side viewports, and an off-centre pinhole + viewCenter uniform on GPU so all panes and seams stay aligned. Added ray tests; builds, docs-check and full suite green.
+
+
+## pilot-eye-hud-midpoint
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/pilot-eye-hud-midpoint.md](pilot-eye-hud-midpoint.md)
+- **Summary:** Lowered the pilot eye line to the midpoint between the controls panel's upper edge and the HUD heading indication's bottom edge (`HEADING_INDICATION_BOTTOM = 30`). Added constant/test; builds, docs-check and full suite green.
+
+
+## terrain-object-collision-physics
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/terrain-object-collision-physics.md](terrain-object-collision-physics.md)
+- **Summary:** Added physics-first terrain/object collision (shared LandUse height/water map, Flora trees/boulders/houses, tower boxes) with hull/gear/obstacle spring-damper-friction contacts, physics damage model, water buoyancy/drag and `sunk` outcome. Removed scripted off-runway crash, enabled gentle grass landings, and added blue SUNK vs red CRASHED UI. Added deterministic T17 tests; full suite 591 checks green.
+
+
+## spin-recovery-instructor-update
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/spin-recovery-instructor-update.md](spin-recovery-instructor-update.md)
+- **Summary:** Updated instructor spin recovery: antiSpin holds full opposite rudder constant by spin sign until rotation stops (neutral yoke, no rateR sign flip), spin entry holds a deeper 40–45 mph stall with stronger nose-up/pro-spin controls, recovery stays idle through dive and firm pullout to level before full throttle and 3000 ft level-off. Regenerated `weights/instructor-phase-ticks.json` (spin left 17,903 / right 19,856 / comprehensive 84,260 ticks, 0 capped) and added T18 tests; full suite 597 checks green.
+
+
+## in-flight-readiness-overlay
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/in-flight-readiness-overlay.md](in-flight-readiness-overlay.md)
+- **Summary:** Added the dimmed Syndinerd-style in-flight readiness overlay (spinner ring, title/subtitle, determinate/indeterminate progress, status/aria-live, z-index 140 between boot 100 and splash 150). Wired pure `flightReadiness()` into boot/skip/no-AI entry, GPU/side readiness flags, first-frame settle, CPU/side fallback and safety timeout; fades out with aria-hidden/hidden and pointer-events none. Added T19 helper/DOM/style tests; full suite 608 checks green.
+
+
+## lens-flare-2d-panel
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/lens-flare-2d-panel.md](lens-flare-2d-panel.md)
+- **Summary:** Moved lens flares to a whole-panel flat 2D `#flareCanvas`: 3D projection math gives the flare centre X,Y via `projectDirectionToPanel`, then 2D Canvas draws ring/streaks/ghosts with perfect circles/straight lines squashed only the MichaelNerd ring to 4:3 (`FLARE_ASPECT`), sized ghosts small-medium-big-medium-small with the big 36% of ring and hollow radial gradient (same 4:3 aspect), grew ring/streak geometry to 120% with the hot centre unscaled, anchored flare at the actual sun centre, added terrain-stencil occlusion for only the hot centre, and adds 7 small radial star streaks (from centre, 50% of outer ring, blue/gold/purple, rolling with aircraft bank direction at 1/3 speed, glow 2x central glow size, additive soft low-alpha blend with blurred edges) to both flare families, shows the flare only when the centre ray is unoccluded, scales strength and dynamic HDR exposure by the number of unoccluded rays (0 rays +2 dB, 1 ray 0 dB, 5 rays max dim) with a long 2.0 s exposure EMA, always centres it on the actual sun, and uses visibility EMA tau 0.12 s. Shifted NERDVision blue and MichaelNerd purple, removed GPU per-pixel eye-polar flare, updated tests, and sped EMA tau to 0.25 s.
+
+
+## sun-mood-brightness-attenuation
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/sun-mood-brightness-attenuation.md](sun-mood-brightness-attenuation.md)
+- **Summary:** Applied per-sun brightness attenuation in SKY_MOODS: noon +3 dB, sunrise -6 dB, sunset -6 dB, dawn/dusk unchanged (+0 dB); added pipeline test.
+
+
+## star-streak-fade-and-sun-dim
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/star-streak-fade-and-sun-dim.md](star-streak-fade-and-sun-dim.md)
+- **Summary:** Reduced small star streak additive alpha further and dimmed sunrise/sunset sun brightness an extra 2 dB (now -8 dB). Updated pipeline test and docs.
+
+
+## skip-pretrain-and-train-button
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/skip-pretrain-and-train-button.md](skip-pretrain-and-train-button.md)
+- **Summary:** Skipped the initial pre-training screen so normal boot goes straight to the in-flight world; added Train buttons in the toolbar and fullscreen controls that open bootTraining on demand and replace the school with trained students on DONE. Added test/bookkeeping.
+
+
+## scenario-mood-defaults
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/scenario-mood-defaults.md](scenario-mood-defaults.md)
+- **Summary:** Added per-scenario time-of-day and flare defaults applied on every scenario switch/auto-advance; changed climb lesson to 1000→1500 ft and descend lesson to 1500→1000 ft with updated labels and regenerated instructor ticks; documented night attenuation as 0 dB.
+
+
+## restore-rendering-overlay
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/restore-rendering-overlay.md](restore-rendering-overlay.md)
+- **Summary:** Restored the visible Rendering the world… readiness overlay on initial boot (waits for splash to clear, minimum 450 ms visible, entry-pending gate) and on Train Done (shows immediately over Pre-Train while finishing/rebuilding, then waits for the new flight frame). Updated flight-readiness tests and docs.
+
+
+## game-start-defaults
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/game-start-defaults.md](game-start-defaults.md)
+- **Summary:** Changed game-start defaults to PIC AI, Second Seat Instructor, and Lesson 1: Takeoff; FlightSchoolShow now derives its initial control mode from seating defaults and index.html selects AI/Instructor. Updated tests and docs.
+
+
+## noon-nerdvision-flare
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/noon-nerdvision-flare.md](noon-nerdvision-flare.md)
+- **Summary:** Changed the Noon default lens flare from None to NerdVision (`panavision`) and updated the scenario defaults test.
+
+
+## night-sun-gain-3db
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/night-sun-gain-3db.md](night-sun-gain-3db.md)
+- **Summary:** Set the Night sky mood's sun/mood brightness to `1.0 * dbGain(3)` (+3 dB) and updated the pipeline test.
+
+
+## free-flight-seating-defaults
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/free-flight-seating-defaults.md](free-flight-seating-defaults.md)
+- **Summary:** Added per-scenario seating defaults so Free Flight applies PIC Player / Second Seat None (other scenarios use AI / Instructor), applied on scenario switches and auto-advance; updated tests.
+
+
+## rendering-overlay-on-splash
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/rendering-overlay-on-splash.md](rendering-overlay-on-splash.md)
+- **Summary:** Splash fade now starts world entry immediately with the Rendering overlay on top of the fading splash (z-index 160), matching the Train Done transition; updated flight-readiness tests and docs.

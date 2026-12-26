@@ -34,12 +34,18 @@
  */
 import { mphOf, vsHundredsOf, altFtOf, rpmOf } from "./units.js";
 import {
-  drawCockpitView, drawControlsView, drawSideViewport,
-  droneViewOf, type DroneView, FOV_HALF,
+  HEADING_INDICATION_BOTTOM, drawCockpitView, drawControlsView,
+  drawPanelLensFlare, drawSideViewport, droneViewOf, type DroneView,
 } from "./cockpit.js";
+import {
+  PROJECTION_FOV, clampProjectionFov, focalForFov,
+} from "./windshield-projection.js";
 import { FlightSchoolShow } from "./school-show.js";
 import { drawControlCharts } from "./control-chart.js";
 import { PlayRecorder } from "./play-recorder.js";
+import {
+  buildCorrectionExport, correctionsJson, correctionFilename,
+} from "./correction-recorder.js";
 import { WavesShow } from "./waves-show.js";
 import {
   AstraMonitor, type AstraSnapshot, type AstraTensorView,
@@ -81,6 +87,7 @@ import {
 } from "./scenario-options.js";
 import { PANEL_HIDE_PX, dragPanelWidth } from "./panel-layout.js";
 import { syncLessonScenario } from "./scenario-sync.js";
+import { scenarioDefaultsFor } from "./scenario-defaults.js";
 import { preloadInstructorData } from "../learning/instructor-data.js";
 import type { UnifiedNetworkSnapshot } from "../brain/learning/unified-network.js";
 import { cloneUnifiedSnapshot } from "../brain/learning/unified-network.js";
@@ -102,9 +109,14 @@ function gpuCanvas(canvas: HTMLCanvasElement | null):
 }
 import {
   RENDER_STATE, setTimeOfDay,
-  type LensFlare,
+  type LensFlare, type ProjectionMode,
 } from "./render-state.js";
 import { groundRender } from "./ground-render.js";
+import {
+  FLIGHT_LOADING_MIN_VISIBLE_MS, FLIGHT_LOADING_PREPARING_TITLE,
+  FLIGHT_LOADING_RENDERING_TITLE, FLIGHT_LOADING_SUBTITLE,
+  FLIGHT_LOADING_TIMEOUT_MS, flightReadiness,
+} from "./readiness.js";
 
 interface GoldenLesson {
   lesson: string;
@@ -134,6 +146,13 @@ const els = {
   secondSeat: document.getElementById("secondSeat") as HTMLSelectElement,
   next: document.getElementById("next") as HTMLButtonElement,
   restart: document.getElementById("restart") as HTMLButtonElement,
+  train: document.getElementById("train") as HTMLButtonElement | null,
+  fullscreenTrain:
+    document.getElementById("fullscreenTrain") as HTMLButtonElement | null,
+  downloadCorrections:
+    document.getElementById("downloadCorrections") as HTMLButtonElement | null,
+  fullscreenDownloadCorrections:
+    document.getElementById("fullscreenDownloadCorrections") as HTMLButtonElement | null,
   zoomIn: document.getElementById("zoomIn") as HTMLButtonElement,
   zoomOut: document.getElementById("zoomOut") as HTMLButtonElement,
   zoomReset: document.getElementById("zoomReset") as HTMLButtonElement,
@@ -142,6 +161,11 @@ const els = {
     HTMLButtonElement | null,
   fullscreenSpeed: document.getElementById("fullscreenSpeed") as
     HTMLSelectElement | null,
+  projection: document.getElementById("projection") as HTMLSelectElement | null,
+  fullscreenProjection:
+    document.getElementById("fullscreenProjection") as HTMLSelectElement | null,
+  fov: document.getElementById("fov") as HTMLInputElement | null,
+  fovOut: document.getElementById("fovOut") as HTMLElement | null,
   timeOfDay: document.getElementById("timeOfDay") as HTMLSelectElement | null,
   lensFlare: document.getElementById("lensFlare") as HTMLSelectElement | null,
   brightness: document.getElementById("brightness") as HTMLInputElement | null,
@@ -159,11 +183,15 @@ const els = {
   cockpitFoot: document.getElementById("cockpit-foot")!,
   cockpitView: document.getElementById("cockpit-view") as HTMLElement | null,
   worldCanvas: document.getElementById("worldCanvas") as HTMLCanvasElement | null,
+  objectsCanvas: document.getElementById("objectsCanvas") as HTMLCanvasElement | null,
   lightCanvas: document.getElementById("lightCanvas") as HTMLCanvasElement | null,
   worldCanvasL: document.getElementById("worldCanvasL") as HTMLCanvasElement | null,
   worldCanvasR: document.getElementById("worldCanvasR") as HTMLCanvasElement | null,
+  objectsCanvasL: document.getElementById("objectsCanvasL") as HTMLCanvasElement | null,
+  objectsCanvasR: document.getElementById("objectsCanvasR") as HTMLCanvasElement | null,
   lightCanvasL: document.getElementById("lightCanvasL") as HTMLCanvasElement | null,
   lightCanvasR: document.getElementById("lightCanvasR") as HTMLCanvasElement | null,
+  flareCanvas: document.getElementById("flareCanvas") as HTMLCanvasElement | null,
   glareCanvas: document.getElementById("glareCanvas") as HTMLCanvasElement | null,
   glareCanvasL: document.getElementById("glareCanvasL") as HTMLCanvasElement | null,
   glareCanvasR: document.getElementById("glareCanvasR") as HTMLCanvasElement | null,
@@ -176,10 +204,19 @@ const els = {
   bootExpand: document.getElementById("bootExpand") as HTMLButtonElement,
   bootDone: document.getElementById("bootDone") as HTMLButtonElement,
   splash: document.getElementById("splash") as HTMLElement,
+  flightLoading: document.getElementById("flightLoading") as HTMLElement | null,
+  flightLoadingTitle:
+    document.getElementById("flightLoadingTitle") as HTMLElement | null,
+  flightLoadingSub:
+    document.getElementById("flightLoadingSub") as HTMLElement | null,
+  flightLoadingProgress:
+    document.getElementById("flightLoadingProgress") as HTMLElement | null,
+  flightLoadingFill:
+    document.getElementById("flightLoadingFill") as HTMLElement | null,
 };
 
-/** The opening classroom scenario: Lesson 11 — Steep Turn Left 180. */
-const DEFAULT_SCENARIO = "steep_turn_left_180";
+/** The opening classroom scenario: Lesson 1 — Takeoff. */
+const DEFAULT_SCENARIO = "takeoff";
 
 // --- the world renderer: the GPU pipeline when the browser grants one
 // (the cockpit falls back to its CPU path per frame otherwise) --------
@@ -192,6 +229,9 @@ let gpuTensorEngine: GpuTensorEngine | null = null;
  *  empty until then (and forever on the CPU-path machines — the
  *  strips stay hidden without a GPU world). */
 const sideWorlds: GpuWorldRenderer[] = [];
+let gpuWorldUnavailable = false;
+let sideWorldsReady = false;
+let sideWorldsUnavailable = false;
 {
   const world = new LandUse();   // the plan's own arrays, shared
   const textures = {
@@ -204,6 +244,8 @@ const sideWorlds: GpuWorldRenderer[] = [];
     .then(async (renderer) => {
       gpuWorld = renderer;
       if (gpuWorld === null) {
+        gpuWorldUnavailable = true;
+        sideWorldsUnavailable = true;
         return;
       }
       if (!NO_AI) {
@@ -216,7 +258,7 @@ const sideWorlds: GpuWorldRenderer[] = [];
       gpuWorld.setFeatures(renderFeatures);
       gpuWorld.setTimeOfDay(RENDER_STATE.tod);
       gpuWorld.setBrightness(RENDER_STATE.brightness);
-      gpuWorld.setFlare(flareModeOf(RENDER_STATE.flare));
+      gpuWorld.setFlare(GPU_FLARE_MODE);
       // the side panes: the same world on the same device, one
       // renderer per strip canvas
       const sides = await Promise.all([
@@ -230,10 +272,19 @@ const sideWorlds: GpuWorldRenderer[] = [];
           side.setFeatures(renderFeatures);
           side.setTimeOfDay(RENDER_STATE.tod);
           side.setBrightness(RENDER_STATE.brightness);
-          side.setFlare(flareModeOf(RENDER_STATE.flare));
+          side.setFlare(GPU_FLARE_MODE);
           sideWorlds.push(side);
         }
       }
+      sideWorldsReady = sides.length === 2
+        && sides.every((side) => side !== null && side.ready);
+      sideWorldsUnavailable = !sideWorldsReady;
+    })
+    .catch(() => {
+      gpuWorld = null;
+      gpuWorldUnavailable = true;
+      sideWorldsReady = false;
+      sideWorldsUnavailable = true;
     });
 }
 
@@ -268,18 +319,19 @@ function applyBrightness(): void {
   }
 }
 
-/** The lens flare family reaches every pane's polar flare shader. */
-function flareModeOf(flare: LensFlare): number {
-  return flare === "panavision" ? 1 : flare === "michaelbay" ? 2 : 0;
-}
+/** Lens flares are drawn as 2D screen-space ink in cockpit.ts; the GPU
+ *  world's polar world-angular flare is permanently disabled (mode 0)
+ *  so no flare can rotate with the camera roll or attitude. */
+const GPU_FLARE_MODE = 0;
 
+/** The 2D lens flare is drawn on the whole-panel flareCanvas, not in the
+ *  GPU world shader; the old world-polar shader stays disabled (mode 0). */
 function applyFlare(): void {
-  const mode = flareModeOf(RENDER_STATE.flare);
   if (gpuWorld !== null) {
-    gpuWorld.setFlare(mode);
+    gpuWorld.setFlare(GPU_FLARE_MODE);
   }
   for (const side of sideWorlds) {
-    side.setFlare(mode);
+    side.setFlare(GPU_FLARE_MODE);
   }
 }
 
@@ -335,14 +387,37 @@ for (const [id, key] of FEATURE_CHECKS) {
 
 // the sky's moods (plan §5): the uniform carries them on GPU, the
 // CPU path reads the same table — one source, both renderers
+function applyTimeOfDaySelection(tod: TimeOfDay): void {
+  setTimeOfDay(tod);                          // the CPU twin
+  groundRender.setMood(RENDER_STATE.mood);
+  applyTimeOfDay(tod);
+  if (els.timeOfDay !== null) {
+    els.timeOfDay.value = tod;
+  }
+}
+
+function applyFlareSelection(flare: LensFlare): void {
+  RENDER_STATE.flare = flare;
+  applyFlare();
+  if (els.lensFlare !== null) {
+    els.lensFlare.value = flare;
+  }
+}
+
+function applyScenarioDefaults(id: string): void {
+  const defaults = scenarioDefaultsFor(id);
+  applyTimeOfDaySelection(defaults.tod);
+  applyFlareSelection(defaults.flare);
+  if (id !== WAVES_SCENARIO) {
+    applySeatingDefaults(defaults.pic, defaults.secondSeat);
+  }
+}
+
 {
   const el = els.timeOfDay;
   if (el !== null) {
     el.addEventListener("change", () => {
-      const tod = el.value as TimeOfDay;
-      setTimeOfDay(tod);                          // the CPU twin
-      groundRender.setMood(RENDER_STATE.mood);
-      applyTimeOfDay(tod);
+      applyTimeOfDaySelection(el.value as TimeOfDay);
     });
   }
 }
@@ -350,11 +425,69 @@ for (const [id, key] of FEATURE_CHECKS) {
   const el = els.lensFlare;
   if (el !== null) {
     el.addEventListener("change", () => {
-      RENDER_STATE.flare = el.value as LensFlare;
-      applyFlare();
+      applyFlareSelection(el.value as LensFlare);
     });
   }
 }
+/** Per-mode remembered FOV values (defaults: 90 flat, 120 three-view /
+ *  partly-curved). */
+const projectionFov: Record<ProjectionMode, number> = {
+  flat: PROJECTION_FOV.flat.default,
+  "three-view": PROJECTION_FOV["three-view"].default,
+  "partly-curved": PROJECTION_FOV["partly-curved"].default,
+};
+
+function syncFovSlider(mode: ProjectionMode): void {
+  const range = PROJECTION_FOV[mode];
+  const value = clampProjectionFov(mode, projectionFov[mode]);
+  projectionFov[mode] = value;
+  RENDER_STATE.fov = value;
+  if (els.fov !== null) {
+    els.fov.min = String(range.min);
+    els.fov.max = String(range.max);
+    els.fov.value = String(value);
+  }
+  if (els.fovOut !== null) {
+    els.fovOut.textContent = `${Math.round(value)}°`;
+  }
+}
+
+/** Apply the Projection dropdown choice to both the toolbar and the
+ *  full-screen controls, then relayout the panes. */
+function applyProjection(value: string): void {
+  const mode = value as ProjectionMode;
+  RENDER_STATE.projection = mode;
+  if (els.projection !== null) {
+    els.projection.value = mode;
+  }
+  if (els.fullscreenProjection !== null) {
+    els.fullscreenProjection.value = mode;
+  }
+  syncFovSlider(mode);
+  layoutSidebar();
+}
+if (els.projection !== null) {
+  RENDER_STATE.projection = els.projection.value as ProjectionMode;
+  els.projection.addEventListener("change", () => {
+    applyProjection(els.projection!.value);
+  });
+}
+if (els.fullscreenProjection !== null) {
+  els.fullscreenProjection.value = RENDER_STATE.projection;
+  els.fullscreenProjection.addEventListener("change", () => {
+    applyProjection(els.fullscreenProjection!.value);
+  });
+}
+syncFovSlider(RENDER_STATE.projection);
+els.fov?.addEventListener("input", () => {
+  const value = clampProjectionFov(RENDER_STATE.projection,
+    Number(els.fov!.value));
+  projectionFov[RENDER_STATE.projection] = value;
+  RENDER_STATE.fov = value;
+  if (els.fovOut !== null) {
+    els.fovOut.textContent = `${Math.round(value)}°`;
+  }
+});
 {
   const el = els.brightness;
   const out = document.getElementById("brightnessOut");
@@ -525,7 +658,8 @@ function layoutSidebar(): void {
       viewW = colW;
     }
   }
-  const thirds = gpuWorld !== null && gpuWorld.ready
+  const thirds = RENDER_STATE.projection !== "flat"
+    && gpuWorld !== null && gpuWorld.ready
     && sideWorlds.length === 2 && sideWorlds.every((w) => w.ready);
   let centreW = viewW;
   if (els.cockpitView !== null) {
@@ -540,26 +674,34 @@ function layoutSidebar(): void {
     const wC = Math.round(viewW - wL - wR);
     centreW = wC;
     placeCanvas(els.worldCanvasL, 0, wL, viewH);
+    placeCanvas(els.objectsCanvasL, 0, wL, viewH);
     placeCanvas(els.lightCanvasL, 0, wL, viewH);
     placeCanvas(els.glareCanvasL, 0, wL, viewH);
     placeCanvas(els.worldCanvas, wL, wC, viewH);
+    placeCanvas(els.objectsCanvas, wL, wC, viewH);
     placeCanvas(els.lightCanvas, wL, wC, viewH);
     placeCanvas(els.cockpitCanvas, wL, wC, viewH);
     placeCanvas(els.glareCanvas, wL, wC, viewH);
     placeCanvas(els.worldCanvasR, wL + wC, wR, viewH);
+    placeCanvas(els.objectsCanvasR, wL + wC, wR, viewH);
     placeCanvas(els.lightCanvasR, wL + wC, wR, viewH);
     placeCanvas(els.glareCanvasR, wL + wC, wR, viewH);
+    placeCanvas(els.flareCanvas, 0, viewW, viewH);
   } else {
     hideCanvas(els.worldCanvasL);
     hideCanvas(els.worldCanvasR);
+    hideCanvas(els.objectsCanvasL);
+    hideCanvas(els.objectsCanvasR);
     hideCanvas(els.lightCanvasL);
     hideCanvas(els.lightCanvasR);
     hideCanvas(els.glareCanvasL);
     hideCanvas(els.glareCanvasR);
     placeCanvas(els.worldCanvas, 0, viewW, viewH);
+    placeCanvas(els.objectsCanvas, 0, viewW, viewH);
     placeCanvas(els.lightCanvas, 0, viewW, viewH);
     placeCanvas(els.cockpitCanvas, 0, viewW, viewH);
     placeCanvas(els.glareCanvas, 0, viewW, viewH);
+    placeCanvas(els.flareCanvas, 0, viewW, viewH);
   }
   // THE FLOATING CONTROLS: the console slab over the view's bottom —
   // WIDER than the centre pane (it reaches half-way across each side
@@ -755,10 +897,11 @@ function drawAircraftTop(ctx: CanvasRenderingContext2D, entry: SceneAircraft,
   const py = sy(body.position.x);
   const [fwdX, fwdY] = entry.aircraft.forward;
   const heading = Math.atan2(fwdY, fwdX);
+  const deadColour = entry.sunk === true ? "#4aa8ff" : "#ff4a3a";
   drawDroneTriangle(ctx, px, py, heading, size,
-                    entry.dead ? "#ff4a3a" : altitudeTint(body.position.z));
+                    entry.dead ? deadColour : altitudeTint(body.position.z));
   if (entry.dead) {
-    ctx.strokeStyle = "#ff4a3a";
+    ctx.strokeStyle = deadColour;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(px - 6, py - 6);
@@ -785,12 +928,15 @@ function drawPanel(): void {
   }
   const view = droneViewOf(entry);
   const title = `${entry.label.toUpperCase()} \u00b7 ` +
-    `${view.alive ? "AIRBORNE" : "DOWN"}`;
+    `${view.alive ? "AIRBORNE" : view.sunk ? "SUNK" : "DOWN"}`;
   const foot = view.alive
     ? `${altFtOf(view.z).toFixed(0)} ft \u00b7 ` +
       `${view.vs >= 0 ? "+" : ""}${vsHundredsOf(view.vs).toFixed(1)}\u00d7100fpm \u00b7 ` +
-      `${mphOf(view.speed).toFixed(0)} mph \u00b7 ${rpmOf(view.throttle).toFixed(0)} rpm`
-    : "crashed \u2014 the flight ended on the ground";
+      `${mphOf(view.speed).toFixed(0)} mph \u00b7 ` +
+      `${rpmOf(view.throttle, view.engineOn).toFixed(0)} rpm`
+    : view.sunk
+      ? "sunk \u2014 the aircraft is under water"
+      : "crashed \u2014 the flight ended on the ground";
   // THE CURVED WINDSHIELD: the view is three seamless panes — left,
   // centre, right — one eye, one shared focal (the whole view spans
   // the 90° law, so every pane renders at the same px-per-degree and
@@ -800,10 +946,20 @@ function drawPanel(): void {
   // side pane's edge continues — a curved projection in three facets.
   const viewW = els.cockpitView !== null
     ? els.cockpitView.clientWidth : 0;
-  const focal = viewW / 2.0 / Math.tan(FOV_HALF);
+  const centreW = els.cockpitCanvas.clientWidth;
+  const sideW = els.worldCanvasL !== null
+    ? els.worldCanvasL.clientWidth : 0;
+  const paneW = sideW > 0 ? (centreW + sideW) * 0.5 : viewW / 3.0;
+  const focal = focalForFov(RENDER_STATE.projection, RENDER_STATE.fov,
+    viewW, paneW);
+  const viewH = els.cockpitCanvas.clientHeight;
+  const stripH = els.controlsCanvas.clientHeight;
+  const centerY = stripH > 0 && stripH < viewH
+    ? ((viewH - stripH) + HEADING_INDICATION_BOTTOM) * 0.5 : viewH * 0.5;
   drawCockpitView(els.cockpitCanvas, title, view, [], foot,
                   els.cockpitTitle, els.cockpitFoot, gpuWorld,
-                  els.lightCanvas, focal, els.glareCanvas);
+                  els.lightCanvas, focal, els.glareCanvas,
+                  els.objectsCanvas, centerY);
   const snapshot = astraSnapshotFor(aiSubject().subject);
   drawControlsView(els.controlsCanvas, view, snapshot === null ? null : {
     climb: snapshot.interoceptive.climb,
@@ -812,17 +968,31 @@ function drawPanel(): void {
     spinLeft: snapshot.interoceptive.spinLeft,
     spinRight: snapshot.interoceptive.spinRight,
   });
-  const centreW = els.cockpitCanvas.clientWidth;
-  const sideW = els.worldCanvasL !== null
-    ? els.worldCanvasL.clientWidth : 0;
-  const yawDeg = (Math.atan(centreW / (2.0 * focal))
-                  + Math.atan(sideW / (2.0 * focal))) * 180.0 / Math.PI;
+  const sideProjection = RENDER_STATE.projection === "three-view"
+    ? "three-view" : "partly-curved";
   drawSideViewport(els.worldCanvasL, els.lightCanvasL, view,
-                   sideWorlds[0] ?? null, -yawDeg, focal,
-                   els.glareCanvasL);
+                   sideWorlds[0] ?? null, -1, focal, centreW,
+                   els.glareCanvasL, els.objectsCanvasL, sideProjection,
+                   centerY);
   drawSideViewport(els.worldCanvasR, els.lightCanvasR, view,
-                   sideWorlds[1] ?? null, yawDeg, focal,
-                   els.glareCanvasR);
+                   sideWorlds[1] ?? null, 1, focal, centreW,
+                   els.glareCanvasR, els.objectsCanvasR, sideProjection,
+                   centerY);
+  const threePane = RENDER_STATE.projection !== "flat"
+    && gpuWorld !== null && gpuWorld.ready
+    && sideWorlds.length === 2 && sideWorlds.every((w) => w.ready);
+  drawPanelLensFlare(els.flareCanvas, view, {
+    projection: threePane ? RENDER_STATE.projection : "flat",
+    viewWidth: viewW,
+    viewHeight: viewH,
+    centerY,
+    focal,
+    leftWidth: threePane
+      ? (els.worldCanvasL?.clientWidth ?? 0) : 0,
+    centreWidth: threePane ? centreW : viewW,
+    rightWidth: threePane
+      ? (els.worldCanvasR?.clientWidth ?? 0) : 0,
+  });
 }
 
 // --- narration + status ------------------------------------------------------------
@@ -852,7 +1022,8 @@ function renderNarration(): void {
   }
   const moment = school.moment;
   els.narration.textContent = moment.narration;
-  els.narration.className = `narration stage-${moment.stage}`;
+  els.narration.className = moment.sunk
+    ? "narration stage-sunk" : `narration stage-${moment.stage}`;
   const attempt = moment.attempt > 1 ? ` \u00b7 attempt ${moment.attempt}` : "";
   const score = school.scores.get(moment.lessonName);
   const scoreText = score === undefined ? "" : ` \u00b7 last flight ${score.toFixed(2)}/6`;
@@ -1303,6 +1474,150 @@ function refreshAircraftDropdown(): void {
   }
 }
 
+// --- the in-flight readiness overlay (T19) -------------------------------------------
+
+let flightLoadingVisible = false;
+let flightLoadingShownAt = 0;
+let flightLoadingFirstFrame = false;
+let flightLoadingEntryPending = false;
+let flightLoadingTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+let flightLoadingFadeTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Let the browser paint the current DOM (e.g. the readiness overlay)
+ *  before a synchronous world rebuild blocks the main thread. */
+function nextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      resolve();
+    };
+    requestAnimationFrame(() => requestAnimationFrame(finish));
+    setTimeout(finish, 120);
+  });
+}
+
+/** Show the dimmed readiness overlay for a new in-flight entry. */
+function showFlightLoading(): void {
+  const overlay = els.flightLoading;
+  if (overlay === null) {
+    return;
+  }
+  if (flightLoadingTimeoutTimer !== null) {
+    clearTimeout(flightLoadingTimeoutTimer);
+    flightLoadingTimeoutTimer = null;
+  }
+  if (flightLoadingFadeTimer !== null) {
+    clearTimeout(flightLoadingFadeTimer);
+    flightLoadingFadeTimer = null;
+  }
+  overlay.hidden = false;
+  overlay.classList.remove("fading", "hidden");
+  overlay.setAttribute("aria-hidden", "false");
+  if (els.flightLoadingTitle !== null) {
+    els.flightLoadingTitle.textContent = FLIGHT_LOADING_PREPARING_TITLE;
+  }
+  if (els.flightLoadingSub !== null) {
+    els.flightLoadingSub.textContent = FLIGHT_LOADING_SUBTITLE;
+  }
+  if (els.flightLoadingFill !== null) {
+    els.flightLoadingFill.style.width = "0%";
+  }
+  if (els.flightLoadingProgress !== null) {
+    els.flightLoadingProgress.setAttribute("aria-valuenow", "0");
+  }
+  flightLoadingVisible = true;
+  flightLoadingFirstFrame = false;
+  flightLoadingEntryPending = true;
+  flightLoadingShownAt = performance.now();
+  // Safety timeout: the overlay can never hang even if the world/frame loop
+  // fails or a GPU device stalls forever.
+  flightLoadingTimeoutTimer = setTimeout(() => {
+    flightLoadingTimeoutTimer = null;
+    refreshFlightLoading(performance.now());
+  }, FLIGHT_LOADING_TIMEOUT_MS + 25);
+  refreshFlightLoading(flightLoadingShownAt);
+}
+
+/** The new world is installed: allow the next rendered frame to settle
+ *  the readiness gate. */
+function completeFlightEntry(): void {
+  flightLoadingEntryPending = false;
+  flightLoadingFirstFrame = false;
+  refreshFlightLoading(performance.now());
+}
+
+function hideFlightLoading(): void {
+  const overlay = els.flightLoading;
+  if (overlay === null || !flightLoadingVisible) {
+    return;
+  }
+  flightLoadingVisible = false;
+  if (flightLoadingTimeoutTimer !== null) {
+    clearTimeout(flightLoadingTimeoutTimer);
+    flightLoadingTimeoutTimer = null;
+  }
+  overlay.setAttribute("aria-hidden", "true");
+  overlay.classList.remove("indeterminate");
+  overlay.classList.add("fading");
+  if (els.flightLoadingFill !== null) {
+    els.flightLoadingFill.style.width = "100%";
+  }
+  if (els.flightLoadingProgress !== null) {
+    els.flightLoadingProgress.setAttribute("aria-valuenow", "100");
+  }
+  flightLoadingFadeTimer = setTimeout(() => {
+    flightLoadingFadeTimer = null;
+    overlay.classList.remove("fading");
+    overlay.classList.add("hidden");
+    overlay.hidden = true;
+  }, 320);
+}
+
+function refreshFlightLoading(nowMs: number): void {
+  if (!flightLoadingVisible) {
+    return;
+  }
+  const elapsedMs = nowMs - flightLoadingShownAt;
+  const status = flightReadiness({
+    gpuAttempted: true,
+    gpuReady: gpuWorld !== null && gpuWorld.ready,
+    gpuUnavailable: gpuWorldUnavailable,
+    sidesAttempted: gpuWorld !== null,
+    sidesReady: sideWorldsReady && sideWorlds.length === 2
+      && sideWorlds.every((world) => world.ready),
+    sidesUnavailable: sideWorldsUnavailable,
+    needsSides: RENDER_STATE.projection !== "flat",
+    firstFrame: flightLoadingFirstFrame && !flightLoadingEntryPending,
+    elapsedMs,
+    timeoutMs: FLIGHT_LOADING_TIMEOUT_MS,
+  });
+  const overlay = els.flightLoading;
+  if (overlay !== null) {
+    overlay.classList.toggle("indeterminate", status.indeterminate);
+  }
+  if (els.flightLoadingTitle !== null) {
+    els.flightLoadingTitle.textContent = status.title;
+  }
+  if (els.flightLoadingSub !== null) {
+    els.flightLoadingSub.textContent = status.subtitle;
+  }
+  if (els.flightLoadingFill !== null && !status.indeterminate) {
+    els.flightLoadingFill.style.width =
+      `${Math.round(status.progress * 100)}%`;
+  }
+  if (els.flightLoadingProgress !== null) {
+    els.flightLoadingProgress.setAttribute("aria-valuenow",
+      String(Math.round(status.progress * 100)));
+  }
+  if (status.ready && elapsedMs >= FLIGHT_LOADING_MIN_VISIBLE_MS) {
+    hideFlightLoading();
+  }
+}
+
 // --- the clock -----------------------------------------------------------------------
 
 let lastTs = 0;
@@ -1331,6 +1646,13 @@ function frame(ts: number): void {
   refreshAircraftDropdown();
   refreshSeatingDropdowns();
   refreshScenarioDropdown();
+  updateCorrectionDownloads();
+  if (flightLoadingVisible) {
+    if (!flightLoadingEntryPending && !flightLoadingFirstFrame) {
+      flightLoadingFirstFrame = true;
+    }
+    refreshFlightLoading(performance.now());
+  }
   requestAnimationFrame(frame);
 }
 
@@ -1353,6 +1675,7 @@ function setScenario(id: string): void {
   if (els.fullscreenScenario !== null) {
     els.fullscreenScenario.value = id;
   }
+  applyScenarioDefaults(id);
   state.pinned = false;
   state.reportKey = "";
   state.camera.tracking = true;   // a fresh world: the view follows the action
@@ -1389,14 +1712,28 @@ const playRecorder: PlayRecorder | null = RECORD ? new PlayRecorder() : null;
 (window as unknown as { __skynerdPlay?: PlayRecorder }).__skynerdPlay
   = playRecorder ?? undefined;
 
+/** Resolves when the splash starts fading so the readiness overlay can
+ *  appear on top of it while the world builds. */
+let resolveSplashDismissed: (() => void) | null = null;
+const splashDismissed = new Promise<void>((resolve) => {
+  resolveSplashDismissed = resolve;
+});
+function markSplashDismissed(): void {
+  if (resolveSplashDismissed !== null) {
+    const resolve = resolveSplashDismissed;
+    resolveSplashDismissed = null;
+    resolve();
+  }
+}
+
 /** THE SPLASH SCREEN: the poster's own moment — the page loads behind
  *  the full-bleed splash.png, it holds a beat, then fades out (the
- *  vite app's law). A click dismisses it at once; the developer's
- *  ?boot=skip fast path (and every probe that rides it) never sees
- *  it at all. */
+ *  vite app's law) while the Rendering overlay shows on top of it. A
+ *  click dismisses it at once; the developer's ?boot=skip fast path (and
+ *  every probe that rides it) never sees it at all. */
 (function mountSplash(): void {
   const splash = els.splash;
-  if (splash === null) { return; }
+  if (splash === null) { markSplashDismissed(); return; }
   let clock: ReturnType<typeof setTimeout> | null = null;
   let dismissed = false;
   const dismiss = (): void => {
@@ -1404,16 +1741,25 @@ const playRecorder: PlayRecorder | null = RECORD ? new PlayRecorder() : null;
     dismissed = true;
     if (clock !== null) { clearTimeout(clock); }
     splash.classList.add("fading");
-    setTimeout(() => { splash.classList.add("gone"); }, 900);
+    markSplashDismissed();
+    setTimeout(() => {
+      splash.classList.add("gone");
+    }, 900);
   };
-  if (BOOT_SKIP || NO_AI) { splash.classList.add("gone"); return; }
+  if (BOOT_SKIP || NO_AI) {
+    splash.classList.add("gone");
+    markSplashDismissed();
+    return;
+  }
   clock = setTimeout(dismiss, 2600);
   splash.addEventListener("click", dismiss);
 })();
 
 /** Skip mode's world: a new classroom around a beginner's brain — the
  *  same world shape bootTraining lands, minus the training. */
-function startUntrainedWorld(): void {
+async function startUntrainedWorld(): Promise<void> {
+  showFlightLoading();
+  await nextPaint();
   const curriculum = new FlightSchool(new FlightInstruments(TRIM_SPEED));
   const brain = getAiBaselineSnapshot();
   if (brain === null) {
@@ -1441,6 +1787,7 @@ function startUntrainedWorld(): void {
       requestAnimationFrame(frame);
     });
   }
+  completeFlightEntry();
 }
 
 /** The restart button: start the CURRENT SCENARIO over — and only
@@ -1497,6 +1844,55 @@ function populateSeatingDropdowns(studentCount: number): void {
 
 // --- controls -------------------------------------------------------------------------
 
+/** Download all recorded Second Seat = Player runs + Student snapshots. */
+function downloadCorrections(): void {
+  const school = state.school;
+  if (school === null) return;
+  const recorder = school.correctionRecorder;
+  if (recorder.count === 0) return;
+  const exported = buildCorrectionExport(recorder, {
+    students: state.students.map((snapshot, index) => ({
+      id: index + 1, snapshot,
+    })),
+    ai: state.brain,
+    pretraining: {
+      checkpoint: "weights/unified-tensor-network.csv",
+      trainingSeed: state.brain?.trainingSeed ?? null,
+      students: state.students.length,
+    },
+  });
+  const filename = correctionFilename(exported.exportedAt, "json");
+  const blob = new Blob([correctionsJson(exported)], {
+    type: "application/json;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function updateCorrectionDownloads(): void {
+  const count = state.school?.correctionRecorder.count ?? 0;
+  const disabled = count === 0;
+  for (const button of [els.downloadCorrections,
+    els.fullscreenDownloadCorrections]) {
+    if (button !== null) {
+      button.disabled = disabled;
+      button.title = disabled
+        ? "no Second Seat Player corrections recorded"
+        : `download ${count} recorded correction rows as JSON`;
+    }
+  }
+}
+
+els.downloadCorrections?.addEventListener("click", downloadCorrections);
+els.fullscreenDownloadCorrections?.addEventListener("click", downloadCorrections);
+
 els.play.addEventListener("click", () => {
   state.playing = !state.playing;
   els.play.textContent = state.playing ? "\u23f8 pause" : "\u25b6 play";
@@ -1541,6 +1937,7 @@ function refreshScenarioDropdown(): void {
   if (changed) {
     state.reportKey = "";
     els.next.disabled = false;
+    applyScenarioDefaults(school.currentScenario());
   }
 }
 els.scenario.addEventListener("change", () => setScenario(els.scenario.value));
@@ -1569,6 +1966,13 @@ els.aircraft.addEventListener("change", () => {
 /** Apply the two independent selections: PIC selects the pilot in
  *  command (Player/Instructor/AI/Student i), Student selects the
  *  student brain beside (None/AI/Student i). */
+function applySeatingDefaults(pic: string, secondSeat: string): void {
+  playerInput.clear();
+  els.pic.value = pic;
+  els.secondSeat.value = secondSeat;
+  state.school?.setSeating(pic, secondSeat);
+}
+
 function applySeatingSelection(): void {
   playerInput.clear();
   const pic = els.pic.value;
@@ -1999,8 +2403,15 @@ async function bootTraining(): Promise<void> {
   let done = false;
   els.bootDone.disabled = false;
   els.bootDone.onclick = () => {
+    if (done) {
+      return;
+    }
     requestedDone = true;
     done = true;
+    els.bootDone.disabled = true;
+    if (!flightLoadingVisible) {
+      showFlightLoading();
+    }
   };
   const t0 = performance.now();
   const bootActivity: Record<string, number> = {};
@@ -2035,6 +2446,10 @@ async function bootTraining(): Promise<void> {
   // ALL N STUDENTS: Done freezes every student's individual brain in
   // stable id order (Student 1..N); the AI slot stays the trained-
   // weights baseline from file so AI is distinct from Student i.
+  if (!flightLoadingVisible) {
+    showFlightLoading();
+  }
+  await nextPaint();
   const survivors = await trainer.finish();
   trainer.dispose();
   state.brain = baseline;
@@ -2055,7 +2470,37 @@ async function bootTraining(): Promise<void> {
       requestAnimationFrame(frame);
     });
   }
+  completeFlightEntry();
 }
+
+let trainingRunning = false;
+
+/** Open the pre-training screen on demand (the Train button); on DONE the
+ *  trained students replace the live flight school. */
+async function openTrainingScreen(): Promise<void> {
+  if (trainingRunning) {
+    return;
+  }
+  trainingRunning = true;
+  if (flightLoadingVisible) {
+    hideFlightLoading();
+  }
+  els.boot.classList.remove("hidden");
+  try {
+    await bootTraining();
+  } catch (error) {
+    els.status.textContent = `training failed: ${error}`;
+  } finally {
+    trainingRunning = false;
+  }
+}
+
+els.train?.addEventListener("click", () => {
+  void openTrainingScreen();
+});
+els.fullscreenTrain?.addEventListener("click", () => {
+  void openTrainingScreen();
+});
 
 /** The ?no_ai=1 UI: only the human pilot, and no tensor panels. */
 function configureNoAiUi(): void {
@@ -2079,7 +2524,8 @@ async function boot(): Promise<void> {
   if (NO_AI) {
     await preloadUnifiedNetwork();
     configureNoAiUi();
-    startUntrainedWorld();
+    await splashDismissed;
+    await startUntrainedWorld();
     return;
   }
   await Promise.all([
@@ -2090,11 +2536,10 @@ async function boot(): Promise<void> {
   // The waves' master dice: the reference seed stream (seed 42).
   const seed42 = rngRef.seeds.find((s: { seed: number }) => s.seed === 42);
   state.seed = seed42 ?? rngRef.seeds[0];
-  if (BOOT_SKIP) {
-    startUntrainedWorld();
-    return;
-  }
-  await bootTraining();
+  // Straight to the in-flight screen: pre-training is on demand via Train.
+  // Once the splash starts fading, show Rendering on top of it.
+  await splashDismissed;
+  await startUntrainedWorld();
 }
 
 boot().catch((error) => {

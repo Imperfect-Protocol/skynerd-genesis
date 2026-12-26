@@ -20,10 +20,15 @@ import {
 import {
   GearContact,
   DEFAULT_GEAR_CONTACT_CONFIG,
+  NOSE_WHEEL_STEER_MAX_RAD,
   type GearContactConfig,
   type WheelContactDiag,
 } from "./gear.js";
 import type { AuxiliaryControls } from "./auxiliary-controls.js";
+import { ContactSolver, type HullContactDiag } from "./contact.js";
+import { DamageModel, type CrashCause } from "./damage.js";
+import { WaterContact } from "./water.js";
+import type { CollisionWorld } from "./collision.js";
 
 export class RigidBody {
   position: Vec3;
@@ -35,14 +40,26 @@ export class RigidBody {
   /** Body-frame angular momentum, kg m²/s. */
   angularMomentum = Vec3.zero();
   slowSeconds = 0.0;
+  /** Engine running state; false cuts thrust and reads 0 RPM. */
+  engineOn = true;
   readonly tables: AeroTables;
   readonly gusts: GustField | null;
   lastDiag: AeroDiag | null = null;
   lastGearDiag: readonly WheelContactDiag[] = [];
+  lastContactDiag: readonly HullContactDiag[] = [];
+  /** Physics contact state: damage, water immersion and ground support. */
+  readonly damageModel = new DamageModel();
+  waterContact = false;
+  waterImmersion = 0.0;
+  waterSeconds = 0.0;
+  sunk = false;
+  onGround = false;
   simulationTime = 0.0;
   physicsModel: PhysicsModelId = "rigid-sum";
   distributedPointsConfig: DistributedPointsConfig = DEFAULT_DISTRIBUTED_POINTS_CONFIG;
   readonly gearContact: GearContact;
+  private readonly contactSolver: ContactSolver;
+  private readonly waterSolver = new WaterContact();
 
   constructor(
     position: Vec3,
@@ -62,6 +79,26 @@ export class RigidBody {
     this.gusts = gusts;
     this.physicsModel = physicsModel;
     this.gearContact = new GearContact({ ...gearConfig, mass: this.tables.mass });
+    const gearPoints = this.gearContact.wheels.map((wheel) => ({
+      name: wheel.name,
+      positionBody: wheel.positionBody,
+      radius: wheel.radius,
+      damageWeight: 1.25,
+    }));
+    this.contactSolver = new ContactSolver(this.tables.mass, undefined,
+      gearPoints);
+  }
+
+  get damage(): number {
+    return this.damageModel.damage;
+  }
+
+  get crashed(): boolean {
+    return this.damageModel.crashed;
+  }
+
+  get crashCause(): CrashCause {
+    return this.damageModel.cause;
   }
 
   get bodyAxes(): [Vec3, Vec3, Vec3] {
@@ -102,6 +139,8 @@ export class RigidBody {
     rho: number = RHO_SEA_LEVEL,
     agl: number = Number.POSITIVE_INFINITY,
     auxiliary?: AuxiliaryControls,
+    terrainHeight?: (x: number, y: number) => number,
+    collision: CollisionWorld | null = null,
   ): AeroDiag {
     if (!(dt > 0.0) || !Number.isFinite(dt)) {
       throw new Error("dt must be finite and positive");
@@ -112,18 +151,39 @@ export class RigidBody {
     const rates: [number, number, number] = [this.rateP, this.rateQ, this.rateR];
     const aeroServos = auxiliary === undefined ? servos
       : { positions: servos.positions, flapRad: auxiliary.flapRad };
+    const water = collision === null
+      ? { pointForces: [], inWater: false, immersion: 0.0,
+          submergedDepth: 0.0 }
+      : this.waterSolver.evaluate(
+        this.position, this.velocity, forward, left, up, rates,
+        tables.mass, this.contactSolver.hullPoints,
+        (x, y) => collision.waterWeightAt(x, y));
     const aero = evaluateAero(
       this.velocity, forward, left, up, aeroServos, tables, rho, agl,
-      rates, this.gusts, this.position, this.simulationTime,
+      rates, this.gusts, this.position, this.simulationTime, true,
+      this.engineOn && !water.inWater,
     );
     this.lastDiag = aero.diag;
 
+    const rudderCommand = servos.positions[2] ?? 0.0;
+    const noseSteerRad = Math.max(-NOSE_WHEEL_STEER_MAX_RAD,
+      Math.min(NOSE_WHEEL_STEER_MAX_RAD, rudderCommand));
     const gear = this.gearContact.evaluate(
       this.position, this.velocity, forward, left, up, rates, agl,
       auxiliary?.brakeLeft ?? 0.0, auxiliary?.brakeRight ?? 0.0,
+      noseSteerRad, terrainHeight,
+      collision === null ? undefined
+        : (x, y) => collision.waterWeightAt(x, y),
     );
     this.lastGearDiag = gear.wheels;
-    const pointForces = [...aero.pointForces, ...gear.pointForces];
+    const hull = this.contactSolver.evaluate(
+      this.position, this.velocity, forward, left, up, rates,
+      collision, terrainHeight, this.damageModel, gear.wheels);
+    this.lastContactDiag = hull.contacts;
+    const pointForces = [
+      ...aero.pointForces, ...gear.pointForces,
+      ...hull.pointForces, ...water.pointForces,
+    ];
 
     // Physics integrators operate in body coordinates. The full inertia tensor
     // (including products of inertia) is used by both available integration
@@ -177,6 +237,18 @@ export class RigidBody {
       .add(upNew.scale(integrated.velocity.z));
     this.position = this.position.add(this.velocity.scale(dt));
     this.simulationTime += dt;
+    this.waterImmersion = water.immersion;
+    this.waterContact = water.inWater || water.immersion > 0.0;
+    if (this.waterContact) {
+      this.waterSeconds += dt;
+    } else {
+      this.waterSeconds = 0.0;
+    }
+    if (this.waterContact
+        && (this.position.z < 0.0 || this.waterSeconds >= 0.35)) {
+      this.sunk = true;
+    }
+    this.onGround = gear.wheels.length > 0 || hull.terrainContact;
     return aero.diag;
   }
 }

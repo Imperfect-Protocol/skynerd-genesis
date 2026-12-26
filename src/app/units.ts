@@ -6,8 +6,9 @@
  *
  * - Speed: mph = m/s * 2.23694. Cruise (38 m/s) reads 85 mph.
  * - Vertical speed and altitude: true conversions (ft, ft/min).
- * - Engine: RPM = IDLE + throttle * (FULL - IDLE); 0 at closed throttle.
- *   Cruise throttle 0.8 reads exactly 2300 RPM.
+ * - Engine: RPM = IDLE + throttle * (FULL - IDLE); idle at closed throttle
+ *   (700 RPM), cruise throttle 0.8 reads exactly 2300 RPM, full 2700 RPM.
+ *   An engine shut off explicitly reads 0 RPM.
  *
  * Held in a module of its own so the display law is testable
  * (test/units.test.ts).
@@ -20,20 +21,11 @@ export const MPH_PER_MPS = 2.23694;
 export const FT_PER_M = 3.28084;           // feet per metre
 export const FTPM_PER_MPS = FT_PER_M * 60.0;  // ft/min per m/s
 
-export const IDLE_RPM = 700.0;
-export const FULL_THROTTLE_RPM = 2700.0;
-export const CRUISE_RPM = 2300.0;          // reads at throttle 0.8
+export {
+  IDLE_RPM, FULL_THROTTLE_RPM, CRUISE_RPM, rpmOf, rpmBarLitCount,
+} from "../core/rpm.js";
 export const CRUISE_THROTTLE = 0.8;
 export const RPM_BANDS = [1700.0, 2300.0, 2700.0] as const;
-
-/** Engine RPM from commanded throttle (0..1). 0 at closed throttle. */
-export function rpmOf(throttle: number): number {
-  if (throttle <= 0.0) {
-    return 0.0;
-  }
-  const clamped = Math.max(0.0, Math.min(1.0, throttle));
-  return IDLE_RPM + clamped * (FULL_THROTTLE_RPM - IDLE_RPM);
-}
 
 /** Sim m/s to display mph (exact statute conversion). */
 export function mphOf(mps: number): number {
