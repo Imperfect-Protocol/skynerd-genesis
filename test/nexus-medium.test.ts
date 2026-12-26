@@ -1615,12 +1615,14 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
   const smallLength = (s: { start: { x: number; y: number };
     end: { x: number; y: number } }): number =>
     Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y);
-  check("7 small radial streaks are 50% of outer ring with blue/gold/purple colours",
+  check("7 small radial streaks emanate from centre at 50% of outer ring, blue/gold/purple",
     smallCheck !== null && panaSmall !== null
     && smallCheck.smallStreaks.length === SMALL_STREAK_COUNT
     && panaSmall.smallStreaks.length === SMALL_STREAK_COUNT
     && smallCheck.smallStreaks.every((s) => Math.abs(smallLength(s)
       - SMALL_STREAK_RING_FRACTION * smallCheck.ringRadius) < 1e-9)
+    && smallCheck.smallStreaks.every((s) =>
+      Math.abs(s.start.x - 320) < 1e-9 && Math.abs(s.start.y - 180) < 1e-9)
     && SMALL_STREAK_COLOURS.length === 3
     && smallCheck.smallStreaks[0]!.colour === SMALL_STREAK_COLOURS[0]
     && smallCheck.smallStreaks[1]!.colour === SMALL_STREAK_COLOURS[1]
@@ -1628,6 +1630,17 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && smallCheck.smallStreaks[3]!.colour === SMALL_STREAK_COLOURS[0]
     && smallCheck.smallStreaks.every((s, i) =>
       Math.abs(smallLength(s) - smallLength(panaSmall.smallStreaks[i]!)) < 1e-9));
+  const rolledCheck = lensFlareGeometry("michaelbay", 320, 180, 900, 480,
+    1.0, 1.0, 600, 240, Math.PI / 2);
+  const baseFirst = smallCheck!.smallStreaks[0]!;
+  const rolledFirst = rolledCheck!.smallStreaks[0]!;
+  const angleOf = (s: { start: { x: number; y: number };
+    end: { x: number; y: number } }): number =>
+    Math.atan2(s.end.y - s.start.y, s.end.x - s.start.x);
+  check("small star streaks rotate with opposite aircraft roll",
+    Math.abs(Math.atan2(Math.sin(angleOf(rolledFirst) - angleOf(baseFirst)
+      - Math.PI / 2), Math.cos(angleOf(rolledFirst) - angleOf(baseFirst)
+      - Math.PI / 2))) < 1e-9);
   const flat2D = lensFlareGeometry("michaelbay", 320, 180, 900, 480,
     1.0, 1.0, 600, 240);
   const pana2D = lensFlareGeometry("panavision", 320, 180, 900, 480,
@@ -1789,6 +1802,7 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && cockpitSource.includes("flareTintFor(RENDER_STATE.flare")
     && cockpitSource.includes("drawFlareHollowDisc")
     && cockpitSource.includes("geometry.smallStreaks")
+    && cockpitSource.includes("-view.bank")
     && cockpitSource.includes("drawStenciledFlareDisc")
     && cockpitSource.includes("terrainStencilOf")
     && !cockpitSource.includes("flareVisibleCentreOffset")

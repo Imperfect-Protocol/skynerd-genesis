@@ -12,8 +12,9 @@ the outer ring radius and hollow inside via a soft radial gradient. Ghost
 reflections share the ring's 4:3 aspect. The flare centre is always the actual
 sun centre; a terrain stencil ray-mask cuts out only the hot centre (core /
 halo) when terrain occludes the sun, with feathered/bleeding edges through
-mountain silhouettes, leaving rings, streaks and ghosts intact. Seven small radial streaks (length 50% of the outer ring radius) cycle
-blue/gold/purple for both MichaelNerd and NERDVision. The flare is shown only
+mountain silhouettes, leaving rings, streaks and ghosts intact. Seven small radial star streaks (length 50% of the outer ring radius) emanate
+from the centre and cycle blue/gold/purple for both MichaelNerd and
+NERDVision; the star rotates opposite the aircraft bank. The flare is shown only
 when the central sun ray is
 unoccluded, its strength scales with the number of unoccluded rays (1..5),
 and it is always drawn centred on the actual sun. Dynamic HDR exposure dimming

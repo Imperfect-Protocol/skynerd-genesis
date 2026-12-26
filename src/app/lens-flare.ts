@@ -491,16 +491,19 @@ export function smallFlareStreaks(
   center: FlarePoint,
   outerRingRadius: number,
   scale: number,
+  rollRad: number = 0.0,
 ): readonly FlareSmallStreak[] {
   const length = SMALL_STREAK_RING_FRACTION * outerRingRadius;
   const thickness = Math.max(1.2, 0.0018 * scale);
   const streaks: FlareSmallStreak[] = [];
   for (let i = 0; i < SMALL_STREAK_COUNT; i++) {
-    const angle = (i / SMALL_STREAK_COUNT) * Math.PI * 2.0;
-    const dx = Math.cos(angle) * length * 0.5;
-    const dy = Math.sin(angle) * length * 0.5;
+    // Star rays emanating from the flare centre in 7 directions; the whole
+    // star rolls opposite the aircraft bank.
+    const angle = rollRad + (i / SMALL_STREAK_COUNT) * Math.PI * 2.0;
+    const dx = Math.cos(angle) * length;
+    const dy = Math.sin(angle) * length;
     streaks.push({
-      start: { x: center.x - dx, y: center.y - dy },
+      start: { x: center.x, y: center.y },
       end: { x: center.x + dx, y: center.y + dy },
       thickness,
       colour: SMALL_STREAK_COLOURS[i % SMALL_STREAK_COLOURS.length]!,
@@ -523,6 +526,7 @@ export function lensFlareGeometry(
   sizeScale: number = 1.0,
   focal?: number,
   centerY: number = height * 0.5,
+  rollRad: number = 0.0,
 ): LensFlareGeometry | null {
   if (mode === "none") {
     return null;
@@ -532,7 +536,7 @@ export function lensFlareGeometry(
   const center = { x: width * 0.5, y: centerY };
   const scale = (focal ?? height / 0.375) * Math.max(0.0, sizeScale);
   const outerRingRadius = FLARE_ANGULAR.michaelbay.ringRadius * scale;
-  const smallStreaks = smallFlareStreaks(sun, outerRingRadius, scale);
+  const smallStreaks = smallFlareStreaks(sun, outerRingRadius, scale, rollRad);
   if (mode === "panavision") {
     return {
       mode,
