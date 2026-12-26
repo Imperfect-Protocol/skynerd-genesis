@@ -88,6 +88,26 @@ export function flareOcclusionEdgeOffset(
   return null;
 }
 
+/** Place the streak centre midway between the occlusion-edge point and the
+ *  outer edge of the central glow in the same direction from the sun centre.
+ *  No occlusion edge -> sun centre (0,0 offset). */
+export function flareStreakCentreOffset(
+  edge: { readonly x: number; readonly y: number } | null,
+  hotRadius: number,
+): { readonly x: number; readonly y: number } {
+  if (edge === null || hotRadius <= 0.0) {
+    return { x: 0.0, y: 0.0 };
+  }
+  const px = edge.x * hotRadius;
+  const py = edge.y * hotRadius;
+  const r = Math.hypot(px, py);
+  if (r <= 1e-9) {
+    return { x: 0.0, y: 0.0 };
+  }
+  const mid = (r + hotRadius) * 0.5 / r;
+  return { x: px * mid, y: py * mid };
+}
+
 export interface FlareStreak {
   readonly start: FlarePoint;
   readonly end: FlarePoint;

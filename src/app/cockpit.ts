@@ -42,7 +42,8 @@ import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { RENDER_STATE } from "./render-state.js";
 import {
   FLARE_VERTICAL_SQUASH, FlareVisibilityEma, flareOcclusionEdgeOffset,
-  flareTintFor, lensFlareGeometry, lensFlareStrength, sampleSunVisibility,
+  flareStreakCentreOffset, flareTintFor, lensFlareGeometry, lensFlareStrength,
+  sampleSunVisibility,
   type FlareVec3, type LensFlareGeometry, type SmoothedSunVisibility,
 } from "./lens-flare.js";
 import {
@@ -1403,10 +1404,11 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
   const stencil = terrainStencilOf(cam, sunDir, hotRadius);
   const edge = stencil.centerBlocked
     ? flareOcclusionEdgeOffset(stencil.visible, FLARE_STENCIL_RES) : null;
-  const streakCenter = edge === null
-    ? geometry.sun
-    : { x: geometry.sun.x + edge.x * hotRadius,
-        y: geometry.sun.y + edge.y * hotRadius };
+  const streakOffset = flareStreakCentreOffset(edge, hotRadius);
+  const streakCenter = {
+    x: geometry.sun.x + streakOffset.x,
+    y: geometry.sun.y + streakOffset.y,
+  };
   const horizontalHalf = Math.abs(
     geometry.horizontal.end.x - geometry.horizontal.start.x) * 0.5;
   const verticalHalf = Math.abs(
