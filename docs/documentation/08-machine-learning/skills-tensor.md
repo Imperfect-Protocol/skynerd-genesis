@@ -20,12 +20,12 @@ This page explains the learning status of `SkillsTensor`, the banks or determini
 
 ## How the weights change
 
-The skills tensor stores `skillsElements` (21 manoeuvres × up to 8 phases × 21 elements), `skillsExpectedAnomaly` (21 manoeuvres × phases) and `skillsEmergency` (21×21). In current code these tables are evolved by the genetic algorithm. Selection by `(manoeuvreIndex, phaseIndex)` is a deterministic lookup; absent phase rows return zero weights. The expected-anomaly flag is clamped to `[0, 1]`.
+The skills tensor stores `skillsElements` (21 manoeuvres × up to 9 phases × 21 elements; 88 active phase rows = 1,848 weights), `skillsExpectedAnomaly` (88 phase rows = 88 weights) and `skillsEmergency` (21×21 = 441 weights). In current code these tables are evolved by the genetic algorithm. Selection by `(manoeuvreIndex, phaseIndex)` is a deterministic lookup; absent phase rows return zero weights. The expected-anomaly flag is clamped to `[0, 1]`.
 
 ## T10 taxonomy reference
 
-- **PARAMETERS:** (manoeuvreIndex, phaseIndex) lookup selection (1×1 indices; up to 8 phases per manoeuvre)
-- **STORES:** normal element weights (21×1), expected-anomaly flag (1×1), emergency element weights (21×1) per selected manoeuvre/phase; stored tables skillsElements (21×4×21), skillsExpectedAnomaly (21×4), skillsEmergency (21×21)
+- **PARAMETERS:** (manoeuvreIndex, phaseIndex) lookup selection (1×1 indices; up to 9 phases per manoeuvre)
+- **STORES:** normal element weights (21×1), expected-anomaly flag (1×1), emergency element weights (21×1) per selected manoeuvre/phase; stored tables skillsElements (88 phase rows × 21 elements = 1,848), skillsExpectedAnomaly (88), skillsEmergency (21×21 = 441)
 - **TRAINING:** Learned/evolved weights + deterministic lookup — stored skillsElements/skillsExpectedAnomaly/skillsEmergency tables are GA-evolved; (manoeuvreIndex, phaseIndex) table selection is deterministic.
 
 ## Pipeline context

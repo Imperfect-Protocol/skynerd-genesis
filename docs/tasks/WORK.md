@@ -644,3 +644,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/fix-fullscreen-toggle.md](fix-fullscreen-toggle.md)
 - **Summary:** Hardened full-screen toggling: CSS full-screen fallback now stays active when native Fullscreen API requests fail or are unavailable, native-fullscreen exit sync only clears after a real native entry, and vendor-prefixed request/exit paths are guarded. Added source regression check (634 checks green).
+
+
+## document-model-parameter-count
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/document-model-parameter-count.md](document-model-parameter-count.md)
+- **Summary:** Documented the canonical unified-network checkpoint's 214,932 trainable parameters (214,538 weights + 394 biases) with a full bank breakdown in the ML README and summaries in the overview/AI chapters; corrected skills phase-row dimensions to 88 active rows.

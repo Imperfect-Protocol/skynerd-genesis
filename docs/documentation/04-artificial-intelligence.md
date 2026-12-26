@@ -49,6 +49,10 @@ Caption: perception and control data flow through the unified tensor network. Di
 5. **SkillsTensor:** per-manoeuvre/phase lookup provides normal element weights, expected anomaly and emergency weights.
 6. **ExecutiveTensor:** maps the `546×1` Temporal plus Manoeuvre input to `4×1` normalized lever demands; gentle guard and impulse servo enforce fixed limits.
 
+### Checkpoint size
+
+The canonical `weights/unified-tensor-network.csv` checkpoint contains **214,932 trainable scalar parameters** — **214,538 weights + 394 biases** — across the Interoceptive, Manoeuvre, Skills, Intuition and Executive banks. The ExecutiveTensor is the bulk of the model: 200,928 weights + 368 biases in 92 active sparse manoeuvre/element banks (out of 441 possible slots). See [Machine learning: checkpoint parameter count](08-machine-learning/README.md#checkpoint-parameter-count) for the full breakdown.
+
 ## Online versus offline learning
 
 - **Online SGD:** `UnifiedManoeuvreBrain.learnFromInstructor` calls `UnifiedTensorNetwork.learnExecutive`, updating sparse executive banks from instructor targets with default learning rate `0.02`.

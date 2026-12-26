@@ -31,7 +31,7 @@ Skynerd Genesis is a browser-native TypeScript and WebGPU flight-school simulato
 - `src/brain/` — profile configuration, fuzzy encoders, tensor layout, unified network, plan executor, safety guards and GPU/CPU engine.
 - `src/physics/` — lifting-surface aerodynamics, rigid-body/distributed-points dynamics, actuators, flaps, wheel brakes and gusts.
 - `src/learning/` — flight-school lessons, instruments, instructor, legacy tensor/pattern paths, missions and drones.
-- `weights/unified-tensor-network.csv` — canonical whole-model checkpoint loaded by `src/app/weights-store.ts`.
+- `weights/unified-tensor-network.csv` — canonical whole-model checkpoint loaded by `src/app/weights-store.ts`; it contains **214,932 trainable scalar parameters** (214,538 weights + 394 biases), dominated by the sparse ExecutiveTensor banks.
 
 ## Audience and reading path
 

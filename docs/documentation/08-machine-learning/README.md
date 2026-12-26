@@ -14,7 +14,24 @@ The unified brain is a whole-model `UnifiedNetworkSnapshot` loaded from `weights
 
 ## Checkpoint and model shape
 
-The CSV checkpoint stores metadata and banks for 21 manoeuvres and 21 elements: `interoceptiveWeights` (5×596), `interoceptiveBiases` (5×1), `manoeuvreWeights` (21×21), `skillsElements` (21×4×21), `skillsExpectedAnomaly` (21×4), `skillsEmergency` (21×21), `intuitionWeights` (21×372), `intuitionBiases` (21×1), and sparse `executiveWeights`/`executiveBiases` (`4×546` and `4×1` per present manoeuvre/element). `parseUnifiedNetworkCsv` validates non-finite values and bounds. The file itself is canonical and is not modified by training in this repository; copies are fine-tuned in memory.
+The CSV checkpoint stores metadata and banks for 21 manoeuvres and 21 elements: `interoceptiveWeights` (5×596), `interoceptiveBiases` (5×1), `manoeuvreWeights` (21×21), `skillsElements` (88 phase rows × 21 elements), `skillsExpectedAnomaly` (88 phase rows), `skillsEmergency` (21×21), `intuitionWeights` (21×372), `intuitionBiases` (21×1), and sparse `executiveWeights`/`executiveBiases` (`4×546` and `4×1` per present manoeuvre/element). `parseUnifiedNetworkCsv` validates non-finite values and bounds. The file itself is canonical and is not modified by training in this repository; copies are fine-tuned in memory.
+
+### Checkpoint parameter count
+
+The canonical `weights/unified-tensor-network.csv` checkpoint (about 7.7 MB) contains **214,932 trainable scalar parameters**: **214,538 weights + 394 biases**.
+
+| Bank | Stored shape | Weights | Biases |
+| --- | --- | ---: | ---: |
+| `interoceptiveWeights` / `interoceptiveBiases` | 5×596 / 5×1 | 2,980 | 5 |
+| `manoeuvreWeights` | 21×21 | 441 | 0 |
+| `skillsElements` | 88 phase rows × 21 elements | 1,848 | 0 |
+| `skillsExpectedAnomaly` | 88 phase rows | 88 | 0 |
+| `skillsEmergency` | 21×21 | 441 | 0 |
+| `intuitionWeights` / `intuitionBiases` | 21×372 / 21×1 | 7,812 | 21 |
+| `executiveWeights` / `executiveBiases` | 92 active banks × 4×546 / 92×4 | 200,928 | 368 |
+| **Total** | | **214,538** | **394** |
+
+The ExecutiveTensor dominates the checkpoint: 92 of the 441 possible manoeuvre/element banks are present (`92×4×546 = 200,928` weights, `92×4 = 368` biases); the other 349 slots are empty. The four Student runtime models are deep copies of this checkpoint, not additional checkpoint parameters — the live classroom holds five instances (AI + Student 1..4), each with 214,932 scalar parameters. `weights/instructor-phase-ticks.json` is demonstration phase metadata, not a learned weight file.
 
 ## Online versus offline updates
 
