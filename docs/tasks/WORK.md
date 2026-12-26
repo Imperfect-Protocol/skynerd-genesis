@@ -634,3 +634,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/c172-physical-specs.md](c172-physical-specs.md)
 - **Summary:** Restored C172S/POH aero (CLmax 1.50, flap gain 0.33, no curvature hack), 10 deg nosewheel steering, per-wheel static compression, hull-volume/water-depth buoyancy/drag, 1157 kg profile references; removed Free Flight velocity zeroing/2 m ground fallback/0.5 damage override and water timer, with sinking from hull submergence and initial-condition-only perturbation. Updated instructor stall/steep-turn speeds, regenerated physics reference and instructor ticks, added regression checks (633 green).
+
+
+## fix-fullscreen-toggle
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/fix-fullscreen-toggle.md](fix-fullscreen-toggle.md)
+- **Summary:** Hardened full-screen toggling: CSS full-screen fallback now stays active when native Fullscreen API requests fail or are unavailable, native-fullscreen exit sync only clears after a real native entry, and vendor-prefixed request/exit paths are guarded. Added source regression check (634 checks green).

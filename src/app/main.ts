@@ -2232,25 +2232,90 @@ gripDrag(els.leftGrip, "x",
 /** Toggle the full screen presentation: the 3D view fills the screen and
  *  the plots layer over its right 20%. Uses the browser's full screen API
  *  when available, with a CSS-only fallback; Esc always exits. */
+type FullscreenDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+type FullscreenElement = HTMLElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+};
+let nativeFullscreenActive = false;
+
+function nativeFullscreenElement(): Element | null {
+  const doc = document as FullscreenDocument;
+  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+}
+
+function requestNativeFullscreen(): void {
+  const root = document.documentElement as FullscreenElement;
+  try {
+    const request = root.requestFullscreen
+      ?? root.webkitRequestFullscreen;
+    if (request !== undefined) {
+      const result = request.call(root);
+      if (result !== undefined && typeof result.catch === "function") {
+        void result.catch(() => {});
+      }
+    }
+  } catch {
+    // Native full screen denied/unavailable: the CSS fallback stays active.
+  }
+}
+
+function exitNativeFullscreen(): void {
+  const doc = document as FullscreenDocument;
+  try {
+    const exit = doc.fullscreenElement !== null
+      ? doc.exitFullscreen
+      : doc.webkitFullscreenElement !== null
+        && doc.webkitFullscreenElement !== undefined
+        ? doc.webkitExitFullscreen
+        : undefined;
+    if (exit !== undefined) {
+      const result = exit.call(doc);
+      if (result !== undefined && typeof result.catch === "function") {
+        void result.catch(() => {});
+      }
+    }
+  } catch {
+    // Ignore native exit failures; the CSS presentation is already cleared.
+  }
+}
+
 function setFullscreenMode(on: boolean): void {
   fullscreenMode = on;
   els.app.classList.toggle("fullscreen", on);
   layoutSidebar();
 }
+
 function enterFullscreen(): void {
   els.app.classList.remove("plots-closed");
+  nativeFullscreenActive = false;
   setFullscreenMode(true);
-  if (typeof document.documentElement.requestFullscreen === "function") {
-    void document.documentElement.requestFullscreen().catch(() => {});
-  }
+  requestNativeFullscreen();
 }
+
 function exitFullscreen(): void {
   setFullscreenMode(false);
-  if (document.fullscreenElement !== null
-      && typeof document.exitFullscreen === "function") {
-    void document.exitFullscreen().catch(() => {});
+  nativeFullscreenActive = false;
+  exitNativeFullscreen();
+}
+
+function syncNativeFullscreen(): void {
+  if (nativeFullscreenElement() !== null) {
+    nativeFullscreenActive = true;
+    return;
+  }
+  // Only a real native-fullscreen exit clears the CSS presentation; a
+  // rejected request / null event must leave the CSS fallback on.
+  if (nativeFullscreenActive) {
+    nativeFullscreenActive = false;
+    if (fullscreenMode) {
+      setFullscreenMode(false);
+    }
   }
 }
+
 els.fullscreen?.addEventListener("click", () => {
   if (fullscreenMode) {
     exitFullscreen();
@@ -2261,11 +2326,8 @@ els.fullscreen?.addEventListener("click", () => {
 document.getElementById("plotsClose")?.addEventListener("click", () => {
   els.app.classList.add("plots-closed");
 });
-document.addEventListener("fullscreenchange", () => {
-  if (document.fullscreenElement === null && fullscreenMode) {
-    setFullscreenMode(false);
-  }
-});
+document.addEventListener("fullscreenchange", syncNativeFullscreen);
+document.addEventListener("webkitfullscreenchange", syncNativeFullscreen);
 
 layoutBottom();   // the initial 30%
 els.zoomReset.addEventListener("click", () => {

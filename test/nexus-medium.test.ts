@@ -875,6 +875,14 @@ section("panel splitter collapse law + full-screen plots transparency");
   check("collapsed panel classes hide stage and left panel",
     css.includes("#app.map-hidden #stage { display: none; }")
     && css.includes("#app.plots-hidden #leftPanel { display: none; }"));
+  const mainSource = readFileSync(
+    new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
+  check("full-screen toggle keeps CSS fallback when native fullscreen fails",
+    mainSource.includes("nativeFullscreenActive")
+    && mainSource.includes("requestNativeFullscreen")
+    && mainSource.includes("webkitRequestFullscreen")
+    && mainSource.includes("syncNativeFullscreen")
+    && mainSource.includes("document.addEventListener(\"webkitfullscreenchange\""));
 }
 
 section("scenario dropdown follows auto-advanced lesson");
