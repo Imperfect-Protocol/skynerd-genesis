@@ -701,15 +701,6 @@ export class ServoPolicy {
          : this.controlsTensor;
   }
 
-  /** The eight tensors' fire counts, TENSOR_NODE order — the boot
-   *  table's tensor rows (real memory updates through each tensor). */
-  tensorFireCounts(): number[] {
-    return [this.locationTensor.fires, this.energyTensor.fires,
-      this.flightTensor.fires, this.controlsTensor.fires,
-      this.goalTensor.fires, this.leftSkillTensor.fires,
-      this.rightSkillTensor.fires, this.servoTensor.fires];
-  }
-
   // --- THE SENSORS: Aircraft panel -> situation signals -------------------
 
   /** A sensor's full key: its panel, its OWN previous class (the

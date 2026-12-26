@@ -229,3 +229,21 @@
 - **Completed:** 2026-12-25
 - **Details:** [docs/tasks/hinged-surface-aoa-plots.md](hinged-surface-aoa-plots.md)
 - **Summary:** Fixed the stabilizer/elevator AoA plot showing one line: the elevator is hinged in physics, but its diagnostic alpha was the fixed parent stabilizer incidence, so it plotted over the stabilizer trace. `SurfaceAeroDiag.alpha` now uses the deflected chord for both flaps (trailing-edge-down -> `alpha + deflection`, correcting the prior sign) and elevators (trailing-edge-up -> `alpha - deflection`), while force/stall models keep parent-section incidence and circulation increments. Added physics/auxiliary regression checks; node/web builds and typechecks pass; full suite still stops only on the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## nexus-medium-pretraining-plan
+
+- **Who:** Nexus Medium (executing planner plan)
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/nexus-medium-pretraining-plan.md](nexus-medium-pretraining-plan.md)
+- **Summary:** Rebuilt pre-training around atomic whole lessons (fixed 60,000 samples per student per lesson, early flight restarts the same lesson, 0/N→N/N wrap, per-lesson completion counts where 10 students = 10 iterations, generation-barrier weights-only GA) with the two-group table (`TENSORS POST-TRAINED`, `GROUPED FLIGHT LESSONS`); students keep stable ids/rng streams and independent deep copies of the AI baseline derived from `weights/unified-tensor-network.csv`, and Done returns all N brains in Student 1..N order. Replaced the single Controls dropdown with independent `PIC` (Player/Instructor/AI/Student 1..N; default Player) and `Student` (None/AI/Student 1..N) selects, added Drone Attack default seating (pair 1 Instructor+AI, later pairs Student 1+2..9+10 wrapping) with per-drone brain copies and seated labels, and added Scenario 2: Free Flight (runway start, touchdown stays alive, full-stop landing ends without auto-advance, restart respawns). New/extended tests: `test/pretrain-orchestrator.test.ts`, `test/nexus-medium.test.ts`; full suite green except the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## pretrain-table-diagram-and-lesson-accounting
+
+- **Who:** Nexus Medium (executing planner correctness pass)
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/pretrain-table-diagram-and-lesson-accounting.md](pretrain-table-diagram-and-lesson-accounting.md)
+- **Summary:** Replaced the legacy 8-tensor boot-table rows with a direct projection of the 3D architecture diagram's 9 tensor nodes (Inertial, Navigation, Interoceptive, Controls, Temporal, Manoeuvre, Intuition, Skills, Executive) using `humanizeLabel`; removed `TENSOR_ROW_NAMES` and the legacy `tensorFireCounts`/`tensorFires` plumbing, showing diagram activity in row details and `–` accuracy for tensor rows. Added per-lesson accuracy streaming/aggregation (`LessonProgress.accuracy`, `PretrainProgress.lessons[].accuracy`, retained `result.best` at generation end) and fixed per-lesson sample/iteration accounting so completed lessons hold `N/N` instead of dropping to `0/N` while active lessons keep their own `0/N → N/N` counter and invariants. Set `PRETRAIN_STUDENTS = 4`, `PRETRAIN_ELITES = 2` (5 independent brain models: AI + Student 1..4), derived UI counts from constants, and deep-copied model snapshots twice in Drone Attack so every drone owns an independent copy. Implemented the Free Flight mission state machine (`runway-roll → rotate → climb-to-1000 → air-time → land-on-runway → stopped`, plus `failed` for crash/out-of-bounds/30 min cap) with runway-only landing geometry (`RUNWAY`/`isOnRunway` in `src/core/world.ts`), full-stop zeroing, explicit failure narration, and restart reset. Added pure Node-testable `pretrain-boot-rows.ts` and tests for diagram alignment, distinct per-lesson accuracies, two-generation sample/iteration consistency, N=4 brain inventory, Drone Attack pairs/copies, and Free Flight states. Full suite green except the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.

@@ -46,7 +46,13 @@ import {
 } from "./astra-monitor.js";
 import type { Aircraft } from "../physics/aircraft.js";
 import type { BootPretrainRow } from "./unified-boot-pretrainer.js";
-import { PretrainOrchestrator, type PretrainProgress } from "./pretrain-orchestrator.js";
+import {
+  PretrainOrchestrator, PRETRAIN_STUDENTS, PRETRAIN_WORKERS,
+  type PretrainProgress,
+} from "./pretrain-orchestrator.js";
+import {
+  pretrainBootRows, pretrainDiagramActivity,
+} from "./pretrain-boot-rows.js";
 import { FlightSchool, elementNameOf, RNG0_STATE, RNG0_INC }
   from "../learning/school.js";
 import { NumpyPcg64 } from "../core/rng.js";
@@ -64,10 +70,15 @@ import {
   ASTRA_CUBE_SPOTS, drawBrainView, setBrainGpuDevice,
 } from "./boot-brain.js";
 import { deltaWingBackgroundSvg } from "./delta-wing-art.js";
+import { UNIFIED_TENSOR_IDS } from "./unified-tensor-view.js";
+import { getAiBaselinePolicy, preloadUnifiedNetwork } from "./weights-store.js";
 import {
-  UNIFIED_TENSOR_IDS, UNIFIED_TENSOR_SPECS,
-} from "./unified-tensor-view.js";
-import { preloadUnifiedNetwork } from "./weights-store.js";
+  DEFAULT_PIC, DEFAULT_STUDENT, picOptions, resolveSeating,
+  seatingFromMode, studentOptions,
+} from "./seating.js";
+import {
+  FREE_FLIGHT_SCENARIO, WAVES_SCENARIO, scenarioOptions,
+} from "./scenario-options.js";
 import { preloadInstructorData } from "../learning/instructor-data.js";
 import { ServoPolicy } from "../learning/servo-tensor.js";
 import type { Scene, SceneAircraft } from "./scene.js";
@@ -116,7 +127,8 @@ const els = {
   fullscreenScenario:
     document.getElementById("fullscreenScenario") as HTMLSelectElement | null,
   aircraft: document.getElementById("aircraft") as HTMLSelectElement,
-  controls: document.getElementById("controls") as HTMLSelectElement,
+  pic: document.getElementById("pic") as HTMLSelectElement,
+  student: document.getElementById("student") as HTMLSelectElement,
   next: document.getElementById("next") as HTMLButtonElement,
   restart: document.getElementById("restart") as HTMLButtonElement,
   zoomIn: document.getElementById("zoomIn") as HTMLButtonElement,
@@ -163,8 +175,6 @@ const els = {
   splash: document.getElementById("splash") as HTMLElement,
 };
 
-/** The scenario ids: every lesson name, then the drone attack waves. */
-const WAVES_SCENARIO = "drone-attack-waves";
 /** The opening classroom scenario: Lesson 11 — Steep Turn Left 180. */
 const DEFAULT_SCENARIO = "steep_turn_left_180";
 
@@ -849,9 +859,11 @@ function renderNarration(): void {
   const whoText = moment.instructorAtControls
     ? `\u2691 INSTRUCTOR AT THE CONTROLS (${controlModeLabel(moment.controlsMode)})`
     : `${controlModeLabel(moment.controlsMode)} at the controls`;
+  const maneuverText = moment.lessonName === "free_flight"
+    ? "free flight"
+    : `maneuver ${moment.lessonIndex}/${moment.lessonCount} \u00b7 ${moment.lessonName}`;
   els.status.textContent =
-    `maneuver ${moment.lessonIndex}/${moment.lessonCount} \u00b7 ${moment.lessonName}` +
-    `${attempt}${scoreText}${byText}${intent}${finishedText} \u00b7 t ${moment.seconds.toFixed(1)}s \u00b7 ` +
+    `${maneuverText}${attempt}${scoreText}${byText}${intent}${finishedText} \u00b7 t ${moment.seconds.toFixed(1)}s \u00b7 ` +
     whoText;
   els.results.hidden = false;
   updateBadge();
@@ -1234,7 +1246,8 @@ function renderTabs(): void {
 
 function updateBadge(): void {
   const school = state.school;
-  if (school === null || state.scenario === WAVES_SCENARIO) {
+  if (school === null || state.scenario === WAVES_SCENARIO
+      || state.scenario === FREE_FLIGHT_SCENARIO) {
     els.badge.textContent = "";
     els.badge.className = "";
     return;
@@ -1304,7 +1317,7 @@ function frame(ts: number): void {
   renderNarration();
   renderTabs();
   refreshAircraftDropdown();
-  refreshControlsDropdown();
+  refreshSeatingDropdowns();
   requestAnimationFrame(frame);
 }
 
@@ -1314,6 +1327,14 @@ function frame(ts: number): void {
  *  waves each keep living across switches — resuming is not restarting.
  *  The chosen maneuver begins: the instructor demonstrates and the
  *  student launches 10 s behind it. */
+function makeWavesShow(): WavesShow | null {
+  if (state.seed === null) {
+    return null;
+  }
+  return new WavesShow(state.seed, state.brain?.snapshot() ?? null,
+    state.students.map((student) => student.snapshot()));
+}
+
 function setScenario(id: string): void {
   state.scenario = id;
   els.scenario.value = id;
@@ -1325,11 +1346,14 @@ function setScenario(id: string): void {
   state.camera.tracking = true;   // a fresh world: the view follows the action
   if (id === WAVES_SCENARIO) {
     if (state.waves === null && state.seed !== null) {
-      state.waves = new WavesShow(state.seed, state.brain ?? undefined);
+      state.waves = makeWavesShow();
     }
+  } else if (id === FREE_FLIGHT_SCENARIO) {
+    state.school?.enterFreeFlight();
   } else {
     state.school?.switchToManeuver(id);     // the SAME student, into the chosen lesson
   }
+  els.next.disabled = id === WAVES_SCENARIO || id === FREE_FLIGHT_SCENARIO;
   state.acc = 0.0;
   state.playing = true;
   els.play.textContent = "\u23f8 pause";
@@ -1379,15 +1403,20 @@ const playRecorder: PlayRecorder | null = RECORD ? new PlayRecorder() : null;
  *  same world shape bootTraining lands, minus the training. */
 function startUntrainedWorld(): void {
   const curriculum = new FlightSchool(new FlightInstruments(TRIM_SPEED));
-  state.brain = null;
+  const brain = new ServoPolicy();
+  const students = Array.from({ length: PRETRAIN_STUDENTS },
+    () => new ServoPolicy());
+  state.brain = brain;
+  state.students = students;
   state.pretrained = null;
   state.golden = [];
-  state.school = new FlightSchoolShow(curriculum, new ServoPolicy(), !NO_AI,
-    playRecorder);
+  state.school = new FlightSchoolShow(curriculum, brain, !NO_AI,
+    playRecorder, students);
   if (NO_AI) {
-    state.school.setControlsMode("player");
+    state.school.setSeating("player", "none");
   }
   populateScenarioDropdown([...curriculum.lessons.keys()]);
+  populateSeatingDropdowns(students.length);
   els.boot.classList.add("hidden");
   setScenario(els.scenario.value || DEFAULT_SCENARIO);
   if (!frameRunning) {
@@ -1409,8 +1438,12 @@ function restart(): void {
   state.camera.tracking = true;
   if (state.scenario === WAVES_SCENARIO) {
     if (state.seed !== null) {
-      state.waves = new WavesShow(state.seed, state.brain ?? undefined);
+      state.waves = makeWavesShow();
     }
+    return;
+  }
+  if (state.scenario === FREE_FLIGHT_SCENARIO) {
+    state.school?.restartFreeFlight();
     return;
   }
   if (state.school !== null && state.scenario !== "") {
@@ -1418,58 +1451,33 @@ function restart(): void {
   }
 }
 
-/** The scenario dropdown's lesson title: underscores to spaces,
- *  every word capitalised except the small connective words. */
-function lessonTitleOf(name: string): string {
-  const small = new Set(["to", "for", "and", "of", "in"]);
-  return name.replace(/_/g, " ").split(" ")
-    .map((word, i) => i > 0 && small.has(word)
-      ? word
-      : word.charAt(0).toUpperCase() + word.slice(1))
-    .join(" ");
-}
-
 function populateScenarioDropdown(lessons: readonly string[]): void {
-  const options = lessons.map((name, i) =>
-    `<option value="${name}">Lesson ${i + 1}: ${lessonTitleOf(name)}</option>`);
-  options.push(`<option value="${WAVES_SCENARIO}">Scenario 1: Drone Attack</option>`);
-  els.scenario.innerHTML = options.join("");
+  const html = scenarioOptions(lessons)
+    .map((option) => `<option value="${option.value}">${option.label}</option>`)
+    .join("");
+  els.scenario.innerHTML = html;
   els.scenario.value = DEFAULT_SCENARIO;
   if (els.fullscreenScenario !== null) {
-    els.fullscreenScenario.innerHTML = options.join("");
+    els.fullscreenScenario.innerHTML = html;
     els.fullscreenScenario.value = DEFAULT_SCENARIO;
   }
 }
 
-/** The controls dropdown: the base modes, plus one entry block per
- *  genetic student (`Solo: Student i`, `Pair: Student i`,
- *  `Pair: Player & Student i`, `Pair: Instructor & Student i`).
- *  Values encode the selection as `mode` or `mode#i` (1-based). */
-function populateControlsDropdown(studentCount: number): void {
-  const base: readonly [string, string, string?][] = [
-    ["instructor", "Solo: Instructor"],
-    ["ai", "Solo: AI", "the per-lesson pattern brain flies; the tensor student grades"],
-    ["player", "Solo: Player", "Arrows yoke \u00b7 Z/X rudder \u00b7 Q/A throttle \u00b7 F/G flaps \u00b7 C/V wheel brakes"],
-    ["both-suggest", "Pair: Instructor"],
-    ["both-guarded", "Pair: AI"],
-    ["both-player", "Pair: Player", "AI flies; arrows/Z-X/Q-A and F/G/C/V add on top"],
-  ];
-  const options = base.map(([value, label, title]) =>
-    `<option value="${value}"${title ? ` title="${title}"` : ""}>${label}</option>`);
-  for (let i = 1; i <= studentCount; i++) {
-    options.push(
-      `<option value="ai#${i}">Solo: Student ${i}</option>`,
-      `<option value="both-guarded#${i}">Pair: Student ${i}</option>`,
-      `<option value="both-player#${i}" title="Student ${i} flies; `
-        + `arrows/Z-X/Q-A add on top">Pair: Player &amp; Student ${i}</option>`,
-      `<option value="both-suggest#${i}">Pair: Instructor &amp; Student ${i}</option>`,
-    );
-  }
-  els.controls.innerHTML = options.join("");
-  if (els.fullscreenScenario !== null) {
-    // the fullscreen bar mirrors the main toolbar's scenario only
-  }
-  els.controls.value = els.controls.value || "both-player";
+/** The two independent in-flight dropdowns: PIC and Student. */
+function renderSeatOptions(options: readonly {
+  value: string; label: string; title?: string;
+}[]): string {
+  return options.map((option) =>
+    `<option value="${option.value}"`
+    + `${option.title ? ` title="${option.title}"` : ""}>`
+    + `${option.label}</option>`).join("");
+}
+
+function populateSeatingDropdowns(studentCount: number): void {
+  els.pic.innerHTML = renderSeatOptions(picOptions(studentCount));
+  els.student.innerHTML = renderSeatOptions(studentOptions(studentCount));
+  els.pic.value = DEFAULT_PIC;
+  els.student.value = DEFAULT_STUDENT;
 }
 
 // --- controls -------------------------------------------------------------------------
@@ -1494,7 +1502,9 @@ els.fullscreenRestart?.addEventListener("click", restart);
   }
 }
 els.next.addEventListener("click", () => {
-  if (state.scenario !== WAVES_SCENARIO && state.school !== null) {
+  if (state.scenario !== WAVES_SCENARIO
+      && state.scenario !== FREE_FLIGHT_SCENARIO
+      && state.school !== null) {
     state.school.skipToNextManeuver();
   }
 });
@@ -1509,44 +1519,51 @@ els.aircraft.addEventListener("change", () => {
     world.selectLabel(els.aircraft.value);
     state.pinned = true;
   }
-});
-
-// --- the controls dropdown ----------------------------------------------------------
-
-/** Whose hands fly the CURRENT aircraft — the sticky per-aircraft
- *  choice (AI, instructor, or a both-mode). Switching the aircraft
- *  dropdown leaves every other machine flying under whoever was
- *  chosen for it; the dropdown shows the current one's own mode. */
-els.controls.addEventListener("change", () => {
-  const raw = els.controls.value;
-  const mode = (raw.includes("#") ? raw.slice(0, raw.indexOf("#"))
-    : raw) as ControlMode;
-  playerInput.clear();
-  if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
-    state.waves.setControlsMode(mode);
-    return;
-  }
-  const school = state.school;
-  if (school !== null && raw.includes("#")) {
-    school.setControlsSelection(raw);
-  } else {
-    school?.setControlsMode(mode);
-  }
-});
-
-/** Keep the controls dropdown honest: it always shows the CURRENT
- *  aircraft's own sticky mode. */
-function refreshControlsDropdown(): void {
   if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
     const mode = state.waves.selectedControlsMode;
-    if (mode !== null && els.controls.value !== mode) {
-      els.controls.value = mode;
+    if (mode !== null) {
+      const seating = seatingFromMode(mode);
+      els.pic.value = seating.pic;
+      els.student.value = seating.student;
     }
+  }
+});
+
+// --- the PIC / Student dropdowns ----------------------------------------------------
+
+/** Apply the two independent selections: PIC selects the pilot in
+ *  command (Player/Instructor/AI/Student i), Student selects the
+ *  student brain beside (None/AI/Student i). */
+function applySeatingSelection(): void {
+  playerInput.clear();
+  const pic = els.pic.value;
+  const student = els.student.value;
+  if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
+    state.waves.setControlsMode(resolveSeating(pic, student).mode);
+    return;
+  }
+  state.school?.setSeating(pic, student);
+}
+els.pic.addEventListener("change", applySeatingSelection);
+els.student.addEventListener("change", applySeatingSelection);
+
+/** Keep the two dropdowns honest: the flight school reports its own
+ *  sticky selection; a selected Drone Attack drone maps its mode back. */
+function refreshSeatingDropdowns(): void {
+  if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
+    // Drone Attack's PIC/Student values stay independent control-role
+    // overrides; they are only re-read when the selected drone changes.
     return;
   }
   const school = state.school;
-  if (school !== null && els.controls.value !== school.controlsValue) {
-    els.controls.value = school.controlsValue;
+  if (school === null) {
+    return;
+  }
+  if (els.pic.value !== school.picValue) {
+    els.pic.value = school.picValue;
+  }
+  if (els.student.value !== school.studentValue) {
+    els.student.value = school.studentValue;
   }
 }
 els.sky.addEventListener("click", (event) => {
@@ -1828,62 +1845,6 @@ async function fetchJson(url: string): Promise<any> {
   return response.json();
 }
 
-/** Map old boot training rows into the unified tensor rows shown in the
- *  pretrain dialog details table. */
-/** THE PRE-TRAINING TABLE — the tensors and the flight lessons, with
- *  the real numbers: per lesson the TOTAL samples (all students, all
- *  classes) and the samples completed in the CURRENT class (one class
- *  = one iteration = the whole pool), and per tensor the memory
- *  updates (fires) through it. `iteration` is the classes-done count
- *  everywhere; the bar's accuracy column is the class's fill. */
-const TENSOR_ROW_NAMES = [
-  "Navigation (location)", "Interoceptive (energy)", "Inertial (flight)",
-  "Controls", "Goal (intention)", "Perception panel (left skills)",
-  "Execution panel (right skills)", "Servo (the hand)",
-] as const;
-
-function pretrainBootRows(progress: PretrainProgress): BootPretrainRow[] {
-  const status = progress.done ? "done" as const : "training" as const;
-  const rows: BootPretrainRow[] = [];
-  const classFires = progress.tensorFires.classFires;
-  const totalFires = progress.tensorFires.total;
-  for (let t = 0; t < TENSOR_ROW_NAMES.length; t++) {
-    rows.push({
-      group: 0, groupLabel: "TENSORS", kind: "tensor",
-      label: TENSOR_ROW_NAMES[t],
-      detail: `${totalFires[t].toLocaleString()} memory updates`,
-      iteration: progress.iterations,
-      target: 1,
-      sample: classFires[t],
-      samples: totalFires[t],
-      accuracy: progress.fraction,
-      status,
-    });
-  }
-  for (const lesson of progress.lessons) {
-    rows.push({
-      group: 1, groupLabel: "FLIGHT LESSONS", kind: "lesson",
-      label: lesson.name,
-      detail: `${lesson.total.toLocaleString()} samples total`
-        + ` · ${lesson.current.toLocaleString()} this class`,
-      iteration: progress.iterations,
-      target: 1,
-      sample: lesson.current,
-      samples: lesson.total,
-      accuracy: progress.fraction,
-      status,
-    });
-  }
-  return rows;
-}
-
-/** The pre-training cube activity: the class's sample fill. */
-function pretrainBootActivity(progress: PretrainProgress):
-  Record<string, number> {
-  return Object.fromEntries(
-    ASTRA_CUBE_SPOTS.map((spot) => [spot.id, progress.fraction]));
-}
-
 function renderBootTable(rows: readonly BootPretrainRow[]): void {  let printedGroup = -1;
   const body = rows.map((row) => {
     const separator = row.group === printedGroup ? ""
@@ -1895,14 +1856,16 @@ function renderBootTable(rows: readonly BootPretrainRow[]): void {  let printedG
       : `${(row.accuracy * 100.0).toFixed(1)}%`;
     const output = row.kind === "tensor" ? "perception tensor"
       : "control + perception";
-    const samples = row.samples > 0 ? row.samples : "\u2013";
+    const samples = row.samples === null || row.samples <= 0
+      ? "\u2013" : String(row.samples);
+    const sample = row.sample === null ? "\u2013" : String(row.sample);
     const detail = row.detail === undefined || row.detail === ""
       ? "" : `<div class="dom">${row.detail}</div>`;
     return separator + `<tr class="${row.status} ${row.kind}">` +
       `<td>${row.label}${detail}</td>` +
       `<td>${row.iteration}</td>` +
       `<td title="current training sample / total samples">` +
-      `${row.sample} / ${samples}</td>` +
+      `${sample} / ${samples}</td>` +
       `<td title="accuracy at the ${output} output">${accuracy}</td>` +
       `</tr>`;
   }).join("");
@@ -1953,11 +1916,12 @@ async function bootTraining(): Promise<void> {
     background.innerHTML = deltaWingBackgroundSvg();
   }
   els.bootLog.textContent =
-    "skynerd genesis \u2014 genetic pre-training: 10 students, "
-    + "4 workers, classes of the whole pool; the GA breeds between "
-    + "classes\n";
+    `skynerd genesis \u2014 post-training: ${PRETRAIN_STUDENTS} students, `
+    + `${PRETRAIN_WORKERS} workers, whole lessons per student; `
+    + "the GA breeds between generations\n";
   els.bootFill.style.width = "0%";
-  const trainer = new PretrainOrchestrator();
+  const baseline = getAiBaselinePolicy();
+  const trainer = new PretrainOrchestrator({ baseline: baseline.snapshot() });
   await trainer.start();
   const iterationsParam =
     new URLSearchParams(location.search).get("pretrain_iterations");
@@ -1982,42 +1946,43 @@ async function bootTraining(): Promise<void> {
     // keeps painting the dialog between ticks — the cubes rotate and
     // the synapses pulse while the four cores fill the table.
     const progress = await trainer.advanceChunk(14.0);
-    renderBootTable(pretrainBootRows(progress));
     els.bootFill.style.width = `${(progress.fraction * 100.0).toFixed(1)}%`;
-    const accuracyLabel = `CLASS ${progress.currentClass} · `
-      + `${progress.iterations} classes done · `
+    const accuracyLabel = `GENERATION ${progress.currentClass} · `
+      + `${progress.iterations} lessons done · `
       + `${progress.gpu.map((g) => g.backend).join(", ") || "starting"}`;
     els.bootFill.parentElement!.setAttribute("title", accuracyLabel);
     els.bootFill.parentElement!.setAttribute("aria-label", accuracyLabel);
-    // The unified tensor cubes fill from the live training progress.
-    const unifiedActivity = pretrainBootActivity(progress);
+    // The unified tensor cubes fill from the live training progress;
+    // the tensor table rows read the same diagram activity map.
+    const unifiedActivity = pretrainDiagramActivity(progress);
     for (const spot of ASTRA_CUBE_SPOTS) {
       const previous = bootActivity[spot.id] ?? 0.0;
       bootActivity[spot.id] = previous
         + 0.05 * ((unifiedActivity[spot.id] ?? progress.fraction) - previous);
     }
+    renderBootTable(pretrainBootRows(progress, bootActivity));
     drawBrainView(els.bootBrain, (performance.now() - t0) / 1000.0,
                   bootActivity);
-    if (maxIterations !== null && progress.iterations >= maxIterations) {
+    if (maxIterations !== null
+        && progress.currentClass - 1 >= maxIterations) {
       requestedDone = true;
       done = true;
     }
   }
-  // THE SURVIVORS: the top-k students become the selectable brains —
-  // and they KEEP LEARNING while they fly. The legacy brain slot takes
-  // the best student so every mode has a sensible fallback.
+  // ALL N STUDENTS: Done freezes every student's individual brain in
+  // stable id order (Student 1..N); the AI slot stays the trained-
+  // weights baseline from file so AI is distinct from Student i.
   const survivors = await trainer.finish();
   trainer.dispose();
-  const brain = survivors[0] ?? new ServoPolicy();
-  state.brain = brain;
+  state.brain = baseline;
   state.students = survivors;
   state.golden = [];
   const school = new FlightSchool(new FlightInstruments(TRIM_SPEED),
     undefined, { gustSeed: 0 });
-  state.school = new FlightSchoolShow(school, brain, true,
+  state.school = new FlightSchoolShow(school, baseline, true,
     playRecorder, survivors);
   populateScenarioDropdown([...school.lessons.keys()]);
-  populateControlsDropdown(survivors.length);
+  populateSeatingDropdowns(survivors.length);
   els.boot.classList.add("hidden");
   setScenario(els.scenario.value || DEFAULT_SCENARIO);
   if (!frameRunning) {
@@ -2031,9 +1996,10 @@ async function bootTraining(): Promise<void> {
 
 /** The ?no_ai=1 UI: only the human pilot, and no tensor panels. */
 function configureNoAiUi(): void {
-  els.controls.innerHTML = `<option value="player">Solo: Player</option>`;
-  els.controls.value = "player";
-  els.controls.disabled = true;
+  els.pic.value = "player";
+  els.student.value = "none";
+  els.pic.disabled = true;
+  els.student.disabled = true;
   const aiTab = document.querySelector<HTMLButtonElement>(`.tab[data-tab="ai"]`);
   if (aiTab !== null) {
     aiTab.hidden = true;

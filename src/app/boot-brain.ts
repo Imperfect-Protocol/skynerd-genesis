@@ -353,7 +353,7 @@ function escapeHtml(text: string): string {
 }
 
 /** Human-readable architecture label: camelCase / dot paths -> words. */
-function humanizeLabel(text: string): string {
+export function humanizeLabel(text: string): string {
   return text
     .replace(/\(\)/g, "")
     .replace(/\./g, " ")

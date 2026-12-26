@@ -165,7 +165,7 @@ export class InstructorTwin {
  */
 import { Vec3 } from "../core/vec.js";
 import { Quaternion } from "../core/quaternion.js";
-import { World } from "../core/world.js";
+import { World, RUNWAY, isOnRunway } from "../core/world.js";
 import { NumpyPcg64 } from "../core/rng.js";
 import { RigidBody } from "../physics/rigid-body.js";
 import { SurfacesState, SURFACE_LIMITS } from "../physics/surfaces.js";
@@ -179,7 +179,8 @@ import type { AuxiliaryControlTargets } from "../physics/auxiliary-controls.js";
 import { FlightInstruments, type SenseReading } from "./instruments.js";
 import {
   ServoPolicy, TensorNetwork, TensorContext, PULSE_EVERY,
-  ACTION_HOLD, ACTION_DELTA, type TensorStateView, type FiredTrace,
+  ACTION_HOLD, ACTION_DELTA, GOAL_FREE_FLIGHT,
+  type TensorStateView, type FiredTrace,
 } from "./servo-tensor.js";
 import { levelOf } from "./instruments.js";
 import { ControlMode } from "./guardian.js";
@@ -1983,6 +1984,38 @@ export class DiveElement extends FlightElement {
   }
 }
 
+/** FREE FLIGHT: the runway start with no element chain to complete —
+ *  the pinned runway phase keeps the machine alive through takeoff,
+ *  flight, and touchdown; the flight ends only on the ground at a full
+ *  stop (SoloFlight's freeFlight end condition). */
+export class FreeFlightElement extends FlightElement {
+  readonly name: ElementName = "free flight";
+  readonly stamp = false;
+  override readonly pin = true;
+
+  constructor() {
+    super({ bankTarget: 0.0, vsTarget: 0.0, levelHold: true,
+            speedTarget: SYLLABUS.cruiseSpeedMps,
+            rudder: 0.0, throttle: SYLLABUS.cruiseThrottle });
+  }
+
+  override get rotates(): boolean {
+    return true;
+  }
+
+  done(): boolean {
+    return false;
+  }
+}
+
+/** The synthetic Free Flight lesson (not part of the curriculum map):
+ *  starts on the runway at rest with a pinned, never-finishing phase. */
+export function makeFreeFlightLesson(gustSeed = 0): Lesson {
+  return new Lesson("free_flight", DESIRE_LEVEL, [0.0, 0.0, 0.0],
+    [new FreeFlightElement()],
+    { startKind: "runway", goalId: GOAL_FREE_FLIGHT, gustSeed });
+}
+
 /**
  * The student repeats the maneuver alone: pure memory replay, the stick
  * spring active, scored 0-6 against the lesson's NAMED GOALS. Every
@@ -2275,12 +2308,28 @@ export interface PatternBrain {
   readonly choices?: Int32Array | null;
 }
 
+export const FREE_FLIGHT_STOP_SPEED_MPS = 0.5;
+export const FREE_FLIGHT_STOP_HOLD_TICKS = 50;
+export const FREE_FLIGHT_TIME_CAP_S = 30 * 60;
+export type FreeFlightState =
+  | "runway-roll" | "rotate" | "climb-to-1000" | "air-time"
+  | "land-on-runway" | "stopped" | "failed";
+export type FreeFlightFailure = "time-cap" | "out-of-bounds" | "crashed";
+export { RUNWAY, isOnRunway };
+
 export class SoloFlight extends ExamFlight {
   private readonly twin: InstructorTwin;
   private readonly timeEpoch: number;
   private readonly patternBrain: PatternBrain | null;
   private patternControls: Float64Array | null = null;
   private patternPreviousControls: Float64Array;
+  private readonly freeFlight: boolean;
+  private stopTicks = 0;
+  private landedStoppedState = false;
+  private freeFlightStateValue: FreeFlightState = "runway-roll";
+  private freeFlightElapsed = 0.0;
+  private freeFlightCheckpoint = false;
+  private freeFlightFailure: FreeFlightFailure | null = null;
   /** THE CONTROLLER at the machine's controls — the polymorphic socket
    *  (all mode logic lives in the AircraftController classes, never
    *  here). Swapped whole when the controls dropdown changes. */
@@ -2305,7 +2354,8 @@ export class SoloFlight extends ExamFlight {
   constructor(school: FlightSchool, lesson: Lesson, ai: AiPilot,
               rng: NumpyPcg64, timeEpoch: number, mode: ControlMode,
               twin?: InstructorTwin, patternBrain?: PatternBrain,
-              examCapSeconds?: number, learnEnabled: boolean = true) {
+              examCapSeconds?: number, learnEnabled: boolean = true,
+              freeFlight: boolean = false) {
     // THE ATTEMPT CAP — the show's safety: an attempt that never
     // completes (an AI stuck on the runway, a cursor that cannot
     // advance) ends after 2.2x the demonstration's length, graded
@@ -2313,8 +2363,10 @@ export class SoloFlight extends ExamFlight {
     // inherited exam machinery (its own epsilon and network) is inert
     // here: the solo flight's brain is the AiPilot.
     super(school, lesson, new ServoPolicy(), rng,
-          examCapSeconds ?? school.demoSeconds(lesson) * 2.2 + 5.0,
+          freeFlight ? undefined
+            : examCapSeconds ?? school.demoSeconds(lesson) * 2.2 + 5.0,
           learnEnabled);
+    this.freeFlight = freeFlight;
     this.timeEpoch = timeEpoch;
     this.mode = mode;
     this.twin = twin ?? new InstructorTwin(lesson);
@@ -2350,6 +2402,38 @@ export class SoloFlight extends ExamFlight {
 
   get controlsMode(): ControlMode {
     return this.mode;
+  }
+
+  get freeFlightMode(): boolean {
+    return this.freeFlight;
+  }
+
+  get landedStopped(): boolean {
+    return this.landedStoppedState;
+  }
+
+  get freeFlightLanded(): boolean {
+    return this.landedStoppedState;
+  }
+
+  get freeFlightFailed(): boolean {
+    return this.freeFlightFailure !== null;
+  }
+
+  get freeFlightFailureReason(): FreeFlightFailure | null {
+    return this.freeFlightFailure;
+  }
+
+  get freeFlightState(): FreeFlightState {
+    return this.freeFlightStateValue;
+  }
+
+  get freeFlightElapsedSeconds(): number {
+    return this.freeFlightElapsed;
+  }
+
+  get freeFlightCheckpointReached(): boolean {
+    return this.freeFlightCheckpoint;
   }
 
   /** The instructor's hand is physically on the levers right now. */
@@ -2503,6 +2587,28 @@ export class SoloFlight extends ExamFlight {
       }
       this.trace.record(this.chosenIndex, this.cursor.readings(this.body));
     }
+    this.twin.step(this.school);
+    if (this.freeFlight) {
+      // FREE FLIGHT MISSION STATE MACHINE: runway roll -> rotate ->
+      // climb to 1000 ft checkpoint -> air time -> runway landing ->
+      // full stop (or failed: crash / out-of-bounds / 30 min cap).
+      const machineFlying = this.stepAircraft(this.aircraft, this.cursor,
+        this.commandsNow, this.auxiliaryTargets);
+      this.tick += 1;
+      if (!(this.patternBrain !== null && !this.controller.heldByInstructor)) {
+        this.commandsNow = this.controller.relax(this.commandsNow, dt);
+      }
+      if (!machineFlying) {
+        this.release();
+        return false;
+      }
+      const outcome = this.advanceFreeFlight(dt);
+      if (outcome !== "flying") {
+        this.release();
+        return false;
+      }
+      return true;
+    }
     const twinFlying = this.twin.step(this.school);
     const machineFlying = this.tickPhysics(this.commandsNow);
     if (!(this.patternBrain !== null && !this.controller.heldByInstructor)) {
@@ -2513,6 +2619,94 @@ export class SoloFlight extends ExamFlight {
       return false;
     }
     return true;
+  }
+
+  /** One tick of the Free Flight mission state machine. Returns
+   *  "flying" while alive, or "landed"/"failed" when the mission ends. */
+  private advanceFreeFlight(dt: number): "flying" | "landed" | "failed" {
+    this.freeFlightElapsed += dt;
+    const body = this.body;
+    const terrain = this.school.world.terrainHeight(
+      body.position.x, body.position.y);
+    const onGround = this.school.grounded(body)
+      || body.position.z <= terrain + 2.0
+      || body.position.z <= SYLLABUS.runwayM + 0.5;
+    const airborne = !onGround;
+    const onRunway = isOnRunway(body.position.x, body.position.y);
+    const horizontal = Math.hypot(body.velocity.x, body.velocity.y);
+    if (!this.school.world.isInsideBounds(body.position)) {
+      return this.failFreeFlight("out-of-bounds");
+    }
+    if (this.freeFlightElapsed >= FREE_FLIGHT_TIME_CAP_S) {
+      return this.failFreeFlight("time-cap");
+    }
+    if (onGround && !onRunway) {
+      return this.failFreeFlight("crashed");
+    }
+    switch (this.freeFlightStateValue) {
+      case "runway-roll":
+        if (airborne) {
+          this.freeFlightStateValue = "climb-to-1000";
+        } else if (this.aircraft.asi >= SYLLABUS.rotateMps) {
+          this.freeFlightStateValue = "rotate";
+        }
+        break;
+      case "rotate":
+        if (airborne) {
+          this.freeFlightStateValue = "climb-to-1000";
+        }
+        break;
+      case "climb-to-1000":
+        if (airborne && body.position.z >= SYLLABUS.climbToM) {
+          this.freeFlightCheckpoint = true;
+          this.freeFlightStateValue = "air-time";
+        } else if (!airborne && onRunway) {
+          // Landing before the 1000 ft checkpoint is not a completed
+          // mission; allow a retry from the runway.
+          this.freeFlightStateValue = this.aircraft.asi >= SYLLABUS.rotateMps
+            ? "rotate" : "runway-roll";
+        }
+        break;
+      case "air-time":
+        if (!airborne && onRunway) {
+          this.freeFlightStateValue = "land-on-runway";
+          this.stopTicks = 0;
+        }
+        break;
+      case "land-on-runway":
+        if (airborne) {
+          this.freeFlightStateValue = "air-time";
+          this.stopTicks = 0;
+        } else if (onRunway && horizontal <= FREE_FLIGHT_STOP_SPEED_MPS) {
+          this.stopTicks += 1;
+        } else {
+          this.stopTicks = 0;
+        }
+        if (this.stopTicks >= FREE_FLIGHT_STOP_HOLD_TICKS) {
+          this.aircraft.body.velocity = new Vec3(0.0, 0.0, 0.0);
+          this.freeFlightStateValue = "stopped";
+          this.landedStoppedState = true;
+          return "landed";
+        }
+        break;
+      case "stopped":
+        return "landed";
+      case "failed":
+        return "failed";
+    }
+    if (this.freeFlightStateValue !== "land-on-runway"
+        && airborne && body.position.z >= SYLLABUS.climbToM) {
+      this.freeFlightCheckpoint = true;
+      this.freeFlightStateValue = "air-time";
+    }
+    return "flying";
+  }
+
+  private failFreeFlight(reason: FreeFlightFailure):
+    "flying" | "landed" | "failed" {
+    this.freeFlightStateValue = "failed";
+    this.freeFlightFailure = reason;
+    return "failed";
   }
 }
 

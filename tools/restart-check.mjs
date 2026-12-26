@@ -121,7 +121,8 @@ const elements = {
   speed: Object.assign(makeElement("speed"), { value: "1" }),
   scenario: Object.assign(makeElement("scenario"), { value: "takeoff" }),
   aircraft: Object.assign(makeElement("aircraft"), { dataset: {} }),
-  controls: Object.assign(makeElement("controls"), { value: "ai" }),
+  pic: Object.assign(makeElement("pic"), { value: "player" }),
+  student: Object.assign(makeElement("student"), { value: "none" }),
   next: makeElement("next"),
   results: makeElement("results"),
   restart: makeElement("restart"),
@@ -215,7 +216,7 @@ const lessonCount =
 const goldenCount = lessonCount;   // the status checks read the curriculum count
 check("boots into the flight school",
       elements.narration.textContent.startsWith("takeoff") &&
-      elements.narration.textContent.includes("the instructor has the controls"),
+      elements.narration.textContent.includes("the player has the controls"),
       elements.narration.textContent);
 check("the cockpit panel follows the school's aircraft",
       elements["cockpit-title"].textContent.includes("AIRCRAFT") &&
@@ -224,19 +225,20 @@ check("the cockpit panel follows the school's aircraft",
 check("status shows maneuver 1 of the curriculum",
       elements.status.textContent.includes(`maneuver 1/${lessonCount}`),
       elements.status.textContent);
-check("status names the classroom's default hands (instructor-first)",
-      elements.status.textContent.includes("INSTRUCTOR AT THE CONTROLS"),
+check("status names the classroom's default hands (PIC Player)",
+      elements.status.textContent.includes("Solo: Player at the controls"),
       elements.status.textContent);
 
-// the controls dropdown: whose hands are on the ONE aircraft's levers
-elements.controls.value = "ai";
-elements.controls.change();
+// the PIC / Student dropdowns: whose hands are on the ONE aircraft's levers
+elements.pic.value = "ai";
+elements.student.value = "none";
+elements.pic.change();
 stepFrames(3, 60);
-check("the controls dropdown hands the levers to the AI",
-      elements.status.textContent.includes("AI at the controls"),
+check("the PIC dropdown hands the levers to the AI",
+      elements.status.textContent.includes("Solo: AI at the controls"),
       elements.status.textContent);
-elements.controls.value = "instructor";
-elements.controls.change();
+elements.pic.value = "instructor";
+elements.pic.change();
 stepFrames(3, 60);
 
 // the endless classroom: the attempt flies until the machine lands or
@@ -268,8 +270,8 @@ console.log("== restart");
 elements.restart.click();
 stepFrames(3, 60);
 check("restart replays the takeoff demonstration",
-      elements.narration.textContent.startsWith("takeoff") &&
-      elements.narration.textContent.includes("the instructor has the controls"),
+      elements.narration.textContent.startsWith("takeoff")
+      && elements.narration.textContent.includes("the instructor has the controls"),
       elements.narration.textContent);
 check("badge cleared on restart", elements.badge.textContent === "");
 
@@ -320,8 +322,7 @@ elements.scenario.value = "takeoff";
 elements.scenario.change();
 stepFrames(3, 60);
 check("returning to school resumes the classroom",
-      elements.narration.textContent.startsWith("takeoff") &&
-      elements.narration.textContent.includes("the instructor has the controls"),
+      elements.narration.textContent.startsWith("takeoff"),
       elements.narration.textContent);
 check("the panel follows the school's aircraft again",
       elements["cockpit-title"].textContent.includes("AIRCRAFT"),

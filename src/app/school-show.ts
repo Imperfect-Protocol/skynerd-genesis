@@ -10,7 +10,8 @@
  */
 import {
   FlightSchool, SoloFlight, InstructorTwin, gradeName, DECISION_EVERY,
-  SCHOOL_DT, type Lesson, type GoalReportRow, RNG0_STATE, RNG0_INC,
+  SCHOOL_DT, makeFreeFlightLesson,
+  type Lesson, type GoalReportRow, RNG0_STATE, RNG0_INC,
 } from "../learning/school.js";
 import { FlightInstruments } from "../learning/instruments.js";
 import { ServoPolicy } from "../learning/servo-tensor.js";
@@ -29,6 +30,9 @@ import { AstraMonitor } from "./astra-monitor.js";
 import { DEFAULT_PROFILE } from "../brain/config/profile.js";
 import { getUnifiedNetwork } from "./weights-store.js";
 import { PlayRecorder } from "./play-recorder.js";
+import {
+  DEFAULT_PIC, DEFAULT_STUDENT, resolveSeating, seatingFromLegacy,
+} from "./seating.js";
 
 const TRAIL_CAP = 1200;
 
@@ -191,7 +195,14 @@ export class FlightSchoolShow {
    *  carried across attempts. The classroom's default is SOLO: AI —
    *  the student flies alone while the instructor's ideal path stays
    *  invisible beside it for grading and the delta. */
-  controlsMode: ControlMode = "both-player";
+  controlsMode: ControlMode = "player";
+  private picChoice: string = DEFAULT_PIC;
+  private studentChoice: string = DEFAULT_STUDENT;
+  private freeFlightActive = false;
+  private freeFlightLanded = false;
+  private freeFlightFailed = false;
+  private freeFlightFailureReason: string | null = null;
+  private readonly freeFlightLesson: Lesson;
 
   /** THE CLASSROOM'S STUDENT — the ONE encapsulated tensor brain, its
    *  memory transplanted from the boot graduate and carried attempt to
@@ -216,6 +227,7 @@ export class FlightSchoolShow {
 
     this.lessonNames = [...school.lessons.keys()];
     this.lesson = school.lessons.values().next().value!;
+    this.freeFlightLesson = makeFreeFlightLesson(school.gustSeed);
     this.policy = brain;
     this.student = new AiPilot({ seedRng: this.rng,
       decisionEvery: DECISION_EVERY, spring: springStickTowardNeutral });
@@ -256,7 +268,8 @@ export class FlightSchoolShow {
                                  this.rng, this.demoEpoch++,
                                  this.controlsMode, twin, patternBrain ?? undefined,
                                  this.aiEnabled ? undefined : PLAYER_ONLY_CAP_S,
-                                 this.aiEnabled);
+                                 this.aiEnabled && !this.freeFlightActive,
+                                 this.freeFlightActive);
     this.entry = this.scene.replace(this.entry, {
       label: "Aircraft",
       aircraft: this.flight.aircraft,
@@ -278,14 +291,39 @@ export class FlightSchoolShow {
     this.flight = null;
     this.hold = 0;
     this.lesson = lesson;
+    this.freeFlightActive = false;
+    this.freeFlightLanded = false;
+    this.freeFlightFailed = false;
+    this.freeFlightFailureReason = null;
     this.lastScore = null;
     this.lastScoreByInstructor = false;
     this.startFlight();
   }
 
+  enterFreeFlight(): void {
+    this.flight?.release();
+    this.flight = null;
+    this.hold = 0;
+    this.lesson = this.freeFlightLesson;
+    this.freeFlightActive = true;
+    this.freeFlightLanded = false;
+    this.freeFlightFailed = false;
+    this.freeFlightFailureReason = null;
+    this.lastScore = null;
+    this.lastScoreByInstructor = false;
+    this.startFlight();
+  }
+
+  restartFreeFlight(): void {
+    this.enterFreeFlight();
+  }
+
   /** The next-maneuver button: fly the next maneuver from its
    *  beginning (the curriculum wraps at the end). */
   skipToNextManeuver(): void {
+    if (this.freeFlightActive) {
+      return;
+    }
     const index = this.lessonNames.indexOf(this.lesson.name);
     this.flyLesson(this.lessonNames[(index + 1) % this.lessonNames.length]);
   }
@@ -299,10 +337,65 @@ export class FlightSchoolShow {
   /** The controls dropdown: whose hands are on the ONE aircraft's
    * levers. Sticky — it survives every attempt and every switch. */
   setControlsMode(mode: ControlMode): void {
+    this.applyControlMode(mode);
+    this.syncSeatingFromMode(mode);
+  }
+
+  private applyControlMode(mode: ControlMode): void {
     this.controlsMode = mode;
     if (this.flight !== null) {
       this.flight.controlsMode = mode;
     }
+  }
+
+  private syncSeatingFromMode(mode: ControlMode): void {
+    const index = this.activeStudentIndex;
+    const student = index > 0 ? `student:${index}` : "ai";
+    switch (mode) {
+      case "player":
+        this.picChoice = "player"; this.studentChoice = "none"; break;
+      case "instructor":
+        this.picChoice = "instructor"; this.studentChoice = "none"; break;
+      case "ai":
+        this.picChoice = index > 0 ? `student:${index}` : "ai";
+        this.studentChoice = "none"; break;
+      case "both-player":
+        this.picChoice = "player"; this.studentChoice = student; break;
+      case "both-suggest":
+        this.picChoice = "instructor"; this.studentChoice = student; break;
+      case "both-guarded":
+        this.picChoice = "ai"; this.studentChoice = student; break;
+    }
+  }
+
+  get picValue(): string {
+    return this.picChoice;
+  }
+
+  get studentValue(): string {
+    return this.studentChoice;
+  }
+
+  setPic(value: string): void {
+    this.picChoice = value;
+    this.applySeating();
+  }
+
+  setStudentChoice(value: string): void {
+    this.studentChoice = value;
+    this.applySeating();
+  }
+
+  setSeating(pic: string, student: string): void {
+    this.picChoice = pic;
+    this.studentChoice = student;
+    this.applySeating();
+  }
+
+  private applySeating(): void {
+    const resolved = resolveSeating(this.picChoice, this.studentChoice);
+    this.selectBrain(resolved.brainIndex);
+    this.applyControlMode(resolved.mode);
   }
 
   /** The dropdown's encoded selection: `mode` or `mode#student` (1-based). */
@@ -325,22 +418,27 @@ export class FlightSchoolShow {
   /** THE CONTROLS DROPDOWN with students: `mode#i` selects Student i's
    *  weights as the flying brain. The previous brain's live memory is
    *  parked first; each student keeps adapting on its own return. */
-  setControlsSelection(value: string): void {
-    const hash = value.indexOf("#");
-    const mode = (hash < 0 ? value : value.slice(0, hash)) as ControlMode;
-    const student = hash < 0 ? 0
-      : Math.max(0, Number.parseInt(value.slice(hash + 1), 10) || 0);
-    if (student !== this.activeStudentIndex) {
-      this.parkFlyingStudent();
-      this.activeStudentIndex = student;
-      const target = student === 0
-        ? this.policy
-        : this.studentPolicies[student - 1];
-      if (target !== undefined) {
-        this.student.inherit(target.snapshot());
-      }
+  private selectBrain(index: number): void {
+    const max = this.studentPolicies.length;
+    const student = index > 0 && index <= max ? index : 0;
+    if (student === this.activeStudentIndex) {
+      return;
     }
-    this.setControlsMode(mode);
+    this.parkFlyingStudent();
+    this.activeStudentIndex = student;
+    const target = student === 0
+      ? this.policy
+      : this.studentPolicies[student - 1];
+    if (target !== undefined) {
+      this.student.inherit(target.snapshot());
+    }
+  }
+
+  setControlsSelection(value: string): void {
+    const seating = seatingFromLegacy(value);
+    this.picChoice = seating.pic;
+    this.studentChoice = seating.student;
+    this.applySeating();
   }
 
   /** The machine's scene entry (its aircraft + flight trail). */
@@ -388,6 +486,15 @@ export class FlightSchoolShow {
     title: string; goal: string;
     elements: readonly string[]; goals: readonly string[];
   } {
+    if (this.freeFlightActive) {
+      return {
+        title: "free flight",
+        goal: "take off from the runway, fly freely, and land to a full stop",
+        elements: ["free flight"],
+        goals: ["take off from the runway", "fly freely",
+                "land and stop on the ground"],
+      };
+    }
     const goals = this.aiEnabled
       ? this.school.goalSpec(this.lesson).goals.map((goal) => goal.label)
       : this.lesson.phases.flatMap((phase) =>
@@ -407,9 +514,11 @@ export class FlightSchoolShow {
   }
 
   get moment(): SchoolMoment {
-    const phrase = LESSON_PHRASES[this.lesson.name] ?? this.lesson.name;
+    const phrase = this.freeFlightActive ? "free flight"
+      : LESSON_PHRASES[this.lesson.name] ?? this.lesson.name;
     const flying = this.flight !== null;
-    const finished = this.hold > 0;
+    const finished = this.freeFlightActive
+      ? this.freeFlightLanded || this.freeFlightFailed : this.hold > 0;
     const mode = this.flight?.controlsMode ?? this.controlsMode;
     const instructorHolds = this.flight?.instructorHolds ?? false;
     const element = this.flight !== null
@@ -422,7 +531,20 @@ export class FlightSchoolShow {
         : instructorHolds
           ? "the instructor has the controls" : "the AI has the controls";
     let narration: string;
-    if (finished) {
+    if (this.freeFlightActive) {
+      if (this.freeFlightLanded) {
+        narration = "Free Flight \u2014 landed and stopped";
+      } else if (this.freeFlightFailed) {
+        narration = this.freeFlightFailureReason === "time-cap"
+          ? "Free Flight \u2014 30 min time cap"
+          : this.freeFlightFailureReason === "out-of-bounds"
+            ? "Free Flight \u2014 left mission area"
+            : "Free Flight \u2014 crashed";
+      } else {
+        narration = flying ? `free flight \u00b7 ${whoText}`
+          : "free flight \u2014 ready";
+      }
+    } else if (finished) {
       const by = this.lastScoreByInstructor ? " (the instructor's hands)" : "";
       const scoreText = this.lastScore !== null
         ? ` \u2014 score ${this.lastScore.toFixed(2)}/6${by}` : "";
@@ -436,16 +558,21 @@ export class FlightSchoolShow {
     return {
       stage: finished ? "hold" : "flight",
       narration,
-      lessonName: this.lesson.name,
-      lessonIndex: Math.max(1, lessonIndex),
+      lessonName: this.freeFlightActive ? "free_flight" : this.lesson.name,
+      lessonIndex: this.freeFlightActive
+        ? this.lessonNames.length + 1 : Math.max(1, lessonIndex),
       lessonCount: this.lessonNames.length,
-      attempt: (this.attempts.get(this.lesson.name) ?? 0) + 1,
+      attempt: this.freeFlightActive ? 1
+        : (this.attempts.get(this.lesson.name) ?? 0) + 1,
       seconds: this.flight?.seconds ?? 0.0,
-      goalName: GOAL_PHRASES[this.lesson.name] ?? this.lesson.name,
-      elementName: element,
+      goalName: this.freeFlightActive
+        ? "take off, fly freely, and land to a full stop"
+        : GOAL_PHRASES[this.lesson.name] ?? this.lesson.name,
+      elementName: this.freeFlightActive ? "free flight" : element,
       finished,
-      score: this.lastScore,
-      scoreByInstructor: this.lastScoreByInstructor,
+      score: this.freeFlightActive ? null : this.lastScore,
+      scoreByInstructor: this.freeFlightActive
+        ? false : this.lastScoreByInstructor,
       flying,
       controlsMode: mode,
       instructorAtControls: instructorHolds,
@@ -474,20 +601,31 @@ export class FlightSchoolShow {
       this.recorder?.sample(playSample(flight, this.lesson.name, surfaceAoA));
       if (!alive) {
         this.entry.flying = false;
-        this.entry.dead = this.school.grounded(flight.aircraft.body);
-        const byInstructor = flight.controlsMode === "instructor";
-        const score = flight.goalScore;
-        const name = this.lesson.name;
-        this.attempts.set(name, (this.attempts.get(name) ?? 0) + 1);
-        this.lastScore = score;
-        this.lastScoreByInstructor = byInstructor;
-        // The report card grades the AI's own hands only.
-        if (!byInstructor) {
-          this.scores.set(name, score);
-          this.goalReports.set(name, flight.goalVerdicts());
+        if (this.freeFlightActive) {
+          this.freeFlightLanded = flight.freeFlightLanded;
+          this.freeFlightFailed = flight.freeFlightFailed;
+          this.freeFlightFailureReason = flight.freeFlightFailureReason;
+          this.entry.dead = flight.freeFlightFailed;
+          this.lastScore = null;
+          this.lastScoreByInstructor = false;
+          this.flight = null;
+          this.hold = 0;
+        } else {
+          this.entry.dead = this.school.grounded(flight.aircraft.body);
+          const byInstructor = flight.controlsMode === "instructor";
+          const score = flight.goalScore;
+          const name = this.lesson.name;
+          this.attempts.set(name, (this.attempts.get(name) ?? 0) + 1);
+          this.lastScore = score;
+          this.lastScoreByInstructor = byInstructor;
+          // The report card grades the AI's own hands only.
+          if (!byInstructor) {
+            this.scores.set(name, score);
+            this.goalReports.set(name, flight.goalVerdicts());
+          }
+          this.flight = null;
+          this.hold = Math.round(HOLD_S / DT);
         }
-        this.flight = null;
-        this.hold = Math.round(HOLD_S / DT);
       } else {
         this.refreshEntry(this.entry, flight);
       }

@@ -22,6 +22,20 @@ export const AIRFIELD = {
   ry: 420.0,              // its semi-axis along y, m
 };
 
+/** The runway, in world metres: the finite 1.7 km lane along +X. One
+ *  source of truth shared by the ground texture, the Drone Attack seats,
+ *  and Free Flight's runway-landing check. */
+export const RUNWAY = {
+  near: -250.0, far: 1450.0, half: 15.0, patch: 110.0,
+  threshold: 24.0, bar: 3.5, barGap: 2.0,
+  dashFrom: 40.0, dash: 30.0, dashGap: 20.0,
+} as const;
+
+export function isOnRunway(x: number, y: number): boolean {
+  return x >= RUNWAY.near && x <= RUNWAY.far
+    && Math.abs(y) <= RUNWAY.half;
+}
+
 /** A smooth hill: height * exp(-d^2 / (2 sigma^2)) around (centerX, centerY). */
 export class Hill {
   readonly centerX: number;
