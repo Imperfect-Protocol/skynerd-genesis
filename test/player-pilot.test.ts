@@ -127,7 +127,7 @@ section("Solo: Player drives the flight-school aircraft");
     aileron > 0.1 && aileron < 0.6 * SURFACE_LIMITS[0]![1]);
   const last = show.controlTrace.frames[show.controlTrace.frames.length - 1];
   check("the player's controls appear on the live trace",
-    last !== undefined && last.ai[0]! > 0.1);
+    last !== undefined && last.pic[0]! > 0.1);
   check("player keys light the cockpit AERT direction",
     show.aircraftEntry.hand.playerDirections?.[0] === 1);
   playerInput.clear();

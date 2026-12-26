@@ -21,7 +21,7 @@
 import { FlightSchool } from "../learning/school.js";
 import { FlightInstruments } from "../learning/instruments.js";
 import { TRIM_SPEED } from "../learning/flight.js";
-import type { BrainSnapshot } from "../learning/servo-tensor.js";
+import type { UnifiedNetworkSnapshot } from "../brain/learning/unified-network.js";
 import { GpuTensorEngine } from "../brain/gpu/index.js";
 import {
   StudentSession, type LessonProgress, type StudentSpec,
@@ -34,7 +34,7 @@ export type WorkerStudentSpec = StudentSpec;
  *  touches identity, dice, or lesson progress). */
 export interface WorkerStudentUpdate {
   readonly id: number;
-  readonly snapshot: BrainSnapshot;
+  readonly snapshot: UnifiedNetworkSnapshot;
 }
 
 export interface WorkerProgress {
@@ -73,7 +73,7 @@ export interface WorkerClassDone {
 
 export interface WorkerSnapshots {
   type: "snapshots";
-  snapshots: readonly { id: number; snapshot: BrainSnapshot }[];
+  snapshots: readonly { id: number; snapshot: UnifiedNetworkSnapshot }[];
 }
 
 type WorkerOut = WorkerProgress | WorkerClassDone | WorkerSnapshots;

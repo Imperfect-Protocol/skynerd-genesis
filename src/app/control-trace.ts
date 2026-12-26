@@ -1,9 +1,10 @@
 /**
  * THE 10 ms CONTROL TRACE — one frame per Flight School tick (100 Hz).
  *
- * Both hands are recorded side by side: the instructor's eased ideal
- * path and the AI's own proposed lever targets. The chart is a pure
- * observation of those frames; nothing here writes to a control.
+ * Two lines are recorded side by side: the chosen PIC's actual lever
+ * commands and the learning-only Student's proposed lever targets. The
+ * chart is a pure observation of those frames; nothing here writes to a
+ * control.
  */
 import { SURFACE_LIMITS } from "../physics/surfaces.js";
 import type { AstraSeriesValue } from "./astra-monitor.js";
@@ -40,6 +41,11 @@ export const TRACE_CAPACITY = 600;
 
 export interface ControlFrame {
   readonly tick: number;
+  /** Blue line: the chosen PIC's actual lever commands. */
+  readonly pic: readonly number[];
+  /** Orange line: the chosen Student's proposed levers, or null for None. */
+  readonly student: readonly number[] | null;
+  /** Compatibility aliases (deprecated): pic / student. */
   readonly instructor: readonly number[];
   readonly ai: readonly number[];
   /** Local AoA of each lifting surface, radians, at this same tick. */
@@ -66,15 +72,20 @@ export class ControlTrace {
 
   constructor(readonly capacity: number = TRACE_CAPACITY) {}
 
-  /** Record both hands' four levers and surface AoAs for this tick. */
-  sample(tick: number, instructor: ArrayLike<number>,
-         ai: ArrayLike<number>,
+  /** Record the PIC's actual levers and the Student's proposal (null =
+   *  Student None: no orange line/band). */
+  sample(tick: number, pic: ArrayLike<number>,
+         student: ArrayLike<number> | null,
          outputs: TensorSeriesOutputs = {},
          surfaceAoA: Readonly<Record<string, number>> = {}): void {
+    const picValues = Array.from(pic);
+    const studentValues = student === null ? null : Array.from(student);
     this.frames_.push({
       tick,
-      instructor: Array.from(instructor),
-      ai: Array.from(ai),
+      pic: picValues,
+      student: studentValues,
+      instructor: picValues,
+      ai: studentValues ?? [],
       surfaceAoA: { ...surfaceAoA },
       outputs,
     });

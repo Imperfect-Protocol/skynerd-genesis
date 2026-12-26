@@ -14,7 +14,6 @@ import {
   type Lesson, type GoalReportRow, RNG0_STATE, RNG0_INC,
 } from "../learning/school.js";
 import { FlightInstruments } from "../learning/instruments.js";
-import { ServoPolicy } from "../learning/servo-tensor.js";
 import type { TensorStateView } from "../learning/servo-tensor.js";
 import { AiPilot } from "../learning/pilot.js";
 import { TRIM_SPEED, springStickTowardNeutral } from "../learning/flight.js";
@@ -25,16 +24,38 @@ import { hudDelta, readoutOf, type HudDelta } from "./hud-delta.js";
 import type { ControlMode } from "../learning/guardian.js";
 import { controlModeLabel } from "../learning/guardian.js";
 import { ControlTrace, surfaceAoAsFromDiag } from "./control-trace.js";
-import { makeLessonPatternBrain } from "./takeoff-pattern-brain.js";
 import { AstraMonitor } from "./astra-monitor.js";
 import { DEFAULT_PROFILE } from "../brain/config/profile.js";
-import { getUnifiedNetwork } from "./weights-store.js";
+import { getAiBaselineSnapshot } from "./weights-store.js";
+import {
+  cloneUnifiedSnapshot, type UnifiedNetworkSnapshot,
+} from "../brain/learning/unified-network.js";
+import {
+  makeUnifiedBrainFromSnapshot,
+} from "./unified-brain.js";
+import { PRETRAIN_STUDENTS } from "./pretrain-orchestrator.js";
 import { PlayRecorder } from "./play-recorder.js";
 import {
   DEFAULT_PIC, DEFAULT_STUDENT, resolveSeating, seatingFromLegacy,
+  resolveStudentBrain,
 } from "./seating.js";
 
 const TRAIL_CAP = 1200;
+function picLabelOf(value: string): string {
+  if (value === "player") return "Player";
+  if (value === "instructor") return "Instructor";
+  if (value === "ai") return "AI";
+  if (value.startsWith("student:")) return `Student ${value.slice(8)}`;
+  return value;
+}
+
+function studentLabelOf(value: string): string {
+  if (value === "none") return "None";
+  if (value === "ai") return "AI";
+  if (value.startsWith("student:")) return `Student ${value.slice(8)}`;
+  return value;
+}
+
 
 /** The narration phrase for each lesson ("Instructor demonstrates …"). */
 export const LESSON_PHRASES: Record<string, string> = {
@@ -120,6 +141,9 @@ export interface SchoolMoment {
   flying: boolean;
   /** Whose hands the controls dropdown put on the levers. */
   controlsMode: ControlMode;
+  /** Human labels of the independent PIC / Student selections. */
+  picLabel: string;
+  studentLabel: string;
   /** The instructor's hand is on the levers right now (a takeover in
    *  the guarded mode included). */
   instructorAtControls: boolean;
@@ -184,7 +208,6 @@ export class FlightSchoolShow {
   private entry: SceneAircraft;
   private lastScore: number | null = null;
   private lastScoreByInstructor = false;
-  private readonly patternBrains = new Map<string, ReturnType<typeof makeLessonPatternBrain>>();
   private readonly tensorMonitor = new AstraMonitor(DEFAULT_PROFILE);
   /** The school's monotonic epoch — each attempt's teach pulses land
    * in the next epoch, keeping the memory time-ordered. */
@@ -204,34 +227,43 @@ export class FlightSchoolShow {
   private freeFlightFailureReason: string | null = null;
   private readonly freeFlightLesson: Lesson;
 
-  /** THE CLASSROOM'S STUDENT — the ONE encapsulated tensor brain, its
-   *  memory transplanted from the boot graduate and carried attempt to
-   *  attempt (each SoloFlight resets its runtime, never its memory). */
+  /** CANONICAL 5 WHOLE-MODEL INSTANCES: instance 0 = AI (pristine
+   *  loaded CSV model), instances 1..N = Student 1..N (persistent
+   *  fine-tuned whole-model copies). */
+  readonly aiModel: UnifiedNetworkSnapshot;
+  readonly studentModels: readonly UnifiedNetworkSnapshot[];
+  readonly modelCopies: readonly UnifiedNetworkSnapshot[];
+  /** Separate learning-only copy for Student = AI so AI stays pristine. */
+  private readonly aiLearningModel: UnifiedNetworkSnapshot;
+  private ephemeralStudentModel: UnifiedNetworkSnapshot | null = null;
+  private ephemeralStudentIndex = -1;
+  /** Legacy placeholder pilot runtime for non-model roles/legacy modes. */
   readonly student: AiPilot;
-  /** The transplanted brain's record (the boot graduate's snapshot),
-   *  kept for re-seating a restarted classroom. */
-  readonly policy: ServoPolicy;
+  /** The PIC's whole-model index: 0 = AI, i = Student i. */
+  private activePicIndex = 0;
+  /** The learning-only Student selection: null = None, 0 = AI, i = Student i. */
+  private activeStudentIndex: number | null = null;
+  private readonly freeFlightSchool: FlightSchool;
 
-  /** THE GENETIC POOL — the boot pre-training's ranked survivors
-   *  (Student 1..k). Empty: the legacy single brain, no student
-   *  entries in the dropdown. */
-  readonly studentPolicies: readonly ServoPolicy[];
-  /** The flying student, 1-based; 0 = the legacy brain (`policy`). */
-  private activeStudentIndex = 0;
-
-  constructor(readonly school: FlightSchool, brain: ServoPolicy,
+  constructor(readonly school: FlightSchool,
+              brain: UnifiedNetworkSnapshot,
               private readonly aiEnabled: boolean = true,
               readonly recorder: PlayRecorder | null = null,
-              students: readonly ServoPolicy[] = []) {
-    this.studentPolicies = [...students];
+              students: readonly UnifiedNetworkSnapshot[] = []) {
+    this.aiModel = brain;
+    this.studentModels = [...students];
+    this.modelCopies = [brain, ...students];
+    this.aiLearningModel = cloneUnifiedSnapshot(brain);
 
     this.lessonNames = [...school.lessons.keys()];
     this.lesson = school.lessons.values().next().value!;
-    this.freeFlightLesson = makeFreeFlightLesson(school.gustSeed);
-    this.policy = brain;
+    this.freeFlightSchool = new FlightSchool(school.instruments, undefined, {
+      gustSeed: school.gustSeed, halfExtent: 9000.0,
+    });
+    this.freeFlightLesson = makeFreeFlightLesson(this.freeFlightSchool.gustSeed);
     this.student = new AiPilot({ seedRng: this.rng,
       decisionEvery: DECISION_EVERY, spring: springStickTowardNeutral });
-    this.student.inherit(brain.snapshot());    this.entry = this.scene.add({
+    this.entry = this.scene.add({
       label: "Aircraft",
       aircraft: new Aircraft(this.lesson.spawn()),
       hand: { choices: null, fresh: false },
@@ -241,9 +273,15 @@ export class FlightSchoolShow {
   }
 
   static withFreshPolicy(): FlightSchoolShow {
+    const baseline = getAiBaselineSnapshot();
+    if (baseline === null) {
+      throw new Error("FlightSchoolShow: unified network weights not loaded");
+    }
     const school = new FlightSchool(new FlightInstruments(TRIM_SPEED),
-      undefined, { gustSeed: getUnifiedNetwork()?.trainingSeed ?? 0 });
-    return new FlightSchoolShow(school, new ServoPolicy());
+      undefined, { gustSeed: baseline.trainingSeed });
+    const students = Array.from({ length: PRETRAIN_STUDENTS },
+      () => cloneUnifiedSnapshot(baseline));
+    return new FlightSchoolShow(school, baseline, true, null, students);
   }
 
   /** Begin the next attempt of the chosen maneuver, from its start
@@ -253,29 +291,81 @@ export class FlightSchoolShow {
   private startFlight(): void {
     this.controlTrace.clear();
     const twin = new InstructorTwin(this.lesson);
-    // A selected genetic student flies its OWN tensor brain (like the
-    // classroom's exam flights) — the per-lesson pattern brain only
-    // assists the legacy brain.
-    let patternBrain: ReturnType<typeof makeLessonPatternBrain> | undefined;
-    if (this.aiEnabled && this.activeStudentIndex === 0) {
-      patternBrain = this.patternBrains.get(this.lesson.name);
-      if (patternBrain === undefined) {
-        patternBrain = makeLessonPatternBrain(this.lesson.name, this.lesson, true);
-        this.patternBrains.set(this.lesson.name, patternBrain);
-      }
-    }
-    this.flight = new SoloFlight(this.school, this.lesson, this.student,
+    const brains = this.buildBrains();
+    const school = this.freeFlightActive ? this.freeFlightSchool : this.school;
+    this.flight = new SoloFlight(school, this.lesson, this.student,
                                  this.rng, this.demoEpoch++,
-                                 this.controlsMode, twin, patternBrain ?? undefined,
+                                 this.controlsMode, twin,
+                                 brains.picBrain ?? undefined,
                                  this.aiEnabled ? undefined : PLAYER_ONLY_CAP_S,
                                  this.aiEnabled && !this.freeFlightActive,
-                                 this.freeFlightActive);
+                                 this.freeFlightActive,
+                                 brains.studentBrain);
     this.entry = this.scene.replace(this.entry, {
       label: "Aircraft",
       aircraft: this.flight.aircraft,
       hand: { choices: null, fresh: false },
       trail: [], flying: true, dead: false,
     });
+  }
+
+  private makeBrain(snapshot: UnifiedNetworkSnapshot, learning: boolean) {
+    if (!this.aiEnabled) {
+      return null;
+    }
+    return makeUnifiedBrainFromSnapshot(snapshot, this.lesson.name, learning);
+  }
+
+  private buildPicBrain(): ReturnType<typeof makeUnifiedBrainFromSnapshot> {
+    if (!this.aiEnabled || this.controlsMode !== "ai") {
+      return null;
+    }
+    if (this.activePicIndex === 0) {
+      // AI instance 0: pristine loaded weights, never learns in flight.
+      return this.makeBrain(this.aiModel, false);
+    }
+    const snapshot = this.studentModels[this.activePicIndex - 1];
+    return snapshot === undefined ? null : this.makeBrain(snapshot, true);
+  }
+
+  private buildStudentBrain(): ReturnType<typeof makeUnifiedBrainFromSnapshot> {
+    if (!this.aiEnabled) {
+      return null;
+    }
+    const studentIndex = resolveStudentBrain(this.studentChoice);
+    if (studentIndex === null) {
+      return null;
+    }
+    if (studentIndex === 0) {
+      return this.makeBrain(this.aiLearningModel, true);
+    }
+    const sameAsPic = this.controlsMode === "ai"
+      && studentIndex === this.activePicIndex;
+    if (sameAsPic) {
+      if (this.ephemeralStudentIndex !== studentIndex
+          || this.ephemeralStudentModel === null) {
+        const source = this.studentModels[studentIndex - 1];
+        this.ephemeralStudentModel = source === undefined ? null
+          : cloneUnifiedSnapshot(source);
+        this.ephemeralStudentIndex = studentIndex;
+      }
+      return this.ephemeralStudentModel === null ? null
+        : this.makeBrain(this.ephemeralStudentModel, true);
+    }
+    const snapshot = this.studentModels[studentIndex - 1];
+    return snapshot === undefined ? null : this.makeBrain(snapshot, true);
+  }
+
+  /** PIC determines the flying whole model; Student selects a separate
+   *  learning-only whole model that never receives the levers. */
+  private buildBrains(): {
+    picBrain: ReturnType<typeof makeUnifiedBrainFromSnapshot>;
+    studentBrain: ReturnType<typeof makeUnifiedBrainFromSnapshot>;
+  } {
+    return {
+      picBrain: this.buildPicBrain(),
+      studentBrain: this.buildStudentBrain(),
+    };
   }
 
   /**
@@ -349,8 +439,7 @@ export class FlightSchoolShow {
   }
 
   private syncSeatingFromMode(mode: ControlMode): void {
-    const index = this.activeStudentIndex;
-    const student = index > 0 ? `student:${index}` : "ai";
+    const index = this.activePicIndex;
     switch (mode) {
       case "player":
         this.picChoice = "player"; this.studentChoice = "none"; break;
@@ -360,11 +449,11 @@ export class FlightSchoolShow {
         this.picChoice = index > 0 ? `student:${index}` : "ai";
         this.studentChoice = "none"; break;
       case "both-player":
-        this.picChoice = "player"; this.studentChoice = student; break;
+        this.picChoice = "player"; this.studentChoice = "ai"; break;
       case "both-suggest":
-        this.picChoice = "instructor"; this.studentChoice = student; break;
+        this.picChoice = "instructor"; this.studentChoice = "ai"; break;
       case "both-guarded":
-        this.picChoice = "ai"; this.studentChoice = student; break;
+        this.picChoice = "ai"; this.studentChoice = "ai"; break;
     }
   }
 
@@ -378,67 +467,79 @@ export class FlightSchoolShow {
 
   setPic(value: string): void {
     this.picChoice = value;
-    this.applySeating();
+    this.applySeating("pic");
   }
 
   setStudentChoice(value: string): void {
     this.studentChoice = value;
-    this.applySeating();
+    this.applySeating("student");
   }
 
   setSeating(pic: string, student: string): void {
     this.picChoice = pic;
     this.studentChoice = student;
-    this.applySeating();
+    this.applySeating("both");
   }
 
-  private applySeating(): void {
+  private applySeating(changed: "pic" | "student" | "both"): void {
     const resolved = resolveSeating(this.picChoice, this.studentChoice);
-    this.selectBrain(resolved.brainIndex);
+    const max = this.studentModels.length;
+    this.activePicIndex = resolved.brainIndex > 0
+      && resolved.brainIndex <= max ? resolved.brainIndex : 0;
+    const studentIndex = resolved.studentBrainIndex;
+    this.activeStudentIndex = studentIndex !== null && studentIndex > 0
+      && studentIndex <= max ? studentIndex : studentIndex;
     this.applyControlMode(resolved.mode);
+    if (this.flight !== null) {
+      if (changed === "pic") {
+        this.flight.setPicBrain(this.buildPicBrain());
+      } else if (changed === "student") {
+        this.flight.setStudentBrain(this.buildStudentBrain());
+      } else {
+        const brains = this.buildBrains();
+        this.flight.setBrains(brains.picBrain, brains.studentBrain);
+      }
+    }
   }
 
-  /** The dropdown's encoded selection: `mode` or `mode#student` (1-based). */
+  /** Legacy encoded selection: `mode` or `mode#student` (1-based). */
   get controlsValue(): string {
-    return this.activeStudentIndex > 0
-      ? `${this.controlsMode}#${this.activeStudentIndex}`
+    return this.activePicIndex > 0
+      ? `${this.controlsMode}#${this.activePicIndex}`
       : this.controlsMode;
-  }
-
-  /** Park the flying student's live memory back into its policy. */
-  private parkFlyingStudent(): void {
-    if (this.activeStudentIndex === 0) {
-      this.policy.restore(this.student.extract());
-    } else {
-      this.studentPolicies[this.activeStudentIndex - 1]
-        ?.restore(this.student.extract());
-    }
-  }
-
-  /** THE CONTROLS DROPDOWN with students: `mode#i` selects Student i's
-   *  weights as the flying brain. The previous brain's live memory is
-   *  parked first; each student keeps adapting on its own return. */
-  private selectBrain(index: number): void {
-    const max = this.studentPolicies.length;
-    const student = index > 0 && index <= max ? index : 0;
-    if (student === this.activeStudentIndex) {
-      return;
-    }
-    this.parkFlyingStudent();
-    this.activeStudentIndex = student;
-    const target = student === 0
-      ? this.policy
-      : this.studentPolicies[student - 1];
-    if (target !== undefined) {
-      this.student.inherit(target.snapshot());
-    }
   }
 
   setControlsSelection(value: string): void {
     const seating = seatingFromLegacy(value);
     this.picChoice = seating.pic;
     this.studentChoice = seating.student;
-    this.applySeating();
+    this.applySeating("both");
+  }
+
+  /** The PIC's whole model snapshot (null for Player/Instructor). */
+  get picModelSnapshot(): UnifiedNetworkSnapshot | null {
+    if (this.controlsMode !== "ai") {
+      return null;
+    }
+    if (this.activePicIndex === 0) {
+      return this.aiModel;
+    }
+    return this.studentModels[this.activePicIndex - 1] ?? null;
+  }
+
+  /** The active model's whole snapshot (for AstraMonitor). */
+  get activeModelSnapshot(): UnifiedNetworkSnapshot {
+    if (this.controlsMode === "ai" && this.activePicIndex > 0) {
+      return this.studentModels[this.activePicIndex - 1] ?? this.aiModel;
+    }
+    const studentIndex = resolveStudentBrain(this.studentChoice);
+    if (studentIndex !== null && studentIndex > 0) {
+      return this.studentModels[studentIndex - 1] ?? this.aiModel;
+    }
+    if (studentIndex === 0) {
+      return this.aiLearningModel;
+    }
+    return this.aiModel;
   }
 
   /** The machine's scene entry (its aircraft + flight trail). */
@@ -470,14 +571,17 @@ export class FlightSchoolShow {
     };
   }
 
-  /** The AI log's delta column: the machine against the instructor's
-   *  ideal path beside it, in pilot's units (null between attempts). */
-  get instructorDelta(): HudDelta | null {
+  /** The PIC-vs-Student delta column (legacy alias kept). */
+  get picVsStudentDelta(): HudDelta | null {
     if (this.flight === null) {
       return null;
     }
     return hudDelta(readoutOf(this.entry.aircraft),
                     readoutOf(this.flight.twinAircraft));
+  }
+
+  get instructorDelta(): HudDelta | null {
+    return this.picVsStudentDelta;
   }
 
   /** The wiki tab's scenario description: the current lesson's title,
@@ -526,10 +630,13 @@ export class FlightSchoolShow {
     const elementText = element === "" ? "" : ` \u2014 element: ${element}`;
     const whoText = mode === "player"
       ? "the player has the controls"
-      : mode === "both-player"
-        ? "the AI and player have the controls"
-        : instructorHolds
-          ? "the instructor has the controls" : "the AI has the controls";
+      : mode === "instructor" || instructorHolds
+        ? "the instructor has the controls"
+        : mode === "ai" && this.activePicIndex > 0
+          ? `Student ${this.activePicIndex} has the controls`
+          : mode === "both-player"
+            ? "the AI and player have the controls"
+            : "the AI has the controls";
     let narration: string;
     if (this.freeFlightActive) {
       if (this.freeFlightLanded) {
@@ -575,6 +682,8 @@ export class FlightSchoolShow {
         ? false : this.lastScoreByInstructor,
       flying,
       controlsMode: mode,
+      picLabel: picLabelOf(this.picChoice),
+      studentLabel: studentLabelOf(this.studentChoice),
       instructorAtControls: instructorHolds,
     };
   }
@@ -596,8 +705,8 @@ export class FlightSchoolShow {
             flight.tick, this.lesson.name, flight.cursor.index)
         : {};
       const surfaceAoA = surfaceAoAsFromDiag(flight.aircraft.body.lastDiag);
-      this.controlTrace.sample(flight.tick, flight.instructorControls,
-        flight.aiControls, outputs, surfaceAoA);
+      this.controlTrace.sample(flight.tick, flight.picControls,
+        flight.studentControls, outputs, surfaceAoA);
       this.recorder?.sample(playSample(flight, this.lesson.name, surfaceAoA));
       if (!alive) {
         this.entry.flying = false;
@@ -605,7 +714,8 @@ export class FlightSchoolShow {
           this.freeFlightLanded = flight.freeFlightLanded;
           this.freeFlightFailed = flight.freeFlightFailed;
           this.freeFlightFailureReason = flight.freeFlightFailureReason;
-          this.entry.dead = flight.freeFlightFailed;
+          this.entry.dead = flight.freeFlightFailed
+            && flight.freeFlightFailureReason !== "out-of-bounds";
           this.lastScore = null;
           this.lastScoreByInstructor = false;
           this.flight = null;

@@ -71,7 +71,7 @@ import {
 } from "./boot-brain.js";
 import { deltaWingBackgroundSvg } from "./delta-wing-art.js";
 import { UNIFIED_TENSOR_IDS } from "./unified-tensor-view.js";
-import { getAiBaselinePolicy, preloadUnifiedNetwork } from "./weights-store.js";
+import { getAiBaselineSnapshot, preloadUnifiedNetwork } from "./weights-store.js";
 import {
   DEFAULT_PIC, DEFAULT_STUDENT, picOptions, resolveSeating,
   seatingFromMode, studentOptions,
@@ -80,7 +80,8 @@ import {
   FREE_FLIGHT_SCENARIO, WAVES_SCENARIO, scenarioOptions,
 } from "./scenario-options.js";
 import { preloadInstructorData } from "../learning/instructor-data.js";
-import { ServoPolicy } from "../learning/servo-tensor.js";
+import type { UnifiedNetworkSnapshot } from "../brain/learning/unified-network.js";
+import { cloneUnifiedSnapshot } from "../brain/learning/unified-network.js";
 import type { Scene, SceneAircraft } from "./scene.js";
 import { LandUse } from "./land.js";
 import {
@@ -385,15 +386,13 @@ const state = {
   school: null as FlightSchoolShow | null,
   /** The drone attack waves (or null). */
   waves: null as WavesShow | null,
-  /** The legacy flight-stack brain — transplanted into the student and
-   *  every newborn drone (starts from its priors; Stage B online
-   *  Hebbian adaptation happens in flight). */
-  brain: null as ServoPolicy | null,
+  /** Instance 0: the pristine whole AI model loaded from the CSV. */
+  brain: null as UnifiedNetworkSnapshot | null,
   /** Stage A frozen backprop-pretrained perception classifiers for the
    *  Astra brain (from the boot dialog). */
   pretrained: null as PretrainedBrain | null,
-  /** The genetic pre-training's ranked survivors (Student 1..k). */
-  students: [] as ServoPolicy[],
+  /** Instances 1..N: the persistent fine-tuned Student whole models. */
+  students: [] as UnifiedNetworkSnapshot[],
   /** Which scenario is running. */
   scenario: "" as string,
   /** The frozen classroom reference (per-maneuver golden scores). */
@@ -856,9 +855,8 @@ function renderNarration(): void {
     ? ` \u00b7 goal: ${moment.goalName} \u00b7 element: ${moment.elementName}` : "";
   const finishedText = moment.finished ? " \u00b7 flight finished" : "";
   const byText = moment.scoreByInstructor ? " (the instructor's hands)" : "";
-  const whoText = moment.instructorAtControls
-    ? `\u2691 INSTRUCTOR AT THE CONTROLS (${controlModeLabel(moment.controlsMode)})`
-    : `${controlModeLabel(moment.controlsMode)} at the controls`;
+  const whoText = `PIC: ${moment.picLabel} at the controls`
+    + ` \u00b7 Student: ${moment.studentLabel}`;
   const maneuverText = moment.lessonName === "free_flight"
     ? "free flight"
     : `maneuver ${moment.lessonIndex}/${moment.lessonCount} \u00b7 ${moment.lessonName}`;
@@ -917,7 +915,7 @@ for (const button of tabButtons) {
 function aiSubject(): {
   view: TensorStateView | null;
   subject: { aircraft: Aircraft; tick: number; missionName?: string;
-    phaseIndex?: number } | null;
+    phaseIndex?: number; snapshot?: UnifiedNetworkSnapshot | null } | null;
   goalName: string;
   delta: HudDelta | null;
   key: string;
@@ -928,7 +926,9 @@ function aiSubject(): {
     const label = waves.scene.current?.label ?? "";
     return {
       view: waves.selectedStateView,
-      subject: waves.selectedMonitorSubject,
+      subject: waves.selectedMonitorSubject === null ? null
+        : { ...waves.selectedMonitorSubject,
+            snapshot: waves.selectedModelSnapshot },
       goalName: "free flight",
       delta: waves.carpetDelta,
       key: `waves|${label}`,
@@ -943,9 +943,11 @@ function aiSubject(): {
   const moment = school.moment;
   return {
     view: school.aircraftStateView,
-    subject: school.monitorSubject,
+    subject: school.monitorSubject === null ? null
+      : { ...school.monitorSubject,
+          snapshot: school.activeModelSnapshot },
     goalName: moment.goalName,
-    delta: school.instructorDelta,
+    delta: school.picVsStudentDelta,
     key: `school|${moment.lessonName}|${moment.attempt}`,
     note: moment.finished
       ? `the result holds \u2014 the next attempt begins in a moment`
@@ -955,23 +957,30 @@ function aiSubject(): {
 
 /** Read-only Astra monitors, one per observed aircraft (kept small). */
 const astraMonitors = new Map<object, AstraMonitor>();
+const astraSnapshots = new Map<object, UnifiedNetworkSnapshot | null>();
 function astraSnapshotFor(
   subject: { aircraft: Aircraft; tick: number; missionName?: string;
-    phaseIndex?: number } | null,
+    phaseIndex?: number; snapshot?: UnifiedNetworkSnapshot | null } | null,
 ): AstraSnapshot | null {
   if (NO_AI || subject === null) {
     return null;
   }
   let monitor = astraMonitors.get(subject.aircraft);
   if (monitor === undefined) {
-    monitor = new AstraMonitor(DEFAULT_PROFILE, undefined, state.pretrained);
+    monitor = new AstraMonitor(DEFAULT_PROFILE, undefined, state.pretrained,
+      subject.snapshot ?? null);
     astraMonitors.set(subject.aircraft, monitor);
+    astraSnapshots.set(subject.aircraft, subject.snapshot ?? null);
     if (astraMonitors.size > 64) {
       const oldest = astraMonitors.keys().next().value;
       if (oldest !== undefined) {
         astraMonitors.delete(oldest);
+        astraSnapshots.delete(oldest);
       }
     }
+  } else if (astraSnapshots.get(subject.aircraft) !== (subject.snapshot ?? null)) {
+    astraSnapshots.set(subject.aircraft, subject.snapshot ?? null);
+    monitor.setSnapshot(subject.snapshot ?? null);
   }
   return monitor.update(subject.aircraft, subject.tick,
     subject.missionName, subject.phaseIndex);
@@ -1331,8 +1340,7 @@ function makeWavesShow(): WavesShow | null {
   if (state.seed === null) {
     return null;
   }
-  return new WavesShow(state.seed, state.brain?.snapshot() ?? null,
-    state.students.map((student) => student.snapshot()));
+  return new WavesShow(state.seed, state.brain ?? null, state.students);
 }
 
 function setScenario(id: string): void {
@@ -1403,9 +1411,12 @@ const playRecorder: PlayRecorder | null = RECORD ? new PlayRecorder() : null;
  *  same world shape bootTraining lands, minus the training. */
 function startUntrainedWorld(): void {
   const curriculum = new FlightSchool(new FlightInstruments(TRIM_SPEED));
-  const brain = new ServoPolicy();
+  const brain = getAiBaselineSnapshot();
+  if (brain === null) {
+    throw new Error("unified network weights not loaded");
+  }
   const students = Array.from({ length: PRETRAIN_STUDENTS },
-    () => new ServoPolicy());
+    () => cloneUnifiedSnapshot(brain));
   state.brain = brain;
   state.students = students;
   state.pretrained = null;
@@ -1920,8 +1931,11 @@ async function bootTraining(): Promise<void> {
     + `${PRETRAIN_WORKERS} workers, whole lessons per student; `
     + "the GA breeds between generations\n";
   els.bootFill.style.width = "0%";
-  const baseline = getAiBaselinePolicy();
-  const trainer = new PretrainOrchestrator({ baseline: baseline.snapshot() });
+  const baseline = getAiBaselineSnapshot();
+  if (baseline === null) {
+    throw new Error("unified network weights not loaded");
+  }
+  const trainer = new PretrainOrchestrator({ baseline });
   await trainer.start();
   const iterationsParam =
     new URLSearchParams(location.search).get("pretrain_iterations");
@@ -2014,6 +2028,7 @@ function configureNoAiUi(): void {
 
 async function boot(): Promise<void> {
   if (NO_AI) {
+    await preloadUnifiedNetwork();
     configureNoAiUi();
     startUntrainedWorld();
     return;

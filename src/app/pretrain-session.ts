@@ -12,12 +12,16 @@
 import {
   FlightSchool, InstructorTwin, ShadowFlight, QUALITY_CAP,
 } from "../learning/school.js";
-import { ServoPolicy, type BrainSnapshot } from "../learning/servo-tensor.js";
+import { ServoPolicy } from "../learning/servo-tensor.js";
 import { NumpyPcg64 } from "../core/rng.js";
+import {
+  cloneUnifiedSnapshot, type UnifiedNetworkSnapshot,
+} from "../brain/learning/unified-network.js";
+import { makeUnifiedBrainFromSnapshot } from "./unified-brain.js";
 
 export interface StudentSpec {
   readonly id: number;
-  readonly snapshot: BrainSnapshot;
+  readonly snapshot: UnifiedNetworkSnapshot;
   readonly rngState: bigint;
   readonly rngInc: bigint;
 }
@@ -48,8 +52,9 @@ export interface StudentClassResult {
 
 export class StudentSession {
   readonly id: number;
-  readonly policy: ServoPolicy;
   readonly rng: NumpyPcg64;
+  /** Persistent whole-model snapshot (fine-tuned in place). */
+  private model: UnifiedNetworkSnapshot;
   readonly lessons = new Map<string, LessonSamples>();
   flight: ShadowFlight | null = null;
   twin: InstructorTwin | null = null;
@@ -71,8 +76,7 @@ export class StudentSession {
               readonly targetSamples: number,
               spec: StudentSpec) {
     this.id = spec.id;
-    this.policy = new ServoPolicy();
-    this.policy.restore(spec.snapshot);
+    this.model = cloneUnifiedSnapshot(spec.snapshot);
     this.rng = new NumpyPcg64(spec.rngState, spec.rngInc);
     for (const name of lessonNames) {
       this.lessons.set(name, { total: 0, completed: 0 });
@@ -90,13 +94,13 @@ export class StudentSession {
     this.twin = null;
   }
 
-  /** Replace the brain's weights only (the GA between generations). */
-  restoreWeights(snapshot: BrainSnapshot): void {
-    this.policy.restore(snapshot);
+  /** Replace the whole model's weights only (the GA between generations). */
+  restoreWeights(snapshot: UnifiedNetworkSnapshot): void {
+    this.model = cloneUnifiedSnapshot(snapshot);
   }
 
-  snapshot(): BrainSnapshot {
-    return this.policy.snapshot();
+  snapshot(): UnifiedNetworkSnapshot {
+    return cloneUnifiedSnapshot(this.model);
   }
 
   currentLessonName(): string | null {
@@ -179,8 +183,9 @@ export class StudentSession {
     }
     this.lessonRecord(name);
     this.twin = new InstructorTwin(lesson);
-    this.flight = new ShadowFlight(this.school, lesson, this.policy,
-      this.rng, epoch, this.twin);
+    const brain = makeUnifiedBrainFromSnapshot(this.model, name);
+    this.flight = new ShadowFlight(this.school, lesson, new ServoPolicy(),
+      this.rng, epoch, this.twin, undefined, brain);
     this.flightsStarted += 1;
   }
 

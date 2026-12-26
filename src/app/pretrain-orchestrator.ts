@@ -10,10 +10,11 @@
  */
 import { NumpyPcg64 } from "../core/rng.js";
 import { RNG0_STATE, RNG0_INC, QUALITY_CAP } from "../learning/school.js";
+import { getUnifiedNetwork } from "./weights-store.js";
 import {
-  ServoPolicy, type BrainSnapshot,
-} from "../learning/servo-tensor.js";
-import { weaveBrains, mutateBrain } from "../learning/ai-pilot.js";
+  cloneUnifiedSnapshot, mutateUnifiedSnapshot, weaveUnifiedSnapshots,
+  type UnifiedNetworkSnapshot,
+} from "../brain/learning/unified-network.js";
 import type {
   WorkerStudentSpec, WorkerStudentUpdate, WorkerProgress,
   WorkerClassDone,
@@ -31,7 +32,7 @@ export const PRETRAIN_LESSON_SAMPLES = 60_000;
 
 interface PoolStudent {
   readonly id: number;
-  snapshot: BrainSnapshot;
+  snapshot: UnifiedNetworkSnapshot;
   rngState: bigint;
   rngInc: bigint;
   /** The last completed generation's fitness (Σ best per-lesson scores). */
@@ -94,15 +95,13 @@ export interface PretrainOrchestratorOptions {
   /** Fixed per-student per-lesson sample count (tests use a small one). */
   lessonSamples?: number;
   /** The AI baseline brain each student starts from (deep-copied). */
-  baseline?: BrainSnapshot;
+  baseline?: UnifiedNetworkSnapshot;
   /** Test hook: build the workers (Node tests inject fakes). */
   workerFactory?: (index: number) => Worker;
 }
 
-function cloneBrain(snapshot: BrainSnapshot): BrainSnapshot {
-  const policy = new ServoPolicy();
-  policy.restore(snapshot);
-  return policy.snapshot();
+function cloneBrain(snapshot: UnifiedNetworkSnapshot): UnifiedNetworkSnapshot {
+  return cloneUnifiedSnapshot(snapshot);
 }
 
 export class PretrainOrchestrator {
@@ -148,7 +147,10 @@ export class PretrainOrchestrator {
     const names = options.lessons ?? null;
     this.lessonNames = Object.freeze(names ? [...names] : []);
     this.lessonCount = this.lessonNames.length;
-    const baseline = options.baseline ?? new ServoPolicy().snapshot();
+    const loaded = getUnifiedNetwork();
+    const baseline = options.baseline
+      ?? (loaded !== null ? cloneUnifiedSnapshot(loaded)
+        : (() => { throw new Error("pretrain: no AI baseline model loaded"); })());
     for (let i = 0; i < count; i++) {
       this.pool.push({
         id: i + 1,
@@ -201,7 +203,7 @@ export class PretrainOrchestrator {
 
   /** THE DONE BUTTON: stop the classes, collect every brain, and return
    *  ALL N students' policies in stable id order (Student 1..N). */
-  async finish(): Promise<ServoPolicy[]> {
+  async finish(): Promise<UnifiedNetworkSnapshot[]> {
     this.stopped = true;
     for (const worker of this.workers) {
       worker.postMessage({ type: "stop" });
@@ -212,14 +214,12 @@ export class PretrainOrchestrator {
 
   /** Restore all N snapshots in stable id order. */
   finishPolicies(snapshots: readonly { id: number;
-    snapshot: BrainSnapshot }[]): ServoPolicy[] {
+    snapshot: UnifiedNetworkSnapshot }[]): UnifiedNetworkSnapshot[] {
     const byId = new Map(snapshots.map((s) => [s.id, s.snapshot]));
-    const policies: ServoPolicy[] = [];
+    const policies: UnifiedNetworkSnapshot[] = [];
     for (const student of [...this.pool].sort((a, b) => a.id - b.id)) {
-      const policy = new ServoPolicy();
       const snapshot = byId.get(student.id) ?? student.snapshot;
-      policy.restore(snapshot);
-      policies.push(policy);
+      policies.push(cloneUnifiedSnapshot(snapshot));
     }
     this.settled = true;
     return policies;
@@ -227,7 +227,7 @@ export class PretrainOrchestrator {
 
   /** Compatibility facade: all N policies in stable id order. */
   rankSurvivors(snapshots: readonly { id: number;
-    snapshot: BrainSnapshot }[]): ServoPolicy[] {
+    snapshot: UnifiedNetworkSnapshot }[]): UnifiedNetworkSnapshot[] {
     return this.finishPolicies(snapshots);
   }
 
@@ -345,7 +345,7 @@ export class PretrainOrchestrator {
   private onWorkerMessage(workerIndex: number, data: unknown): void {
     const message = data as WorkerProgress | WorkerClassDone
       | { type: "snapshots"; snapshots: readonly {
-          id: number; snapshot: BrainSnapshot }[] };
+          id: number; snapshot: UnifiedNetworkSnapshot }[] };
     if (message.type === "progress") {
       this.absorbProgress(workerIndex, message);
     } else if (message.type === "classDone") {
@@ -463,8 +463,8 @@ export class PretrainOrchestrator {
           b = parents[Math.floor(this.rng.uniform() * parents.length)]!;
         }
       }
-      const child = mutateBrain(
-        weaveBrains(a.snapshot, b.snapshot, this.rng), this.rng);
+      const child = mutateUnifiedSnapshot(
+        weaveUnifiedSnapshots(a.snapshot, b.snapshot, this.rng), this.rng);
       student.snapshot = child;
       student.fitness = 0.0;
       updates.push({ id: student.id, snapshot: child });
@@ -490,11 +490,11 @@ export class PretrainOrchestrator {
 
   // --- THE DONE COLLECT -----------------------------------------------------
 
-  private pendingSnapshots: { id: number; snapshot: BrainSnapshot }[] = [];
+  private pendingSnapshots: { id: number; snapshot: UnifiedNetworkSnapshot }[] = [];
   private snapshotWaiters: Array<() => void> = [];
 
   private collectSnapshots():
-    Promise<readonly { id: number; snapshot: BrainSnapshot }[]> {
+    Promise<readonly { id: number; snapshot: UnifiedNetworkSnapshot }[]> {
     if (this.pendingSnapshots.length >= this.pool.length) {
       return Promise.resolve(this.pendingSnapshots);
     }
@@ -514,7 +514,7 @@ export class PretrainOrchestrator {
 
   private absorbSnapshots(message: {
     type: "snapshots"; snapshots: readonly {
-      id: number; snapshot: BrainSnapshot }[];
+      id: number; snapshot: UnifiedNetworkSnapshot }[];
   }): void {
     for (const snapshot of message.snapshots) {
       const existing = this.pendingSnapshots.findIndex(

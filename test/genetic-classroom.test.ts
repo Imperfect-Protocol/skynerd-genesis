@@ -16,6 +16,8 @@ import { FlightSchoolShow } from "../src/app/school-show.js";
 import { FlightSchool } from "../src/learning/school.js";
 import { FlightInstruments } from "../src/learning/instruments.js";
 import { TRIM_SPEED } from "../src/learning/flight.js";
+import { cloneUnifiedSnapshot } from "../src/brain/learning/unified-network.js";
+import { getAiBaselineSnapshot } from "../src/app/weights-store.js";
 
 section("brain genetic operators");
 {
@@ -116,48 +118,25 @@ section("genetic classroom: deterministic evolution");
 
 section("student selection in the classroom show");
 {
-  const brainOf = (offset: bigint): ServoPolicy => {
-    const p = new ServoPolicy();
-    p.installPriors(0, new NumpyPcg64(RNG0_STATE + offset, RNG0_INC));
-    return p;
-  };
-  const student1 = brainOf(101n);
-  const student2 = brainOf(303n);
+  const baseline = getAiBaselineSnapshot();
+  if (baseline === null) throw new Error("weights not loaded");
+  const student1 = cloneUnifiedSnapshot(baseline);
+  const student2 = cloneUnifiedSnapshot(baseline);
   const school = new FlightSchool(new FlightInstruments(TRIM_SPEED));
-  const show = new FlightSchoolShow(school, new ServoPolicy(), true, null,
+  const show = new FlightSchoolShow(school, baseline, true, null,
     [student1, student2]);
-  // Select Student 1 first, then Student 2: each selection swaps that
-  // student's memory into the flying brain.
   show.setControlsSelection("ai#1");
-  check("Student 1 selection swaps in Student 1's memory",
+  check("Student 1 PIC selects Student 1's whole-model instance",
     show.controlsValue === "ai#1"
-    && [...show.student.extract().rightSkill.values.entries()]
-      .some(([k, layers]) => {
-        const mine = student1.snapshot().rightSkill.values.get(k);
-        return mine !== undefined
-          && layers.every((w, i) => Math.abs(w - mine[i]!) < 1e-6);
-      }));
-  // Select Student 2: the flying brain's memory becomes Student 2's.
+    && show.picModelSnapshot === show.studentModels[0]);
   show.setControlsSelection("ai#2");
-  check("Student 2 selection swaps in Student 2's memory",
+  check("Student 2 PIC selects Student 2's whole-model instance",
     show.controlsValue === "ai#2"
-    && show.student.extract().rightSkill.values.size > 0
-    && [...show.student.extract().rightSkill.values.entries()]
-      .some(([k, layers]) => {
-        const mine = student2.snapshot().rightSkill.values.get(k);
-        return mine !== undefined
-          && layers.every((w, i) => Math.abs(w - mine[i]!) < 1e-6);
-      }));
-  // And back to Student 1.
+    && show.picModelSnapshot === show.studentModels[1]);
   show.setControlsSelection("both-player#1");
-  check("returning to Student 1 restores Student 1's memory",
-    show.controlsValue === "both-player#1"
-    && [...show.student.extract().rightSkill.values.entries()]
-      .some(([k, layers]) => {
-        const mine = student1.snapshot().rightSkill.values.get(k);
-        return mine !== undefined
-          && layers.every((w, i) => Math.abs(w - mine[i]!) < 1e-6);
-      }));
+  check("legacy both-player#1 maps to PIC Player + learning Student 1",
+    show.picValue === "player" && show.studentValue === "student:1"
+    && show.moment.controlsMode === "player");
 }
 
 finish("genetic-classroom.test");

@@ -43,7 +43,10 @@ import {
 } from "../learning/mission.js";
 import { SingularityTensor, type SingularityMember } from "../learning/singularity.js";
 import { SYLLABUS } from "../learning/school.js";
-import { ServoPolicy, type BrainSnapshot, type TensorStateView } from "../learning/servo-tensor.js";
+import type { TensorStateView } from "../learning/servo-tensor.js";
+import {
+  cloneUnifiedSnapshot, type UnifiedNetworkSnapshot,
+} from "../brain/learning/unified-network.js";
 import type { AiPilot } from "../learning/pilot.js";
 import { Scene, type SceneAircraft } from "./scene.js";
 import type { Aircraft } from "../physics/aircraft.js";
@@ -91,6 +94,10 @@ interface ConveyorDrone {
   readonly pilot: AiPilot;
   readonly flight: MissionFlight;
   readonly entry: SceneAircraft;
+  /** The seated model source (canonical for pairs 0..2, clone after). */
+  readonly modelSnapshot: UnifiedNetworkSnapshot | null;
+  /** This drone's own working whole-model copy. */
+  workingModel: UnifiedNetworkSnapshot | null;
 }
 
 /** The swarm's connections right now: every live pair within range. */
@@ -141,24 +148,6 @@ export function droneSeatFor(pair: number, flankSign: number,
   };
 }
 
-function cloneSnapshot(snapshot: BrainSnapshot): BrainSnapshot {
-  const policy = new ServoPolicy();
-  policy.restore(snapshot);
-  return policy.snapshot();
-}
-
-function snapshotOf(brain: ServoPolicy | BrainSnapshot | null | undefined):
-  BrainSnapshot | null {
-  if (brain === null || brain === undefined) {
-    return null;
-  }
-  const policy = brain as ServoPolicy;
-  if (typeof policy.snapshot === "function") {
-    return cloneSnapshot(policy.snapshot());
-  }
-  return cloneSnapshot(brain as BrainSnapshot);
-}
-
 /** The drone attack, live — see the file header. */
 export class WavesShow {
   readonly scene = new Scene();
@@ -167,11 +156,11 @@ export class WavesShow {
   /** The swarm's master dice: flock inheritance, and each new drone's
    *  own stream drawn from it at spawn. */
   private readonly rng: NumpyPcg64;
-  /** The trained-weights AI baseline brain (from file) and the ordered
-   *  Student 1..N brains; every newborn drone gets its own deep copy of
-   *  its seated model's snapshot before the flock teaches on top. */
-  private readonly aiSnapshot: BrainSnapshot | null;
-  private readonly studentSnapshots: readonly BrainSnapshot[];
+  /** Whole-model instances: AI (0) and Student 1..N, snapshotted at
+   *  construction. First 3 pairs seat the stored originals; later pairs
+   *  receive fresh cloneUnifiedSnapshot() copies. */
+  private readonly aiSnapshot: UnifiedNetworkSnapshot | null;
+  private readonly studentSnapshots: readonly UnifiedNetworkSnapshot[];
   private simTime = 0.0;
   private nextPairAt = 0.0;
   /** The next pair's number (0-based; the first pair is 0). */
@@ -191,14 +180,28 @@ export class WavesShow {
   readonly defaultControlsMode: ControlMode = "player";
 
   constructor(seed: { state: string; inc: string },
-              aiBrain?: ServoPolicy | BrainSnapshot | null,
-              studentBrains: readonly (ServoPolicy | BrainSnapshot)[] = []) {
+              aiBrain?: UnifiedNetworkSnapshot | null,
+              studentBrains: readonly UnifiedNetworkSnapshot[] = []) {
     this.rng = new NumpyPcg64(BigInt(seed.state), BigInt(seed.inc));
-    this.aiSnapshot = snapshotOf(aiBrain);
-    this.studentSnapshots = studentBrains.map(snapshotOf)
-      .filter((snapshot): snapshot is BrainSnapshot => snapshot !== null);
+    this.aiSnapshot = aiBrain == null ? null : cloneUnifiedSnapshot(aiBrain);
+    this.studentSnapshots = studentBrains.map((snapshot) =>
+      cloneUnifiedSnapshot(snapshot));
     this.launchPair();
     this.nextPairAt = PAIR_LAUNCH_EVERY;
+  }
+
+  /** The 5 stored model copies (AI + Student 1..N). */
+  get modelSnapshots(): readonly (UnifiedNetworkSnapshot | null)[] {
+    return [this.aiSnapshot, ...this.studentSnapshots];
+  }
+
+  /** The selected drone's seated model snapshot (for AstraMonitor). */
+  get selectedModelSnapshot(): UnifiedNetworkSnapshot | null {
+    const current = this.scene.current;
+    if (current === null) return null;
+    const drone = this.drones.find((d) => d.entry === current
+      && d.flight.episodeOutcome === null);
+    return drone?.workingModel ?? null;
   }
 
   /** How many pairs have lifted off so far. */
@@ -480,17 +483,38 @@ export class WavesShow {
       const pilot = MissionFlight.pilot(new NumpyPcg64(state, inc));
       const seat = droneSeatFor(pair, flankSign,
         this.studentSnapshots.length);
-      const modelSnapshot = seat.pilot === "ai" ? this.aiSnapshot
+      const storedSource = seat.pilot === "ai" ? this.aiSnapshot
         : seat.pilot === "student"
           ? this.studentSnapshots[(seat.studentNumber ?? 1) - 1]
             ?? this.aiSnapshot
           : null;
-      // THE BRAIN TRANSPLANT: each AI/Student drone receives an
-      // independent deep copy of its seated model's brain; the
-      // Instructor seat is the deterministic instructor hand (no
-      // student brain copy). The flock then teaches on top as before.
-      if (modelSnapshot !== null) {
-        pilot.inherit(modelSnapshot);
+      // First 3 pairs seat the stored original model; from the 4th pair
+      // onward every drone gets a fresh clone of that stored original.
+      const modelSnapshot = storedSource === null ? null
+        : pair <= 2 ? storedSource : cloneUnifiedSnapshot(storedSource);
+      const workingModel = modelSnapshot === null ? null
+        : cloneUnifiedSnapshot(modelSnapshot);
+      // Whole-model contract for the drone pilot: extract/inherit operate
+      // on this drone's own independent working copy (never the stored
+      // model snapshot, source model, or another drone).
+      const baseInherit = pilot.inherit.bind(pilot);
+      if (workingModel !== null) {
+        (pilot as unknown as {
+          extract: () => UnifiedNetworkSnapshot;
+          inherit: (snapshot: UnifiedNetworkSnapshot | unknown) => void;
+        }).extract = () => cloneUnifiedSnapshot(workingModel);
+        (pilot as unknown as {
+          inherit: (snapshot: UnifiedNetworkSnapshot | unknown) => void;
+        }).inherit = (snapshot: unknown) => {
+          if (snapshot !== null && typeof snapshot === "object"
+              && "executiveWeights" in snapshot) {
+            const replacement = cloneUnifiedSnapshot(
+              snapshot as UnifiedNetworkSnapshot);
+            Object.assign(workingModel, replacement);
+          } else {
+            baseInherit(snapshot as never);
+          }
+        };
       }
       this.flock.seedNewborn(pilot, this.rng);
       this.flock.enroll(pilot);
@@ -518,7 +542,9 @@ export class WavesShow {
         flying: true,
         dead: false,
       });
-      this.drones.push({ pair, pilot, flight, entry });
+      this.drones.push({
+        pair, pilot, flight, entry, modelSnapshot, workingModel,
+      });
     }
   }
 
@@ -566,8 +592,8 @@ export class WavesShow {
     const outputs = this.tensorMonitor.sampleSeries(
       drone.entry.aircraft, flight.tick, DRONE_ATTACK_MISSION,
       flight.phaseIndex);
-    this.controlTrace.sample(flight.tick, flight.instructorControls,
-      flight.aiControls, outputs,
+    this.controlTrace.sample(flight.tick, flight.picControls,
+      flight.studentControls, outputs,
       surfaceAoAsFromDiag(drone.entry.aircraft.body.lastDiag));
   }
 

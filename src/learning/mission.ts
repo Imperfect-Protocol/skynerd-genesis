@@ -682,11 +682,22 @@ export class MissionFlight implements MachineHost {
       ? this.freeInstructor.commands : this.instructor.commands;
   }
 
-  /** The AI's proposed levers at this tick (control trace). */
+  /** The AI's proposed levers at this tick (legacy compatibility). */
   get aiControls(): Float64Array {
     return this.mode === "player" || this.mode === "both-player"
       ? Float64Array.from(this.commands)
       : this.ai.commandedControls;
+  }
+
+  /** The PIC's actual lever commands at this tick (blue plot line). */
+  get picControls(): Float64Array {
+    return Float64Array.from(this.commands);
+  }
+
+  /** The learning-only Student's proposal (null: drones have no
+   *  separate learning Student by default). */
+  get studentControls(): Float64Array | null {
+    return null;
   }
 
   /** The mission chain is complete (will phase) or the sortie has ended. */

@@ -14,7 +14,10 @@ import {
   pretrainBootRows, pretrainTensorRowSpecs,
 } from "../src/app/pretrain-boot-rows.js";
 import { ASTRA_CUBE_SPOTS, humanizeLabel } from "../src/app/boot-brain.js";
-import { ServoPolicy, type BrainSnapshot } from "../src/learning/servo-tensor.js";
+import {
+  cloneUnifiedSnapshot, type UnifiedNetworkSnapshot,
+} from "../src/brain/learning/unified-network.js";
+import { getUnifiedNetwork } from "../src/app/weights-store.js";
 import {
   FlightSchool, FlightElement, Lesson, DESIRE_LEVEL,
   type ElementName,
@@ -22,17 +25,23 @@ import {
 import { FlightInstruments } from "../src/learning/instruments.js";
 import { TRIM_SPEED } from "../src/learning/flight.js";
 
-const MARKER_KEY = 777;
+const loadedModel = getUnifiedNetwork();
+if (loadedModel === null) {
+  throw new Error("test: unified network weights not loaded");
+}
+const BASE_MODEL = cloneUnifiedSnapshot(loadedModel);
 
-function markerSnapshot(value: number): BrainSnapshot {
-  const snapshot = new ServoPolicy().snapshot();
-  snapshot.location.values.set(MARKER_KEY, Float32Array.of(value, value, value, value, value));
-  snapshot.location.epochs.set(MARKER_KEY, Int32Array.of(1, 1, 1, 1, 1));
-  return snapshot;
+function markerSnapshot(value: number): UnifiedNetworkSnapshot {
+  const base = cloneUnifiedSnapshot(BASE_MODEL);
+  return {
+    ...base,
+    interoceptiveBiases: base.interoceptiveBiases.map((entry, index) =>
+      index === 0 ? value : entry),
+  };
 }
 
-function markerOf(snapshot: BrainSnapshot): number {
-  return snapshot.location.values.get(MARKER_KEY)?.[0] ?? -1;
+function markerOf(snapshot: UnifiedNetworkSnapshot): number {
+  return snapshot.interoceptiveBiases[0] ?? -1;
 }
 
 class OneTickElement extends FlightElement {
@@ -52,7 +61,7 @@ class OneTickElement extends FlightElement {
 class FakeWorker {
   sent: Array<Record<string, any>> = [];
   onmessage: ((event: MessageEvent) => void) | null = null;
-  snapshots = new Map<number, BrainSnapshot>();
+  snapshots = new Map<number, UnifiedNetworkSnapshot>();
   postMessage(data: Record<string, any>): void {
     this.sent.push(data);
     if (data.type === "requestSnapshots") {
@@ -68,7 +77,7 @@ class FakeWorker {
     this.onmessage?.({ data } as MessageEvent);
   }
   terminate(): void { /* nothing */ }
-  initStudents(): Array<{ id: number; snapshot: BrainSnapshot }> {
+  initStudents(): Array<{ id: number; snapshot: UnifiedNetworkSnapshot }> {
     const init = this.sent.find((m) => m.type === "init");
     return init?.students ?? [];
   }
@@ -176,7 +185,7 @@ section("orchestrator: whole-lesson accounting + generation barrier");
   check("there are N + 1 = 5 independent brain models (AI + Student 1..4)",
     modelSnapshots.length === PRETRAIN_STUDENTS + 1
     && modelSnapshots.every((snapshot) => markerOf(snapshot) === 42));
-  firstInit.location.values.get(MARKER_KEY)![0] = 999;
+  (firstInit.interoceptiveBiases as number[])[0] = 999;
   check("mutating one student's starting snapshot does not leak",
     markerOf(baseline) === 42
     && markerOf(workers[1]!.initStudents()[0]!.snapshot) === 42);
@@ -359,7 +368,7 @@ section("orchestrator: whole-lesson accounting + generation barrier");
   check("Done returns all N student brains in stable Student 1..N order",
     finished.length === PRETRAIN_STUDENTS
     && finished.every((policy, index) =>
-      markerOf(policy.snapshot()) === index + 1));
+      markerOf(policy) === index + 1));
   void trainer.finish();
   check("Done stops the workers and requests their snapshots",
     workers.every((worker) =>

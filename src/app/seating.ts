@@ -23,10 +23,14 @@ export interface SeatOption {
 }
 
 export interface ResolvedSeating {
-  /** Effective controller mode (Player/Instructor/AI/pair). */
+  /** Effective controller mode — determined ONLY by PIC: player,
+   *  instructor, or ai (full whole-model control; no pair/guardian). */
   readonly mode: ControlMode;
-  /** 0 = AI baseline (trained weights); i = Student i (1-based). */
+  /** 0 = AI baseline (loaded whole model); i = Student i (1-based). */
   readonly brainIndex: number;
+  /** The separate learning-only Student selection: null = None,
+   *  0 = AI, i = Student i. Never takes the levers. */
+  readonly studentBrainIndex: number | null;
 }
 
 /** Student i's option value (`student:3`). */
@@ -78,33 +82,35 @@ export function studentOptions(studentCount: number): SeatOption[] {
   return options;
 }
 
-/** Derive the effective controller mode + flying brain from the two
- *  independent dropdown values. */
+/** The Student dropdown's separate learning-only brain index:
+ *  null = None, 0 = AI, i = Student i. */
+export function resolveStudentBrain(student: string): number | null {
+  if (student === "none") {
+    return null;
+  }
+  const index = brainIndexOf(student);
+  return index >= 0 ? index : null;
+}
+
+/** Derive the effective controller mode + flying brain from PIC alone.
+ *  Student NEVER changes the mode or the flying brain; it only selects
+ *  the separate learning-only brain. */
 export function resolveSeating(pic: string, student: string): ResolvedSeating {
-  const studentBrain = brainIndexOf(student);
+  const studentBrainIndex = resolveStudentBrain(student);
   if (pic === "player") {
-    if (student === "none") {
-      return { mode: "player", brainIndex: 0 };
-    }
-    return { mode: "both-player", brainIndex: studentBrain >= 0 ? studentBrain : 0 };
+    return { mode: "player", brainIndex: 0, studentBrainIndex };
   }
   if (pic === "instructor") {
-    if (student === "none") {
-      return { mode: "instructor", brainIndex: 0 };
-    }
-    return { mode: "both-suggest", brainIndex: studentBrain >= 0 ? studentBrain : 0 };
+    return { mode: "instructor", brainIndex: 0, studentBrainIndex };
   }
   if (pic === "ai") {
-    if (student === "none") {
-      return { mode: "ai", brainIndex: 0 };
-    }
-    return { mode: "both-guarded", brainIndex: studentBrain >= 0 ? studentBrain : 0 };
+    return { mode: "ai", brainIndex: 0, studentBrainIndex };
   }
   const picBrain = brainIndexOf(pic);
   if (picBrain > 0) {
-    return { mode: "ai", brainIndex: picBrain };
+    return { mode: "ai", brainIndex: picBrain, studentBrainIndex };
   }
-  return { mode: "player", brainIndex: 0 };
+  return { mode: "player", brainIndex: 0, studentBrainIndex };
 }
 
 /** Legacy `mode#i` values (the old single Controls dropdown) mapped to
@@ -150,10 +156,10 @@ export function seatingFromMode(mode: ControlMode): {
     case "ai":
       return { pic: "ai", student: "none" };
     case "both-player":
-      return { pic: "player", student: "ai" };
+      return { pic: "player", student: "none" };
     case "both-suggest":
-      return { pic: "instructor", student: "ai" };
+      return { pic: "instructor", student: "none" };
     case "both-guarded":
-      return { pic: "ai", student: "ai" };
+      return { pic: "ai", student: "none" };
   }
 }

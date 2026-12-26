@@ -3,6 +3,7 @@ import { DEFAULT_PROFILE, type AircraftProfile }
   from "../brain/config/profile.js";
 import {
   FuzzyFeatureBuilder, UnifiedTensorNetwork, cloneUnifiedSnapshot,
+  type UnifiedNetworkSnapshot,
 } from "../brain/learning/unified-network.js";
 import { ImpulseServo } from "../brain/learning/impulse-servo.js";
 import { EmergencyLatch } from "../brain/learning/emergency-latch.js";
@@ -54,7 +55,8 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
               readonly profile: AircraftProfile = DEFAULT_PROFILE,
               readonly map: TensorMap = DEFAULT_TENSOR_MAP,
               plan: PlanExecutor | null = null,
-              readonly lessonName?: string) {
+              readonly lessonName?: string,
+              readonly learningEnabled: boolean = true) {
     this.builder = new FuzzyFeatureBuilder(profile, {
       inputSize: network.snapshot.interoceptiveInputSize,
       outputCount: network.snapshot.interoceptiveOutputCount,
@@ -206,6 +208,9 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
                       world: Parameters<typeof observeAircraft>[1],
                       cursor: Parameters<PatternBrain["predict"]>[3],
                       rawTargets: ArrayLike<number>, dt: number): void {
+    if (!this.learningEnabled) {
+      return;
+    }
     let features = this.lastFeatures;
     const needsFrame = this.lastTick !== tick || features === null
       || this.lastManoeuvre === null || this.lastPlanTick !== tick;
@@ -238,6 +243,47 @@ export class UnifiedManoeuvreBrain implements PatternBrain {
   }
 }
 
+/** Build a whole-model brain from an already-wrapped network (the
+ *  network's snapshot banks are shared/mutated in place by learning). */
+export function makeUnifiedBrainFromNetwork(
+  network: UnifiedTensorNetwork,
+  lessonName: string,
+  learningEnabled: boolean = true,
+): UnifiedManoeuvreBrain | null {
+  const manoeuvreIndex = network.manoeuvreIndex(lessonName);
+  let plan: PlanExecutor;
+  try {
+    plan = planForManoeuvre(lessonName, DEFAULT_PROFILE,
+      network.manoeuvreNames);
+  } catch {
+    try {
+      plan = planForManoeuvre("level_cruise", DEFAULT_PROFILE,
+        network.manoeuvreNames);
+    } catch {
+      return null;
+    }
+  }
+  return new UnifiedManoeuvreBrain(network,
+    manoeuvreIndex >= 0 ? manoeuvreIndex : plan.currentManoeuvreIndex,
+    DEFAULT_PROFILE, DEFAULT_TENSOR_MAP, plan, lessonName, learningEnabled);
+}
+
+/** Build a whole-model brain directly over a snapshot (the snapshot is
+ *  wrapped, not cloned; clone first when isolation is required). */
+export function makeUnifiedBrainFromSnapshot(
+  snapshot: UnifiedNetworkSnapshot,
+  lessonName: string,
+  learningEnabled: boolean = true,
+): UnifiedManoeuvreBrain | null {
+  let network: UnifiedTensorNetwork;
+  try {
+    network = UnifiedTensorNetwork.fromSnapshot(snapshot);
+  } catch {
+    return null;
+  }
+  return makeUnifiedBrainFromNetwork(network, lessonName, learningEnabled);
+}
+
 export function makeUnifiedLessonPatternBrain(lessonName: string,
   cloneSnapshot: boolean = false): PatternBrain | null {
   const loaded = getUnifiedNetwork();
@@ -245,21 +291,5 @@ export function makeUnifiedLessonPatternBrain(lessonName: string,
     return null;
   }
   const snapshot = cloneSnapshot ? cloneUnifiedSnapshot(loaded) : loaded;
-  let network: UnifiedTensorNetwork;
-  try {
-    network = UnifiedTensorNetwork.fromSnapshot(snapshot);
-  } catch {
-    return null;
-  }
-  const manoeuvreIndex = network.manoeuvreIndex(lessonName);
-  let plan: PlanExecutor;
-  try {
-    plan = planForManoeuvre(lessonName, DEFAULT_PROFILE,
-      network.manoeuvreNames);
-  } catch {
-    return null;
-  }
-  return new UnifiedManoeuvreBrain(network,
-    manoeuvreIndex >= 0 ? manoeuvreIndex : plan.currentManoeuvreIndex,
-    DEFAULT_PROFILE, DEFAULT_TENSOR_MAP, plan, lessonName);
+  return makeUnifiedBrainFromSnapshot(snapshot, lessonName);
 }
