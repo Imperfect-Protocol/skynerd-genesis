@@ -559,87 +559,221 @@ export {
   CONTROL_TOWER_BOXES, CONTROL_TOWER_POSITION, type TowerBox,
 } from "./tower.js";
 
+export type TowerPart = TowerBox["id"] | "antenna";
 export interface TowerFace {
   readonly depth: number;
-  readonly part: TowerBox["id"];
-  readonly kind: "wall" | "glass" | "roof";
+  readonly part: TowerPart;
+  readonly kind: "wall" | "glass" | "roof" | "metal";
   readonly pts: readonly [number, number][];
   readonly colour: string;
 }
+
+type TowerVec = readonly [number, number, number];
+type TowerQuad = readonly [TowerVec, TowerVec, TowerVec, TowerVec];
+type TowerSide = "x-" | "x+" | "y-" | "y+";
+
+const towerSub = (a: TowerVec, b: TowerVec): TowerVec =>
+  [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const towerDot = (a: TowerVec, b: TowerVec): number =>
+  a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const towerCross = (a: TowerVec, b: TowerVec): TowerVec =>
+  [a[1] * b[2] - a[2] * b[1],
+   a[2] * b[0] - a[0] * b[2],
+   a[0] * b[1] - a[1] * b[0]];
+const towerUnit = (v: TowerVec): TowerVec => {
+  const len = Math.hypot(v[0], v[1], v[2]) || 1.0;
+  return [v[0] / len, v[1] / len, v[2] / len];
+};
 
 /** Sort tower faces far-to-near for the painter's algorithm. */
 export function sortTowerFaces(faces: readonly TowerFace[]): TowerFace[] {
   return [...faces].sort((a, b) => b.depth - a.depth);
 }
 
-/** Build all visible tower faces projected through the camera, shaded by
- *  orientation (sun from the -x side) and tagged by part/kind. */
+/** Build the visible control-tower mesh projected through the camera:
+ *  backface-culled, sun-shaded faces for the wide terminal, shaft, glazed
+ *  cab and antenna. */
 export function buildControlTowerFaces(cam: Camera): TowerFace[] {
   const faces: TowerFace[] = [];
-  const faceDepth = (x: number, y: number, z: number): number =>
-    (x - cam.px) * cam.fx + (y - cam.py) * cam.fy + (z - cam.pz) * cam.fz;
-  const addFace = (part: TowerBox["id"], kind: TowerFace["kind"],
-                   corners: readonly [number, number, number][],
-                   colour: string): void => {
+  const eye: TowerVec = [cam.px, cam.py, cam.pz];
+  const forward: TowerVec = [cam.fx, cam.fy, cam.fz];
+  const sun = towerUnit(RENDER_STATE.mood.sunDir as TowerVec);
+  const terrainZ = ground.heightAt(CONTROL_TOWER_POSITION.x,
+                                   CONTROL_TOWER_POSITION.y);
+  const addQuad = (part: TowerPart, kind: TowerFace["kind"],
+                   corners: TowerQuad,
+                   base: readonly [number, number, number],
+                   tint = 1.0): void => {
+    const [a, b, c] = corners;
+    const normal = towerUnit(towerCross(towerSub(b, a), towerSub(c, a)));
+    const centre: TowerVec = [
+      (corners[0][0] + corners[1][0] + corners[2][0] + corners[3][0]) / 4,
+      (corners[0][1] + corners[1][1] + corners[2][1] + corners[3][1]) / 4,
+      (corners[0][2] + corners[1][2] + corners[2][2] + corners[3][2]) / 4,
+    ];
+    if (towerDot(normal, towerSub(eye, centre)) <= 0.001) {
+      return;                                   // backface cull
+    }
     const projected: [number, number][] = [];
     for (const [x, y, z] of corners) {
       const p = projectPoint(cam, x, y, z);
       if (p === null) return;
       projected.push(p);
     }
-    let cx = 0, cy = 0, cz = 0;
-    for (const [x, y, z] of corners) {
-      cx += x; cy += y; cz += z;
-    }
-    const count = corners.length;
+    const light = (0.58 + 0.52 * Math.max(0, towerDot(normal, sun))) * tint;
     faces.push({
-      depth: faceDepth(cx / count, cy / count, cz / count),
-      part, kind, pts: projected, colour,
+      depth: towerDot(towerSub(centre, eye), forward),
+      part, kind, pts: projected, colour: shadeOf(base, light),
     });
   };
-  const terrainZ = ground.heightAt(CONTROL_TOWER_POSITION.x,
-                                   CONTROL_TOWER_POSITION.y);
-  for (const box of CONTROL_TOWER_BOXES) {
-    const x0 = box.x - box.width / 2, x1 = box.x + box.width / 2;
-    const y0 = box.y - box.depth / 2, y1 = box.y + box.depth / 2;
-    const z0 = terrainZ + box.baseZ;
-    const z1 = z0 + box.height;
-    const wallBase = box.glass ? z0 + 1.2 : z0;
-    const wallTop = z1;
-    const wallColour: readonly [number, number, number] = box.id === "base"
-      ? [166, 174, 170]
-      : box.id === "shaft" ? [104, 132, 146] : [118, 146, 160];
-    const addWall = (kind: TowerFace["kind"], zLow: number, zHigh: number,
-                     colourBase: readonly [number, number, number]): void => {
-      addFace(box.id, kind,
-        [[x0, y0, zLow], [x1, y0, zLow], [x1, y0, zHigh], [x0, y0, zHigh]],
-        shadeOf(colourBase, 0.9));
-      addFace(box.id, kind,
-        [[x0, y1, zLow], [x1, y1, zLow], [x1, y1, zHigh], [x0, y1, zHigh]],
-        shadeOf(colourBase, 0.8));
-      addFace(box.id, kind,
-        [[x0, y0, zLow], [x0, y1, zLow], [x0, y1, zHigh], [x0, y0, zHigh]],
-        shadeOf(colourBase, 1.0));
-      addFace(box.id, kind,
-        [[x1, y0, zLow], [x1, y1, zLow], [x1, y1, zHigh], [x1, y0, zHigh]],
-        shadeOf(colourBase, 0.72));
-    };
-    if (box.glass) {
-      // lower solid band and glass band
-      addWall("wall", z0, z0 + 1.2, wallColour);
-      addWall("glass", z0 + 1.2, z1, [146, 196, 224] as const);
-      addFace(box.id, "roof",
-        [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
-        shadeOf([62, 78, 88] as const, 1.1));
+  const addWalls = (part: TowerPart, x0: number, x1: number,
+                    y0: number, y1: number, zLow: number, zHigh: number,
+                    base: readonly [number, number, number],
+                    kind: TowerFace["kind"] = "wall", tint = 1.0): void => {
+    addQuad(part, kind,
+      [[x0, y0, zLow], [x1, y0, zLow], [x1, y0, zHigh], [x0, y0, zHigh]],
+      base, tint);
+    addQuad(part, kind,
+      [[x1, y1, zLow], [x0, y1, zLow], [x0, y1, zHigh], [x1, y1, zHigh]],
+      base, tint);
+    addQuad(part, kind,
+      [[x0, y1, zLow], [x0, y0, zLow], [x0, y0, zHigh], [x0, y1, zHigh]],
+      base, tint);
+    addQuad(part, kind,
+      [[x1, y0, zLow], [x1, y1, zLow], [x1, y1, zHigh], [x1, y0, zHigh]],
+      base, tint);
+  };
+  const addRoof = (part: TowerPart, x0: number, x1: number,
+                   y0: number, y1: number, z: number,
+                   base: readonly [number, number, number]): void => {
+    addQuad(part, "roof",
+      [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]], base);
+  };
+  const addPanel = (part: TowerPart, kind: TowerFace["kind"],
+                    side: TowerSide, at: number, aMin: number, aMax: number,
+                    zLow: number, zHigh: number,
+                    base: readonly [number, number, number],
+                    offset = 0.06): void => {
+    const o = offset;
+    if (side === "y-") {
+      addQuad(part, kind, [[aMin, at - o, zLow], [aMax, at - o, zLow],
+        [aMax, at - o, zHigh], [aMin, at - o, zHigh]], base);
+    } else if (side === "y+") {
+      addQuad(part, kind, [[aMax, at + o, zLow], [aMin, at + o, zLow],
+        [aMin, at + o, zHigh], [aMax, at + o, zHigh]], base);
+    } else if (side === "x-") {
+      addQuad(part, kind, [[at - o, aMax, zLow], [at - o, aMin, zLow],
+        [at - o, aMin, zHigh], [at - o, aMax, zHigh]], base);
     } else {
-      addWall("wall", z0, z1, wallColour);
-      if (box.id === "base") {
-        addFace(box.id, "roof",
-          [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
-          shadeOf([126, 136, 138] as const, 1.05));
-      }
+      addQuad(part, kind, [[at + o, aMin, zLow], [at + o, aMax, zLow],
+        [at + o, aMax, zHigh], [at + o, aMin, zHigh]], base);
     }
-  }
+  };
+  const addWindowRow = (side: TowerSide, at: number, aMin: number,
+                        aMax: number, zLow: number, zHigh: number,
+                        base: readonly [number, number, number]): void => {
+    const width = 2.6, gap = 1.8, step = width + gap;
+    const span = aMax - aMin;
+    const count = Math.max(1, Math.floor((span - gap) / step));
+    const total = count * width + (count - 1) * gap;
+    const start = aMin + (span - total) / 2;
+    for (let i = 0; i < count; i++) {
+      const a = start + i * step;
+      addPanel("base", "glass", side, at, a, a + width, zLow, zHigh, base);
+    }
+  };
+  const addMullions = (side: TowerSide, at: number, aMin: number,
+                       aMax: number, zLow: number, zHigh: number,
+                       base: readonly [number, number, number]): void => {
+    for (let i = 1; i < 4; i++) {
+      const a = aMin + (aMax - aMin) * (i / 4);
+      addPanel("cab", "wall", side, at, a - 0.11, a + 0.11,
+        zLow, zHigh, base, 0.09);
+    }
+  };
+
+  const base = CONTROL_TOWER_BOXES.find((box) => box.id === "base")!;
+  const bx0 = base.x - base.width / 2, bx1 = base.x + base.width / 2;
+  const by0 = base.y - base.depth / 2, by1 = base.y + base.depth / 2;
+  const bz0 = terrainZ + base.baseZ;
+  const bzTop = bz0 + base.height;
+  const roofH = 0.55;
+  const bzWallTop = bzTop - roofH;
+  const terminalWall: readonly [number, number, number] = [176, 174, 164];
+  const terminalRoof: readonly [number, number, number] = [112, 118, 120];
+  addWalls("base", bx0, bx1, by0, by1, bz0, bzWallTop, terminalWall);
+  const winLow = bz0 + 2.15, winHigh = bz0 + 5.15;
+  addWindowRow("y-", by0, bx0 + 1.8, bx1 - 1.8, winLow, winHigh,
+    [86, 124, 148]);
+  addWindowRow("y+", by1, bx0 + 1.8, bx1 - 1.8, winLow, winHigh,
+    [86, 124, 148]);
+  addWindowRow("x-", bx0, by0 + 1.8, by1 - 1.8, winLow, winHigh,
+    [86, 124, 148]);
+  addWindowRow("x+", bx1, by0 + 1.8, by1 - 1.8, winLow, winHigh,
+    [86, 124, 148]);
+  const bOv = 1.2;
+  addWalls("base", bx0 - bOv, bx1 + bOv, by0 - bOv, by1 + bOv,
+    bzWallTop, bzTop, terminalRoof, "roof");
+  addRoof("base", bx0 - bOv, bx1 + bOv, by0 - bOv, by1 + bOv,
+    bzTop, terminalRoof);
+
+  const shaft = CONTROL_TOWER_BOXES.find((box) => box.id === "shaft")!;
+  const sx0 = shaft.x - shaft.width / 2, sx1 = shaft.x + shaft.width / 2;
+  const sy0 = shaft.y - shaft.depth / 2, sy1 = shaft.y + shaft.depth / 2;
+  const sz0 = terrainZ + shaft.baseZ, sz1 = sz0 + shaft.height;
+  const shaftWall: readonly [number, number, number] = [124, 132, 136];
+  addWalls("shaft", sx0, sx1, sy0, sy1, sz0, sz1, shaftWall);
+  const slitLow = sz0 + 8.0, slitHigh = sz1 - 4.0;
+  addPanel("shaft", "glass", "y-", sy0, shaft.x - 0.55, shaft.x + 0.55,
+    slitLow, slitHigh, [66, 98, 118]);
+  addPanel("shaft", "glass", "y+", sy1, shaft.x - 0.55, shaft.x + 0.55,
+    slitLow, slitHigh, [66, 98, 118]);
+  addPanel("shaft", "glass", "x-", sx0, shaft.y - 0.55, shaft.y + 0.55,
+    slitLow, slitHigh, [66, 98, 118]);
+  addPanel("shaft", "glass", "x+", sx1, shaft.y - 0.55, shaft.y + 0.55,
+    slitLow, slitHigh, [66, 98, 118]);
+
+  const cab = CONTROL_TOWER_BOXES.find((box) => box.id === "cab")!;
+  const cx0 = cab.x - cab.width / 2, cx1 = cab.x + cab.width / 2;
+  const cy0 = cab.y - cab.depth / 2, cy1 = cab.y + cab.depth / 2;
+  const cz0 = terrainZ + cab.baseZ, cz1 = cz0 + cab.height;
+  const cabLower = 0.9, cabRoofH = 0.65;
+  const glassLow = cz0 + cabLower, glassHigh = cz1 - cabRoofH;
+  const cabBase: readonly [number, number, number] = [128, 138, 144];
+  const cabFrame: readonly [number, number, number] = [74, 88, 96];
+  const cabRoof: readonly [number, number, number] = [88, 100, 106];
+  const glass: readonly [number, number, number] = [104, 158, 190];
+  addWalls("cab", cx0, cx1, cy0, cy1, cz0, glassLow, cabBase);
+  addWalls("cab", cx0, cx1, cy0, cy1, glassLow, glassHigh, cabFrame);
+  addPanel("cab", "glass", "y-", cy0, cx0 + 0.2, cx1 - 0.2,
+    glassLow, glassHigh, glass);
+  addPanel("cab", "glass", "y+", cy1, cx0 + 0.2, cx1 - 0.2,
+    glassLow, glassHigh, glass);
+  addPanel("cab", "glass", "x-", cx0, cy0 + 0.2, cy1 - 0.2,
+    glassLow, glassHigh, glass);
+  addPanel("cab", "glass", "x+", cx1, cy0 + 0.2, cy1 - 0.2,
+    glassLow, glassHigh, glass);
+  addMullions("y-", cy0, cx0, cx1, glassLow, glassHigh, cabFrame);
+  addMullions("y+", cy1, cx0, cx1, glassLow, glassHigh, cabFrame);
+  addMullions("x-", cx0, cy0, cy1, glassLow, glassHigh, cabFrame);
+  addMullions("x+", cx1, cy0, cy1, glassLow, glassHigh, cabFrame);
+  const cOv = 1.0;
+  addWalls("cab", cx0 - cOv, cx1 + cOv, cy0 - cOv, cy1 + cOv,
+    glassHigh, cz1, cabRoof, "roof");
+  addRoof("cab", cx0 - cOv, cx1 + cOv, cy0 - cOv, cy1 + cOv,
+    cz1, cabRoof);
+
+  const mast = 0.36, mastH = 3.4;
+  const mx0 = cab.x - mast / 2, mx1 = cab.x + mast / 2;
+  const my0 = cab.y - mast / 2, my1 = cab.y + mast / 2;
+  const mz0 = cz1, mz1 = mz0 + mastH;
+  const metal: readonly [number, number, number] = [146, 154, 160];
+  addWalls("antenna", mx0, mx1, my0, my1, mz0, mz1, metal, "metal");
+  const beacon: readonly [number, number, number] = [208, 66, 54];
+  addWalls("antenna", mx0 - 0.16, mx1 + 0.16, my0 - 0.16, my1 + 0.16,
+    mz1, mz1 + 0.5, beacon, "metal");
+  addRoof("antenna", mx0 - 0.16, mx1 + 0.16, my0 - 0.16, my1 + 0.16,
+    mz1 + 0.5, beacon);
   return sortTowerFaces(faces);
 }
 
@@ -658,16 +792,16 @@ function pushTower(objects: WorldObject[], cam: Camera): void {
   objects.push({
     depth: centreDepth,
     shadow: (ctx, cam2) => {
-      const sx = TW.x + 14.0;
-      const sy = TW.y + 8.0;
+      const sx = TW.x + 10.0;
+      const sy = TW.y + 7.0;
       const pS = projectPoint(cam2, sx, sy, ground.heightAt(sx, sy));
       if (pS === null) {
         return;
       }
       ctx.fillStyle = "rgba(16,22,14,0.30)";
       ctx.beginPath();
-      ctx.ellipse(pS[0], pS[1], 18.0 * cam2.f / centreDepth,
-                  8.0 * cam2.f / centreDepth, 0, 0, 2 * Math.PI);
+      ctx.ellipse(pS[0], pS[1], 26.0 * cam2.f / centreDepth,
+                  10.0 * cam2.f / centreDepth, 0, 0, 2 * Math.PI);
       ctx.fill();
     },
     draw: (ctx) => {
@@ -680,8 +814,8 @@ function pushTower(objects: WorldObject[], cam: Camera): void {
         ctx.closePath();
         ctx.fillStyle = face.colour;
         ctx.fill();
-        ctx.strokeStyle = "rgba(20,30,34,0.28)";
-        ctx.lineWidth = 0.5;
+        ctx.strokeStyle = "rgba(20,30,34,0.20)";
+        ctx.lineWidth = 0.4;
         ctx.stroke();
       }
     },

@@ -594,3 +594,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/rendering-overlay-on-splash.md](rendering-overlay-on-splash.md)
 - **Summary:** Splash fade now starts world entry immediately with the Rendering overlay on top of the fading splash (z-index 160), matching the Train Done transition; updated flight-readiness tests and docs.
+
+
+## tower-and-curved-runway
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/tower-and-curved-runway.md](tower-and-curved-runway.md)
+- **Summary:** Rebuilt the control tower as a wider-terminal backface-culled 3D mesh (windows, roof, shaft, glazed cab, antenna) and fixed curved side-pane runway/ground texture mapping by reconstructing ground points from the curved pane ray with a height refinement; updated tests and docs.

@@ -1893,13 +1893,13 @@ section("solid buildings and 3D control tower (T12)");
   const base = boxes.find((box) => box.id === "base");
   const shaft = boxes.find((box) => box.id === "shaft");
   const cab = boxes.find((box) => box.id === "cab");
-  check("control tower is a three-box assembly with two-storey base and wider cab",
+  check("control tower is a three-box assembly with wide terminal base and glass cab",
     boxes.length === 3 && base !== undefined && shaft !== undefined
     && cab !== undefined
     && base.storeys === 2 && base.height === 8
-    && base.width === 16 && base.depth === 12
-    && shaft.height === 22 && shaft.width === 6 && shaft.depth === 6
-    && cab.width === 12 && cab.depth === 12 && cab.height === 4
+    && base.width === 42 && base.depth === 17
+    && shaft.height === 23 && shaft.width === 5.5 && shaft.depth === 5.5
+    && cab.width === 12.5 && cab.depth === 12.5 && cab.height === 4.2
     && cab.width > shaft.width && cab.depth > shaft.depth
     && shaft.baseZ === base.baseZ + base.height
     && cab.baseZ === shaft.baseZ + shaft.height);
@@ -1911,16 +1911,16 @@ section("solid buildings and 3D control tower (T12)");
   const faces = buildControlTowerFaces(cam);
   const countPart = (id: string): number =>
     faces.filter((face) => face.part === id).length;
-  check("tower faces have expected counts, glass band and far-to-near sorting",
-    faces.length === 18
-    && countPart("base") === 5
-    && countPart("shaft") === 4
-    && countPart("cab") === 9
-    && faces.filter((face) => face.part === "cab" && face.kind === "glass")
-      .length === 4
+  check("tower mesh has terminal/shaft/cab/antenna faces, glass and far-to-near sorting",
+    faces.length > 30
+    && countPart("base") > 10
+    && countPart("shaft") >= 4
+    && countPart("cab") > 10
+    && countPart("antenna") > 0
+    && faces.filter((face) => face.kind === "glass").length > 8
     && faces.every((face, index) =>
       index === 0 || faces[index - 1]!.depth >= face.depth)
-    && faces.every((face) => face.pts.length >= 3));
+    && faces.every((face) => face.pts.length === 4));
   const html = readFileSync(new URL("../../index.html", import.meta.url).pathname, "utf8");
   const css = readFileSync(new URL("../../web/style.css", import.meta.url).pathname, "utf8");
   const cockpit = readFileSync(new URL("../../src/app/cockpit.ts", import.meta.url).pathname, "utf8");

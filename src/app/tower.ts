@@ -1,7 +1,8 @@
 /**
- * The control tower's shared geometry: a true 3D three-box assembly beside
- * the runway (two-storey base, tall shaft, wider glass cab). Rendering and
- * collision both read these boxes.
+ * The control tower's shared geometry: a small aerodrome tower beside the
+ * runway — a wide two-storey terminal base, tall shaft, glazed cab and
+ * antenna. Rendering and collision both read these boxes; the renderer
+ * adds window/mullion/roof detail on top.
  */
 export interface TowerBox {
   readonly id: "base" | "shaft" | "cab";
@@ -19,9 +20,9 @@ export interface TowerBox {
 export const CONTROL_TOWER_POSITION = { x: 260.0, y: -95.0 } as const;
 export const CONTROL_TOWER_BOXES: readonly TowerBox[] = [
   { id: "base", x: CONTROL_TOWER_POSITION.x, y: CONTROL_TOWER_POSITION.y,
-    baseZ: 0.0, width: 16.0, depth: 12.0, height: 8.0, storeys: 2 },
+    baseZ: 0.0, width: 42.0, depth: 17.0, height: 8.0, storeys: 2 },
   { id: "shaft", x: CONTROL_TOWER_POSITION.x, y: CONTROL_TOWER_POSITION.y,
-    baseZ: 8.0, width: 6.0, depth: 6.0, height: 22.0 },
+    baseZ: 8.0, width: 5.5, depth: 5.5, height: 23.0 },
   { id: "cab", x: CONTROL_TOWER_POSITION.x, y: CONTROL_TOWER_POSITION.y,
-    baseZ: 30.0, width: 12.0, depth: 12.0, height: 4.0, glass: true },
+    baseZ: 31.0, width: 12.5, depth: 12.5, height: 4.2, glass: true },
 ];

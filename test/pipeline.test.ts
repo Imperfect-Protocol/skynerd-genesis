@@ -232,6 +232,13 @@ section("pipeline: the world renderer's laws, headless");
   check("the WGSL's braces balance",
         (common.match(/{/g) ?? []).length === (common.match(/}/g) ?? []).length,
         "unbalanced");
+  const terrainSource = readFileSync(
+    new URL("../../imperfect-graphics/src/kernels/terrain-quads.ts",
+      import.meta.url).pathname, "utf8");
+  check("curved panes reconstruct ground from the pane ray for runway mapping",
+    terrainSource.includes("abs(frame.pane.x) > 0.5")
+    && terrainSource.includes("paneRay(v.pos.xy)")
+    && terrainSource.includes("heightAt(q.xy)"));
   check("water is flat at level 0 and has a depth-dependent colour law",
     common.includes("if (waterWeightAt(p) > 0.02)")
     && common.includes("waterColour(p, time, waterDepth, distance, fp)")
