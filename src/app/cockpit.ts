@@ -198,7 +198,8 @@ export interface Camera {
 }
 
 /** The camera from one aircraft's reading: heading, deck pitch, bank. */
-function cameraOf(s: DroneView, W: number, H: number): Camera {
+function cameraOf(s: DroneView, W: number, H: number,
+                  centerY: number = H * 0.5): Camera {
   const heading = Math.atan2(s.fwdY, s.fwdX);
   const ch = Math.cos(heading);
   const sh = Math.sin(heading);
@@ -217,7 +218,7 @@ function cameraOf(s: DroneView, W: number, H: number): Camera {
     rx: cb * rl.x - sb * ul.x, ry: cb * rl.y - sb * ul.y, rz: cb * rl.z - sb * ul.z,
     ux: cb * ul.x + sb * rl.x, uy: cb * ul.y + sb * rl.y, uz: cb * ul.z + sb * rl.z,
     f: (W / 2) / Math.tan(FOV_H / 2),
-    cx: W / 2, cy: H / 2,
+    cx: W / 2, cy: centerY,
     W, H,
   };
 }
@@ -228,8 +229,9 @@ function cameraOf(s: DroneView, W: number, H: number): Camera {
  *  flat perspective). */
 function sideCameraOf(s: DroneView, W: number, H: number,
                       side: -1 | 1, focal: number,
-                      frontWidth: number): Camera {
-  const cam = cameraOf(s, W, H);
+                      frontWidth: number,
+                      centerY: number = H * 0.5): Camera {
+  const cam = cameraOf(s, W, H, centerY);
   cam.f = focal;
   const params = curvedSideParams(W, focal, frontWidth);
   cam.curvedSide = side;
@@ -241,8 +243,8 @@ function sideCameraOf(s: DroneView, W: number, H: number,
 
 /** The flat three-view side camera: yawed about the eye's up axis. */
 function yawedCameraOf(s: DroneView, W: number, H: number,
-                       deg: number): Camera {
-  const cam = cameraOf(s, W, H);
+                       deg: number, centerY: number = H * 0.5): Camera {
+  const cam = cameraOf(s, W, H, centerY);
   const a = (deg * Math.PI) / 180;
   const c = Math.cos(a);
   const sn = Math.sin(a);
@@ -273,7 +275,8 @@ function cameraPaneKind(cam: Camera): "front" | "left" | "right" {
 function cameraPaneRay(cam: Camera, x: number, y: number):
     readonly [number, number, number] {
   const frontWidth = cam.curvedFrontWidth ?? cam.W;
-  return paneRay(cameraPaneKind(cam), x, y, cam.W, cam.H, cam.f, frontWidth);
+  return paneRay(cameraPaneKind(cam), x, y, cam.W, cam.H, cam.f, frontWidth,
+    cam.cy);
 }
 
 /** Project a world POINT into the viewport; null when behind the camera. */
@@ -304,7 +307,7 @@ function projectPoint(cam: Camera, x: number, y: number,
   const t = side > 0
     ? (az - edgeAz) / span
     : (az + edgeAz + span) / span;
-  return [t * cam.W, cam.H * 0.5 - cam.f * (zu / xf)];
+  return [t * cam.W, cam.cy - cam.f * (zu / xf)];
 }
 
 /** Project a world DIRECTION — a point at infinity: the horizon line, the
@@ -333,7 +336,7 @@ function projectDir(cam: Camera, dx: number, dy: number,
   const t = side > 0
     ? (az - edgeAz) / span
     : (az + edgeAz + span) / span;
-  return [t * cam.W, cam.H * 0.5 - cam.f * (zu / xf)];
+  return [t * cam.W, cam.cy - cam.f * (zu / xf)];
 }
 
 // --- the world: sky + the ground's textured squares, per pixel ------------
@@ -1438,13 +1441,14 @@ function drawHeadingTape(ctx: CanvasRenderingContext2D, W: number,
 /** The ASI tape on the left edge: a vertical mph ladder with the current
  * speed boxed at mid-height. */
 function drawSpeedTape(ctx: CanvasRenderingContext2D, W: number, H: number,
-                       mph: number): void {
+                       mph: number, centerY?: number): void {
   const w = 34;
   const top = 30;
   const bot = H - 6;
   ctx.fillStyle = "rgba(2,6,12,0.62)";
   ctx.fillRect(0, top, w, bot - top);
-  const midY = (top + bot) / 2;
+  const midY = centerY !== undefined
+    ? Math.max(top + 18, Math.min(bot - 18, centerY)) : (top + bot) / 2;
   const pxPerMph = 1.6;
   ctx.font = "10px Rajdhani, 'SF Mono', monospace";
   ctx.textAlign = "right";
@@ -1478,14 +1482,16 @@ function drawSpeedTape(ctx: CanvasRenderingContext2D, W: number, H: number,
 /** The ALT tape on the right edge, with the VSI segment beside it: a thick
  * bar that drops below the zero line for a sink and rises for a climb. */
 function drawAltTape(ctx: CanvasRenderingContext2D, W: number, H: number,
-                     altFt: number, vsHundreds: number): void {
+                     altFt: number, vsHundreds: number,
+                     centerY?: number): void {
   const w = 34;
   const x0 = W - w;
   const top = 30;
   const bot = H - 6;
   ctx.fillStyle = "rgba(2,6,12,0.62)";
   ctx.fillRect(x0, top, w, bot - top);
-  const midY = (top + bot) / 2;
+  const midY = centerY !== undefined
+    ? Math.max(top + 18, Math.min(bot - 18, centerY)) : (top + bot) / 2;
   const pxPerFt = 0.16;
   ctx.font = "10px Rajdhani, 'SF Mono', monospace";
   ctx.textAlign = "left";
@@ -1609,7 +1615,8 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
                                 lightCanvas?: HTMLCanvasElement | null,
                                 focal?: number,
                                 glareCanvas?: HTMLCanvasElement | null,
-                                objectsCanvas?: HTMLCanvasElement | null): void {
+                                objectsCanvas?: HTMLCanvasElement | null,
+                                centerY?: number): void {
   const ctx = fitCanvas(canvas);
   const W = canvas.clientWidth;
   const H = canvas.clientHeight;
@@ -1618,7 +1625,7 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   // The camera: attached to this drone — it moves and rotates with the
   // airframe; the viewport (the canvas) stays fixed, and everything below
   // is transformed INTO it by the one standard projection.
-  const cam = cameraOf(s, W, H);
+  const cam = cameraOf(s, W, H, centerY);
   // THE WINDSHIELD'S SHARED FOCAL: the curved view's three panes share
   // ONE projection scale — the whole view spans the 90° law, so each
   // pane carries its own slice at the same px-per-degree (a pane alone
@@ -1808,7 +1815,7 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
 
   // the fixed HUD: painted on the glass, not in the world
   const cx = W / 2;
-  const cy = H * 0.5;
+  const cy = cam.cy;
   const R = Math.min(W, H) * 0.33;
 
   // fixed centre symbol: the miniature airplane ''''\/\/'''' — wing bars
@@ -1887,8 +1894,8 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   // The compass tape reads clockwise from north (+X); body heading is the
   // right-handed CCW angle toward +Y (left/west).
   drawHeadingTape(ctx, W, -heading);
-  drawSpeedTape(ctx, W, H, mphOf(s.speed));
-  drawAltTape(ctx, W, H, altFtOf(s.z), vsHundredsOf(s.vs));
+  drawSpeedTape(ctx, W, H, mphOf(s.speed), cy);
+  drawAltTape(ctx, W, H, altFtOf(s.z), vsHundredsOf(s.vs), cy);
 
   // crashed overlay: the postmortem view
   if (!s.alive) {
@@ -1948,7 +1955,8 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
                                  glareCanvas?: HTMLCanvasElement | null,
                                  objectsCanvas?: HTMLCanvasElement | null,
                                  projection: "three-view" | "partly-curved"
-                                   = "partly-curved"):
+                                   = "partly-curved",
+                                 centerY?: number):
                                  void {
   if (canvas === null || world === null || !world.ready) {
     if (inkCanvas !== null) {
@@ -1976,15 +1984,15 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
     }
     return;                          // the pane is hidden: nothing to do
   }
-  const sharedEye = cameraOf(view, W, H);
+  const sharedEye = cameraOf(view, W, H, centerY);
   let cam: Camera;
   if (projection === "three-view") {
     const yawDeg = (Math.atan(frontWidth / (2.0 * focal))
       + Math.atan(W / (2.0 * focal))) * 180.0 / Math.PI;
-    cam = yawedCameraOf(view, W, H, side > 0 ? yawDeg : -yawDeg);
+    cam = yawedCameraOf(view, W, H, side > 0 ? yawDeg : -yawDeg, centerY);
     cam.f = focal;
   } else {
-    cam = sideCameraOf(view, W, H, side, focal, frontWidth);
+    cam = sideCameraOf(view, W, H, side, focal, frontWidth, centerY);
   }
   cam.eyeForward = [sharedEye.fx, sharedEye.fy, sharedEye.fz];
   cam.eyeRight = [sharedEye.rx, sharedEye.ry, sharedEye.rz];

@@ -84,9 +84,10 @@ export function frontRay(
   width: number,
   height: number,
   focal: number,
+  centerY: number = height * 0.5,
 ): Vec3 {
   const a = (x - width * 0.5) / focal;
-  const b = (height * 0.5 - y) / focal;
+  const b = (centerY - y) / focal;
   const inv = 1.0 / Math.sqrt(1.0 + a * a + b * b);
   return [inv, a * inv, b * inv];
 }
@@ -101,6 +102,7 @@ export function curvedSideRay(
   height: number,
   focal: number,
   frontWidth: number,
+  centerY: number = height * 0.5,
 ): Vec3 {
   const params = curvedSideParams(width, focal, frontWidth);
   const t = x / width;
@@ -108,7 +110,7 @@ export function curvedSideRay(
     ? params.edgeAzimuth + t * params.spanAzimuth
     : -(params.edgeAzimuth + (1.0 - t) * params.spanAzimuth);
   // Horizontal angle maps to the pane x; vertical stays flat perspective.
-  const b = (height * 0.5 - y) / focal;
+  const b = (centerY - y) / focal;
   const a = Math.tan(az);
   const inv = 1.0 / Math.sqrt(1.0 + a * a + b * b);
   return [inv, a * inv, b * inv];
@@ -122,12 +124,13 @@ export function paneRay(
   height: number,
   focal: number,
   frontWidth: number,
+  centerY: number = height * 0.5,
 ): Vec3 {
   if (kind === "front") {
-    return frontRay(x, y, width, height, focal);
+    return frontRay(x, y, width, height, focal, centerY);
   }
   return curvedSideRay(kind === "left" ? -1 : 1, x, y, width, height,
-    focal, frontWidth);
+    focal, frontWidth, centerY);
 }
 
 export function eyeToWorld(eye: EyeAxes, dir: Vec3): Vec3 {

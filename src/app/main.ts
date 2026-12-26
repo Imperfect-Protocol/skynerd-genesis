@@ -901,10 +901,14 @@ function drawPanel(): void {
   const paneW = sideW > 0 ? (centreW + sideW) * 0.5 : viewW / 3.0;
   const focal = focalForFov(RENDER_STATE.projection, RENDER_STATE.fov,
     viewW, paneW);
+  const viewH = els.cockpitCanvas.clientHeight;
+  const stripH = els.controlsCanvas.clientHeight;
+  const centerY = stripH > 0 && stripH < viewH
+    ? (viewH - stripH) * 0.5 : viewH * 0.5;
   drawCockpitView(els.cockpitCanvas, title, view, [], foot,
                   els.cockpitTitle, els.cockpitFoot, gpuWorld,
                   els.lightCanvas, focal, els.glareCanvas,
-                  els.objectsCanvas);
+                  els.objectsCanvas, centerY);
   const snapshot = astraSnapshotFor(aiSubject().subject);
   drawControlsView(els.controlsCanvas, view, snapshot === null ? null : {
     climb: snapshot.interoceptive.climb,
@@ -917,10 +921,12 @@ function drawPanel(): void {
     ? "three-view" : "partly-curved";
   drawSideViewport(els.worldCanvasL, els.lightCanvasL, view,
                    sideWorlds[0] ?? null, -1, focal, centreW,
-                   els.glareCanvasL, els.objectsCanvasL, sideProjection);
+                   els.glareCanvasL, els.objectsCanvasL, sideProjection,
+                   centerY);
   drawSideViewport(els.worldCanvasR, els.lightCanvasR, view,
                    sideWorlds[1] ?? null, 1, focal, centreW,
-                   els.glareCanvasR, els.objectsCanvasR, sideProjection);
+                   els.glareCanvasR, els.objectsCanvasR, sideProjection,
+                   centerY);
 }
 
 // --- narration + status ------------------------------------------------------------

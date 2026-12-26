@@ -1420,6 +1420,16 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
   check("curved side panes meet the flat front seam ray exactly",
     dirError(frontEdgeRight, sideSeamRight) < 1e-12
     && dirError(frontEdgeLeft, sideSeamLeft) < 1e-12);
+  const eyeLineY = 60;
+  const shiftedFront = paneRay("front", width * 0.5, eyeLineY,
+    width, height, focal, width, eyeLineY);
+  const shiftedSeamFront = frontRay(frontWidth, y, frontWidth, height, focal,
+    eyeLineY);
+  const shiftedSeamSide = paneRay("right", 0, y, width, height, focal,
+    frontWidth, eyeLineY);
+  check("pilot eye line shifts to the central viewport centre",
+    Math.abs(shiftedFront[1]) < 1e-12 && Math.abs(shiftedFront[2]) < 1e-12
+    && dirError(shiftedSeamFront, shiftedSeamSide) < 1e-12);
   const params = curvedSideParams(width, focal, frontWidth);
   const outer = paneRay("right", width, y, width, height, focal, frontWidth);
   check("curved side mapping is continuous with no seam/zoom jump",
@@ -1503,7 +1513,11 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && mainSource.includes("syncFovSlider")
     && mainSource.includes("focalForFov")
     && cockpitSource.includes("yawedCameraOf")
-    && cockpitSource.includes("projection === \"three-view\""));
+    && cockpitSource.includes("projection === \"three-view\"")
+    && mainSource.includes("stripH")
+    && mainSource.includes("centerY")
+    && cockpitSource.includes("cy = cam.cy")
+    && gpuSource.includes("frame.viewCenter"));
   check("GPU old world-polar flare stays disabled; eye-polar shader flare active",
     mainSource.includes("GPU_FLARE_MODE = 0")
     && mainSource.includes("setEyeFlare(flareModeOf(RENDER_STATE.flare))")

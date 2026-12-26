@@ -434,3 +434,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/flare-ema-visibility.md](flare-ema-visibility.md)
 - **Summary:** Smoothed 5-ray sun visibility with an EMA (size, anchor and glare), anchored the flare at the sun centre when unoccluded or the normalised average of visible edge rays otherwise, and shared the smoothed anchor/scale through the GPU flareCenter uniform, sky glow and CPU glare. Added pure anchor/EMA tests; builds, docs-check and full suite green.
+
+
+## pilot-eye-viewport-centre
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/pilot-eye-viewport-centre.md](pilot-eye-viewport-centre.md)
+- **Summary:** Moved the pilot eye line / projection centre from the full cockpit canvas centre to the centre of the visible central viewport above the controls strip. Added centerY through CPU cameras, HUD/tapes, curved pane rays and side viewports, and an off-centre pinhole + viewCenter uniform on GPU so all panes and seams stay aligned. Added ray tests; builds, docs-check and full suite green.
