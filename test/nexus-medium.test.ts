@@ -1209,6 +1209,104 @@ section("instructor procedures, idle RPM, stall and spin physics (T13)");
       && transitions.join(">") === "stall entry>wait>break>push>climb>level off");
   }
 
+  // Spin recovery left/right: run-5 update — deep entry, held full
+  // opposite rudder without sign flip, idle through dive/pullout, firm
+  // pullout to level, full throttle after level, complete 3000 ft.
+  for (const [name, spinSign] of [
+    ["spin_recovery_left", -1], ["spin_recovery_right", 1],
+  ] as const) {
+    const lesson = school.lessons.get(name)!;
+    lesson.windScenario = CALM_WIND_SCENARIO;
+    const twin = new InstructorTwin(lesson);
+    const rudderLimit = SURFACE_LIMITS[2][1];
+    let tick = 0;
+    let lastPhase = "";
+    const transitions: string[] = [];
+    let minSpinAsi = Infinity;
+    let maxSpinBank = 0;
+    let maxSpinRateR = 0;
+    let maxEntryElevator = 0;
+    let maxEntryAileron = 0;
+    let antiSignOk = true;
+    let antiMagnitudeOk = true;
+    let antiYokeOk = true;
+    let antiActualFlip = false;
+    let antiTicks = 0;
+    let idleThroughRecovery = true;
+    let climbThrottleAfterLevel = false;
+    let climbMaxThrottle = 0;
+    let pushEndPitch = 0;
+    while (tick < 40000 && twin.flying) {
+      twin.observe();
+      const raw = twin.rawTargets!;
+      const phaseBefore = twin.cursor.current.name;
+      twin.step(school);
+      const readings = twin.cursor.readings(twin.aircraft.body);
+      const phase = phaseBefore;
+      if (phase !== lastPhase) {
+        transitions.push(phase);
+        if (lastPhase === "push") pushEndPitch = readings.pitch;
+        lastPhase = phase;
+      }
+      const asiMph = readings.airspeed * 2.23694;
+      if (phase === "stall entry" || phase === "wait"
+          || phase === "drop wing" || phase === "spin") {
+        minSpinAsi = Math.min(minSpinAsi, asiMph);
+      }
+      if (phase === "wait" || phase === "drop wing" || phase === "spin") {
+        maxEntryElevator = Math.max(maxEntryElevator, Math.abs(raw[1]!));
+        maxEntryAileron = Math.max(maxEntryAileron, Math.abs(raw[0]!));
+      }
+      if (phase === "spin") {
+        maxSpinBank = Math.max(maxSpinBank, Math.abs(readings.bank));
+        maxSpinRateR = Math.max(maxSpinRateR, Math.abs(readings.rateR));
+      }
+      if (phase === "opposite rudder") {
+        const expected = -spinSign * rudderLimit;
+        if (Math.sign(raw[2]!) !== Math.sign(expected)) antiSignOk = false;
+        if (Math.abs(raw[2]!) < 0.95 * rudderLimit) antiMagnitudeOk = false;
+        if (Math.abs(raw[0]!) > 1e-9 || Math.abs(raw[1]!) > 1e-9) {
+          antiYokeOk = false;
+        }
+        antiTicks += 1;
+        const actual = twin.aircraft.rudder;
+        if (antiTicks > 2
+            && (spinSign < 0 ? actual < -1e-6 : actual > 1e-6)) {
+          antiActualFlip = true;
+        }
+      }
+      if (phase === "opposite rudder" || phase === "dive"
+          || phase === "push") {
+        if (twin.aircraft.throttle > 0.02) idleThroughRecovery = false;
+      }
+      if (phase === "climb") {
+        climbMaxThrottle = Math.max(climbMaxThrottle,
+          twin.aircraft.throttle);
+        if (twin.aircraft.throttle > 0.5
+            && Math.abs(readings.pitch) <= 0.15
+            && Math.abs(readings.bank) <= 0.4) {
+          climbThrottleAfterLevel = true;
+        }
+      }
+      tick += 1;
+    }
+    const finalReadings = twin.cursor.readings(twin.aircraft.body);
+    check(`spin recovery ${name}: deep entry and spin established`,
+      minSpinAsi >= 40 && minSpinAsi <= 45
+      && maxSpinBank > 0.8 && maxSpinRateR > 0.5
+      && maxEntryElevator >= 0.2 && maxEntryAileron >= 0.1);
+    check(`spin recovery ${name}: full opposite rudder held, no sign flip, neutral yoke`,
+      antiSignOk && antiMagnitudeOk && antiYokeOk && !antiActualFlip);
+    check(`spin recovery ${name}: idle until level, throttle after level, 3000 ft`,
+      idleThroughRecovery && Math.abs(pushEndPitch) <= 0.08
+      && climbMaxThrottle > 0.95 && climbThrottleAfterLevel
+      && !twin.flying && transitions.includes("opposite rudder")
+      && transitions.includes("dive") && transitions.includes("push")
+      && transitions.includes("climb") && transitions.includes("level off")
+      && Math.abs(finalReadings.altitudeM - SYLLABUS.stallAltM) <= 25.0
+      && Math.abs(finalReadings.bank) <= 0.1);
+  }
+
   // Engine shutdown/restart on runway + guards.
   {
     const groundM = school.world.terrainHeight(0, 0);

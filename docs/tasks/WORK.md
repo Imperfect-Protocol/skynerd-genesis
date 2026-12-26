@@ -464,3 +464,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/terrain-object-collision-physics.md](terrain-object-collision-physics.md)
 - **Summary:** Added physics-first terrain/object collision (shared LandUse height/water map, Flora trees/boulders/houses, tower boxes) with hull/gear/obstacle spring-damper-friction contacts, physics damage model, water buoyancy/drag and `sunk` outcome. Removed scripted off-runway crash, enabled gentle grass landings, and added blue SUNK vs red CRASHED UI. Added deterministic T17 tests; full suite 591 checks green.
+
+
+## spin-recovery-instructor-update
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/spin-recovery-instructor-update.md](spin-recovery-instructor-update.md)
+- **Summary:** Updated instructor spin recovery: antiSpin holds full opposite rudder constant by spin sign until rotation stops (neutral yoke, no rateR sign flip), spin entry holds a deeper 40–45 mph stall with stronger nose-up/pro-spin controls, recovery stays idle through dive and firm pullout to level before full throttle and 3000 ft level-off. Regenerated `weights/instructor-phase-ticks.json` (spin left 17,903 / right 19,856 / comprehensive 84,260 ticks, 0 capped) and added T18 tests; full suite 597 checks green.

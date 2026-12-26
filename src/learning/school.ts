@@ -207,6 +207,7 @@ const PITCH_GUARD_RAD = 18.0 * Math.PI / 180.0;
 const PITCH_RATE_NORMAL = 5.0 * Math.PI / 180.0;   // 5 deg/s corrections
 const PITCH_RATE_LEVEL_OFF = 5.0 * Math.PI / 180.0; // 5 deg/s level-off
 const PITCH_RATE_GENTLE = 5.0 * Math.PI / 180.0;   // 5 deg/s recovery pull-up
+const PITCH_RATE_FIRM = 12.0 * Math.PI / 180.0;    // 12 deg/s firm spin pullout
 const CAPTURE_DONE = 0.03;    // rad (~1.7 deg) excess: capture -> normal hold
 const CAPTURE_RATE_DEAD = 0.02; // rad/s: arrival is gentle — rate dead too
 // The lead before the level-off altitude where the capture starts — the
@@ -516,6 +517,8 @@ export interface ElementLaw {
   readonly levelHold?: boolean;
   /** Gentle pitch control for slow recovery pull-ups. */
   readonly gentlePitch?: boolean;
+  /** Firm spin-recovery pullout: faster bounded pitch rate, no gentle clamp. */
+  readonly firmPitch?: boolean;
   /** LEVEL-OFF CAPTURE: a firm nose-down that eases off with the pitch excess. */
   readonly pitchCapture?: boolean;
   /** Hold this airspeed (m/s) with the throttle, if defined. */
@@ -795,13 +798,15 @@ export abstract class FlightElement {
       // A sinking flight path raises the nose slowly (outer VS loop).
       const targetPitch = this.commandedPitchTarget(r, cursor);
       const gentle = this.law.gentlePitch === true;
+      const firm = this.law.firmPitch === true;
       const steepBank = Math.abs(r.bank) > 0.75;
-      // Command a SLOW pitch rate toward the target; never a big step.
+      // Command a bounded pitch rate toward the target; never a big step.
       // Positive q is nose-down in this body convention.
-      const maxRate = gentle ? PITCH_RATE_GENTLE
+      const maxRate = firm ? PITCH_RATE_FIRM
+        : gentle ? PITCH_RATE_GENTLE
         : capture ? PITCH_RATE_LEVEL_OFF
         : steepBank ? 2.0 * PITCH_RATE_NORMAL : PITCH_RATE_NORMAL;
-      const rateGain = gentle ? 0.35 : capture ? 0.55
+      const rateGain = firm ? 0.9 : gentle ? 0.35 : capture ? 0.55
         : steepBank ? 0.9 : 0.55;
       const pitchError = targetPitch - r.pitch;
       const desiredPitchRate = Math.max(-maxRate,
@@ -826,7 +831,7 @@ export abstract class FlightElement {
         // aircraft nose-up against a large level-off error.
         cursor.pitchIntegral *= 0.95;
       }
-      const rateKd = gentle ? 0.45 : capture ? 0.65
+      const rateKd = firm ? 0.85 : gentle ? 0.45 : capture ? 0.65
         : steepBank ? 0.9 : 0.65;
       elevator = stickFF
         + rateKd * (desiredPitchRate - r.deckPitchRate)
@@ -873,10 +878,11 @@ export abstract class FlightElement {
       rudder = this.law.bankTarget === undefined ? 0.0
         : -Math.sign(this.law.bankTarget) * RUDDER_LIMIT;
     } else if (this.law.rudder === "antiSpin") {
-      // Right-handed FLU: r > 0 is a LEFT spin, so anti-spin is RIGHT
-      // rudder (positive command) for a positive rateR.
-      rudder = clamp(0.5 * r.rateR,
-        this.law.allowStall === true ? 0.20 : RUDDER_LIMIT);
+      // Held full opposite rudder for the spin direction — never follows
+      // the instantaneous rateR sign (which reverses as the spin stops).
+      // spinSign -1 = left spin -> right rudder (+RUDDER_LIMIT);
+      // spinSign +1 = right spin -> left rudder (-RUDDER_LIMIT).
+      rudder = -(this.law.spinSign ?? -1.0) * RUDDER_LIMIT;
     } else if (this.law.levelHold === true && this.law.rudder === 0.0) {
       // Turn coordinator zero: damp residual yaw in the level hold.
       rudder = clamp(2.5 * r.rateR, 0.35);
@@ -1960,20 +1966,24 @@ export class PushElement extends FlightElement {
   readonly name: ElementName = "push";
   readonly stamp = true;
 
-  constructor() {
-    super({ pitchTarget: 0.0, gentlePitch: true,
+  constructor(private readonly firm: boolean = false) {
+    super({ pitchTarget: 0.0, gentlePitch: !firm, firmPitch: firm,
             bankTarget: 0.0, rudder: 0.0,
             throttle: SYLLABUS.idleThrottle, allowStall: true });
+    this.goals = [
+      GoalChecks.atPhaseEnd(
+        firm ? "pull firmly to 0° level attitude"
+          : "gently pull to 0° level attitude",
+        (s) => Math.abs(s.pitch) <= 0.05),
+    ];
   }
 
-  readonly goals = [
-    GoalChecks.atPhaseEnd("gently pull to 0° level attitude",
-      (s) => Math.abs(s.pitch) <= 0.05),
-  ];
-
   done(r: PhaseReadings): boolean {
-    return Math.abs(r.pitch) <= 0.02
-      && Math.abs(r.rateQ) <= 0.10
+    const pitchTolerance = this.firm ? 0.05 : 0.02;
+    const rateTolerance = this.firm ? 0.15 : 0.10;
+    return Math.abs(r.pitch) <= pitchTolerance
+      && Math.abs(r.rateQ) <= rateTolerance
+      && Math.abs(r.bank) <= 0.35
       && r.alpha < SCHOOL_TABLES.criticalAoa(r.airspeed) * 0.85;
   }
 }
@@ -1989,8 +1999,8 @@ export class DropWingElement extends FlightElement {
     // Yoke OPPOSITE the spin: a right yoke drops the left aileron,
     // raising the left wing panel's AoA past critical so the left wing
     // stalls and drops (left spin); a left yoke drops the right aileron.
-    super({ aileronOverride: -spinSign * AILERON_LIMIT,
-            elevatorOverride: 0.15, allowStall: true,
+    super({ aileronOverride: -spinSign * 0.13,
+            elevatorOverride: 0.24, allowStall: true,
             rudder: 0.0, spinSign,
             throttle: SYLLABUS.idleThrottle });
   }
@@ -2007,8 +2017,8 @@ export class SpinElement extends FlightElement {
   readonly stamp = false;
 
   constructor(private readonly spinSign: number = -1.0) {
-    super({ aileronOverride: -spinSign * AILERON_LIMIT,
-            elevatorOverride: 0.15, allowStall: true,
+    super({ aileronOverride: -spinSign * 0.13,
+            elevatorOverride: 0.24, allowStall: true,
             rudder: 0.0, spinSign,
             throttle: SYLLABUS.idleThrottle });
   }
@@ -2026,9 +2036,9 @@ export class OppositeRudderElement extends FlightElement {
   readonly name: ElementName = "opposite rudder";
   readonly stamp = true;
 
-  constructor() {
+  constructor(spinSign: number = -1.0) {
     super({ elevatorOverride: 0.0, aileronOverride: 0.0,
-            rudder: "antiSpin",
+            rudder: "antiSpin", spinSign, allowStall: true,
             throttle: SYLLABUS.idleThrottle });
   }
 
@@ -3189,11 +3199,12 @@ export class FlightSchool {
     // the same start. The ENTRY is never taught. The spin is LEFT. ------
     lessons.push(["spin_recovery_left", DESIRE_RECOVER, [0.0, 0.0, 1.0], [
       new StallEntryElement(),
-      new StallWaitElement(0.32, 0.15),
+      new StallWaitElement(0.32, 0.24),
       new DropWingElement(-1.0),
       new SpinElement(-1.0),
-      new OppositeRudderElement(),
+      new OppositeRudderElement(-1.0),
       new DiveElement(),
+      new PushElement(true),
       new ClimbElement(S.stallAltM,
         { pitchTarget: S.recoveryPitch, gentle: true }),
       new LevelOffElement(S.stallAltM, "3000 ft"),
@@ -3207,11 +3218,12 @@ export class FlightSchool {
     // ENTRY is never taught. ------------------------------------------
     lessons.push(["spin_recovery_right", DESIRE_RECOVER, [0.0, 0.0, 1.0], [
       new StallEntryElement(),
-      new StallWaitElement(0.32, 0.15),
+      new StallWaitElement(0.32, 0.24),
       new DropWingElement(1.0),
       new SpinElement(1.0),
-      new OppositeRudderElement(),
+      new OppositeRudderElement(1.0),
       new DiveElement(),
+      new PushElement(true),
       new ClimbElement(S.stallAltM,
         { pitchTarget: S.recoveryPitch, gentle: true }),
       new LevelOffElement(S.stallAltM, "3000 ft"),
@@ -3228,11 +3240,12 @@ export class FlightSchool {
     // 3000 ft. ---------------------------------------------------------
     const spinRecoveryLeg = (spinSign: number): FlightElement[] => [
       new StallEntryElement(),
-      new StallWaitElement(0.32, 0.15),
+      new StallWaitElement(0.32, 0.24),
       new DropWingElement(spinSign),
       new SpinElement(spinSign),
-      new OppositeRudderElement(),
+      new OppositeRudderElement(spinSign),
       new DiveElement(),
+      new PushElement(true),
       new ClimbElement(S.stallAltM,
         { pitchTarget: S.recoveryPitch, gentle: true }),
       new LevelOffElement(S.stallAltM, "3000 ft"),

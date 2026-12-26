@@ -179,29 +179,31 @@
     "spin_recovery_left": {
       "phaseTicks": [
         50,
-        16,
-        3,
-        8,
-        20,
+        7,
         2,
-        991,
-        62
+        18,
+        24,
+        0,
+        25,
+        709,
+        60
       ],
-      "totalTicks": 23054,
+      "totalTicks": 17903,
       "completed": true
     },
     "spin_recovery_right": {
       "phaseTicks": [
         49,
-        14,
-        5,
-        21,
-        30,
+        4,
+        4,
+        17,
+        24,
         0,
-        1354,
-        63
+        28,
+        805,
+        61
       ],
-      "totalTicks": 30729,
+      "totalTicks": 19856,
       "completed": true
     },
     "comprehensive": {
@@ -233,24 +235,26 @@
         99,
         61,
         53,
-        12,
-        5,
-        43,
-        16,
-        4,
-        1706,
-        61,
-        52,
-        15,
         3,
-        7,
-        30,
-        0,
-        319,
-        0
+        6,
+        14,
+        12,
+        4,
+        21,
+        456,
+        60,
+        53,
+        4,
+        20,
+        21,
+        5,
+        1,
+        29,
+        716,
+        61
       ],
-      "totalTicks": 100000,
-      "completed": false
+      "totalTicks": 84260,
+      "completed": true
     }
   }
 }
