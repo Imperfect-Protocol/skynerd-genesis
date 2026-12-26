@@ -105,7 +105,7 @@ function gpuCanvas(canvas: HTMLCanvasElement | null):
 }
 import {
   RENDER_STATE, setTimeOfDay,
-  type LensFlare,
+  type LensFlare, type ProjectionMode,
 } from "./render-state.js";
 import { groundRender } from "./ground-render.js";
 
@@ -376,6 +376,16 @@ for (const [id, key] of FEATURE_CHECKS) {
   }
 }
 {
+  const el = document.getElementById("projection") as HTMLSelectElement | null;
+  if (el !== null) {
+    RENDER_STATE.projection = el.value as ProjectionMode;
+    el.addEventListener("change", () => {
+      RENDER_STATE.projection = el.value as ProjectionMode;
+      layoutSidebar();
+    });
+  }
+}
+{
   const el = els.brightness;
   const out = document.getElementById("brightnessOut");
   const wrap = el?.closest(".brightness-wrap") ?? null;
@@ -545,7 +555,8 @@ function layoutSidebar(): void {
       viewW = colW;
     }
   }
-  const thirds = gpuWorld !== null && gpuWorld.ready
+  const thirds = RENDER_STATE.projection !== "flat"
+    && gpuWorld !== null && gpuWorld.ready
     && sideWorlds.length === 2 && sideWorlds.every((w) => w.ready);
   let centreW = viewW;
   if (els.cockpitView !== null) {
@@ -841,12 +852,14 @@ function drawPanel(): void {
     spinRight: snapshot.interoceptive.spinRight,
   });
   const centreW = els.cockpitCanvas.clientWidth;
+  const sideProjection = RENDER_STATE.projection === "three-view"
+    ? "three-view" : "partly-curved";
   drawSideViewport(els.worldCanvasL, els.lightCanvasL, view,
                    sideWorlds[0] ?? null, -1, focal, centreW,
-                   els.glareCanvasL, els.objectsCanvasL);
+                   els.glareCanvasL, els.objectsCanvasL, sideProjection);
   drawSideViewport(els.worldCanvasR, els.lightCanvasR, view,
                    sideWorlds[1] ?? null, 1, focal, centreW,
-                   els.glareCanvasR, els.objectsCanvasR);
+                   els.glareCanvasR, els.objectsCanvasR, sideProjection);
 }
 
 // --- narration + status ------------------------------------------------------------

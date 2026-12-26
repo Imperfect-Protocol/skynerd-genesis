@@ -1,10 +1,10 @@
 /** Pure windshield projection laws for the curved three-pane cockpit.
  *
  * The front/centre pane keeps the classic rectilinear pinhole projection.
- * Only the left/right panes use the eye-centred curved (spherical
- * azimuth/elevation) mapping; their inner edge is derived from the flat
- * front pane's edge ray so the two projections meet continuously at the
- * seam for every pixel row. Everything is expressed in the shared eye
+ * Only the left/right panes use the eye-centred curved mapping: the
+ * horizontal angle from the eye maps to pane x, while vertical stays flat
+ * perspective. Their inner edge is derived from the flat front pane's edge
+ * ray so the two projections meet continuously at the seam for every row. Everything is expressed in the shared eye
  * frame (forward/right/up) — no per-pane orientation leaks into it.
  */
 export type Vec3 = readonly [number, number, number];
@@ -19,7 +19,6 @@ export interface EyeAxes {
 export interface CurvedSideParams {
   readonly edgeAzimuth: number;
   readonly spanAzimuth: number;
-  readonly elevationDenominator: number;
 }
 
 export function curvedSideParams(
@@ -31,7 +30,6 @@ export function curvedSideParams(
   return {
     edgeAzimuth: Math.atan(edgeTan),
     spanAzimuth: 2.0 * Math.atan((width * 0.5) / focal),
-    elevationDenominator: Math.sqrt(1.0 + edgeTan * edgeTan),
   };
 }
 
@@ -49,7 +47,8 @@ export function frontRay(
   return [inv, a * inv, b * inv];
 }
 
-/** The curved spherical ray for a pixel in a side pane, in eye axes. */
+/** The curved side-pane ray for a pixel, in eye axes: horizontal angle
+ *  from eye maps to x; vertical is flat perspective. */
 export function curvedSideRay(
   side: -1 | 1,
   x: number,
@@ -64,13 +63,11 @@ export function curvedSideRay(
   const az = side > 0
     ? params.edgeAzimuth + t * params.spanAzimuth
     : -(params.edgeAzimuth + (1.0 - t) * params.spanAzimuth);
+  // Horizontal angle maps to the pane x; vertical stays flat perspective.
   const b = (height * 0.5 - y) / focal;
-  const el = Math.atan(b / params.elevationDenominator);
-  const ce = Math.cos(el);
-  const se = Math.sin(el);
-  const ca = Math.cos(az);
-  const sa = Math.sin(az);
-  return [ce * ca, ce * sa, se];
+  const a = Math.tan(az);
+  const inv = 1.0 / Math.sqrt(1.0 + a * a + b * b);
+  return [inv, a * inv, b * inv];
 }
 
 export function paneRay(
@@ -131,9 +128,7 @@ export function projectEyeDirectionToPane(
       return null;
     }
     const t = (az - params.edgeAzimuth) / params.spanAzimuth;
-    const el = Math.atan2(zu, Math.hypot(xf, yr));
-    const b = Math.tan(el) * params.elevationDenominator;
-    return [t * width, height * 0.5 - focal * b];
+    return [t * width, height * 0.5 - focal * (zu / xf)];
   }
   if (az > -params.edgeAzimuth + 1e-9
       || az < -(params.edgeAzimuth + params.spanAzimuth) - 1e-9) {
@@ -141,9 +136,7 @@ export function projectEyeDirectionToPane(
   }
   const t = (az + params.edgeAzimuth + params.spanAzimuth)
     / params.spanAzimuth;
-  const el = Math.atan2(zu, Math.hypot(xf, yr));
-  const b = Math.tan(el) * params.elevationDenominator;
-  return [t * width, height * 0.5 - focal * b];
+  return [t * width, height * 0.5 - focal * (zu / xf)];
 }
 
 export function projectWorldToPane(

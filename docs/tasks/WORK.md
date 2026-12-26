@@ -393,4 +393,14 @@
 - **Status:** Done
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/eye-polar-flares-and-curved-side-panes.md](eye-polar-flares-and-curved-side-panes.md)
-- **Summary:** Replaced per-pane screen-space flares with a shared eye-polar angular field (fixed angular geometry; brightness/exposure scale only intensity), rendered per pixel in the GPU tone pass and matching CPU helper; kept old GPU world-polar flare disabled at mode 0. Added curved eye-centred spherical projection for left/right panes only (front remains flat pinhole), with seam-exact rays, curved overlays/objects, and matching WGSL pane ray/projection functions. Updated T15/T16 tests and bookkeeping; node/web builds, docs-check and full 567-check suite green.
+- **Summary:** Replaced per-pane screen-space flares with a shared eye-polar angular field (fixed angular geometry; brightness/exposure scale only intensity), rendered per pixel in the GPU tone pass and matching CPU helper; kept old GPU world-polar flare disabled at mode 0. Added curved eye-centred cylindrical projection for left/right panes only (horizontal angle maps to x, vertical stays flat perspective; front remains flat pinhole), with seam-exact rays, curved overlays/objects, and matching WGSL pane ray/projection functions. Updated T15/T16 tests and bookkeeping; node/web builds, docs-check and full 567-check suite green.
+
+
+## projection-mode-dropdown
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/projection-mode-dropdown.md](projection-mode-dropdown.md)
+- **Summary:** Added the Projection dropdown with Flat (one full-width flat viewport), Three-View (three flat pinhole panes), and Partly Curved (flat centre + curved eye-centred side panes, default). Passed shared eye axes through the GPU uniform so the eye-polar flare stays continuous even across yawed three-view panes, and fixed high-bank side-pane terrain overdraw by routing behind-eye vertices through standard near-plane clipping. Added dropdown/mode tests; node/web builds, docs-check and full suite green.

@@ -187,6 +187,10 @@ export interface Camera {
   curvedEdgeTan?: number;
   curvedSpan?: number;
   curvedElevationDen?: number;
+  /** The shared eye axes (independent of a three-view pane's yaw). */
+  eyeForward?: readonly [number, number, number];
+  eyeRight?: readonly [number, number, number];
+  eyeUp?: readonly [number, number, number];
 }
 
 /** The camera from one aircraft's reading: heading, deck pitch, bank. */
@@ -216,7 +220,8 @@ function cameraOf(s: DroneView, W: number, H: number): Camera {
 
 /** The camera of a curved side viewport: the SAME shared eye position and
  *  aircraft-attitude axes as the front pane (never a per-pane yaw), with the
- *  curved azimuth/elevation projection metadata attached. */
+ *  curved horizontal-angle projection metadata attached (vertical stays
+ *  flat perspective). */
 function sideCameraOf(s: DroneView, W: number, H: number,
                       side: -1 | 1, focal: number,
                       frontWidth: number): Camera {
@@ -227,8 +232,25 @@ function sideCameraOf(s: DroneView, W: number, H: number,
   cam.curvedFrontWidth = frontWidth;
   cam.curvedEdgeTan = Math.tan(params.edgeAzimuth);
   cam.curvedSpan = params.spanAzimuth;
-  cam.curvedElevationDen = params.elevationDenominator;
   return cam;
+}
+
+/** The flat three-view side camera: yawed about the eye's up axis. */
+function yawedCameraOf(s: DroneView, W: number, H: number,
+                       deg: number): Camera {
+  const cam = cameraOf(s, W, H);
+  const a = (deg * Math.PI) / 180;
+  const c = Math.cos(a);
+  const sn = Math.sin(a);
+  return {
+    ...cam,
+    fx: c * cam.fx + sn * cam.rx,
+    fy: c * cam.fy + sn * cam.ry,
+    fz: c * cam.fz + sn * cam.rz,
+    rx: c * cam.rx - sn * cam.fx,
+    ry: c * cam.ry - sn * cam.fy,
+    rz: c * cam.rz - sn * cam.fz,
+  };
 }
 
 function cameraEyeAxes(cam: Camera): EyeAxes {
@@ -273,15 +295,12 @@ function projectPoint(cam: Camera, x: number, y: number,
   const side = cam.curvedSide;
   const edgeTan = cam.curvedEdgeTan ?? 0.0;
   const span = cam.curvedSpan ?? 1.0;
-  const elevDen = cam.curvedElevationDen ?? 1.0;
   const az = Math.atan2(yr, xf);
   const edgeAz = Math.atan(edgeTan);
   const t = side > 0
     ? (az - edgeAz) / span
     : (az + edgeAz + span) / span;
-  const el = Math.atan2(zu, Math.hypot(xf, yr));
-  const b = Math.tan(el) * elevDen;
-  return [t * cam.W, cam.H * 0.5 - cam.f * b];
+  return [t * cam.W, cam.H * 0.5 - cam.f * (zu / xf)];
 }
 
 /** Project a world DIRECTION — a point at infinity: the horizon line, the
@@ -305,15 +324,12 @@ function projectDir(cam: Camera, dx: number, dy: number,
   const side = cam.curvedSide;
   const edgeTan = cam.curvedEdgeTan ?? 0.0;
   const span = cam.curvedSpan ?? 1.0;
-  const elevDen = cam.curvedElevationDen ?? 1.0;
   const az = Math.atan2(yr, xf);
   const edgeAz = Math.atan(edgeTan);
   const t = side > 0
     ? (az - edgeAz) / span
     : (az + edgeAz + span) / span;
-  const el = Math.atan2(zu, Math.hypot(xf, yr));
-  const b = Math.tan(el) * elevDen;
-  return [t * cam.W, cam.H * 0.5 - cam.f * b];
+  return [t * cam.W, cam.H * 0.5 - cam.f * (zu / xf)];
 }
 
 // --- the world: sky + the ground's textured squares, per pixel ------------
@@ -1880,7 +1896,9 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
                                  focal: number,
                                  frontWidth: number,
                                  glareCanvas?: HTMLCanvasElement | null,
-                                 objectsCanvas?: HTMLCanvasElement | null):
+                                 objectsCanvas?: HTMLCanvasElement | null,
+                                 projection: "three-view" | "partly-curved"
+                                   = "partly-curved"):
                                  void {
   if (canvas === null || world === null || !world.ready) {
     if (inkCanvas !== null) {
@@ -1908,10 +1926,21 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
     }
     return;                          // the pane is hidden: nothing to do
   }
-  const cam = sideCameraOf(view, W, H, side, focal, frontWidth);
+  const sharedEye = cameraOf(view, W, H);
+  let cam: Camera;
+  if (projection === "three-view") {
+    const yawDeg = (Math.atan(frontWidth / (2.0 * focal))
+      + Math.atan(W / (2.0 * focal))) * 180.0 / Math.PI;
+    cam = yawedCameraOf(view, W, H, side > 0 ? yawDeg : -yawDeg);
+    cam.f = focal;
+  } else {
+    cam = sideCameraOf(view, W, H, side, focal, frontWidth);
+  }
+  cam.eyeForward = [sharedEye.fx, sharedEye.fy, sharedEye.fz];
+  cam.eyeRight = [sharedEye.rx, sharedEye.ry, sharedEye.rz];
+  cam.eyeUp = [sharedEye.ux, sharedEye.uy, sharedEye.uz];
   // the world, the iris, the eye height — the windshield's own laws.
-  // The side pane shares the front pane's eye axes and samples the same
-  // eye-polar flare field through its curved projection.
+  // All panes sample the same shared eye-polar flare field.
   world.setGlare(glareAmount(cam, world.featuresOf.glare));
   world.setExposure(iris.exposure * glareFactor(cam, world.featuresOf.glare));
   const eyeHeight = cam.pz - ground.heightAt(cam.px, cam.py);

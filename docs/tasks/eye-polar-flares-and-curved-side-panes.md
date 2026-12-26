@@ -41,4 +41,4 @@ eye-centred projection while the front pane keeps its existing flat pinhole.
 
 Completed 2026-12-26. Flares are one fixed-size eye-polar field across all
 panes, brightness/attenuation scales intensity only, and side panes render
-through curved eye-centred projection while the centre pane stays flat.
+through curved eye-centred cylindrical projection (horizontal angle to x, flat perspective vertical) while the centre pane stays flat.

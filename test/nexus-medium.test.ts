@@ -1406,6 +1406,17 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
   const gpuSource = readFileSync(
     new URL("../../imperfect-graphics/src/renderer/gpu-world-renderer.ts",
       import.meta.url).pathname, "utf8");
+  const html = readFileSync(
+    new URL("../../index.html", import.meta.url).pathname, "utf8");
+  check("Projection dropdown offers Flat, Three-View and Partly Curved",
+    html.includes('id="projection"')
+    && html.includes('<option value="flat">Flat</option>')
+    && html.includes('<option value="three-view">Three-View</option>')
+    && html.includes('<option value="partly-curved" selected>Partly Curved</option>')
+    && mainSource.includes("RENDER_STATE.projection")
+    && mainSource.includes('RENDER_STATE.projection !== "flat"')
+    && cockpitSource.includes("yawedCameraOf")
+    && cockpitSource.includes("projection === \"three-view\""));
   check("GPU old world-polar flare stays disabled; eye-polar shader flare active",
     mainSource.includes("GPU_FLARE_MODE = 0")
     && mainSource.includes("setEyeFlare(flareModeOf(RENDER_STATE.flare))")
@@ -1414,7 +1425,7 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && gpuSource.includes("paneRay(frag.xy)")
     && cockpitSource.includes("drawLensFlare(ctx, cam)")
     && cockpitSource.includes("sideCameraOf")
-    && !cockpitSource.includes("yawedCameraOf")
+    && cockpitSource.includes("yawedCameraOf")
     && !cockpitSource.includes("setFlareAlign"));
 }
 
