@@ -534,3 +534,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/scenario-mood-defaults.md](scenario-mood-defaults.md)
 - **Summary:** Added per-scenario time-of-day and flare defaults applied on every scenario switch/auto-advance; changed climb lesson to 1000→1500 ft and descend lesson to 1500→1000 ft with updated labels and regenerated instructor ticks; documented night attenuation as 0 dB.
+
+
+## restore-rendering-overlay
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/restore-rendering-overlay.md](restore-rendering-overlay.md)
+- **Summary:** Restored the visible Rendering the world… readiness overlay on initial boot (waits for splash to clear, minimum 450 ms visible, entry-pending gate) and on Train Done (shows immediately over Pre-Train while finishing/rebuilding, then waits for the new flight frame). Updated flight-readiness tests and docs.

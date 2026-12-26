@@ -4,8 +4,9 @@
 import { check, section, finish } from "./harness.js";
 import { readFileSync } from "node:fs";
 import {
-  FLIGHT_LOADING_PREPARING_TITLE, FLIGHT_LOADING_RENDERING_TITLE,
-  FLIGHT_LOADING_SUBTITLE, FLIGHT_LOADING_TIMEOUT_MS, flightReadiness,
+  FLIGHT_LOADING_MIN_VISIBLE_MS, FLIGHT_LOADING_PREPARING_TITLE,
+  FLIGHT_LOADING_RENDERING_TITLE, FLIGHT_LOADING_SUBTITLE,
+  FLIGHT_LOADING_TIMEOUT_MS, flightReadiness,
 } from "../src/app/readiness.js";
 
 const base = {
@@ -127,6 +128,15 @@ section("T19 overlay DOM, style and wiring");
     && main.includes("flightLoadingFirstFrame")
     && main.includes("aria-hidden")
     && main.includes("setTimeout"));
+  check("overlay stays visible after splash and through Train Done rebuild",
+    FLIGHT_LOADING_MIN_VISIBLE_MS > 0
+    && main.includes("FLIGHT_LOADING_MIN_VISIBLE_MS")
+    && main.includes("splashHidden")
+    && main.includes("await splashHidden")
+    && main.includes("markSplashHidden()")
+    && main.includes("completeFlightEntry()")
+    && main.includes("flightLoadingEntryPending")
+    && main.includes("await nextPaint()"));
 }
 
 finish("flight-readiness.test");

@@ -113,8 +113,9 @@ import {
 } from "./render-state.js";
 import { groundRender } from "./ground-render.js";
 import {
-  FLIGHT_LOADING_PREPARING_TITLE, FLIGHT_LOADING_RENDERING_TITLE,
-  FLIGHT_LOADING_SUBTITLE, FLIGHT_LOADING_TIMEOUT_MS, flightReadiness,
+  FLIGHT_LOADING_MIN_VISIBLE_MS, FLIGHT_LOADING_PREPARING_TITLE,
+  FLIGHT_LOADING_RENDERING_TITLE, FLIGHT_LOADING_SUBTITLE,
+  FLIGHT_LOADING_TIMEOUT_MS, flightReadiness,
 } from "./readiness.js";
 
 interface GoldenLesson {
@@ -1475,8 +1476,26 @@ function refreshAircraftDropdown(): void {
 let flightLoadingVisible = false;
 let flightLoadingShownAt = 0;
 let flightLoadingFirstFrame = false;
+let flightLoadingEntryPending = false;
 let flightLoadingTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
 let flightLoadingFadeTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Let the browser paint the current DOM (e.g. the readiness overlay)
+ *  before a synchronous world rebuild blocks the main thread. */
+function nextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      resolve();
+    };
+    requestAnimationFrame(() => requestAnimationFrame(finish));
+    setTimeout(finish, 120);
+  });
+}
 
 /** Show the dimmed readiness overlay for a new in-flight entry. */
 function showFlightLoading(): void {
@@ -1509,6 +1528,7 @@ function showFlightLoading(): void {
   }
   flightLoadingVisible = true;
   flightLoadingFirstFrame = false;
+  flightLoadingEntryPending = true;
   flightLoadingShownAt = performance.now();
   // Safety timeout: the overlay can never hang even if the world/frame loop
   // fails or a GPU device stalls forever.
@@ -1516,6 +1536,15 @@ function showFlightLoading(): void {
     flightLoadingTimeoutTimer = null;
     refreshFlightLoading(performance.now());
   }, FLIGHT_LOADING_TIMEOUT_MS + 25);
+  refreshFlightLoading(flightLoadingShownAt);
+}
+
+/** The new world is installed: allow the next rendered frame to settle
+ *  the readiness gate. */
+function completeFlightEntry(): void {
+  flightLoadingEntryPending = false;
+  flightLoadingFirstFrame = false;
+  refreshFlightLoading(performance.now());
 }
 
 function hideFlightLoading(): void {
@@ -1549,6 +1578,7 @@ function refreshFlightLoading(nowMs: number): void {
   if (!flightLoadingVisible) {
     return;
   }
+  const elapsedMs = nowMs - flightLoadingShownAt;
   const status = flightReadiness({
     gpuAttempted: true,
     gpuReady: gpuWorld !== null && gpuWorld.ready,
@@ -1558,8 +1588,8 @@ function refreshFlightLoading(nowMs: number): void {
       && sideWorlds.every((world) => world.ready),
     sidesUnavailable: sideWorldsUnavailable,
     needsSides: RENDER_STATE.projection !== "flat",
-    firstFrame: flightLoadingFirstFrame,
-    elapsedMs: nowMs - flightLoadingShownAt,
+    firstFrame: flightLoadingFirstFrame && !flightLoadingEntryPending,
+    elapsedMs,
     timeoutMs: FLIGHT_LOADING_TIMEOUT_MS,
   });
   const overlay = els.flightLoading;
@@ -1580,7 +1610,7 @@ function refreshFlightLoading(nowMs: number): void {
     els.flightLoadingProgress.setAttribute("aria-valuenow",
       String(Math.round(status.progress * 100)));
   }
-  if (status.ready) {
+  if (status.ready && elapsedMs >= FLIGHT_LOADING_MIN_VISIBLE_MS) {
     hideFlightLoading();
   }
 }
@@ -1615,7 +1645,7 @@ function frame(ts: number): void {
   refreshScenarioDropdown();
   updateCorrectionDownloads();
   if (flightLoadingVisible) {
-    if (!flightLoadingFirstFrame) {
+    if (!flightLoadingEntryPending && !flightLoadingFirstFrame) {
       flightLoadingFirstFrame = true;
     }
     refreshFlightLoading(performance.now());
@@ -1679,6 +1709,20 @@ const playRecorder: PlayRecorder | null = RECORD ? new PlayRecorder() : null;
 (window as unknown as { __skynerdPlay?: PlayRecorder }).__skynerdPlay
   = playRecorder ?? undefined;
 
+/** Resolves once the splash has fully faded (so the readiness overlay
+ *  is not hidden underneath it during initial boot). */
+let resolveSplashHidden: (() => void) | null = null;
+const splashHidden = new Promise<void>((resolve) => {
+  resolveSplashHidden = resolve;
+});
+function markSplashHidden(): void {
+  if (resolveSplashHidden !== null) {
+    const resolve = resolveSplashHidden;
+    resolveSplashHidden = null;
+    resolve();
+  }
+}
+
 /** THE SPLASH SCREEN: the poster's own moment — the page loads behind
  *  the full-bleed splash.png, it holds a beat, then fades out (the
  *  vite app's law). A click dismisses it at once; the developer's
@@ -1686,7 +1730,7 @@ const playRecorder: PlayRecorder | null = RECORD ? new PlayRecorder() : null;
  *  it at all. */
 (function mountSplash(): void {
   const splash = els.splash;
-  if (splash === null) { return; }
+  if (splash === null) { markSplashHidden(); return; }
   let clock: ReturnType<typeof setTimeout> | null = null;
   let dismissed = false;
   const dismiss = (): void => {
@@ -1694,16 +1738,25 @@ const playRecorder: PlayRecorder | null = RECORD ? new PlayRecorder() : null;
     dismissed = true;
     if (clock !== null) { clearTimeout(clock); }
     splash.classList.add("fading");
-    setTimeout(() => { splash.classList.add("gone"); }, 900);
+    setTimeout(() => {
+      splash.classList.add("gone");
+      markSplashHidden();
+    }, 900);
   };
-  if (BOOT_SKIP || NO_AI) { splash.classList.add("gone"); return; }
+  if (BOOT_SKIP || NO_AI) {
+    splash.classList.add("gone");
+    markSplashHidden();
+    return;
+  }
   clock = setTimeout(dismiss, 2600);
   splash.addEventListener("click", dismiss);
 })();
 
 /** Skip mode's world: a new classroom around a beginner's brain — the
  *  same world shape bootTraining lands, minus the training. */
-function startUntrainedWorld(): void {
+async function startUntrainedWorld(): Promise<void> {
+  showFlightLoading();
+  await nextPaint();
   const curriculum = new FlightSchool(new FlightInstruments(TRIM_SPEED));
   const brain = getAiBaselineSnapshot();
   if (brain === null) {
@@ -1722,7 +1775,6 @@ function startUntrainedWorld(): void {
   }
   populateScenarioDropdown([...curriculum.lessons.keys()]);
   populateSeatingDropdowns(students.length);
-  showFlightLoading();
   els.boot.classList.add("hidden");
   setScenario(els.scenario.value || DEFAULT_SCENARIO);
   if (!frameRunning) {
@@ -1732,6 +1784,7 @@ function startUntrainedWorld(): void {
       requestAnimationFrame(frame);
     });
   }
+  completeFlightEntry();
 }
 
 /** The restart button: start the CURRENT SCENARIO over — and only
@@ -2340,8 +2393,15 @@ async function bootTraining(): Promise<void> {
   let done = false;
   els.bootDone.disabled = false;
   els.bootDone.onclick = () => {
+    if (done) {
+      return;
+    }
     requestedDone = true;
     done = true;
+    els.bootDone.disabled = true;
+    if (!flightLoadingVisible) {
+      showFlightLoading();
+    }
   };
   const t0 = performance.now();
   const bootActivity: Record<string, number> = {};
@@ -2376,6 +2436,10 @@ async function bootTraining(): Promise<void> {
   // ALL N STUDENTS: Done freezes every student's individual brain in
   // stable id order (Student 1..N); the AI slot stays the trained-
   // weights baseline from file so AI is distinct from Student i.
+  if (!flightLoadingVisible) {
+    showFlightLoading();
+  }
+  await nextPaint();
   const survivors = await trainer.finish();
   trainer.dispose();
   state.brain = baseline;
@@ -2387,7 +2451,6 @@ async function bootTraining(): Promise<void> {
     playRecorder, survivors);
   populateScenarioDropdown([...school.lessons.keys()]);
   populateSeatingDropdowns(survivors.length);
-  showFlightLoading();
   els.boot.classList.add("hidden");
   setScenario(els.scenario.value || DEFAULT_SCENARIO);
   if (!frameRunning) {
@@ -2397,6 +2460,7 @@ async function bootTraining(): Promise<void> {
       requestAnimationFrame(frame);
     });
   }
+  completeFlightEntry();
 }
 
 let trainingRunning = false;
@@ -2450,7 +2514,8 @@ async function boot(): Promise<void> {
   if (NO_AI) {
     await preloadUnifiedNetwork();
     configureNoAiUi();
-    startUntrainedWorld();
+    await splashHidden;
+    await startUntrainedWorld();
     return;
   }
   await Promise.all([
@@ -2462,7 +2527,9 @@ async function boot(): Promise<void> {
   const seed42 = rngRef.seeds.find((s: { seed: number }) => s.seed === 42);
   state.seed = seed42 ?? rngRef.seeds[0];
   // Straight to the in-flight screen: pre-training is on demand via Train.
-  startUntrainedWorld();
+  // Wait for the splash to clear so the Rendering overlay is visible.
+  await splashHidden;
+  await startUntrainedWorld();
 }
 
 boot().catch((error) => {
