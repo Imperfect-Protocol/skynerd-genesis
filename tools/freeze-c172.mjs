@@ -50,7 +50,7 @@ if (da !== db) {
 console.log("bit-exact across two full classroom runs ✓");
 const doc = {
   schema: "c172-frozen/1",
-  note: "TS-frozen flight-school reference: 1111 kg battle-C172 airframe, " +
+  note: "TS-frozen flight-school reference: 1157 kg C172S airframe, " +
         "8-lesson phase curriculum. Double-run bit-exact (tools/freeze-c172.mjs).",
   rounds: a.rounds,
   failed: a.failed,

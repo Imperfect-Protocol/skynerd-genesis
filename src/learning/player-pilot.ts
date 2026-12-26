@@ -195,7 +195,7 @@ export class PlayerPilot implements Pilot {
     const onRunway = isOnRunway(body.position.x, body.position.y);
     const stopped = Math.hypot(body.velocity.x, body.velocity.y) <= 0.5
       && Math.abs(body.velocity.z) <= 0.5;
-    const onGround = body.position.z <= sighting.groundM + 2.0;
+    const onGround = body.onGround;
     if (body.engineOn && pressed && onRunway && stopped && onGround
         && this.levers[3]! <= 0.001) {
       body.engineOn = false;

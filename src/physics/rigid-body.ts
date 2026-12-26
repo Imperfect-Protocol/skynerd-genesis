@@ -51,7 +51,7 @@ export class RigidBody {
   readonly damageModel = new DamageModel();
   waterContact = false;
   waterImmersion = 0.0;
-  waterSeconds = 0.0;
+  waterSubmergedFraction = 0.0;
   sunk = false;
   onGround = false;
   simulationTime = 0.0;
@@ -153,11 +153,12 @@ export class RigidBody {
       : { positions: servos.positions, flapRad: auxiliary.flapRad };
     const water = collision === null
       ? { pointForces: [], inWater: false, immersion: 0.0,
-          submergedDepth: 0.0 }
+          submergedDepth: 0.0, submergedFraction: 0.0, buoyancyForce: 0.0 }
       : this.waterSolver.evaluate(
         this.position, this.velocity, forward, left, up, rates,
         tables.mass, this.contactSolver.hullPoints,
-        (x, y) => collision.waterWeightAt(x, y));
+        (x, y) => collision.waterWeightAt(x, y),
+        (x, y) => collision.waterDepthAt(x, y));
     const aero = evaluateAero(
       this.velocity, forward, left, up, aeroServos, tables, rho, agl,
       rates, this.gusts, this.position, this.simulationTime, true,
@@ -238,14 +239,13 @@ export class RigidBody {
     this.position = this.position.add(this.velocity.scale(dt));
     this.simulationTime += dt;
     this.waterImmersion = water.immersion;
+    this.waterSubmergedFraction = water.submergedFraction;
     this.waterContact = water.inWater || water.immersion > 0.0;
-    if (this.waterContact) {
-      this.waterSeconds += dt;
-    } else {
-      this.waterSeconds = 0.0;
-    }
-    if (this.waterContact
-        && (this.position.z < 0.0 || this.waterSeconds >= 0.35)) {
+    // Sunk follows actual hull submergence (fraction of displaced hull
+    // volume underwater), not a timer or a fixed height threshold. The
+    // C172 hull-point displacement cannot support MTOW, so once the hull
+    // is substantially submerged the airframe settles under its own weight.
+    if (this.waterContact && water.submergedFraction >= 0.65) {
       this.sunk = true;
     }
     this.onGround = gear.wheels.length > 0 || hull.terrainContact;

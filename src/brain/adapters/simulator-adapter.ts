@@ -63,6 +63,9 @@ export class SimulatorPlant {
       ?? new Vec3(38.0, 0.0, 0.0);
     const body = new RigidBody(position, velocity, 0.0, 0.0, 0.0,
       null, new GustField(scenario.seed));
+    // `perturb` is an INITIAL-CONDITION seed for deterministic training
+    // scenarios only; it is applied once in the constructor before the
+    // first physics tick and is never used as a runtime state override.
     if (scenario.perturb === true) {
       body.velocity = new Vec3(
         38.0 + (rng.uniform() - 0.5) * 4.0,

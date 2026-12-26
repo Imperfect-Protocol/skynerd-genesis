@@ -26,10 +26,12 @@ const WORLD_UP = new Vec3(0, 0, 1);
 
 export const GEAR_DATUM_HEIGHT_M = 5.0 * FT;
 
-/** Mechanical nose-wheel steering stop (radians). Rudder pedal input is
- *  linked to the nose wheel through this bounded angle; the resulting yaw
- *  comes only from tyre/contact-patch friction while rolling. */
-export const NOSE_WHEEL_STEER_MAX_RAD = 20.0 * Math.PI / 180.0;
+/** C172S POH ground control: rudder-pedal bungee steering is ~10 deg each
+ *  side of centre; differential braking can increase the castored angle up
+ *  to 30 deg (the tow limit). The pedal-only bound is modelled here; the
+ *  resulting yaw comes from tyre/contact-patch friction while rolling. */
+export const NOSE_WHEEL_STEER_MAX_RAD = 10.0 * Math.PI / 180.0;
+export const NOSE_WHEEL_STEER_WITH_BRAKE_MAX_RAD = 30.0 * Math.PI / 180.0;
 
 export interface GearWheelConfig {
   readonly name: "gear_nose" | "gear_main_left" | "gear_main_right";
@@ -97,6 +99,8 @@ export const DEFAULT_GEAR_CONTACT_CONFIG: GearContactConfig = {
 
 export interface WheelContactDiag {
   readonly name: string;
+  /** Reference static compression of this wheel's spring. */
+  readonly staticCompression: number;
   readonly compression: number;
   readonly normalForce: number;
   /** Total longitudinal tyre force along ground-forward (N, negative opposes roll). */
@@ -338,6 +342,7 @@ export class GearContact {
       pointForces.push({ name: wheel.name, positionBody, forceBody });
       diagnostics.push({
         name: wheel.name,
+        staticCompression: wheel.staticCompression,
         compression,
         normalForce,
         longitudinalForce,

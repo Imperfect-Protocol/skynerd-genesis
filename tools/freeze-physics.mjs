@@ -1,7 +1,7 @@
 /**
  * Freeze the C172 physics trajectories: re-record the classic
  * fixed-command scenarios (same starts, same commands, same lengths as the
- * Python flight_ref) on the corrected TS airframe — the 1111 kg battle-C172,
+ * Python flight_ref) on the corrected TS airframe — the 1157 kg C172S,
  * the body-rate quaternion propagation, and the ground-effect glue. Run
  * each scenario TWICE and assert bit-exactness, then write
  * reference/c172-physics-frozen.json. The Python flight-ref stays on disk
@@ -65,7 +65,7 @@ for (const run of old.physics_runs) {
 
 const doc = {
   schema: "c172-physics-frozen/1",
-  note: "TS-frozen physics reference: 1111 kg battle-C172 airframe, " +
+  note: "TS-frozen physics reference: 1157 kg C172S airframe, " +
         "body-rate quaternion propagation (q ⊗ ω), ground-effect glue. " +
         "Scenarios mirror the Python flight_ref starts/commands; the " +
         "Python trajectories are invalidated by the C172 redesign.",

@@ -111,7 +111,7 @@ export class InstructorTwin {
 
 /**
  * The flight school: the instructor demonstrates, the student repeats.
- * Redesigned for the C172 airframe (1111 kg, stall ~50 mph, cruise 85 mph
+ * Redesigned for the C172 airframe (1157 kg, stall ~61 mph, cruise 85 mph
  * at 2300 RPM): each lesson is a PHASE-BASED PROCEDURE — a real
  * takeoff (yoke neutral on the roll, pitch 0 on the gear, rotate at
  * 62 mph into a 15° climb to 1000 ft), full 180° turns held
@@ -275,8 +275,8 @@ export const LEVEL_FLIGHT_TOLERANCES = {
 // The syllabus numbers, in SI (the user's C172 procedure spec).
 export const SYLLABUS = {
   rotateMps: 62.0 / 2.23694,        // 62 mph (60-65 mph rotation band)
-  stallMps: 42.5 / 2.23694,         // ~40-45 mph stall target
-  stallEntryMps: 45.0 / 2.23694,    // decelerate to 40-45 mph stall
+  stallMps: 61.0 / 2.23694,         // C172S clean stall ~53 KCAS (~61 mph)
+  stallEntryMps: 62.0 / 2.23694,    // decelerate to the clean-wing stall
   stallRecoveryMps: 80.0 / 2.23694, // hold neutral until ASI reaches 80 mph
   diveOutMps: 65.0 / 2.23694,       // legacy stall dive target
   spinPullUpMps: 60.0 / 2.23694,    // legacy spin dive target
@@ -305,7 +305,7 @@ export const SYLLABUS = {
                                    // (bigger bank turns longer to level)
   cruiseSpeedMps: LEVEL_FLIGHT_SPEED_MPS, // 80 mph — restored level speed
   steepSpeedMps: 48.0,             // 107 mph — the 2 g steep-turn equilibrium
-  steepClimbSpeedMps: 40.0,        // ~90 mph — what full power holds at 2 g
+  steepClimbSpeedMps: 46.0,        // ~103 mph — C172 2 g steep-climb speed
   steepClimbVsMps: 2.8,            // positive climb target in the 60 deg turn
   steepClimbPitchRad: 20.0 * Math.PI / 180.0, // sustained 60 deg climb attitude
   climbSpeedMps: 36.0,             // ~80 mph — what the 15° climb holds at full power
@@ -846,15 +846,18 @@ export abstract class FlightElement {
         elevator = clamp(elevator, 0.15);
       }
     }
-    // Hard gentle pitch envelope: NEVER exceed 20 deg nose-up. React
-    // before the limit with a proportional nose-down command and damping.
-    const noseUpRate = Math.max(0.0, r.deckPitchRate);
-    const predictedPitch = r.pitch + noseUpRate * 0.5;
-    if (r.pitch > PITCH_GUARD_RAD || predictedPitch > PITCH_GUARD_RAD) {
-      const overshoot = Math.max(0.0, r.pitch - (PITCH_GUARD_RAD - 0.02))
-        + Math.max(0.0, predictedPitch - PITCH_GUARD_RAD);
-      const guard = -clamp(0.8 * overshoot + 0.5 * noseUpRate, 0.35);
-      elevator = Math.min(elevator, guard);
+    // Hard gentle pitch envelope: NEVER exceed 20 deg nose-up. Explicit
+    // override elements (stall/spin entries, anti-spin neutral yoke) are
+    // absolute and are not rewritten by this guard.
+    if (this.law.elevatorOverride === undefined) {
+      const noseUpRate = Math.max(0.0, r.deckPitchRate);
+      const predictedPitch = r.pitch + noseUpRate * 0.5;
+      if (r.pitch > PITCH_GUARD_RAD || predictedPitch > PITCH_GUARD_RAD) {
+        const overshoot = Math.max(0.0, r.pitch - (PITCH_GUARD_RAD - 0.02))
+          + Math.max(0.0, predictedPitch - PITCH_GUARD_RAD);
+        const guard = -clamp(0.8 * overshoot + 0.5 * noseUpRate, 0.35);
+        elevator = Math.min(elevator, guard);
+      }
     }
     // Stall protection for normal/recovery phases: do not keep pulling
     // past the ASI-dependent critical AoA (a hard pull-up out of a dive
@@ -1110,6 +1113,7 @@ export class Lesson {
                 durationCap?: number,
                 startKind?: "runway" | "cruise" | "cruise1000" | "cruise3000",
                 startAltitudeM?: number,
+                startSpeedMps?: number,
                 goalId?: number,
                 targetBearing?: number | null,
                 gustSeed?: number,
@@ -1118,6 +1122,7 @@ export class Lesson {
     this.durationCap = options.durationCap ?? Infinity;
     this.startKind = options.startKind ?? "cruise";
     this.startAltitudeM = options.startAltitudeM ?? null;
+    this.startSpeedMps = options.startSpeedMps ?? null;
     this.goalId = options.goalId ?? 1;
     this.targetBearing = options.targetBearing ?? null;
     this.gustSeed = options.gustSeed ?? 0;
@@ -1125,13 +1130,15 @@ export class Lesson {
   readonly startKind: "runway" | "cruise" | "cruise1000" | "cruise3000";
   /** Explicit airborne start altitude (metres); null uses the standard 3000 ft. */
   readonly startAltitudeM: number | null;
+  /** Explicit airborne start speed (m/s); null uses the 80 mph exercise start. */
+  readonly startSpeedMps: number | null;
 
   /** The classroom start state for this maneuver. */
   spawn(): RigidBody {
-    // EVERY exercise except takeoff starts from the SAME place: level
-    // flight at 3000 ft, 80 mph, wings level, nose at the 80 mph trim —
-    // the instructor's start and the student's start are identical.
-    const speed = SYLLABUS.exerciseStartMps;
+    // Airborne exercises normally start from the same 80 mph trim, except
+    // maneuvers whose entry speed is higher (e.g. 60 deg steep turns must
+    // enter above the 2 g stall speed ~87 mph).
+    const speed = this.startSpeedMps ?? SYLLABUS.exerciseStartMps;
     const trim = cruiseTrimAlpha(speed);
     const gusts = new GustField(this.gustSeed, this.windScenario);
     switch (this.startKind) {
@@ -1898,7 +1905,8 @@ export class DescendingTurnElement extends FlightElement {
 }
 
 /** STALL ENTRY: idle, yoke straight (aileron strictly neutral), nose-up
- *  entry deep enough to really stall, decelerating to 40-45 mph. Shown only. */
+ *  entry deep enough to really stall, decelerating to the C172 clean
+ *  stall (~53 KCAS / 61 mph). Shown only. */
 export class StallEntryElement extends FlightElement {
   readonly name: ElementName = "stall entry";
   readonly stamp = false;
@@ -2846,10 +2854,7 @@ export class SoloFlight extends ExamFlight {
   private advanceFreeFlight(dt: number): "flying" | "landed" | "failed" {
     this.freeFlightElapsed += dt;
     const body = this.body;
-    const terrain = this.school.world.terrainHeight(
-      body.position.x, body.position.y);
-    const onGround = body.onGround
-      || body.position.z <= terrain + 2.0;
+    const onGround = body.onGround;
     const airborne = !onGround;
     const horizontal = Math.hypot(body.velocity.x, body.velocity.y);
     if (body.sunk) {
@@ -2904,12 +2909,12 @@ export class SoloFlight extends ExamFlight {
           this.stopTicks = 0;
         }
         if (this.stopTicks >= FREE_FLIGHT_STOP_HOLD_TICKS) {
-          const [, , up] = body.bodyAxes;
-          if (body.damage >= 0.5 || up.z < 0.5
-              || body.lastGearDiag.length === 0) {
-            return this.failFreeFlight("crashed");
+          // Crash state is the physics damage model's decision (checked
+          // above); a stopped aircraft simply latches landed on its actual
+          // contact state without teleporting momentum to zero.
+          if (!body.onGround || body.crashed) {
+            return body.crashed ? this.failFreeFlight("crashed") : "flying";
           }
-          this.aircraft.body.velocity = new Vec3(0.0, 0.0, 0.0);
           this.freeFlightStateValue = "stopped";
           this.landedStoppedState = true;
           return "landed";
@@ -3014,6 +3019,7 @@ export class FlightSchool {
     const lessons: [string, number, readonly number[], FlightElement[],
                    { startKind: Lesson["startKind"],
                      startAltitudeM?: number,
+                     startSpeedMps?: number,
                      goalId?: number,
                      targetBearing?: number | null }][] = [];
 
@@ -3139,11 +3145,11 @@ export class FlightSchool {
     ];
     lessons.push(["steep_turn_left_180", DESIRE_LEFT, [0.0, -S.bankSteep, 0.0],
                   steepElements(-S.bankSteep),
-                  { startKind: "cruise1000",
+                  { startKind: "cruise1000", startSpeedMps: S.steepSpeedMps,
                     goalId: nextGoalId(), targetBearing: Math.PI }]);
     lessons.push(["steep_turn_right_180", DESIRE_RIGHT, [0.0, S.bankSteep, 0.0],
                   steepElements(S.bankSteep),
-                  { startKind: "cruise1000",
+                  { startKind: "cruise1000", startSpeedMps: S.steepSpeedMps,
                     goalId: nextGoalId(), targetBearing: Math.PI }]);
 
     // --- STEEP CLIMBING / DESCENDING TURNS: the same 180° at 60° bank
@@ -3159,31 +3165,33 @@ export class FlightSchool {
       new SettleElement(),
     ];
     const steepDescendingTurnElements = (bank: number): FlightElement[] => [
-      new RollInElement(bank, S.cruiseSpeedMps, S.idleThrottle, "top", -6.0),
-      new DescendingTurnElement(bank, -6.0, S.cruiseSpeedMps, S.idleThrottle,
+      new RollInElement(bank, S.steepSpeedMps, S.idleThrottle, "top", -6.0),
+      new DescendingTurnElement(bank, -6.0, S.steepSpeedMps, S.idleThrottle,
                                 "top", S.steepLeadOut, true),
-      new RollOutElement(S.cruiseSpeedMps, S.descendThrottle, -6.0),
+      new RollOutElement(S.steepSpeedMps, S.descendThrottle, -6.0),
       new SettleElement(),
     ];
     lessons.push(["steep_climbing_turn_left_180", DESIRE_CLIMB,
                   [0.0, -S.bankSteep, 1.0],
                   steepClimbingTurnElements(-S.bankSteep),
                   { startKind: "cruise1000",
+                    startSpeedMps: S.steepClimbSpeedMps,
                     goalId: nextGoalId(), targetBearing: Math.PI }]);
     lessons.push(["steep_climbing_turn_right_180", DESIRE_CLIMB,
                   [0.0, S.bankSteep, 1.0],
                   steepClimbingTurnElements(S.bankSteep),
                   { startKind: "cruise1000",
+                    startSpeedMps: S.steepClimbSpeedMps,
                     goalId: nextGoalId(), targetBearing: Math.PI }]);
     lessons.push(["steep_descending_turn_left_180", DESIRE_DESCEND,
                   [0.0, -S.bankSteep, -1.0],
                   steepDescendingTurnElements(-S.bankSteep),
-                  { startKind: "cruise3000",
+                  { startKind: "cruise3000", startSpeedMps: S.steepSpeedMps,
                     goalId: nextGoalId(), targetBearing: Math.PI }]);
     lessons.push(["steep_descending_turn_right_180", DESIRE_DESCEND,
                   [0.0, S.bankSteep, -1.0],
                   steepDescendingTurnElements(S.bankSteep),
-                  { startKind: "cruise3000",
+                  { startKind: "cruise3000", startSpeedMps: S.steepSpeedMps,
                     goalId: nextGoalId(), targetBearing: Math.PI }]);
 
     // --- STALL RECOVERY: from the standard 3000 ft / 80 mph start, the

@@ -834,12 +834,12 @@ section("Free Flight: state machine, bounds, ground tolerance");
       break;
     }
   }
-  check("runway full stop ends safely with velocity zeroed",
+  check("runway full stop ends safely on wheel contact",
     stopped && flight.freeFlightLanded === true
     && flight.freeFlightFailed === false
     && show.aircraftEntry.dead === false
     && show.moment.narration.includes("landed and stopped")
-    && show.aircraftEntry.aircraft.body.velocity.length() < 1e-9);
+    && show.aircraftEntry.aircraft.body.velocity.length() < 0.01);
   show.restartFreeFlight();
   flight = flightOf();
   const timed = flight as unknown as { freeFlightElapsed: number };
@@ -1149,7 +1149,20 @@ section("instructor procedures, idle RPM, stall and spin physics (T13)");
     && !aeroSource.includes("gustAlphaScale")
     && !aeroSource.includes("addRollYawMoment")
     && !aeroSource.includes("highAlphaLiftBoost")
+    && !aeroSource.includes("wingLiftCurvature")
     && !aeroSource.includes("thrustMax = 3000"));
+  const playerPilotSource = readFileSync(
+    new URL("../../src/learning/player-pilot.ts", import.meta.url).pathname,
+    "utf8");
+  const simulatorSource = readFileSync(
+    new URL("../../src/brain/adapters/simulator-adapter.ts",
+      import.meta.url).pathname, "utf8");
+  check("no scripted Free Flight/ground/sink overrides remain",
+    !schoolSource.includes("body.position.z <= terrain + 2.0")
+    && !schoolSource.includes("body.damage >= 0.5")
+    && !schoolSource.includes("this.aircraft.body.velocity = new Vec3(0.0, 0.0, 0.0)")
+    && !playerPilotSource.includes("groundM + 2.0")
+    && simulatorSource.includes("INITIAL-CONDITION"));
 
   // Takeoff: centered roll/rotation, 60-65 mph rotation, gust/crosswind safe.
   for (const conditionName of ["calm", "crosswind-left", "crosswind-right"]) {
@@ -1224,8 +1237,8 @@ section("instructor procedures, idle RPM, stall and spin physics (T13)");
     }
   }
 
-  // Stall procedure: 40-45 mph stall, neutral nose drop, neutral to 80 mph,
-  // gentle pull to 0 deg, then full throttle climb/level.
+  // Stall procedure: C172 clean-wing stall (~61 mph / 53 KCAS), neutral
+  // nose drop, neutral to 80 mph, gentle pull to 0 deg, then full throttle.
   {
     const lesson = school.lessons.get("stall_recovery")!;
     lesson.windScenario = CALM_WIND_SCENARIO;
@@ -1267,11 +1280,11 @@ section("instructor procedures, idle RPM, stall and spin physics (T13)");
         twin.aircraft.throttle);
       tick += 1;
     }
-    check("stall demonstration reaches 40-45 mph with neutral nose drop",
-      !twin.flying && minAsi >= 40 && minAsi <= 45
+    check("stall demonstration reaches the C172 clean stall with neutral nose drop",
+      !twin.flying && minAsi >= 57 && minAsi <= 62
       && waitMaxBank < 0.3 && breakMaxControl < 0.02);
     check("stall neutral dive builds to 80 mph then gentle pull to 0 deg and full throttle",
-      breakMinAsi <= 46 && breakMaxAsi >= 79
+      breakMinAsi <= 62 && breakMaxAsi >= 79
       && pushMaxThrottle < 0.05 && Math.abs(pushEndPitch) <= 0.05
       && climbMaxThrottle > 0.95
       && transitions.join(">") === "stall entry>wait>break>push>climb>level off");
@@ -1360,7 +1373,7 @@ section("instructor procedures, idle RPM, stall and spin physics (T13)");
     }
     const finalReadings = twin.cursor.readings(twin.aircraft.body);
     check(`spin recovery ${name}: deep entry and spin established`,
-      minSpinAsi >= 40 && minSpinAsi <= 45
+      minSpinAsi >= 45 && minSpinAsi <= 52
       && maxSpinBank > 0.8 && maxSpinRateR > 0.5
       && maxEntryElevator >= 0.2 && maxEntryAileron >= 0.1);
     check(`spin recovery ${name}: full opposite rudder held, no sign flip, neutral yoke`,
@@ -1383,7 +1396,17 @@ section("instructor procedures, idle RPM, stall and spin physics (T13)");
     }) as unknown as PilotSighting;
     const input = new PlayerInput();
     const pilot = new PlayerPilot(input);
+    const settle = (body: RigidBody): void => {
+      const servos = new SurfacesState();
+      servos.command(Float64Array.of(0, 0, 0, 0), 0.01);
+      const ground = school.world.terrainHeight(
+        body.position.x, body.position.y);
+      body.step(servos, 0.01, undefined, undefined,
+        body.position.z - ground, undefined,
+        (x, y) => school.world.terrainHeight(x, y));
+    };
     const body = new RigidBody(new Vec3(0, 0, SYLLABUS.runwayM), new Vec3(0, 0, 0));
+    settle(body);
     const sighting = makeSighting(body);
     pilot.step(sighting, Float64Array.of(0, 0, 0, 0));
     input.setKey("KeyA", true);
@@ -1395,14 +1418,17 @@ section("instructor procedures, idle RPM, stall and spin physics (T13)");
     input.setKey("KeyQ", false);
     const restarted = body.engineOn === true;
     const moving = new RigidBody(new Vec3(0, 0, SYLLABUS.runwayM), new Vec3(4, 0, 0));
+    settle(moving);
     input.setKey("KeyA", true);
     pilot.step(makeSighting(moving), Float64Array.of(0, 0, 0, 0));
     input.setKey("KeyA", false);
     const airborne = new RigidBody(new Vec3(0, 0, SYLLABUS.runwayM + 50), new Vec3(0, 0, 0));
+    settle(airborne);
     input.setKey("KeyA", true);
     pilot.step(makeSighting(airborne), Float64Array.of(0, 0, 0, 0));
     input.setKey("KeyA", false);
     const offRunway = new RigidBody(new Vec3(0, 50, SYLLABUS.runwayM), new Vec3(0, 0, 0));
+    settle(offRunway);
     input.setKey("KeyA", true);
     pilot.step(makeSighting(offRunway), Float64Array.of(0, 0, 0, 0));
     input.clear();

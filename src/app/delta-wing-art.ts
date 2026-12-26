@@ -59,7 +59,7 @@ export function deltaWingBackgroundSvg(): string {
     <text x="1132" y="310">Wingspan</text><text x="1488" y="310" text-anchor="end">11.00 m</text>
     <text x="1132" y="346">Height</text><text x="1488" y="346" text-anchor="end">2.72 m</text>
     <text x="1132" y="382">Wing area</text><text x="1488" y="382" text-anchor="end">16.17 m²</text>
-    <text x="1132" y="418">Mass</text><text x="1488" y="418" text-anchor="end">1111 kg</text>
+    <text x="1132" y="418">Mass</text><text x="1488" y="418" text-anchor="end">1157 kg</text>
   </g>
 
   <text x="60" y="704" class="head">02 / FRONT VIEW</text>

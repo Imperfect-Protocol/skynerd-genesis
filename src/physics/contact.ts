@@ -15,9 +15,13 @@ import type { CrashCause, DamageModel } from "./damage.js";
 import type { WheelContactDiag } from "./gear.js";
 
 const G = 9.80665;
+// Effective structural contact compliance for the 100 Hz fixed step. The
+// C172 airframe is a semi-monocoque aluminium shell; these stiffness/damping
+// values are model closure for a non-penetrating 100 Hz contact solve (not
+// published airframe constants) and are applied at the physical hull points.
 const HULL_STIFFNESS = 600000.0;
 const HULL_DAMPING = 35000.0;
-const HULL_FRICTION = 0.50;
+const HULL_FRICTION = 0.50;         // aluminium/terrain sliding friction
 const OBSTACLE_STIFFNESS = 800000.0;
 const OBSTACLE_DAMPING = 40000.0;
 const OBSTACLE_FRICTION = 0.45;
@@ -283,8 +287,7 @@ export class ContactSolver {
         addDamage(Math.pow((impact - 4.0) / 10.0, 2) * 1.2,
           "terrain", impact);
       }
-      const staticCompression = wheel.name === "gear_nose" ? 0.035 : 0.035;
-      const overload = wheel.compression / staticCompression - 3.0;
+      const overload = wheel.compression / wheel.staticCompression - 3.0;
       if (overload > 0.0) {
         addDamage(overload * 0.05, "terrain", impact);
       }

@@ -1,8 +1,12 @@
 /**
  * Water contact: buoyancy + hydrodynamic drag at the hull contact points.
  * The visual water surface is the z = 0 plane; water presence/depth comes
- * from the shared collision world. Buoyancy is deliberately below aircraft
- * weight so a ditched airframe sinks and settles under real forces.
+ * from the shared collision world. Each hull point displaces its own
+ * sphere-equivalent volume (rather than an equal share of a fixed total),
+ * so partially submerged wingtips/belly/tail carry local buoyancy. The
+ * summed C172 hull volumes displace less than MTOW, so a flooded/ditched
+ * airframe sinks under its own weight; shallow water uses the shared
+ * waterDepthAt column and limits immersion accordingly.
  */
 import { Vec3 } from "../core/vec.js";
 import type { PointForce } from "./physics-model.js";
@@ -10,9 +14,8 @@ import type { HullContactPoint } from "./contact.js";
 
 const G = 9.80665;
 const WATER_RHO = 1000.0;
-const BUOYANCY_FRACTION = 0.45;
-const DRAG_CD = 1.25;
-const DRAG_AREA = 0.55;
+/** Bluff-body drag coefficient for the submerged airframe. */
+const DRAG_CD = 1.20;
 const WATER_SURFACE_Z = 0.0;
 
 export interface WaterContactResult {
@@ -20,6 +23,10 @@ export interface WaterContactResult {
   readonly inWater: boolean;
   readonly immersion: number;
   readonly submergedDepth: number;
+  /** Fraction of the total hull-point displaced volume underwater. */
+  readonly submergedFraction: number;
+  /** Total upward hydrostatic force this step, N. */
+  readonly buoyancyForce: number;
 }
 
 export class WaterContact {
@@ -35,6 +42,7 @@ export class WaterContact {
     mass: number,
     hullPoints: readonly HullContactPoint[],
     waterWeightAt: (x: number, y: number) => number,
+    waterDepthAt?: (x: number, y: number) => number,
   ): WaterContactResult {
     const omegaWorld = forward.scale(rates[0])
       .add(left.scale(rates[1])).add(up.scale(rates[2]));
@@ -42,9 +50,12 @@ export class WaterContact {
     let maxImmersion = 0.0;
     let maxDepth = 0.0;
     let submergedCount = 0;
-    const share = hullPoints.length > 0
-      ? (BUOYANCY_FRACTION * mass * G) / hullPoints.length : 0.0;
+    let displacedVolume = 0.0;
+    let totalVolume = 0.0;
+    let buoyancyForce = 0.0;
     for (const point of hullPoints) {
+      const fullVolume = (4.0 / 3.0) * Math.PI * point.radius ** 3;
+      totalVolume += fullVolume;
       const offset = forward.scale(point.positionBody.x)
         .add(left.scale(point.positionBody.y))
         .add(up.scale(point.positionBody.z));
@@ -53,26 +64,35 @@ export class WaterContact {
       if (water <= 0.05) {
         continue;
       }
-      const bottom = worldPoint.z - point.radius;
-      const depth = this.surfaceZ - bottom;
+      const columnDepth = waterDepthAt === undefined
+        ? Number.POSITIVE_INFINITY
+        : Math.max(0.0, waterDepthAt(worldPoint.x, worldPoint.y));
+      const sphereBottom = worldPoint.z - point.radius;
+      const sphereTop = worldPoint.z + point.radius;
+      const waterBottom = this.surfaceZ - columnDepth;
+      const depth = Math.max(0.0,
+        Math.min(sphereTop, this.surfaceZ)
+        - Math.max(sphereBottom, waterBottom));
       if (depth <= 0.0) {
         continue;
       }
-      const immersion = Math.max(0.0,
-        Math.min(1.0, depth / Math.max(0.05, point.radius * 2.0)));
-      if (immersion <= 0.0) {
-        continue;
-      }
+      const diameter = Math.max(0.05, point.radius * 2.0);
+      const immersion = Math.min(1.0, depth / diameter);
       submergedCount += 1;
       maxImmersion = Math.max(maxImmersion, immersion * water);
       maxDepth = Math.max(maxDepth, depth * water);
       const pointVelocity = velocity.add(omegaWorld.cross(offset));
       const speed = pointVelocity.length();
-      const dragMag = 0.5 * WATER_RHO * DRAG_CD * DRAG_AREA
+      const dragArea = Math.PI * point.radius * point.radius;
+      const dragMag = 0.5 * WATER_RHO * DRAG_CD * dragArea
         * speed * speed * immersion * water;
       const drag = speed > 1e-6
         ? pointVelocity.scale(-dragMag / speed) : Vec3.zero();
-      const buoyancy = new Vec3(0.0, 0.0, share * immersion * water);
+      const volume = fullVolume * immersion * water;
+      displacedVolume += volume;
+      const pointBuoyancy = WATER_RHO * G * volume;
+      buoyancyForce += pointBuoyancy;
+      const buoyancy = new Vec3(0.0, 0.0, pointBuoyancy);
       const forceWorld = buoyancy.add(drag);
       const forceBody = new Vec3(
         forceWorld.dot(forward), forceWorld.dot(left), forceWorld.dot(up));
@@ -87,6 +107,8 @@ export class WaterContact {
       inWater: submergedCount > 0,
       immersion: maxImmersion,
       submergedDepth: maxDepth,
+      submergedFraction: totalVolume > 0 ? displacedVolume / totalVolume : 0.0,
+      buoyancyForce,
     };
   }
 }

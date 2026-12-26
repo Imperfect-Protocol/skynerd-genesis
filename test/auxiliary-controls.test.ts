@@ -10,6 +10,7 @@ import { AeroTables, evaluateAero } from "../src/physics/aero.js";
 import { Aircraft } from "../src/physics/aircraft.js";
 import {
   GEAR_DATUM_HEIGHT_M, GearContact,
+  NOSE_WHEEL_STEER_MAX_RAD, NOSE_WHEEL_STEER_WITH_BRAKE_MAX_RAD,
 } from "../src/physics/gear.js";
 import { RigidBody } from "../src/physics/rigid-body.js";
 import { SurfacesState } from "../src/physics/surfaces.js";
@@ -268,6 +269,13 @@ section("wheel brake actuator and contact-patch forces");
       wheel.compression > atDatum.wheels[index]!.compression)
     && loweredSum > normalSum + 100
     && raised.wheels.length === 0);
+  check("C172S nosewheel steering is 10 deg pedals / 30 deg with brake",
+    Math.abs(NOSE_WHEEL_STEER_MAX_RAD - 10 * DEG) < 1e-12
+    && Math.abs(NOSE_WHEEL_STEER_WITH_BRAKE_MAX_RAD - 30 * DEG) < 1e-12);
+  check("wheel contact diagnostics carry each wheel's static compression",
+    atDatum.wheels.every((wheel, index) =>
+      Math.abs(wheel.staticCompression
+        - gear.wheels[index]!.staticCompression) < 1e-12));
   const slope = (x: number, _y: number): number => 0.05 * x;
   const sloped = gear.evaluate(position, Vec3.zero(), forward, left, up,
     [0, 0, 0], GEAR_DATUM_HEIGHT_M, 0, 0, 0, slope);

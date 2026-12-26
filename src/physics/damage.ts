@@ -7,7 +7,11 @@ export type CrashCause =
   | "terrain" | "tree" | "boulder" | "house" | "tower" | "obstacle"
   | "rollover" | "water" | null;
 
+// Normalized airframe-damage unit: the contact solver's impact/penetration
+// terms are calibrated so a ~20 m/s (45 mph) hard-point impact reaches 1.0
+// (airframe loss); 2.0 caps accumulation after a crash.
 export const DAMAGE_CRASH_THRESHOLD = 1.0;
+export const DAMAGE_MAX = 2.0;
 
 export class DamageModel {
   private value = 0.0;
@@ -39,7 +43,7 @@ export class DamageModel {
     if (Number.isFinite(impactSpeed)) {
       this.peakImpactValue = Math.max(this.peakImpactValue, impactSpeed);
     }
-    this.value = Math.min(2.0, this.value + amount);
+    this.value = Math.min(DAMAGE_MAX, this.value + amount);
     if (!this.crashedValue && this.value >= DAMAGE_CRASH_THRESHOLD) {
       this.crashedValue = true;
       this.causeValue = cause;

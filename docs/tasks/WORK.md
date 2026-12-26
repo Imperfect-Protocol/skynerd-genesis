@@ -624,3 +624,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/seating-defaults-only-if-untouched.md](seating-defaults-only-if-untouched.md)
 - **Summary:** Scenario seating defaults now apply only to PIC / Second Seat dropdowns the user has not manually changed; touched choices persist across scenario switches and training rebuilds. Added resolver tests and docs.
+
+
+## c172-physical-specs
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/c172-physical-specs.md](c172-physical-specs.md)
+- **Summary:** Restored C172S/POH aero (CLmax 1.50, flap gain 0.33, no curvature hack), 10 deg nosewheel steering, per-wheel static compression, hull-volume/water-depth buoyancy/drag, 1157 kg profile references; removed Free Flight velocity zeroing/2 m ground fallback/0.5 damage override and water timer, with sinking from hull submergence and initial-condition-only perturbation. Updated instructor stall/steep-turn speeds, regenerated physics reference and instructor ticks, added regression checks (633 green).

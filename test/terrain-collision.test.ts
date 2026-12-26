@@ -13,7 +13,10 @@ import {
   type CollisionWorld, type ObstacleCollider,
 } from "../src/physics/collision.js";
 import { DamageModel } from "../src/physics/damage.js";
-import { ContactSolver } from "../src/physics/contact.js";
+import {
+  ContactSolver, DEFAULT_HULL_CONTACT_POINTS,
+} from "../src/physics/contact.js";
+import { WaterContact } from "../src/physics/water.js";
 import { LandscapeCollision } from "../src/app/landscape-collision.js";
 import { FlightSchoolShow } from "../src/app/school-show.js";
 import { SYLLABUS } from "../src/learning/school.js";
@@ -178,6 +181,21 @@ section("T17 water buoyancy, sinking and sunk outcome");
     }
   }
   check("shared landscape exposes water depth for physics", water !== null);
+  {
+    const solver = new WaterContact();
+    const hull = DEFAULT_HULL_CONTACT_POINTS;
+    const pose = new Vec3(0, 0, 0.2);
+    const deep = solver.evaluate(pose, Vec3.zero(), new Vec3(1, 0, 0),
+      new Vec3(0, 1, 0), new Vec3(0, 0, 1), [0, 0, 0], 1157, hull,
+      () => 1, () => 100);
+    const shallow = solver.evaluate(pose, Vec3.zero(), new Vec3(1, 0, 0),
+      new Vec3(0, 1, 0), new Vec3(0, 0, 1), [0, 0, 0], 1157, hull,
+      () => 1, () => 0.15);
+    check("water uses hull displaced volumes and shallow-water depth",
+      deep.buoyancyForce > shallow.buoyancyForce
+      && deep.submergedFraction > shallow.submergedFraction
+      && deep.buoyancyForce < 1157 * 9.81);
+  }
   if (water !== null) {
     const body = new RigidBody(new Vec3(water.x, water.y, 10),
       new Vec3(0, 0, -4));
@@ -250,6 +268,16 @@ section("T17 water buoyancy, sinking and sunk outcome");
     mainSource.includes("#4aa8ff") && cockpitSource.includes("SUNK")
     && cockpitSource.includes("#4aa8ff")
     && style.includes("#narration.stage-sunk"));
+  const rigidSource = readFileSync(
+    new URL("../../src/physics/rigid-body.ts", import.meta.url).pathname,
+    "utf8");
+  const contactSource = readFileSync(
+    new URL("../../src/physics/contact.ts", import.meta.url).pathname, "utf8");
+  check("sunk follows hull submergence and contact uses per-wheel compression",
+    rigidSource.includes("waterSubmergedFraction")
+    && !rigidSource.includes("waterSeconds")
+    && contactSource.includes("wheel.staticCompression")
+    && !contactSource.includes("? 0.035 : 0.035"));
 }
 
 function landscapeWorldFor(landscape: LandscapeCollision): CollisionWorld {

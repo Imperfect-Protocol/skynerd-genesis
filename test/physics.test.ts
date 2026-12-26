@@ -2,7 +2,7 @@
  * Fixed-command physics trajectories vs the TS-frozen C172 reference
  * (reference/c172-physics-frozen.json, tools/freeze-physics.mjs).
  * The Python flight-ref trajectories are invalidated by the C172 redesign
- * (1111 kg airframe, body-rate quaternion propagation, ground effect); the
+ * (1157 kg C172S airframe, body-rate quaternion propagation, ground effect); the
  * frozen file re-records the same scenarios on the corrected physics.
  * No policy, no RNG: the deterministic core. Exact reproduction expected
  * up to libm ulp differences; tolerance applied per sample.
@@ -135,7 +135,7 @@ section("lifting-surface stall and deterministic procedural gusts");
       - stabilizer.effectiveAlpha) < 1e-3);
   check("a stalled right aileron loses lift and drops the right wing",
     (() => {
-      const alphaR = 0.28;
+      const alphaR = 0.30;
       const speedR = 36.0;
       const e = evaluateAero(
         new Vec3(speedR * Math.cos(alphaR), 0.0, -speedR * Math.sin(alphaR)),
@@ -163,7 +163,10 @@ section("lifting-surface stall and deterministic procedural gusts");
       const stalledEval = evaluateAero(velocity, forward, leftAxis, up, servos, tables,
         1.225, 1000, [0, 0, 0], null, Vec3.zero(), 0);
       const leftStalled = stalledEval.diag.surfaces.find((s) => s.name === "left_aileron")!;
-      const recovered = evaluateAero(new Vec3(speed, 0.0, 0.0),
+      const recoveredAlpha = 0.15;
+      const recovered = evaluateAero(
+        new Vec3(speed * Math.cos(recoveredAlpha), 0.0,
+          -speed * Math.sin(recoveredAlpha)),
         forward, leftAxis, up, { positions: [0.0, 0.1, 0.0, 0.1] },
         tables, 1.225, 1000, [0, 0, 0], null, Vec3.zero(), 0);
       const leftRecovered = recovered.diag.surfaces.find((s) => s.name === "left_aileron")!;
@@ -190,6 +193,18 @@ section("lifting-surface stall and deterministic procedural gusts");
   check("critical AoA is a geometric property",
     Math.abs(tables.criticalAoa(40) - tables.criticalAoa(20)) < 1e-12
     && tables.criticalAoa(20) > 0.0);
+  const stallSpeedKt = (clMax: number): number =>
+    Math.sqrt(2.0 * tables.mass * 9.81
+      / (1.225 * tables.wingArea * clMax)) / 0.514444;
+  const aeroSource = readFileSync(
+    new URL("../../src/physics/aero.ts", import.meta.url).pathname, "utf8");
+  check("C172S wing CLmax/flap gain match POH 53/48 KCAS stall speeds",
+    Math.abs(tables.clMax - 1.50) < 1e-12
+    && Math.abs(tables.flapMaxClGain - 0.33) < 1e-12
+    && !aeroSource.includes("wingLiftCurvature")
+    && Math.abs(stallSpeedKt(tables.clMax) - 53.0) < 1.0
+    && Math.abs(stallSpeedKt(tables.clMax + tables.flapMaxClGain) - 48.0)
+      < 1.0);
 
   // Vertical stabiliser: yaw torque raises its local AoA even wings-level,
   // and in a steep bank its side force has a real world-vertical component.
