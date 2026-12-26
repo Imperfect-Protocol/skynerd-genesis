@@ -404,3 +404,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/projection-mode-dropdown.md](projection-mode-dropdown.md)
 - **Summary:** Added the Projection dropdown with Flat (one full-width flat viewport), Three-View (three flat pinhole panes), and Partly Curved (flat centre + curved eye-centred side panes, default). Passed shared eye axes through the GPU uniform so the eye-polar flare stays continuous even across yawed three-view panes, and fixed high-bank side-pane terrain overdraw by routing behind-eye vertices through standard near-plane clipping. Added dropdown/mode tests; node/web builds, docs-check and full suite green.
+
+
+## flare-visibility-and-projection-polish
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/flare-visibility-and-projection-polish.md](flare-visibility-and-projection-polish.md)
+- **Summary:** Added the Projection dropdown to the full-screen controls (synced with the toolbar). Added deterministic 5-ray eye-to-sun terrain visibility sampling (centre + 4 edge rays): no hits hides flare, one edge ray keeps current size, centre hit expands to 2.5x, edge-only hits interpolate; applied size scaling to CPU/GPU eye-polar flare and scaled the sun's inner glare with a 65% base size. Raised sunrise/sunset/dawn/dusk sun elevation slightly. Node/web builds, docs-check and full suite green.

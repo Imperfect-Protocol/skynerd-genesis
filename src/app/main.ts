@@ -149,6 +149,9 @@ const els = {
     HTMLButtonElement | null,
   fullscreenSpeed: document.getElementById("fullscreenSpeed") as
     HTMLSelectElement | null,
+  projection: document.getElementById("projection") as HTMLSelectElement | null,
+  fullscreenProjection:
+    document.getElementById("fullscreenProjection") as HTMLSelectElement | null,
   timeOfDay: document.getElementById("timeOfDay") as HTMLSelectElement | null,
   lensFlare: document.getElementById("lensFlare") as HTMLSelectElement | null,
   brightness: document.getElementById("brightness") as HTMLInputElement | null,
@@ -375,15 +378,30 @@ for (const [id, key] of FEATURE_CHECKS) {
     });
   }
 }
-{
-  const el = document.getElementById("projection") as HTMLSelectElement | null;
-  if (el !== null) {
-    RENDER_STATE.projection = el.value as ProjectionMode;
-    el.addEventListener("change", () => {
-      RENDER_STATE.projection = el.value as ProjectionMode;
-      layoutSidebar();
-    });
+/** Apply the Projection dropdown choice to both the toolbar and the
+ *  full-screen controls, then relayout the panes. */
+function applyProjection(value: string): void {
+  const mode = value as ProjectionMode;
+  RENDER_STATE.projection = mode;
+  if (els.projection !== null) {
+    els.projection.value = mode;
   }
+  if (els.fullscreenProjection !== null) {
+    els.fullscreenProjection.value = mode;
+  }
+  layoutSidebar();
+}
+if (els.projection !== null) {
+  applyProjection(els.projection.value);
+  els.projection.addEventListener("change", () => {
+    applyProjection(els.projection!.value);
+  });
+}
+if (els.fullscreenProjection !== null) {
+  els.fullscreenProjection.value = RENDER_STATE.projection;
+  els.fullscreenProjection.addEventListener("change", () => {
+    applyProjection(els.fullscreenProjection!.value);
+  });
 }
 {
   const el = els.brightness;

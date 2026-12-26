@@ -93,6 +93,94 @@ export function lensFlareStrength(
   return align * align * (0.75 + 0.6 * s) * exposure * brightness * boost;
 }
 
+export interface SunVisibilitySample {
+  readonly centerHit: boolean;
+  readonly edgeHits: number;
+  readonly scale: number;
+}
+
+/** Flare size multiplier from the 5 sun-visibility rays: no hits -> no
+ *  flare; a single edge ray -> the current size; all five rays (centre
+ *  hit) -> 2.5x; centre blocked but edges visible -> between 1x and 2.5x. */
+export function flareVisibilityScale(centerHit: boolean,
+                                     edgeHits: number): number {
+  if (centerHit) {
+    return 2.5;
+  }
+  const hits = Math.max(0, Math.min(4, Math.round(edgeHits)));
+  if (hits <= 0) {
+    return 0.0;
+  }
+  return 1.0 + (hits - 1) * (1.5 / 4.0);
+}
+
+const SUN_EDGE_SAMPLES: readonly (readonly [number, number])[] = [
+  [0.37, 1.00], [1.94, 0.86], [3.41, 0.94], [4.79, 0.78],
+];
+
+/** Cast one ray from eye to the sun centre plus four rays to the sun's
+ *  edge; terrain occlusion reduces the flare size (0 = no flare). */
+export function sampleSunVisibility(
+  eye: FlareVec3,
+  sunDir: FlareVec3,
+  discSize: number,
+  rayBlocked: (origin: FlareVec3, direction: FlareVec3) => boolean,
+): SunVisibilitySample {
+  const sun = normalize3(sunDir);
+  const upRef: FlareVec3 = Math.abs(sun[2]) > 0.999 ? [1, 0, 0] : [0, 0, 1];
+  const tangent = normalize3([
+    upRef[0] - sun[0] * dot3(upRef, sun),
+    upRef[1] - sun[1] * dot3(upRef, sun),
+    upRef[2] - sun[2] * dot3(upRef, sun),
+  ]);
+  const bitangent = normalize3(cross3(sun, tangent));
+  const centerHit = !rayBlocked(eye, sun);
+  let edgeHits = 0;
+  for (const [angle, radiusFactor] of SUN_EDGE_SAMPLES) {
+    const offset = Math.tan(discSize * radiusFactor);
+    const direction = normalize3([
+      sun[0] + tangent[0] * offset * Math.cos(angle)
+        + bitangent[0] * offset * Math.sin(angle),
+      sun[1] + tangent[1] * offset * Math.cos(angle)
+        + bitangent[1] * offset * Math.sin(angle),
+      sun[2] + tangent[2] * offset * Math.cos(angle)
+        + bitangent[2] * offset * Math.sin(angle),
+    ]);
+    if (!rayBlocked(eye, direction)) {
+      edgeHits += 1;
+    }
+  }
+  return {
+    centerHit,
+    edgeHits,
+    scale: flareVisibilityScale(centerHit, edgeHits),
+  };
+}
+
+/** Pure terrain march used by the CPU/tests when no analytic ray caster
+ *  is supplied. */
+export function terrainRayBlocked(
+  eye: FlareVec3,
+  direction: FlareVec3,
+  heightAt: (x: number, y: number) => number,
+  maxDistance: number = 50000.0,
+): boolean {
+  if (direction[2] < 0.0) {
+    return true;                         // below the horizon: earth-blocked
+  }
+  let t = 4.0;
+  while (t <= maxDistance) {
+    const x = eye[0] + direction[0] * t;
+    const y = eye[1] + direction[1] * t;
+    const z = eye[2] + direction[2] * t;
+    if (z <= heightAt(x, y)) {
+      return true;
+    }
+    t += Math.max(4.0, t * 0.06);
+  }
+  return false;
+}
+
 export interface LensFlareGeometry {
   readonly mode: Exclude<LensFlare, "none">;
   readonly sun: FlarePoint;
@@ -164,6 +252,7 @@ export function lensFlareGeometry(
   width: number,
   height: number,
   _strength: number = 1.0,
+  sizeScale: number = 1.0,
 ): LensFlareGeometry | null {
   if (mode === "none") {
     return null;
@@ -171,7 +260,7 @@ export function lensFlareGeometry(
   const angular = FLARE_ANGULAR[mode];
   const sun = { x: sunX, y: sunY };
   const center = { x: width * 0.5, y: height * 0.5 };
-  const scale = height / 0.375;          // px per radian at the reference aspect
+  const scale = (height / 0.375) * Math.max(0.0, sizeScale);
   if (mode === "panavision") {
     return {
       mode,
@@ -249,14 +338,16 @@ export function eyePolarFlare(
   mode: LensFlare,
   intensity: number,
   tint: FlareVec3,
+  sizeScale: number = 1.0,
 ): FlareVec3 {
   const geometry = flareAngularGeometry(mode);
-  if (geometry === null || intensity <= 0.0) {
+  if (geometry === null || intensity <= 0.0 || sizeScale <= 0.0) {
     return [0, 0, 0];
   }
   const ray = normalize3(rayEye);
   const sun = normalize3(sunEye);
-  const theta = Math.acos(Math.max(-1.0, Math.min(1.0, dot3(ray, sun))));
+  const theta = Math.acos(Math.max(-1.0, Math.min(1.0, dot3(ray, sun))))
+    / sizeScale;
   // Fixed eye reference tangent: the eye's right axis (fallback up when
   // the sun is exactly on the right axis). Independent of pane yaw/roll.
   const reference: FlareVec3 = Math.abs(sun[1]) > 0.999
@@ -330,8 +421,8 @@ export function eyePolarFlare(
       forward[2] - sun[2] * forwardDot,
     ] as const;
     const phiF = Math.atan2(dot3(relF, bitangent), dot3(relF, tangent));
-    uc = forwardTheta * Math.cos(phiF);
-    vc = forwardTheta * Math.sin(phiF);
+    uc = forwardTheta * Math.cos(phiF) / sizeScale;
+    vc = forwardTheta * Math.sin(phiF) / sizeScale;
   }
   const ghostCols: readonly FlareVec3[] = [
     lift(tint, 0.10),

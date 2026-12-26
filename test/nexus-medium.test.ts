@@ -60,7 +60,8 @@ import {
 } from "../src/app/cockpit.js";
 import {
   FLARE_ANGULAR, eyePolarFlare, flareAngularGeometry,
-  lensFlareGeometry, lensFlareStrength, screenGhosts, screenStreak,
+  flareVisibilityScale, lensFlareGeometry, lensFlareStrength,
+  sampleSunVisibility, screenGhosts, screenStreak,
 } from "../src/app/lens-flare.js";
 import {
   curvedSideParams, eyeToWorld, frontRay, paneRay,
@@ -1347,6 +1348,33 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
       === flareAngularGeometry("michaelbay")!.ringRadius
     && flareAngularGeometry("none") === null);
 
+  check("5-ray sun visibility scales flare size: 0 -> none, 1 -> 1x, 5 -> 2.5x",
+    flareVisibilityScale(false, 0) === 0
+    && flareVisibilityScale(false, 1) === 1
+    && Math.abs(flareVisibilityScale(false, 4) - 2.125) < 1e-12
+    && flareVisibilityScale(true, 0) === 2.5
+    && flareVisibilityScale(true, 4) === 2.5);
+  const sunUp = [0, 0, 1] as const;
+  const clearSample = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
+    () => false);
+  const partialSample = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
+    (_o, dir) => Math.abs(dir[0]) < 1e-6 && Math.abs(dir[1]) < 1e-6);
+  const blockedSample = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
+    () => true);
+  check("sun ray sampler casts centre + 4 edge rays and returns visibility",
+    clearSample.centerHit && clearSample.edgeHits === 4
+    && clearSample.scale === 2.5
+    && !partialSample.centerHit && partialSample.edgeHits === 4
+    && Math.abs(partialSample.scale - 2.125) < 1e-12
+    && !blockedSample.centerHit && blockedSample.edgeHits === 0
+    && blockedSample.scale === 0);
+  const bigFlare = lensFlareGeometry("michaelbay", sun.x, sun.y,
+    800, 600, 0.8, 2.5);
+  check("flare visibility scale grows geometry without touching intensity",
+    bigFlare !== null && bay !== null
+    && Math.abs(bigFlare.ringRadius - 2.5 * bay.ringRadius) < 1e-9
+    && Math.abs(bigFlare.coreRadius - 2.5 * bay.coreRadius) < 1e-9);
+
   // One continuous eye-polar field across flat front and curved side panes.
   const width = 300;
   const height = 240;
@@ -1410,6 +1438,7 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     new URL("../../index.html", import.meta.url).pathname, "utf8");
   check("Projection dropdown offers Flat, Three-View and Partly Curved",
     html.includes('id="projection"')
+    && html.includes('id="fullscreenProjection"')
     && html.includes('<option value="flat">Flat</option>')
     && html.includes('<option value="three-view">Three-View</option>')
     && html.includes('<option value="partly-curved" selected>Partly Curved</option>')
@@ -1423,7 +1452,7 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && !gpuSource.includes("fn polarFlare")
     && gpuSource.includes("fn eyePolarFlare")
     && gpuSource.includes("paneRay(frag.xy)")
-    && cockpitSource.includes("drawLensFlare(ctx, cam)")
+    && cockpitSource.includes("drawLensFlare(ctx, cam, flareScale)")
     && cockpitSource.includes("sideCameraOf")
     && cockpitSource.includes("yawedCameraOf")
     && !cockpitSource.includes("setFlareAlign"));

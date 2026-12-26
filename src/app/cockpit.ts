@@ -40,7 +40,9 @@ import { SURFACE_LIMITS } from "../physics/surfaces.js";
 import type { WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { RENDER_STATE } from "./render-state.js";
-import { eyePolarFlare, lensFlareStrength } from "./lens-flare.js";
+import {
+  eyePolarFlare, lensFlareStrength, sampleSunVisibility,
+} from "./lens-flare.js";
 import {
   curvedSideParams, paneRay, worldToEye, type EyeAxes,
 } from "./windshield-projection.js";
@@ -143,6 +145,7 @@ const SKY_FLOOR_SIN = 0.25881904510252074;   // sin(15°)
  *  land's own light, shared with the terrain's relief shading. */
 const SUN_ANG = 0.035;             // the disc's angular radius, rad (~2°)
 const SUN_GLOW = 9.0;              // the glow's radius, in discs
+const INNER_GLARE_SCALE = 0.65;    // inner sun glow relative to the old size
 const GLARE_STRENGTH = 0.42;       // the veil's peak alpha, facing the sun
 const GLARE_DARKEN = 0.12;         // slight HDR exposure drop when glare is on
 const GLARE_BOOST = 10 ** (20 / 20); // glare is +20 dB over scene brightness
@@ -1011,6 +1014,22 @@ function sunAlign(cam: Camera): number {
                            + cam.fz * sunDir[2]);
 }
 
+/** Five-ray terrain visibility of the sun disc (0 = fully blocked). */
+function sunVisibilityScale(cam: Camera): number {
+  const mood = RENDER_STATE.mood;
+  if (mood.brightness <= 0.001) {
+    return 0.0;
+  }
+  return sampleSunVisibility(
+    [cam.px, cam.py, cam.pz],
+    mood.sunDir,
+    mood.discSize,
+    (origin, dir) => dir[2] < 0.0
+      || ground.intersectRay(origin[0], origin[1], origin[2],
+        dir[0], dir[1], dir[2]) !== null,
+  ).scale;
+}
+
 /** HDR exposure multiplier for the glare feature: looking into the sun
  *  with glare enabled darkens the rendered world rather than washing it
  *  with an additive veil. */
@@ -1050,7 +1069,8 @@ function hdrGlareCpu(r: number, g: number, b: number, amount: number):
  *  the lower the sun, and the more the atmosphere chews its edge — a
  *  wobbled silhouette, a refraction squash, a melted rim that never
  *  turns hard — and a wider, stronger glare. */
-function drawSun(ctx: CanvasRenderingContext2D, cam: Camera): void {
+function drawSun(ctx: CanvasRenderingContext2D, cam: Camera,
+                 flareScale: number = 1.0): void {
   const mood = RENDER_STATE.mood;
   const sunDir = mood.sunDir;
   const at = projectDir(cam, sunDir[0], sunDir[1], sunDir[2]);
@@ -1105,14 +1125,18 @@ function drawSun(ctx: CanvasRenderingContext2D, cam: Camera): void {
   fill.addColorStop(1.0, coreCss(0));
   ctx.fillStyle = fill;
   ctx.fill();
-  // the glow: wide and soft, never a hard bright rim
-  const glowR = disc * SUN_GLOW * (1.0 + 0.8 * s);
-  const grad = ctx.createRadialGradient(sx, sy, disc * 0.9, sx, sy, glowR);
-  grad.addColorStop(0.0, tintCss((0.28 + 0.22 * s) * ex));
-  grad.addColorStop(0.35, tintCss((0.10 + 0.08 * s) * ex));
-  grad.addColorStop(1.0, tintCss(0));
-  ctx.fillStyle = grad;
-  ctx.fillRect(sx - glowR, sy - glowR, glowR * 2.0, glowR * 2.0);
+  // the glow: wide and soft, never a hard bright rim; scales with the
+  // same 5-ray sun visibility as the flare.
+  if (flareScale > 0.0) {
+    const glowR = disc * SUN_GLOW * (1.0 + 0.8 * s)
+      * INNER_GLARE_SCALE * flareScale;
+    const grad = ctx.createRadialGradient(sx, sy, disc * 0.9, sx, sy, glowR);
+    grad.addColorStop(0.0, tintCss((0.28 + 0.22 * s) * ex));
+    grad.addColorStop(0.35, tintCss((0.10 + 0.08 * s) * ex));
+    grad.addColorStop(1.0, tintCss(0));
+    ctx.fillStyle = grad;
+    ctx.fillRect(sx - glowR, sy - glowR, glowR * 2.0, glowR * 2.0);
+  }
   ctx.globalCompositeOperation = "source-over";
 }
 
@@ -1186,9 +1210,11 @@ function flareBufferOf(w: number, h: number): {
   return flareBuffer;
 }
 
-function drawLensFlare(ctx: CanvasRenderingContext2D, cam: Camera): void {
+function drawLensFlare(ctx: CanvasRenderingContext2D, cam: Camera,
+                       flareScale: number = 1.0): void {
   const mood = RENDER_STATE.mood;
-  if (mood.brightness <= 0.001 || RENDER_STATE.flare === "none") {
+  if (mood.brightness <= 0.001 || RENDER_STATE.flare === "none"
+      || flareScale <= 0.0) {
     return;
   }
   const align = sunAlign(cam);
@@ -1213,7 +1239,7 @@ function drawLensFlare(ctx: CanvasRenderingContext2D, cam: Camera): void {
     for (let px = 0; px < w; px++) {
       const ray = cameraPaneRay(cam, px + 0.5, py + 0.5);
       const col = eyePolarFlare(ray, sunEye, RENDER_STATE.flare,
-        strength, tint);
+        strength, tint, flareScale);
       const o = (py * w + px) * 4;
       data[o] = Math.max(0, Math.min(255, Math.round(col[0] * 255)));
       data[o + 1] = Math.max(0, Math.min(255, Math.round(col[1] * 255)));
@@ -1631,6 +1657,8 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   canvas.style.zIndex = gpuWorld ? "4" : "1";
   if (gpuWorld) {
     const eyeHeight = cam.pz - ground.heightAt(cam.px, cam.py);
+    const flareScale = sunVisibilityScale(cam);
+    world!.setFlareScale(flareScale);
     world!.setGlare(glareAmount(cam, world!.featuresOf.glare));
     world!.setExposure(iris.exposure * glareFactor(cam, world!.featuresOf.glare));
     world!.renderFrame(cam, eyeHeight);    // the sun and glare veil: light ink on the additive layer
@@ -1652,8 +1680,9 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
     drawWorld(ctx, cam);
     // the CPU reference path: the sun, flare and glare add onto the
     // world painted in THIS canvas (their own lighter composite)
-    drawSun(ctx, cam);
-    drawLensFlare(ctx, cam);
+    const flareScale = sunVisibilityScale(cam);
+    drawSun(ctx, cam, flareScale);
+    drawLensFlare(ctx, cam, flareScale);
     if (groundRender.glare) {
       drawSunGlare(glareCtx ?? ctx, cam);
     }
@@ -1941,6 +1970,7 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
   cam.eyeUp = [sharedEye.ux, sharedEye.uy, sharedEye.uz];
   // the world, the iris, the eye height — the windshield's own laws.
   // All panes sample the same shared eye-polar flare field.
+  world.setFlareScale(sunVisibilityScale(cam));
   world.setGlare(glareAmount(cam, world.featuresOf.glare));
   world.setExposure(iris.exposure * glareFactor(cam, world.featuresOf.glare));
   const eyeHeight = cam.pz - ground.heightAt(cam.px, cam.py);
