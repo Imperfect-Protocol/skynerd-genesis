@@ -1455,12 +1455,12 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
     const glowWidth = Math.max(streak.thickness * 2.0,
       streak.glowRadius * 2.0);
     drawFlareStreak(ctx, streak.start, streak.end, glowWidth,
-      streak.colour, 0.0, clampAlpha(strength * 0.10));
+      streak.colour, 0.0, clampAlpha(strength * 0.045));
     drawFlareStreak(ctx, streak.start, streak.end,
       Math.max(streak.thickness * 1.5, streak.glowRadius),
-      streak.colour, 0.0, clampAlpha(strength * 0.18));
+      streak.colour, 0.0, clampAlpha(strength * 0.08));
     drawFlareStreak(ctx, streak.start, streak.end, streak.thickness,
-      streak.colour, 0.0, clampAlpha(strength * 0.50));
+      streak.colour, 0.0, clampAlpha(strength * 0.20));
   }
   if (geometry.mode === "panavision") {
     drawFlareStreak(ctx, horizontal.start, horizontal.end,
