@@ -23,6 +23,8 @@ export const RENDER_STATE = {
   flare: "michaelbay" as LensFlare,
   /** The cockpit projection mode. */
   projection: "partly-curved" as ProjectionMode,
+  /** Whole-view horizontal field of view in degrees. */
+  fov: 120,
   /** The biome checkerboard (the GPU uniform's extras.x). */
   checker: false,
   /** HDR brightness multiplier (toolbar slider, default -6 dB). */

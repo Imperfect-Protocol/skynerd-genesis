@@ -35,8 +35,11 @@
 import { mphOf, vsHundredsOf, altFtOf, rpmOf } from "./units.js";
 import {
   drawCockpitView, drawControlsView, drawSideViewport,
-  droneViewOf, type DroneView, FOV_HALF,
+  droneViewOf, type DroneView,
 } from "./cockpit.js";
+import {
+  PROJECTION_FOV, clampProjectionFov, focalForFov,
+} from "./windshield-projection.js";
 import { FlightSchoolShow } from "./school-show.js";
 import { drawControlCharts } from "./control-chart.js";
 import { PlayRecorder } from "./play-recorder.js";
@@ -152,6 +155,8 @@ const els = {
   projection: document.getElementById("projection") as HTMLSelectElement | null,
   fullscreenProjection:
     document.getElementById("fullscreenProjection") as HTMLSelectElement | null,
+  fov: document.getElementById("fov") as HTMLInputElement | null,
+  fovOut: document.getElementById("fovOut") as HTMLElement | null,
   timeOfDay: document.getElementById("timeOfDay") as HTMLSelectElement | null,
   lensFlare: document.getElementById("lensFlare") as HTMLSelectElement | null,
   brightness: document.getElementById("brightness") as HTMLInputElement | null,
@@ -378,6 +383,29 @@ for (const [id, key] of FEATURE_CHECKS) {
     });
   }
 }
+/** Per-mode remembered FOV values (defaults: 90 flat, 120 three-view /
+ *  partly-curved). */
+const projectionFov: Record<ProjectionMode, number> = {
+  flat: PROJECTION_FOV.flat.default,
+  "three-view": PROJECTION_FOV["three-view"].default,
+  "partly-curved": PROJECTION_FOV["partly-curved"].default,
+};
+
+function syncFovSlider(mode: ProjectionMode): void {
+  const range = PROJECTION_FOV[mode];
+  const value = clampProjectionFov(mode, projectionFov[mode]);
+  projectionFov[mode] = value;
+  RENDER_STATE.fov = value;
+  if (els.fov !== null) {
+    els.fov.min = String(range.min);
+    els.fov.max = String(range.max);
+    els.fov.value = String(value);
+  }
+  if (els.fovOut !== null) {
+    els.fovOut.textContent = `${Math.round(value)}°`;
+  }
+}
+
 /** Apply the Projection dropdown choice to both the toolbar and the
  *  full-screen controls, then relayout the panes. */
 function applyProjection(value: string): void {
@@ -389,6 +417,7 @@ function applyProjection(value: string): void {
   if (els.fullscreenProjection !== null) {
     els.fullscreenProjection.value = mode;
   }
+  syncFovSlider(mode);
   layoutSidebar();
 }
 if (els.projection !== null) {
@@ -403,6 +432,16 @@ if (els.fullscreenProjection !== null) {
     applyProjection(els.fullscreenProjection!.value);
   });
 }
+syncFovSlider(RENDER_STATE.projection);
+els.fov?.addEventListener("input", () => {
+  const value = clampProjectionFov(RENDER_STATE.projection,
+    Number(els.fov!.value));
+  projectionFov[RENDER_STATE.projection] = value;
+  RENDER_STATE.fov = value;
+  if (els.fovOut !== null) {
+    els.fovOut.textContent = `${Math.round(value)}°`;
+  }
+});
 {
   const el = els.brightness;
   const out = document.getElementById("brightnessOut");
@@ -856,7 +895,12 @@ function drawPanel(): void {
   // side pane's edge continues — a curved projection in three facets.
   const viewW = els.cockpitView !== null
     ? els.cockpitView.clientWidth : 0;
-  const focal = viewW / 2.0 / Math.tan(FOV_HALF);
+  const centreW = els.cockpitCanvas.clientWidth;
+  const sideW = els.worldCanvasL !== null
+    ? els.worldCanvasL.clientWidth : 0;
+  const paneW = sideW > 0 ? (centreW + sideW) * 0.5 : viewW / 3.0;
+  const focal = focalForFov(RENDER_STATE.projection, RENDER_STATE.fov,
+    viewW, paneW);
   drawCockpitView(els.cockpitCanvas, title, view, [], foot,
                   els.cockpitTitle, els.cockpitFoot, gpuWorld,
                   els.lightCanvas, focal, els.glareCanvas,
@@ -869,7 +913,6 @@ function drawPanel(): void {
     spinLeft: snapshot.interoceptive.spinLeft,
     spinRight: snapshot.interoceptive.spinRight,
   });
-  const centreW = els.cockpitCanvas.clientWidth;
   const sideProjection = RENDER_STATE.projection === "three-view"
     ? "three-view" : "partly-curved";
   drawSideViewport(els.worldCanvasL, els.lightCanvasL, view,

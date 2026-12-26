@@ -64,8 +64,9 @@ import {
   sampleSunVisibility, screenGhosts, screenStreak,
 } from "../src/app/lens-flare.js";
 import {
-  curvedSideParams, eyeToWorld, frontRay, paneRay,
-  projectEyeDirectionToPane, projectWorldToPane, worldToEye,
+  PROJECTION_FOV, clampProjectionFov, curvedSideParams, eyeToWorld,
+  focalForFov, frontRay, paneRay, projectEyeDirectionToPane,
+  projectWorldToPane, worldToEye,
 } from "../src/app/windshield-projection.js";
 import { gustCompensationOf } from "../src/learning/gust-compensation.js";
 import {
@@ -1434,6 +1435,29 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
   const gpuSource = readFileSync(
     new URL("../../imperfect-graphics/src/renderer/gpu-world-renderer.ts",
       import.meta.url).pathname, "utf8");
+  check("Projection FOV ranges/defaults match Flat 67-120/90 and 3-view 90-180/120",
+    PROJECTION_FOV.flat.min === 67 && PROJECTION_FOV.flat.max === 120
+    && PROJECTION_FOV.flat.default === 90
+    && PROJECTION_FOV["three-view"].min === 90
+    && PROJECTION_FOV["three-view"].max === 180
+    && PROJECTION_FOV["three-view"].default === 120
+    && PROJECTION_FOV["partly-curved"].min === 90
+    && PROJECTION_FOV["partly-curved"].max === 180
+    && PROJECTION_FOV["partly-curved"].default === 120
+    && clampProjectionFov("flat", 200) === 120
+    && clampProjectionFov("three-view", 10) === 90);
+  const flatFocal = focalForFov("flat", 90, 1600);
+  const flatFov = 2 * Math.atan((1600 / 2) / flatFocal) * 180 / Math.PI;
+  const pane = 1600 / 3;
+  const threeFocal = focalForFov("three-view", 120, 1600, pane);
+  const threeFov = 6 * Math.atan((pane / 2) / threeFocal) * 180 / Math.PI;
+  const curvedFocal = focalForFov("partly-curved",
+    120, 1600, pane);
+  check("FOV focal maps to the requested whole-view horizontal FOV",
+    Math.abs(flatFov - 90) < 1e-9
+    && Math.abs(threeFov - 120) < 1e-9
+    && Math.abs(6 * Math.atan((pane / 2) / curvedFocal) * 180 / Math.PI
+      - 120) < 1e-9);
   const html = readFileSync(
     new URL("../../index.html", import.meta.url).pathname, "utf8");
   check("Projection dropdown offers Flat, Three-View and Partly Curved",
@@ -1442,8 +1466,13 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && html.includes('<option value="flat">Flat</option>')
     && html.includes('<option value="three-view">Three-View</option>')
     && html.includes('<option value="partly-curved" selected>Partly Curved</option>')
+    && html.includes('id="fov"')
+    && html.includes('id="fovOut"')
+    && html.includes('type="range" id="fov" min="90" max="180" step="1" value="120"')
     && mainSource.includes("RENDER_STATE.projection")
     && mainSource.includes('RENDER_STATE.projection !== "flat"')
+    && mainSource.includes("syncFovSlider")
+    && mainSource.includes("focalForFov")
     && cockpitSource.includes("yawedCameraOf")
     && cockpitSource.includes("projection === \"three-view\""));
   check("GPU old world-polar flare stays disabled; eye-polar shader flare active",

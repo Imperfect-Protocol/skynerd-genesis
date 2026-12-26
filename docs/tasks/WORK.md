@@ -414,3 +414,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/flare-visibility-and-projection-polish.md](flare-visibility-and-projection-polish.md)
 - **Summary:** Added the Projection dropdown to the full-screen controls (synced with the toolbar). Added deterministic 5-ray eye-to-sun terrain visibility sampling (centre + 4 edge rays): no hits hides flare, one edge ray keeps current size, centre hit expands to 2.5x, edge-only hits interpolate; applied size scaling to CPU/GPU eye-polar flare and scaled the sun's inner glare with a 65% base size. Raised sunrise/sunset/dawn/dusk sun elevation slightly. Node/web builds, docs-check and full suite green.
+
+
+## projection-fov-slider
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/projection-fov-slider.md](projection-fov-slider.md)
+- **Summary:** Added a FOV range slider after the Projection dropdown: Flat 67–120° default 90°, Three-View and Partly Curved 90–180° default 120°. Each mode remembers its value, updates min/max/readout on switch, and focalForFov maps the requested whole-view horizontal FOV to the shared cockpit focal. Added pure range/focal tests; full suite 573 checks green; builds and docs-check green.

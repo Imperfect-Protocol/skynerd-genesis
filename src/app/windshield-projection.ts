@@ -8,6 +8,50 @@
  * frame (forward/right/up) — no per-pane orientation leaks into it.
  */
 export type Vec3 = readonly [number, number, number];
+
+export interface ProjectionFovRange {
+  readonly min: number;
+  readonly max: number;
+  readonly default: number;
+}
+
+/** Field-of-view slider ranges/defaults per cockpit projection mode. */
+export const PROJECTION_FOV: Readonly<Record<
+  "flat" | "three-view" | "partly-curved", ProjectionFovRange
+>> = {
+  flat: { min: 67, max: 120, default: 90 },
+  "three-view": { min: 90, max: 180, default: 120 },
+  "partly-curved": { min: 90, max: 180, default: 120 },
+};
+
+export function clampProjectionFov(
+  projection: "flat" | "three-view" | "partly-curved",
+  fovDeg: number,
+): number {
+  const range = PROJECTION_FOV[projection];
+  if (!Number.isFinite(fovDeg)) {
+    return range.default;
+  }
+  return Math.max(range.min, Math.min(range.max, fovDeg));
+}
+
+/** Focal length (px) for a projection mode and whole-view horizontal FOV.
+ *  Flat spans the FOV across the full width; three-view / partly-curved
+ *  span it across centre + two side panes (6 half-pane angles). */
+export function focalForFov(
+  projection: "flat" | "three-view" | "partly-curved",
+  fovDeg: number,
+  viewWidth: number,
+  paneWidth?: number,
+): number {
+  const fov = clampProjectionFov(projection, fovDeg) * Math.PI / 180;
+  if (projection === "flat") {
+    return viewWidth / (2.0 * Math.tan(fov * 0.5));
+  }
+  const pane = paneWidth !== undefined && paneWidth > 0
+    ? paneWidth : viewWidth / 3.0;
+  return (pane * 0.5) / Math.tan(fov / 6.0);
+}
 export type PaneKind = "front" | "left" | "right";
 
 export interface EyeAxes {
