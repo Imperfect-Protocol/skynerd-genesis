@@ -38,6 +38,9 @@ import { RNG0_STATE, RNG0_INC, SYLLABUS } from "../src/learning/school.js";
 import { PANEL_HIDE_PX, dragPanelWidth } from "../src/app/panel-layout.js";
 import { syncLessonScenario } from "../src/app/scenario-sync.js";
 import {
+  MOOD_DEFAULT_FLARE, SCENARIO_TIME_OF_DAY, scenarioDefaultsFor,
+} from "../src/app/scenario-defaults.js";
+import {
   UNIFIED_TENSOR_SPECS, formatTensorDimensions,
 } from "../src/app/unified-tensor-view.js";
 import { ASTRA_CUBE_SPOTS } from "../src/app/boot-brain.js";
@@ -566,6 +569,39 @@ section("scenario dropdown order and default PIC in the page");
     && options[3]!.value === FREE_FLIGHT_SCENARIO
     && options[3]!.label === "Scenario 2: Free Flight");
   const html = readFileSync(new URL("../../index.html", import.meta.url).pathname, "utf8");
+  check("scenario defaults map every scenario to its mood and flare",
+    SCENARIO_TIME_OF_DAY.takeoff === "dawn"
+    && SCENARIO_TIME_OF_DAY.level_cruise === "night"
+    && SCENARIO_TIME_OF_DAY.climb_to_5000 === "noon"
+    && SCENARIO_TIME_OF_DAY.descend_to_1000 === "sunset"
+    && SCENARIO_TIME_OF_DAY.turn_left_180 === "sunset"
+    && SCENARIO_TIME_OF_DAY.turn_right_180 === "sunrise"
+    && SCENARIO_TIME_OF_DAY.head_to === "night"
+    && SCENARIO_TIME_OF_DAY.steep_turn_left_180 === "sunset"
+    && SCENARIO_TIME_OF_DAY.steep_turn_right_180 === "sunrise"
+    && SCENARIO_TIME_OF_DAY.steep_climbing_turn_left_180 === "noon"
+    && SCENARIO_TIME_OF_DAY.steep_climbing_turn_right_180 === "night"
+    && SCENARIO_TIME_OF_DAY.steep_descending_turn_left_180 === "dusk"
+    && SCENARIO_TIME_OF_DAY.steep_descending_turn_right_180 === "dawn"
+    && SCENARIO_TIME_OF_DAY.stall_recovery === "noon"
+    && SCENARIO_TIME_OF_DAY.spin_recovery_left === "sunrise"
+    && SCENARIO_TIME_OF_DAY.spin_recovery_right === "sunset"
+    && SCENARIO_TIME_OF_DAY.comprehensive === "noon"
+    && SCENARIO_TIME_OF_DAY[WAVES_SCENARIO] === "dusk"
+    && SCENARIO_TIME_OF_DAY[FREE_FLIGHT_SCENARIO] === "dawn"
+    && MOOD_DEFAULT_FLARE.sunset === "michaelbay"
+    && MOOD_DEFAULT_FLARE.sunrise === "michaelbay"
+    && MOOD_DEFAULT_FLARE.dusk === "panavision"
+    && MOOD_DEFAULT_FLARE.dawn === "panavision"
+    && MOOD_DEFAULT_FLARE.noon === "none"
+    && scenarioDefaultsFor("takeoff").tod === "dawn"
+    && scenarioDefaultsFor("takeoff").flare === "panavision");
+  check("climb and descend lessons use 1000->1500 and 1500->1000 altitudes",
+    options.length >= 2
+    && scenarioOptions(["climb_to_5000", "descend_to_1000"])[0]!.label
+      .includes("1000 ft to 1500 ft")
+    && scenarioOptions(["climb_to_5000", "descend_to_1000"])[1]!.label
+      .includes("1500 ft to 1000 ft"));
   check("index.html has PIC and Second Seat selects with PIC Player default",
     html.includes('id="pic"') && html.includes('id="secondSeat"')
     && html.includes('Second Seat')

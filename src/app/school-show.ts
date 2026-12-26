@@ -67,8 +67,8 @@ function secondSeatLabelOf(value: string): string {
 export const LESSON_PHRASES: Record<string, string> = {
   takeoff: "takeoff",
   level_cruise: "level cruise",
-  climb_to_5000: "climb to 5000 ft",
-  descend_to_1000: "descend to 1000 ft",
+  climb_to_5000: "climb 1000 ft to 1500 ft",
+  descend_to_1000: "descend 1500 ft to 1000 ft",
   turn_left_180: "turn left",
   turn_right_180: "turn right",
   head_to: "head to the target heading",
@@ -95,8 +95,8 @@ export const LESSON_PHRASES: Record<string, string> = {
 export const GOAL_PHRASES: Record<string, string> = {
   takeoff: "take off from the runway",
   level_cruise: "hold level cruise",
-  climb_to_5000: "climb to 5000 ft",
-  descend_to_1000: "descend to 1000 ft",
+  climb_to_5000: "climb 1000 ft to 1500 ft",
+  descend_to_1000: "descend 1500 ft to 1000 ft",
   turn_left_180: "turn left 180\u00b0",
   turn_right_180: "turn right 180\u00b0",
   head_to: "capture and hold an absolute heading",

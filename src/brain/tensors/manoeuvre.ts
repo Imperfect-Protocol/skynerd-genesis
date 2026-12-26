@@ -190,7 +190,7 @@ export function defaultManoeuvreParameters(
     waypoint_bearing: headTo ? Math.PI / 2 : 0,
     altitude_target: manoeuvreName === "takeoff" ? 1000
       : manoeuvreName === "level_cruise" ? 1000
-      : manoeuvreName === "climb_to_5000" ? 5000
+      : manoeuvreName === "climb_to_5000" ? 1500
       : manoeuvreName === "descend_to_1000" ? 1000
       : 3000,
     bank_target: turn || headTo ? (steep ? 60 * DEG : 25 * DEG) : 0,

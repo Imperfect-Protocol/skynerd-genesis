@@ -22,18 +22,18 @@
     },
     "climb_to_5000": {
       "phaseTicks": [
-        1045,
-        95
+        221,
+        104
       ],
-      "totalTicks": 22815,
+      "totalTicks": 6511,
       "completed": true
     },
     "descend_to_1000": {
       "phaseTicks": [
-        660,
+        163,
         61
       ],
-      "totalTicks": 14438,
+      "totalTicks": 4498,
       "completed": true
     },
     "turn_left_180": {

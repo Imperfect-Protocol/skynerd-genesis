@@ -87,6 +87,7 @@ import {
 } from "./scenario-options.js";
 import { PANEL_HIDE_PX, dragPanelWidth } from "./panel-layout.js";
 import { syncLessonScenario } from "./scenario-sync.js";
+import { scenarioDefaultsFor } from "./scenario-defaults.js";
 import { preloadInstructorData } from "../learning/instructor-data.js";
 import type { UnifiedNetworkSnapshot } from "../brain/learning/unified-network.js";
 import { cloneUnifiedSnapshot } from "../brain/learning/unified-network.js";
@@ -385,14 +386,34 @@ for (const [id, key] of FEATURE_CHECKS) {
 
 // the sky's moods (plan §5): the uniform carries them on GPU, the
 // CPU path reads the same table — one source, both renderers
+function applyTimeOfDaySelection(tod: TimeOfDay): void {
+  setTimeOfDay(tod);                          // the CPU twin
+  groundRender.setMood(RENDER_STATE.mood);
+  applyTimeOfDay(tod);
+  if (els.timeOfDay !== null) {
+    els.timeOfDay.value = tod;
+  }
+}
+
+function applyFlareSelection(flare: LensFlare): void {
+  RENDER_STATE.flare = flare;
+  applyFlare();
+  if (els.lensFlare !== null) {
+    els.lensFlare.value = flare;
+  }
+}
+
+function applyScenarioDefaults(id: string): void {
+  const defaults = scenarioDefaultsFor(id);
+  applyTimeOfDaySelection(defaults.tod);
+  applyFlareSelection(defaults.flare);
+}
+
 {
   const el = els.timeOfDay;
   if (el !== null) {
     el.addEventListener("change", () => {
-      const tod = el.value as TimeOfDay;
-      setTimeOfDay(tod);                          // the CPU twin
-      groundRender.setMood(RENDER_STATE.mood);
-      applyTimeOfDay(tod);
+      applyTimeOfDaySelection(el.value as TimeOfDay);
     });
   }
 }
@@ -400,8 +421,7 @@ for (const [id, key] of FEATURE_CHECKS) {
   const el = els.lensFlare;
   if (el !== null) {
     el.addEventListener("change", () => {
-      RENDER_STATE.flare = el.value as LensFlare;
-      applyFlare();
+      applyFlareSelection(el.value as LensFlare);
     });
   }
 }
@@ -1622,6 +1642,7 @@ function setScenario(id: string): void {
   if (els.fullscreenScenario !== null) {
     els.fullscreenScenario.value = id;
   }
+  applyScenarioDefaults(id);
   state.pinned = false;
   state.reportKey = "";
   state.camera.tracking = true;   // a fresh world: the view follows the action
@@ -1860,6 +1881,7 @@ function refreshScenarioDropdown(): void {
   if (changed) {
     state.reportKey = "";
     els.next.disabled = false;
+    applyScenarioDefaults(school.currentScenario());
   }
 }
 els.scenario.addEventListener("change", () => setScenario(els.scenario.value));

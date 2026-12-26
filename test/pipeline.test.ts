@@ -55,7 +55,8 @@ section("graphics: the app imports the imperfect-graphics package");
     && Math.abs(SKY_MOODS.sunrise.brightness - 10 ** (-8 / 20)) < 1e-12
     && Math.abs(SKY_MOODS.sunset.brightness - 10 ** (-8 / 20)) < 1e-12
     && Math.abs(SKY_MOODS.dawn.brightness - 0.15) < 1e-12
-    && Math.abs(SKY_MOODS.dusk.brightness - 0.12) < 1e-12);
+    && Math.abs(SKY_MOODS.dusk.brightness - 0.12) < 1e-12
+    && Math.abs(SKY_MOODS.night.brightness - 0.0) < 1e-12);
 }
 
 section("pipeline: the world renderer's laws, headless");

@@ -289,6 +289,7 @@ export const SYLLABUS = {
                                    // standing, the instruments read 100 ft
   liftOffToM: 100.0 / 3.28084,      // 100 ft AGL — hold the pull through ground effect
   climbToM: 1000.0 / 3.28084,       // 1000 ft
+  climb1500M: 1500.0 / 3.28084,     // 1500 ft — climb lesson start / descend start
   stallAltM: 3000.0 / 3.28084,      // 3000 ft
   highAltM: 5000.0 / 3.28084,       // 5000 ft — the climb lesson's target
   bankTurn: 25.0 * Math.PI / 180.0,   // 20-30 deg band, aim 25
@@ -1108,6 +1109,7 @@ export class Lesson {
               phases: readonly FlightElement[], options: {
                 durationCap?: number,
                 startKind?: "runway" | "cruise" | "cruise1000" | "cruise3000",
+                startAltitudeM?: number,
                 goalId?: number,
                 targetBearing?: number | null,
                 gustSeed?: number,
@@ -1115,11 +1117,14 @@ export class Lesson {
     this.phases = phases;
     this.durationCap = options.durationCap ?? Infinity;
     this.startKind = options.startKind ?? "cruise";
+    this.startAltitudeM = options.startAltitudeM ?? null;
     this.goalId = options.goalId ?? 1;
     this.targetBearing = options.targetBearing ?? null;
     this.gustSeed = options.gustSeed ?? 0;
   }
   readonly startKind: "runway" | "cruise" | "cruise1000" | "cruise3000";
+  /** Explicit airborne start altitude (metres); null uses the standard 3000 ft. */
+  readonly startAltitudeM: number | null;
 
   /** The classroom start state for this maneuver. */
   spawn(): RigidBody {
@@ -1135,7 +1140,8 @@ export class Lesson {
                               new Vec3(0.0, 0.0, 0.0),
                               0.0, 0.0, 0.0, null, gusts);
       default:
-        return new RigidBody(new Vec3(0.0, 0.0, SYLLABUS.stallAltM),
+        return new RigidBody(new Vec3(0.0, 0.0,
+                              this.startAltitudeM ?? SYLLABUS.stallAltM),
                               new Vec3(speed, 0.0, 0.0),
                               0.0, -trim, 0.0, null, gusts);
     }
@@ -3007,6 +3013,7 @@ export class FlightSchool {
     const S = SYLLABUS;
     const lessons: [string, number, readonly number[], FlightElement[],
                    { startKind: Lesson["startKind"],
+                     startAltitudeM?: number,
                      goalId?: number,
                      targetBearing?: number | null }][] = [];
 
@@ -3031,19 +3038,22 @@ export class FlightSchool {
       new CruiseElement(),
     ], { startKind: "cruise1000", goalId: nextGoalId() }]);
 
-    // --- CLIMB: from the standard 3000 ft start, the held 15° climb at
-    // full power up to 5000 ft, then the smooth level-off. -------------
+    // --- CLIMB 1000 -> 1500 FT: from a 1000 ft start, the held 15° climb
+    // at full power up to 1500 ft, then the smooth level-off. ----------
     lessons.push(["climb_to_5000", DESIRE_CLIMB, [0.0, 0.0, 1.0], [
-      new ClimbElement(S.highAltM),
-      new LevelOffElement(S.highAltM, "5000 ft"),
-    ], { startKind: "cruise3000", goalId: nextGoalId() }]);
+      new ClimbElement(S.climb1500M),
+      new LevelOffElement(S.climb1500M, "1500 ft"),
+    ], { startKind: "cruise3000", startAltitudeM: S.climbToM,
+         goalId: nextGoalId() }]);
 
-    // --- DESCEND TO 1000 FT: nose below the horizon at the descent
-    // attitude, speed on the power, down to 1000 ft, level off there. --
+    // --- DESCEND 1500 -> 1000 FT: from a 1500 ft start, nose below the
+    // horizon at the descent attitude, speed on the power, down to
+    // 1000 ft, level off there. -----------------------------------------
     lessons.push(["descend_to_1000", DESIRE_DESCEND, [0.0, 0.0, -1.0], [
       new DescendElement(S.climbToM),
       new LevelOffElement(S.climbToM, "1000 ft"),
-    ], { startKind: "cruise3000", goalId: nextGoalId() }]);
+    ], { startKind: "cruise3000", startAltitudeM: S.climb1500M,
+         goalId: nextGoalId() }]);
 
     // --- TURNS: 180° at 25° bank, nose held on the horizon. The roll-out
     // is a HEADING HOLD that lands on entry heading ± 180°. The student
