@@ -554,3 +554,33 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/game-start-defaults.md](game-start-defaults.md)
 - **Summary:** Changed game-start defaults to PIC AI, Second Seat Instructor, and Lesson 1: Takeoff; FlightSchoolShow now derives its initial control mode from seating defaults and index.html selects AI/Instructor. Updated tests and docs.
+
+
+## noon-nerdvision-flare
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/noon-nerdvision-flare.md](noon-nerdvision-flare.md)
+- **Summary:** Changed the Noon default lens flare from None to NerdVision (`panavision`) and updated the scenario defaults test.
+
+
+## night-sun-gain-3db
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/night-sun-gain-3db.md](night-sun-gain-3db.md)
+- **Summary:** Set the Night sky mood's sun/mood brightness to `1.0 * dbGain(3)` (+3 dB) and updated the pipeline test.
+
+
+## free-flight-seating-defaults
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/free-flight-seating-defaults.md](free-flight-seating-defaults.md)
+- **Summary:** Added per-scenario seating defaults so Free Flight applies PIC Player / Second Seat None (other scenarios use AI / Instructor), applied on scenario switches and auto-advance; updated tests.

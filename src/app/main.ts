@@ -408,6 +408,9 @@ function applyScenarioDefaults(id: string): void {
   const defaults = scenarioDefaultsFor(id);
   applyTimeOfDaySelection(defaults.tod);
   applyFlareSelection(defaults.flare);
+  if (id !== WAVES_SCENARIO) {
+    applySeatingDefaults(defaults.pic, defaults.secondSeat);
+  }
 }
 
 {
@@ -1963,6 +1966,13 @@ els.aircraft.addEventListener("change", () => {
 /** Apply the two independent selections: PIC selects the pilot in
  *  command (Player/Instructor/AI/Student i), Student selects the
  *  student brain beside (None/AI/Student i). */
+function applySeatingDefaults(pic: string, secondSeat: string): void {
+  playerInput.clear();
+  els.pic.value = pic;
+  els.secondSeat.value = secondSeat;
+  state.school?.setSeating(pic, secondSeat);
+}
+
 function applySeatingSelection(): void {
   playerInput.clear();
   const pic = els.pic.value;

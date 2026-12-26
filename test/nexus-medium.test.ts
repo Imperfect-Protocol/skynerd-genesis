@@ -593,9 +593,13 @@ section("scenario dropdown order and default PIC in the page");
     && MOOD_DEFAULT_FLARE.sunrise === "michaelbay"
     && MOOD_DEFAULT_FLARE.dusk === "panavision"
     && MOOD_DEFAULT_FLARE.dawn === "panavision"
-    && MOOD_DEFAULT_FLARE.noon === "none"
+    && MOOD_DEFAULT_FLARE.noon === "panavision"
     && scenarioDefaultsFor("takeoff").tod === "dawn"
-    && scenarioDefaultsFor("takeoff").flare === "panavision");
+    && scenarioDefaultsFor("takeoff").flare === "panavision"
+    && scenarioDefaultsFor("takeoff").pic === DEFAULT_PIC
+    && scenarioDefaultsFor("takeoff").secondSeat === DEFAULT_SECOND_SEAT
+    && scenarioDefaultsFor(FREE_FLIGHT_SCENARIO).pic === "player"
+    && scenarioDefaultsFor(FREE_FLIGHT_SCENARIO).secondSeat === "none");
   check("climb and descend lessons use 1000->1500 and 1500->1000 altitudes",
     options.length >= 2
     && scenarioOptions(["climb_to_5000", "descend_to_1000"])[0]!.label
