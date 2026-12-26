@@ -424,3 +424,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/projection-fov-slider.md](projection-fov-slider.md)
 - **Summary:** Added a FOV range slider after the Projection dropdown: Flat 67–120° default 90°, Three-View and Partly Curved 90–180° default 120°. Each mode remembers its value, updates min/max/readout on switch, and focalForFov maps the requested whole-view horizontal FOV to the shared cockpit focal. Added pure range/focal tests; full suite 573 checks green; builds and docs-check green.
+
+
+## flare-ema-visibility
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/flare-ema-visibility.md](flare-ema-visibility.md)
+- **Summary:** Smoothed 5-ray sun visibility with an EMA (size, anchor and glare), anchored the flare at the sun centre when unoccluded or the normalised average of visible edge rays otherwise, and shared the smoothed anchor/scale through the GPU flareCenter uniform, sky glow and CPU glare. Added pure anchor/EMA tests; builds, docs-check and full suite green.

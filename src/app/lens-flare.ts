@@ -97,6 +97,57 @@ export interface SunVisibilitySample {
   readonly centerHit: boolean;
   readonly edgeHits: number;
   readonly scale: number;
+  /** Flare anchor direction in world space: sun centre when visible,
+   *  otherwise the average of the unoccluded edge rays. */
+  readonly center: FlareVec3;
+}
+
+export interface SmoothedSunVisibility {
+  readonly centerHit: boolean;
+  readonly edgeHits: number;
+  readonly scale: number;
+  readonly center: FlareVec3;
+}
+
+/** Exponential moving average for the flare visibility size + position
+ *  (and the glare that shares the scale), so ray changes never step. */
+export class FlareVisibilityEma {
+  private scaleValue = 1.0;
+  private centerValue: FlareVec3 = [1, 0, 0];
+  private initialized = false;
+
+  constructor(readonly tauSeconds: number = 0.18) {}
+
+  reset(): void {
+    this.scaleValue = 1.0;
+    this.centerValue = [1, 0, 0];
+    this.initialized = false;
+  }
+
+  update(sample: SunVisibilitySample, dtSeconds: number):
+      SmoothedSunVisibility {
+    if (!this.initialized) {
+      this.initialized = true;
+      this.scaleValue = sample.scale;
+      this.centerValue = normalize3(sample.center);
+      return { ...sample, scale: this.scaleValue, center: this.centerValue };
+    }
+    const dt = Math.max(0.0, Number.isFinite(dtSeconds) ? dtSeconds : 0.0);
+    const alpha = 1.0 - Math.exp(-dt / Math.max(1e-4, this.tauSeconds));
+    this.scaleValue += (sample.scale - this.scaleValue) * alpha;
+    const target = normalize3(sample.center);
+    this.centerValue = normalize3([
+      this.centerValue[0] + (target[0] - this.centerValue[0]) * alpha,
+      this.centerValue[1] + (target[1] - this.centerValue[1]) * alpha,
+      this.centerValue[2] + (target[2] - this.centerValue[2]) * alpha,
+    ]);
+    return {
+      centerHit: sample.centerHit,
+      edgeHits: sample.edgeHits,
+      scale: this.scaleValue,
+      center: this.centerValue,
+    };
+  }
 }
 
 /** Flare size multiplier from the 5 sun-visibility rays: no hits -> no
@@ -136,6 +187,7 @@ export function sampleSunVisibility(
   const bitangent = normalize3(cross3(sun, tangent));
   const centerHit = !rayBlocked(eye, sun);
   let edgeHits = 0;
+  let sum: FlareVec3 = [0, 0, 0];
   for (const [angle, radiusFactor] of SUN_EDGE_SAMPLES) {
     const offset = Math.tan(discSize * radiusFactor);
     const direction = normalize3([
@@ -148,12 +200,18 @@ export function sampleSunVisibility(
     ]);
     if (!rayBlocked(eye, direction)) {
       edgeHits += 1;
+      sum = [sum[0] + direction[0], sum[1] + direction[1],
+        sum[2] + direction[2]];
     }
   }
+  const center = centerHit
+    ? sun
+    : edgeHits > 0 ? normalize3(sum) : sun;
   return {
     centerHit,
     edgeHits,
     scale: flareVisibilityScale(centerHit, edgeHits),
+    center,
   };
 }
 

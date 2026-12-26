@@ -59,7 +59,7 @@ import {
   CONTROL_TOWER_BOXES, buildControlTowerFaces,
 } from "../src/app/cockpit.js";
 import {
-  FLARE_ANGULAR, eyePolarFlare, flareAngularGeometry,
+  FLARE_ANGULAR, FlareVisibilityEma, eyePolarFlare, flareAngularGeometry,
   flareVisibilityScale, lensFlareGeometry, lensFlareStrength,
   sampleSunVisibility, screenGhosts, screenStreak,
 } from "../src/app/lens-flare.js";
@@ -1369,6 +1369,35 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && Math.abs(partialSample.scale - 2.125) < 1e-12
     && !blockedSample.centerHit && blockedSample.edgeHits === 0
     && blockedSample.scale === 0);
+  const centreOnlyBlocked = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
+    (_o, dir) => dir[0] === 0 && dir[1] === 0);
+  const leftEdgesOnly = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
+    (_o, dir) => dir[0] === 0 && dir[1] === 0 || dir[0] > 0);
+  check("flare anchor is the sun centre when visible, else mean visible edge ray",
+    clearSample.center[0] === 0 && clearSample.center[1] === 0
+    && clearSample.center[2] === 1
+    && centreOnlyBlocked.centerHit === false
+    && Math.hypot(centreOnlyBlocked.center[0], centreOnlyBlocked.center[1],
+      centreOnlyBlocked.center[2]) > 0.999
+    && leftEdgesOnly.edgeHits === 2
+    && leftEdgesOnly.center[0] < -0.01 && leftEdgesOnly.center[1] > 0.005
+    && blockedSample.center[2] === 1);
+  const ema = new FlareVisibilityEma(0.2);
+  const first = ema.update({ centerHit: true, edgeHits: 4, scale: 0.5,
+    center: [1, 0, 0] }, 0.016);
+  const mid = ema.update({ centerHit: false, edgeHits: 4, scale: 2.5,
+    center: [0, 1, 0] }, 0.2);
+  const later = ema.update({ centerHit: false, edgeHits: 4, scale: 2.5,
+    center: [0, 1, 0] }, 0.2);
+  const alpha = 1 - Math.exp(-1);
+  check("flare visibility size, anchor and glare scale ease with EMA",
+    Math.abs(first.scale - 0.5) < 1e-12
+    && Math.abs(mid.scale - (0.5 + 2.0 * alpha)) < 1e-9
+    && later.scale > mid.scale && later.scale < 2.5
+    && mid.center[0] > 0 && mid.center[1] > 0
+    && later.center[1] > mid.center[1]
+    && Math.abs(Math.hypot(later.center[0], later.center[1],
+      later.center[2]) - 1) < 1e-9);
   const bigFlare = lensFlareGeometry("michaelbay", sun.x, sun.y,
     800, 600, 0.8, 2.5);
   check("flare visibility scale grows geometry without touching intensity",
@@ -1481,7 +1510,7 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && !gpuSource.includes("fn polarFlare")
     && gpuSource.includes("fn eyePolarFlare")
     && gpuSource.includes("paneRay(frag.xy)")
-    && cockpitSource.includes("drawLensFlare(ctx, cam, flareScale)")
+    && cockpitSource.includes("drawLensFlare(ctx, cam, visibility.scale")
     && cockpitSource.includes("sideCameraOf")
     && cockpitSource.includes("yawedCameraOf")
     && !cockpitSource.includes("setFlareAlign"));
