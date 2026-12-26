@@ -14,7 +14,7 @@ sun centre; a terrain stencil ray-mask cuts out only the hot centre (core /
 halo) when terrain occludes the sun, with feathered/bleeding edges through
 mountain silhouettes, leaving rings, streaks and ghosts intact. Seven small radial star streaks (length 50% of the outer ring radius) emanate
 from the centre and cycle blue/gold/purple for both MichaelNerd and
-NERDVision; the star rotates with the aircraft bank direction, and each ray glows
+NERDVision; the star rotates with the aircraft bank direction at 1/3 speed, and each ray glows
 with a soft halo twice the central glow size, softly blended into the
 background with low-alpha layered passes. The flare is shown only
 when the central sun ray is
