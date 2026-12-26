@@ -12,7 +12,9 @@ the outer ring radius and hollow inside via a soft radial gradient. Ghost
 reflections share the ring's 4:3 aspect. The flare centre is always the actual
 sun centre; a terrain stencil ray-mask cuts out only the hot centre (core /
 halo) when terrain occludes the sun, with feathered/bleeding edges through
-mountain silhouettes, leaving rings, streaks and ghosts intact.
+mountain silhouettes, leaving rings, streaks and ghosts intact. When the sun
+centre is occluded, flare streaks centre on the terrain occlusion edge; when
+unoccluded they centre on the actual sun.
 NERDVision shifts blue and MichaelNerd shifts purple.
 
 ## Files

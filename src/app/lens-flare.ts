@@ -39,6 +39,55 @@ export interface FlarePoint {
   readonly y: number;
 }
 
+/** Average normalised offset (-1..1 in each axis) of the occlusion boundary
+ *  in a terrain visibility stencil grid; null when no boundary is present.
+ *  Used to centre the flare streaks on the terrain edge occluding the sun. */
+export function flareOcclusionEdgeOffset(
+  visible: ArrayLike<number>,
+  res: number,
+): { readonly x: number; readonly y: number } | null {
+  if (res < 2 || visible.length < res * res) {
+    return null;
+  }
+  let sumX = 0.0;
+  let sumY = 0.0;
+  let boundaryCount = 0;
+  let visibleSumX = 0.0;
+  let visibleSumY = 0.0;
+  let visibleCount = 0;
+  const at = (x: number, y: number): boolean =>
+    x >= 0 && x < res && y >= 0 && y < res
+    && (visible[y * res + x] ?? 0) > 0.5;
+  for (let y = 0; y < res; y++) {
+    for (let x = 0; x < res; x++) {
+      const v = at(x, y);
+      const nx = ((x + 0.5) - res * 0.5) / (res * 0.5);
+      const ny = ((y + 0.5) - res * 0.5) / (res * 0.5);
+      if (v) {
+        visibleSumX += nx;
+        visibleSumY += ny;
+        visibleCount += 1;
+      }
+      const differs = (xx: number, yy: number): boolean =>
+        xx >= 0 && xx < res && yy >= 0 && yy < res
+        && at(xx, yy) !== v;
+      if (differs(x - 1, y) || differs(x + 1, y)
+          || differs(x, y - 1) || differs(x, y + 1)) {
+        sumX += nx;
+        sumY += ny;
+        boundaryCount += 1;
+      }
+    }
+  }
+  if (boundaryCount > 0) {
+    return { x: sumX / boundaryCount, y: sumY / boundaryCount };
+  }
+  if (visibleCount > 0) {
+    return { x: visibleSumX / visibleCount, y: visibleSumY / visibleCount };
+  }
+  return null;
+}
+
 export interface FlareStreak {
   readonly start: FlarePoint;
   readonly end: FlarePoint;

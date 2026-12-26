@@ -41,8 +41,8 @@ import type { WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { RENDER_STATE } from "./render-state.js";
 import {
-  FLARE_VERTICAL_SQUASH, FlareVisibilityEma, flareTintFor,
-  lensFlareGeometry, lensFlareStrength, sampleSunVisibility,
+  FLARE_VERTICAL_SQUASH, FlareVisibilityEma, flareOcclusionEdgeOffset,
+  flareTintFor, lensFlareGeometry, lensFlareStrength, sampleSunVisibility,
   type FlareVec3, type LensFlareGeometry, type SmoothedSunVisibility,
 } from "./lens-flare.js";
 import {
@@ -1303,30 +1303,21 @@ function flareStencilOf(): {
   return flareStencilBuffer;
 }
 
-/** Draw a hot flare centre through a terrain stencil: cast eye rays for the
- *  core pixels and cut out the ones the terrain occludes (the ring, streaks
- *  and ghost reflections stay unmasked). */
-function drawStenciledFlareDisc(ctx: CanvasRenderingContext2D,
-                                x: number, y: number, radius: number,
-                                tint: FlareVec3, liftAmount: number,
-                                alpha: number, cam: Camera,
-                                sunDir: FlareVec3): void {
-  if (alpha <= 0.0 || radius <= 0.0) {
-    return;
-  }
-  const stencil = flareStencilOf();
+/** Build the terrain visibility stencil around the sun hot centre. */
+function terrainStencilOf(cam: Camera, sunDir: FlareVec3, radius: number): {
+  readonly visible: Float32Array;
+  readonly blurred: Float32Array;
+  readonly centerBlocked: boolean;
+} {
   const res = FLARE_STENCIL_RES;
-  stencil.ctx.clearRect(0, 0, res, res);
-  drawFlareDisc(stencil.ctx, res * 0.5, res * 0.5, res * 0.5,
-    tint, liftAmount, alpha);
-  const image = stencil.ctx.getImageData(0, 0, res, res);
-  const data = image.data;
-  const sun = [
-    sunDir[0] / Math.hypot(sunDir[0], sunDir[1], sunDir[2]),
-    sunDir[1] / Math.hypot(sunDir[0], sunDir[1], sunDir[2]),
-    sunDir[2] / Math.hypot(sunDir[0], sunDir[1], sunDir[2]),
-  ] as const;
+  const sunLen = Math.hypot(sunDir[0], sunDir[1], sunDir[2]) || 1.0;
+  const sun = [sunDir[0] / sunLen, sunDir[1] / sunLen,
+    sunDir[2] / sunLen] as const;
   const focal = Math.max(1.0, cam.f);
+  const blockedOf = (ray: readonly [number, number, number]): boolean =>
+    ray[2] < 0.0
+    || ground.intersectRay(cam.px, cam.py, cam.pz,
+      ray[0], ray[1], ray[2]) !== null;
   // Binary terrain stencil: 1 = visible ray, 0 = terrain-blocked.
   const visible = new Float32Array(res * res);
   for (let py = 0; py < res; py++) {
@@ -1340,10 +1331,7 @@ function drawStenciledFlareDisc(ctx: CanvasRenderingContext2D,
       ] as const;
       const len = Math.hypot(dir[0], dir[1], dir[2]) || 1.0;
       const ray = [dir[0] / len, dir[1] / len, dir[2] / len] as const;
-      const blocked = ray[2] < 0.0
-        || ground.intersectRay(cam.px, cam.py, cam.pz,
-          ray[0], ray[1], ray[2]) !== null;
-      visible[py * res + px] = blocked ? 0.0 : 1.0;
+      visible[py * res + px] = blockedOf(ray) ? 0.0 : 1.0;
     }
   }
   // Feather/bleed the stencil edges (separable 5-tap gaussian) so the hot
@@ -1371,6 +1359,25 @@ function drawStenciledFlareDisc(ctx: CanvasRenderingContext2D,
       blurred[y * res + x] = sum;
     }
   }
+  return { visible, blurred, centerBlocked: blockedOf(sun) };
+}
+
+/** Draw a hot flare centre through the terrain stencil mask (feathered). */
+function drawStenciledFlareDisc(ctx: CanvasRenderingContext2D,
+                                x: number, y: number, radius: number,
+                                tint: FlareVec3, liftAmount: number,
+                                alpha: number,
+                                blurred: Float32Array): void {
+  if (alpha <= 0.0 || radius <= 0.0) {
+    return;
+  }
+  const stencil = flareStencilOf();
+  const res = FLARE_STENCIL_RES;
+  stencil.ctx.clearRect(0, 0, res, res);
+  drawFlareDisc(stencil.ctx, res * 0.5, res * 0.5, res * 0.5,
+    tint, liftAmount, alpha);
+  const image = stencil.ctx.getImageData(0, 0, res, res);
+  const data = image.data;
   for (let i = 0; i < res * res; i++) {
     const o = i * 4;
     if (data[o + 3] === 0) {
@@ -1391,28 +1398,49 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
                            sunDir: FlareVec3): void {
   const clampAlpha = (value: number): number =>
     Math.max(0.0, Math.min(1.0, value));
+  const hotRadius = geometry.mode === "panavision"
+    ? geometry.haloRadius : geometry.coreRadius;
+  const stencil = terrainStencilOf(cam, sunDir, hotRadius);
+  const edge = stencil.centerBlocked
+    ? flareOcclusionEdgeOffset(stencil.visible, FLARE_STENCIL_RES) : null;
+  const streakCenter = edge === null
+    ? geometry.sun
+    : { x: geometry.sun.x + edge.x * hotRadius,
+        y: geometry.sun.y + edge.y * hotRadius };
+  const horizontalHalf = Math.abs(
+    geometry.horizontal.end.x - geometry.horizontal.start.x) * 0.5;
+  const verticalHalf = Math.abs(
+    geometry.vertical.end.y - geometry.vertical.start.y) * 0.5;
+  const horizontal = {
+    start: { x: streakCenter.x - horizontalHalf, y: streakCenter.y },
+    end: { x: streakCenter.x + horizontalHalf, y: streakCenter.y },
+  };
+  const vertical = {
+    start: { x: streakCenter.x, y: streakCenter.y - verticalHalf },
+    end: { x: streakCenter.x, y: streakCenter.y + verticalHalf },
+  };
   if (geometry.mode === "panavision") {
-    drawFlareStreak(ctx, geometry.horizontal.start, geometry.horizontal.end,
+    drawFlareStreak(ctx, horizontal.start, horizontal.end,
       geometry.horizontal.thickness, tint, 0.30,
       clampAlpha(strength * 0.55));
-    drawFlareStreak(ctx, geometry.vertical.start, geometry.vertical.end,
+    drawFlareStreak(ctx, vertical.start, vertical.end,
       geometry.vertical.thickness, tint, 0.50,
       clampAlpha(strength * 0.18));
     drawStenciledFlareDisc(ctx, geometry.sun.x, geometry.sun.y,
       geometry.haloRadius, tint, 0.30, clampAlpha(strength * 0.22),
-      cam, sunDir);
+      stencil.blurred);
     return;
   }
   drawStenciledFlareDisc(ctx, geometry.sun.x, geometry.sun.y,
     geometry.coreRadius, [1, 1, 1], 0.0, clampAlpha(strength * 0.50),
-    cam, sunDir);
-  drawFlareStreak(ctx, geometry.horizontal.start, geometry.horizontal.end,
+    stencil.blurred);
+  drawFlareStreak(ctx, horizontal.start, horizontal.end,
     geometry.horizontal.thickness, tint, 0.25,
     clampAlpha(strength * 0.50));
-  drawFlareStreak(ctx, geometry.vertical.start, geometry.vertical.end,
+  drawFlareStreak(ctx, vertical.start, vertical.end,
     geometry.vertical.thickness, tint, 0.25,
     clampAlpha(strength * 0.30));
-  // Only the MichaelNerd ring is squashed to a 3:2 ellipse; its streaks
+  // Only the MichaelNerd ring is squashed to a 4:3 ellipse; its streaks
   // and ghost chain stay unsquished (perfect straight lines / circles).
   ctx.save();
   ctx.translate(geometry.sun.x, geometry.sun.y);

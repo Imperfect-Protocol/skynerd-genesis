@@ -62,7 +62,8 @@ import {
   BIG_GHOST_RING_FRACTION, FLARE_ANGULAR, FLARE_ASPECT, FLARE_COLOURS,
   FLARE_SIZE_SCALE, FLARE_VERTICAL_SQUASH, FlareVisibilityEma,
   GHOST_SIZE_PATTERN,
-  eyePolarFlare, flareAngularGeometry, flareTintFor, flareVisibilityScale,
+  eyePolarFlare, flareAngularGeometry, flareOcclusionEdgeOffset, flareTintFor,
+  flareVisibilityScale,
   lensFlareGeometry, lensFlareStrength, sampleSunVisibility, screenGhosts,
   screenStreak,
 } from "../src/app/lens-flare.js";
@@ -1558,6 +1559,13 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
   const threeSeam = projectDirectionToPanel(curvedSeamDir, threeLayout);
   check("panel projection maps three-view side seam at whole-panel X",
     threeSeam !== null && Math.abs(threeSeam[0] - 600) < 1e-7);
+  const mask = new Float32Array(25);
+  for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) {
+    mask[y * 5 + x] = x >= 3 ? 1 : 0;
+  }
+  const edge = flareOcclusionEdgeOffset(mask, 5);
+  check("flare streaks anchor to the occluding terrain edge when centre is blocked",
+    edge !== null && edge.x > 0.1 && Math.abs(edge.y) < 1e-9);
   const flat2D = lensFlareGeometry("michaelbay", 320, 180, 900, 480,
     1.0, 1.0, 600, 240);
   const pana2D = lensFlareGeometry("panavision", 320, 180, 900, 480,
@@ -1719,6 +1727,9 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && cockpitSource.includes("flareTintFor(RENDER_STATE.flare")
     && cockpitSource.includes("drawFlareHollowDisc")
     && cockpitSource.includes("drawStenciledFlareDisc")
+    && cockpitSource.includes("terrainStencilOf")
+    && cockpitSource.includes("flareOcclusionEdgeOffset")
+    && cockpitSource.includes("streakCenter")
     && cockpitSource.includes("worldToEye(eye, sunDir)")
     && cockpitSource.includes("ground.intersectRay(cam.px")
     && cockpitSource.includes("Feather/bleed the stencil edges")
