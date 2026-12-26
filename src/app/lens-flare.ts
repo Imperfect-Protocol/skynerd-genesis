@@ -268,15 +268,38 @@ export class FlareVisibilityEma {
  *  hit) -> 2.5x; centre blocked but edges visible -> between 1x and 2.5x. */
 export function flareVisibilityScale(centerHit: boolean,
                                      edgeHits: number): number {
-  const edges = Math.max(0, Math.min(4, Math.round(edgeHits)));
-  const totalRays = (centerHit ? 1 : 0) + edges;
-  if (totalRays < 3) {
+  if (!centerHit) {
     return 0.0;
   }
-  if (centerHit) {
-    return 2.5;
+  const edges = Math.max(0, Math.min(4, Math.round(edgeHits)));
+  const totalRays = 1 + edges;
+  return 1.0 + (totalRays - 1) * (1.5 / 4.0);
+}
+
+/** Dynamic HDR exposure gain from the number of unoccluded sun rays:
+ *  0 rays -> +2 dB, 1 ray -> 0 dB, 2..4 rays -> interpolate toward baseDim,
+ *  5 rays -> baseDim (max dim). */
+export function flareRayExposureGain(rays: number, baseDim: number): number {
+  const count = Math.max(0, Math.min(5, Math.round(rays)));
+  if (count <= 0) {
+    return 10 ** (2 / 20);
   }
-  return 1.0 + (edges - 1) * (1.5 / 4.0);
+  if (count === 1) {
+    return 1.0;
+  }
+  const dim = Math.max(1e-4, Math.min(1.0, baseDim));
+  return Math.pow(dim, (count - 1) / 4);
+}
+
+/** Flare strength 0..1 from the number of unoccluded sun rays; zero unless
+ *  the central ray is unoccluded. */
+export function flareRayStrength(centerHit: boolean,
+                                 edgeHits: number): number {
+  if (!centerHit) {
+    return 0.0;
+  }
+  const edges = Math.max(0, Math.min(4, Math.round(edgeHits)));
+  return (1 + edges) / 5.0;
 }
 
 const SUN_EDGE_SAMPLES: readonly (readonly [number, number])[] = [

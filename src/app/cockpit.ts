@@ -41,8 +41,8 @@ import type { WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { RENDER_STATE } from "./render-state.js";
 import {
-  FLARE_VERTICAL_SQUASH, FlareVisibilityEma, flareTintFor,
-  flareVisibleCentreOffset, lensFlareGeometry, lensFlareStrength,
+  FLARE_VERTICAL_SQUASH, FlareVisibilityEma, flareRayExposureGain,
+  flareRayStrength, flareTintFor, lensFlareGeometry, lensFlareStrength,
   sampleSunVisibility,
   type FlareVec3, type LensFlareGeometry, type SmoothedSunVisibility,
 } from "./lens-flare.js";
@@ -416,7 +416,7 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
   // THE PILOT'S IRIS: the whole composed world dims by the exposure
   // (the GPU uniform's extras.y twin), and glare adds its HDR darkening.
   const glare = glareAmount(cam, groundRender.glare);
-  const ex = iris.exposure * (1.0 - GLARE_DARKEN * glare)
+  const ex = dynamicExposureFactor(cam, groundRender.glare)
     * RENDER_STATE.brightness;
   // THE HOUR'S GRADE: the ground wears the mood's colour — a mean-1
   // filter (tint without darkening), noon-neutral (the GPU frame
@@ -1044,6 +1044,23 @@ function glareFactor(cam: Camera, enabled: boolean): number {
   return 1.0 - GLARE_DARKEN * glareAmount(cam, enabled);
 }
 
+/** Number of unoccluded sun-visibility rays (centre + 4 edge, 0..5). */
+function unoccludedRayCount(): number {
+  const visibility = flareVisibility;
+  if (visibility === null) {
+    return 5;
+  }
+  return (visibility.centerHit ? 1 : 0)
+    + Math.max(0, Math.min(4, visibility.edgeHits));
+}
+
+/** Dynamic HDR exposure: iris/glare dimming scaled by the unoccluded ray
+ *  count (0 rays +2 dB, 1 ray 0 dB, 5 rays max dim). */
+function dynamicExposureFactor(cam: Camera, glareEnabled: boolean): number {
+  const baseDim = iris.exposure * glareFactor(cam, glareEnabled);
+  return flareRayExposureGain(unoccludedRayCount(), baseDim);
+}
+
 /** CPU twin of the WGSL hdrGlare tone curve: lift shadows and desaturate
  *  when glare is active. Input/output are 0..255 RGB. */
 function hdrGlareCpu(r: number, g: number, b: number, amount: number):
@@ -1088,7 +1105,8 @@ function drawSun(ctx: CanvasRenderingContext2D, cam: Camera,
   const squash = 1.0 + 0.35 * s;            // refraction's vertical squash
   // the pilot's iris this frame: the tightened eye dims the sun too —
   // the glare recedes first of all (the GPU extras.y twin)
-  const ex = iris.exposure * RENDER_STATE.brightness * GLARE_BOOST;
+  const ex = dynamicExposureFactor(cam, false)
+    * RENDER_STATE.brightness * GLARE_BOOST;
   ctx.globalCompositeOperation = "lighter";
   // the wobbled, squashed silhouette: two harmonics of atmospheric chew
   const N = 48;
@@ -1161,7 +1179,8 @@ function drawSunGlare(ctx: CanvasRenderingContext2D, cam: Camera,
   const s = Math.min(1.0, Math.max(0.0, (mood.discSize - 0.035) / 0.055));
   const visibilityFactor = Math.max(0.0,
     Math.min(1.0, visibilityScale / 2.5));
-  const a = 0.035 * (1.0 + 0.6 * s) * align ** 3 * iris.exposure
+  const a = 0.035 * (1.0 + 0.6 * s) * align ** 3
+    * dynamicExposureFactor(cam, false)
     * RENDER_STATE.brightness * GLARE_BOOST * visibilityFactor;
   const [sx, sy] = at;
   const R = Math.hypot(cam.W, cam.H);
@@ -1402,16 +1421,9 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
   const hotRadius = geometry.mode === "panavision"
     ? geometry.haloRadius : geometry.coreRadius;
   const stencil = terrainStencilOf(cam, sunDir, hotRadius);
-  const visibleCentre = flareVisibleCentreOffset(stencil.visible,
-    FLARE_STENCIL_RES);
-  const centreOffset = visibleCentre === null
-    ? { x: 0.0, y: 0.0 }
-    : { x: visibleCentre.x * hotRadius, y: visibleCentre.y * hotRadius };
-  const flareCentre = {
-    x: geometry.sun.x + centreOffset.x,
-    y: geometry.sun.y + centreOffset.y,
-  };
-  const streakCenter = flareCentre;
+  // Always draw the flare centred on the actual sun.
+  const flareCentre = geometry.sun;
+  const streakCenter = geometry.sun;
   const horizontalHalf = Math.abs(
     geometry.horizontal.end.x - geometry.horizontal.start.x) * 0.5;
   const verticalHalf = Math.abs(
@@ -1463,18 +1475,16 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
   ];
   for (const ghost of geometry.ghosts) {
     const col = ghostCols[(ghost.index + (ghost.side === 1 ? 0 : 1)) % 3]!;
-    const gx = ghost.x + centreOffset.x;
-    const gy = ghost.y + centreOffset.y;
     // Ghost reflections share the outer ring's 4:3 aspect ratio.
     ctx.save();
-    ctx.translate(gx, gy);
+    ctx.translate(ghost.x, ghost.y);
     ctx.scale(1.0, FLARE_VERTICAL_SQUASH);
-    ctx.translate(-gx, -gy);
+    ctx.translate(-ghost.x, -ghost.y);
     if (ghost.hollow) {
-      drawFlareHollowDisc(ctx, gx, gy, ghost.radius, col, 0.0,
+      drawFlareHollowDisc(ctx, ghost.x, ghost.y, ghost.radius, col, 0.0,
         clampAlpha(strength * 0.12));
     } else {
-      drawFlareDisc(ctx, gx, gy, ghost.radius, col, 0.0,
+      drawFlareDisc(ctx, ghost.x, ghost.y, ghost.radius, col, 0.0,
         clampAlpha(strength * 0.10));
     }
     ctx.restore();
@@ -1498,11 +1508,8 @@ export function drawPanelLensFlare(canvas: HTMLCanvasElement | null,
       || visibility === null || visibility.scale <= 0.0) {
     return;
   }
-  // Hard visibility gate: the flare never shows unless at least 3 of the 5
-  // sun-visibility rays (centre + 4 edge) are unoccluded.
-  const unoccludedRays = (visibility.centerHit ? 1 : 0)
-    + Math.max(0, Math.min(4, visibility.edgeHits));
-  if (unoccludedRays < 3) {
+  // Show the flare only when the central sun ray is unoccluded.
+  if (!visibility.centerHit) {
     return;
   }
   const cam = cameraOf(view, layout.centreWidth, layout.viewHeight,
@@ -1514,7 +1521,10 @@ export function drawPanelLensFlare(canvas: HTMLCanvasElement | null,
   if (align <= 0.05) {
     return;
   }
-  const strength = lensFlareStrengthSafe(align, mood.discSize);
+  const rayStrength = flareRayStrength(visibility.centerHit,
+    visibility.edgeHits);
+  const strength = lensFlareStrengthSafe(align, mood.discSize, cam)
+    * rayStrength;
   if (strength <= 0.0) {
     return;
   }
@@ -1541,8 +1551,9 @@ export function drawPanelLensFlare(canvas: HTMLCanvasElement | null,
   ctx.globalCompositeOperation = prev;
 }
 
-function lensFlareStrengthSafe(align: number, discSize: number): number {
-  return lensFlareStrength(align, discSize, iris.exposure,
+function lensFlareStrengthSafe(align: number, discSize: number,
+                               cam: Camera): number {
+  return lensFlareStrength(align, discSize, dynamicExposureFactor(cam, false),
     RENDER_STATE.brightness, GLARE_BOOST);
 }
 
@@ -1960,7 +1971,7 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
     world!.setFlareScale(visibility.scale);
     world!.setFlareCenter(visibility.center);
     world!.setGlare(glareAmount(cam, world!.featuresOf.glare));
-    world!.setExposure(iris.exposure * glareFactor(cam, world!.featuresOf.glare));
+    world!.setExposure(dynamicExposureFactor(cam, world!.featuresOf.glare));
     world!.renderFrame(cam, eyeHeight);    // the sun and glare veil: light ink on the additive layer
     // — the sky's own glow family, ADDED to the world's own glare.
     // The 2D lens flare is drawn once on the whole-panel flareCanvas
@@ -2277,7 +2288,7 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
   world.setFlareScale(visibility.scale);
   world.setFlareCenter(visibility.center);
   world.setGlare(glareAmount(cam, world.featuresOf.glare));
-  world.setExposure(iris.exposure * glareFactor(cam, world.featuresOf.glare));
+  world.setExposure(dynamicExposureFactor(cam, world.featuresOf.glare));
   const eyeHeight = cam.pz - ground.heightAt(cam.px, cam.py);
   world.renderFrame(cam, eyeHeight);
   // THE PANE'S INK: one additive layer above the pane's world canvas,

@@ -62,8 +62,10 @@ import {
   BIG_GHOST_RING_FRACTION, FLARE_ANGULAR, FLARE_ASPECT, FLARE_COLOURS,
   FLARE_SIZE_SCALE, FLARE_VERTICAL_SQUASH, FlareVisibilityEma,
   GHOST_SIZE_PATTERN,
-  eyePolarFlare, flareAngularGeometry, flareTintFor, flareVisibleCentreOffset,
-  flareVisibilityScale, lensFlareGeometry, lensFlareStrength,
+  eyePolarFlare, flareAngularGeometry, flareRayExposureGain, flareRayStrength,
+  flareTintFor,
+  flareVisibleCentreOffset, flareVisibilityScale, lensFlareGeometry,
+  lensFlareStrength,
   sampleSunVisibility, screenGhosts, screenStreak,
 } from "../src/app/lens-flare.js";
 import {
@@ -1467,16 +1469,29 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
       === flareAngularGeometry("michaelbay")!.ringRadius
     && flareAngularGeometry("none") === null);
 
-  check("5-ray sun visibility requires 3 unoccluded rays before showing",
+  check("flare shows only when centre ray is unoccluded; strength scales with ray count",
     flareVisibilityScale(false, 0) === 0
     && flareVisibilityScale(false, 1) === 0
     && flareVisibilityScale(false, 2) === 0
-    && Math.abs(flareVisibilityScale(false, 3) - 1.75) < 1e-12
-    && Math.abs(flareVisibilityScale(false, 4) - 2.125) < 1e-12
-    && flareVisibilityScale(true, 0) === 0
-    && flareVisibilityScale(true, 1) === 0
-    && flareVisibilityScale(true, 2) === 2.5
-    && flareVisibilityScale(true, 4) === 2.5);
+    && flareVisibilityScale(false, 4) === 0
+    && Math.abs(flareVisibilityScale(true, 0) - 1.0) < 1e-12
+    && Math.abs(flareVisibilityScale(true, 1) - 1.375) < 1e-12
+    && Math.abs(flareVisibilityScale(true, 2) - 1.75) < 1e-12
+    && Math.abs(flareVisibilityScale(true, 3) - 2.125) < 1e-12
+    && Math.abs(flareVisibilityScale(true, 4) - 2.5) < 1e-12
+    && Math.abs(flareRayStrength(true, 0) - 0.2) < 1e-12
+    && Math.abs(flareRayStrength(true, 2) - 0.6) < 1e-12
+    && Math.abs(flareRayStrength(true, 4) - 1.0) < 1e-12
+    && flareRayStrength(false, 4) === 0);
+  const baseDim = 0.4;
+  check("dynamic HDR brightness: 0 rays +2 dB, 1 ray 0 dB, 5 rays max dim",
+    Math.abs(flareRayExposureGain(0, baseDim) - 10 ** (2 / 20)) < 1e-12
+    && flareRayExposureGain(1, baseDim) === 1.0
+    && Math.abs(flareRayExposureGain(5, baseDim) - baseDim) < 1e-12
+    && flareRayExposureGain(2, baseDim) < 1.0
+    && flareRayExposureGain(2, baseDim) > flareRayExposureGain(3, baseDim)
+    && flareRayExposureGain(3, baseDim) > flareRayExposureGain(4, baseDim)
+    && flareRayExposureGain(4, baseDim) > flareRayExposureGain(5, baseDim));
   const sunUp = [0, 0, 1] as const;
   const clearSample = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
     () => false);
@@ -1487,17 +1502,18 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
   const centreOnlySample = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
     (_o, dir) => dir[0] !== 0 || dir[1] !== 0);
   const centrePlusOneEdge = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
-    (_o, dir) => !(dir[0] > 0.01 && dir[1] > 0.01));
+    (_o, dir) => !((dir[0] === 0 && dir[1] === 0)
+      || (dir[0] > 0.01 && dir[1] > 0.01)));
   check("sun ray sampler casts centre + 4 edge rays and returns visibility",
     clearSample.centerHit && clearSample.edgeHits === 4
     && clearSample.scale === 2.5
     && !partialSample.centerHit && partialSample.edgeHits === 4
-    && Math.abs(partialSample.scale - 2.125) < 1e-12
+    && partialSample.scale === 0
     && !blockedSample.centerHit && blockedSample.edgeHits === 0
     && blockedSample.scale === 0
     && centreOnlySample.centerHit && centreOnlySample.edgeHits === 0
-    && centreOnlySample.scale === 0
-    && centrePlusOneEdge.scale === 0);
+    && Math.abs(centreOnlySample.scale - 1.0) < 1e-12
+    && Math.abs(centrePlusOneEdge.scale - 1.375) < 1e-12);
   const centreOnlyBlocked = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
     (_o, dir) => dir[0] === 0 && dir[1] === 0);
   const leftEdgesOnly = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
@@ -1745,14 +1761,17 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && cockpitSource.includes("drawFlareHollowDisc")
     && cockpitSource.includes("drawStenciledFlareDisc")
     && cockpitSource.includes("terrainStencilOf")
-    && cockpitSource.includes("flareVisibleCentreOffset")
+    && !cockpitSource.includes("flareVisibleCentreOffset")
     && cockpitSource.includes("flareCentre")
     && cockpitSource.includes("streakCenter")
-    && cockpitSource.includes("unoccludedRays < 3")
+    && cockpitSource.includes("if (!visibility.centerHit)")
+    && cockpitSource.includes("flareRayStrength")
+    && cockpitSource.includes("dynamicExposureFactor")
+    && cockpitSource.includes("unoccludedRayCount")
     && cockpitSource.includes("worldToEye(eye, sunDir)")
     && cockpitSource.includes("ground.intersectRay(cam.px")
     && cockpitSource.includes("Feather/bleed the stencil edges")
-    && cockpitSource.includes("ghost.x + centreOffset.x")
+    && cockpitSource.includes("ghost.x, ghost.y")
     && cockpitSource.includes("FLARE_VERTICAL_SQUASH")
     && mainSource.includes("drawPanelLensFlare(els.flareCanvas")
     && html.includes('id="flareCanvas"')

@@ -12,10 +12,11 @@ the outer ring radius and hollow inside via a soft radial gradient. Ghost
 reflections share the ring's 4:3 aspect. The flare centre is always the actual
 sun centre; a terrain stencil ray-mask cuts out only the hot centre (core /
 halo) when terrain occludes the sun, with feathered/bleeding edges through
-mountain silhouettes, leaving rings, streaks and ghosts intact. The outer flare (streaks, ring, ghosts) centres on the
-centroid of the visible area of the central glow; when fully visible that is
-the actual sun centre. The flare is hidden unless at least 3 of the 5 sun
-visibility rays are unoccluded; EMA tau is 0.12 s. The hot core/halo itself stays at the actual sun centre
+mountain silhouettes, leaving rings, streaks and ghosts intact. The flare is shown only when the central sun ray is
+unoccluded, its strength scales with the number of unoccluded rays (1..5),
+and it is always drawn centred on the actual sun. Dynamic HDR exposure dimming
+also scales with the unoccluded ray count: 5 rays = max dim, 1 ray = 0 dB,
+0 rays = +2 dB. EMA tau is 0.12 s. The hot core/halo itself stays at the actual sun centre
 and is masked by the feathered terrain stencil.
 NERDVision shifts blue and MichaelNerd shifts purple.
 
