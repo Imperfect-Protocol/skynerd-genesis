@@ -62,7 +62,7 @@ import {
   BIG_GHOST_RING_FRACTION, ExposureEma, FLARE_ANGULAR, FLARE_ASPECT,
   FLARE_COLOURS, FLARE_SIZE_SCALE, FLARE_VERTICAL_SQUASH, FlareVisibilityEma,
   GHOST_SIZE_PATTERN, SMALL_STREAK_COLOURS, SMALL_STREAK_COUNT,
-  SMALL_STREAK_RING_FRACTION,
+  SMALL_STREAK_GLOW_MULTIPLIER, SMALL_STREAK_RING_FRACTION,
   eyePolarFlare, flareAngularGeometry, flareRayExposureGain, flareRayStrength,
   flareTintFor,
   flareVisibleCentreOffset, flareVisibilityScale, lensFlareGeometry,
@@ -1629,7 +1629,13 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && smallCheck.smallStreaks[2]!.colour === SMALL_STREAK_COLOURS[2]
     && smallCheck.smallStreaks[3]!.colour === SMALL_STREAK_COLOURS[0]
     && smallCheck.smallStreaks.every((s, i) =>
-      Math.abs(smallLength(s) - smallLength(panaSmall.smallStreaks[i]!)) < 1e-9));
+      Math.abs(smallLength(s) - smallLength(panaSmall.smallStreaks[i]!)) < 1e-9)
+    && smallCheck.smallStreaks.every((s) =>
+      Math.abs(s.glowRadius
+        - SMALL_STREAK_GLOW_MULTIPLIER * smallCheck.coreRadius) < 1e-9)
+    && panaSmall.smallStreaks.every((s) =>
+      Math.abs(s.glowRadius
+        - SMALL_STREAK_GLOW_MULTIPLIER * panaSmall.haloRadius) < 1e-9));
   const rolledCheck = lensFlareGeometry("michaelbay", 320, 180, 900, 480,
     1.0, 1.0, 600, 240, Math.PI / 2);
   const baseFirst = smallCheck!.smallStreaks[0]!;
@@ -1802,6 +1808,7 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && cockpitSource.includes("flareTintFor(RENDER_STATE.flare")
     && cockpitSource.includes("drawFlareHollowDisc")
     && cockpitSource.includes("geometry.smallStreaks")
+    && cockpitSource.includes("glowWidth")
     && cockpitSource.includes("-view.bank")
     && cockpitSource.includes("drawStenciledFlareDisc")
     && cockpitSource.includes("terrainStencilOf")

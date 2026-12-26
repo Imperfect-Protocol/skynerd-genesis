@@ -123,6 +123,7 @@ export interface FlareSmallStreak {
   readonly start: FlarePoint;
   readonly end: FlarePoint;
   readonly thickness: number;
+  readonly glowRadius: number;
   readonly colour: FlareVec3;
   readonly index: number;
 }
@@ -166,6 +167,7 @@ export const BIG_GHOST_RING_FRACTION = 0.36;
  *  cycling blue / gold / purple for both flare families. */
 export const SMALL_STREAK_COUNT = 7;
 export const SMALL_STREAK_RING_FRACTION = 0.5;
+export const SMALL_STREAK_GLOW_MULTIPLIER = 2.0;
 export const SMALL_STREAK_COLOURS: readonly FlareVec3[] = [
   [0.36, 0.68, 1.0],   // blue
   [1.0, 0.78, 0.28],   // gold
@@ -492,9 +494,11 @@ export function smallFlareStreaks(
   outerRingRadius: number,
   scale: number,
   rollRad: number = 0.0,
+  centralGlowRadius: number = 0.0,
 ): readonly FlareSmallStreak[] {
   const length = SMALL_STREAK_RING_FRACTION * outerRingRadius;
-  const thickness = Math.max(1.2, 0.0018 * scale);
+  const thickness = Math.max(1.5, 0.0024 * scale);
+  const glowRadius = SMALL_STREAK_GLOW_MULTIPLIER * centralGlowRadius;
   const streaks: FlareSmallStreak[] = [];
   for (let i = 0; i < SMALL_STREAK_COUNT; i++) {
     // Star rays emanating from the flare centre in 7 directions; the whole
@@ -506,6 +510,7 @@ export function smallFlareStreaks(
       start: { x: center.x, y: center.y },
       end: { x: center.x + dx, y: center.y + dy },
       thickness,
+      glowRadius,
       colour: SMALL_STREAK_COLOURS[i % SMALL_STREAK_COLOURS.length]!,
       index: i,
     });
@@ -536,7 +541,10 @@ export function lensFlareGeometry(
   const center = { x: width * 0.5, y: centerY };
   const scale = (focal ?? height / 0.375) * Math.max(0.0, sizeScale);
   const outerRingRadius = FLARE_ANGULAR.michaelbay.ringRadius * scale;
-  const smallStreaks = smallFlareStreaks(sun, outerRingRadius, scale, rollRad);
+  const centralGlowRadius = mode === "panavision"
+    ? angular.haloRadius * scale : angular.coreRadius * scale;
+  const smallStreaks = smallFlareStreaks(sun, outerRingRadius, scale, rollRad,
+    centralGlowRadius);
   if (mode === "panavision") {
     return {
       mode,

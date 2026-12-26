@@ -1244,23 +1244,22 @@ function drawFlareStreak(ctx: CanvasRenderingContext2D,
   if (alpha <= 0.0 || thickness <= 0.0) {
     return;
   }
-  const horizontal = Math.abs(end.y - start.y) < 1e-6;
-  const grad = horizontal
-    ? ctx.createLinearGradient(start.x, 0, end.x, 0)
-    : ctx.createLinearGradient(0, start.y, 0, end.y);
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const length = Math.hypot(dx, dy);
+  if (length <= 1e-6) {
+    return;
+  }
+  ctx.save();
+  ctx.translate(start.x, start.y);
+  ctx.rotate(Math.atan2(dy, dx));
+  const grad = ctx.createLinearGradient(0, 0, length, 0);
   grad.addColorStop(0.0, flareRgba(tint, liftAmount, 0));
   grad.addColorStop(0.5, flareRgba(tint, liftAmount, alpha));
   grad.addColorStop(1.0, flareRgba(tint, liftAmount, 0));
   ctx.fillStyle = grad;
-  if (horizontal) {
-    const x0 = Math.min(start.x, end.x);
-    const width = Math.abs(end.x - start.x);
-    ctx.fillRect(x0, start.y - thickness * 0.5, width, thickness);
-  } else {
-    const y0 = Math.min(start.y, end.y);
-    const height = Math.abs(end.y - start.y);
-    ctx.fillRect(start.x - thickness * 0.5, y0, thickness, height);
-  }
+  ctx.fillRect(0, -thickness * 0.5, length, thickness);
+  ctx.restore();
 }
 
 function drawFlareDisc(ctx: CanvasRenderingContext2D, x: number, y: number,
@@ -1449,11 +1448,19 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
     start: { x: streakCenter.x, y: streakCenter.y - verticalHalf },
     end: { x: streakCenter.x, y: streakCenter.y + verticalHalf },
   };
-  // Seven small radial streaks (50% of the outer ring), cycling
-  // blue / gold / purple, for both MichaelNerd and NERDVision.
+  // Seven small radial star streaks (50% of the outer ring), cycling
+  // blue / gold / purple, for both MichaelNerd and NERDVision; each has a
+  // soft glow 2x the central glow size.
   for (const streak of geometry.smallStreaks) {
+    const glowWidth = Math.max(streak.thickness * 2.0,
+      streak.glowRadius * 2.0);
+    drawFlareStreak(ctx, streak.start, streak.end, glowWidth,
+      streak.colour, 0.0, clampAlpha(strength * 0.10));
+    drawFlareStreak(ctx, streak.start, streak.end,
+      Math.max(streak.thickness * 1.5, streak.glowRadius),
+      streak.colour, 0.0, clampAlpha(strength * 0.18));
     drawFlareStreak(ctx, streak.start, streak.end, streak.thickness,
-      streak.colour, 0.0, clampAlpha(strength * 0.32));
+      streak.colour, 0.0, clampAlpha(strength * 0.50));
   }
   if (geometry.mode === "panavision") {
     drawFlareStreak(ctx, horizontal.start, horizontal.end,
