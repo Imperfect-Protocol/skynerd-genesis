@@ -235,10 +235,15 @@ section("pipeline: the world renderer's laws, headless");
   const terrainSource = readFileSync(
     new URL("../../imperfect-graphics/src/kernels/terrain-quads.ts",
       import.meta.url).pathname, "utf8");
-  check("curved panes reconstruct ground from the pane ray for runway mapping",
+  check("curved panes reconstruct ground from the pane ray and forward depth",
     terrainSource.includes("abs(frame.pane.x) > 0.5")
     && terrainSource.includes("paneRay(v.pos.xy)")
-    && terrainSource.includes("heightAt(q.xy)"));
+    && terrainSource.includes("let along = dot(ray, frame.fwd.xyz)")
+    && terrainSource.includes("v.depth / along")
+    && terrainSource.includes("quads[index] = Quad(0.0, 0.0, 0.0, 0.0)")
+    && readFileSync(
+      new URL("../../imperfect-graphics/src/kernels/tile-index.ts",
+        import.meta.url).pathname, "utf8").includes("if (q.size <= 0.0)"));
   check("water is flat at level 0 and has a depth-dependent colour law",
     common.includes("if (waterWeightAt(p) > 0.02)")
     && common.includes("waterColour(p, time, waterDepth, distance, fp)")

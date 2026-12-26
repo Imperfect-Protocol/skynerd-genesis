@@ -604,3 +604,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/tower-and-curved-runway.md](tower-and-curved-runway.md)
 - **Summary:** Rebuilt the control tower as a wider-terminal backface-culled 3D mesh (windows, roof, shaft, glazed cab, antenna) and fixed curved side-pane runway/ground texture mapping by reconstructing ground points from the curved pane ray with a height refinement; updated tests and docs.
+
+
+## terrain-seams-and-tower-shadow
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/terrain-seams-and-tower-shadow.md](terrain-seams-and-tower-shadow.md)
+- **Summary:** Removed the tower's elliptical ground shadow; fixed curved-pane terrain reconstruction using pane ray + exact forward depth instead of height-refinement artifacts; cleared skipped far-field slots and guarded the tile index against stale/size-0 quads.

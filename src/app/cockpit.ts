@@ -791,19 +791,6 @@ function pushTower(objects: WorldObject[], cam: Camera): void {
   if (faces.length === 0) return;
   objects.push({
     depth: centreDepth,
-    shadow: (ctx, cam2) => {
-      const sx = TW.x + 10.0;
-      const sy = TW.y + 7.0;
-      const pS = projectPoint(cam2, sx, sy, ground.heightAt(sx, sy));
-      if (pS === null) {
-        return;
-      }
-      ctx.fillStyle = "rgba(16,22,14,0.30)";
-      ctx.beginPath();
-      ctx.ellipse(pS[0], pS[1], 26.0 * cam2.f / centreDepth,
-                  10.0 * cam2.f / centreDepth, 0, 0, 2 * Math.PI);
-      ctx.fill();
-    },
     draw: (ctx) => {
       for (const face of faces) {
         ctx.beginPath();
