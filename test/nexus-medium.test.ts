@@ -60,7 +60,8 @@ import {
 } from "../src/app/cockpit.js";
 import {
   BIG_GHOST_RING_FRACTION, FLARE_ANGULAR, FLARE_ASPECT, FLARE_COLOURS,
-  FLARE_VERTICAL_SQUASH, FlareVisibilityEma, GHOST_SIZE_PATTERN,
+  FLARE_SIZE_SCALE, FLARE_VERTICAL_SQUASH, FlareVisibilityEma,
+  GHOST_SIZE_PATTERN,
   eyePolarFlare, flareAngularGeometry, flareTintFor, flareVisibilityScale,
   lensFlareGeometry, lensFlareStrength, sampleSunVisibility, screenGhosts,
   screenStreak,
@@ -1573,7 +1574,14 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && pana2D.horizontal.end.y === 180
     && pana2D.vertical.start.x === 320 && pana2D.vertical.end.x === 320
     && FLARE_ASPECT === 4 / 3
-    && Math.abs(FLARE_VERTICAL_SQUASH - 3 / 4) < 1e-12);
+    && Math.abs(FLARE_VERTICAL_SQUASH - 3 / 4) < 1e-12
+    && FLARE_SIZE_SCALE === 1.5
+    && Math.abs(FLARE_ANGULAR.michaelbay.ringRadius
+      - 0.105 * FLARE_SIZE_SCALE) < 1e-12
+    && Math.abs(FLARE_ANGULAR.michaelbay.horizontalHalf
+      - 0.367 * FLARE_SIZE_SCALE) < 1e-12
+    && Math.abs(FLARE_ANGULAR.michaelbay.coreRadius - 0.01875) < 1e-12
+    && Math.abs(FLARE_ANGULAR.panavision.haloRadius - 0.0375) < 1e-12);
   const nerdTint = flareTintFor("panavision", [1, 1, 1]);
   const bayTint = flareTintFor("michaelbay", [1, 1, 1]);
   check("NERDVision flare shifts blue and MichaelNerd shifts purple",

@@ -81,14 +81,18 @@ export const GHOST_SIZE_PATTERN: readonly number[] =
 export const BIG_GHOST_RING_FRACTION = 0.36;
 
 /** Fixed angular sizes (radians) — independent of brightness/exposure. */
+/** Ring/streak geometry growth applied to the flare (150% of prior size);
+ *  the hot centre (core/halo) stays at its current size. */
+export const FLARE_SIZE_SCALE = 1.5;
+
 export const FLARE_ANGULAR: Readonly<
   Record<Exclude<LensFlare, "none">, FlareAngularGeometry>
 > = {
   panavision: {
-    horizontalHalf: 0.60,
-    horizontalThickness: 0.0025,
-    verticalHalf: 0.0825,
-    verticalThickness: 0.0012,
+    horizontalHalf: 0.60 * FLARE_SIZE_SCALE,
+    horizontalThickness: 0.0025 * FLARE_SIZE_SCALE,
+    verticalHalf: 0.0825 * FLARE_SIZE_SCALE,
+    verticalThickness: 0.0012 * FLARE_SIZE_SCALE,
     haloRadius: 0.0375,
     coreRadius: 0,
     ringRadius: 0,
@@ -97,14 +101,14 @@ export const FLARE_ANGULAR: Readonly<
     ghostStep: 0,
   },
   michaelbay: {
-    horizontalHalf: 0.367,
-    horizontalThickness: 0.0030,
-    verticalHalf: 0.150,
-    verticalThickness: 0.0030,
+    horizontalHalf: 0.367 * FLARE_SIZE_SCALE,
+    horizontalThickness: 0.0030 * FLARE_SIZE_SCALE,
+    verticalHalf: 0.150 * FLARE_SIZE_SCALE,
+    verticalThickness: 0.0030 * FLARE_SIZE_SCALE,
     haloRadius: 0,
     coreRadius: 0.01875,
-    ringRadius: 0.105,
-    ringThickness: 0.00375,
+    ringRadius: 0.105 * FLARE_SIZE_SCALE,
+    ringThickness: 0.00375 * FLARE_SIZE_SCALE,
     ghostRadius: 0.01125,
     ghostStep: 0.18,
   },
