@@ -16,7 +16,7 @@ mountain silhouettes, leaving rings, streaks and ghosts intact. Seven small radi
 from the centre and cycle blue/gold/purple for both MichaelNerd and
 NERDVision; the star rotates with the aircraft bank direction at 1/3 speed, and each ray glows
 with a soft halo twice the central glow size, softly blended into the
-background with additive low-alpha layered passes. The flare is shown only
+background with additive low-alpha layered passes and blurred edges. The flare is shown only
 when the central sun ray is
 unoccluded, its strength scales with the number of unoccluded rays (1..5),
 and it is always drawn centred on the actual sun. Dynamic HDR exposure dimming
