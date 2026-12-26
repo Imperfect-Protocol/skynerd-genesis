@@ -1244,6 +1244,22 @@ function drawFlareDisc(ctx: CanvasRenderingContext2D, x: number, y: number,
   ctx.fillRect(x - radius, y - radius, radius * 2.0, radius * 2.0);
 }
 
+function drawFlareHollowDisc(ctx: CanvasRenderingContext2D, x: number,
+                             y: number, radius: number, tint: FlareVec3,
+                             liftAmount: number, alpha: number): void {
+  if (alpha <= 0.0 || radius <= 0.0) {
+    return;
+  }
+  const grad = ctx.createRadialGradient(x, y, 0.0, x, y, radius);
+  grad.addColorStop(0.0, flareRgba(tint, liftAmount, 0));
+  grad.addColorStop(0.32, flareRgba(tint, liftAmount, alpha * 0.10));
+  grad.addColorStop(0.62, flareRgba(tint, liftAmount, alpha * 0.75));
+  grad.addColorStop(0.82, flareRgba(tint, liftAmount, alpha * 0.30));
+  grad.addColorStop(1.0, flareRgba(tint, liftAmount, 0));
+  ctx.fillStyle = grad;
+  ctx.fillRect(x - radius, y - radius, radius * 2.0, radius * 2.0);
+}
+
 function drawFlareRing(ctx: CanvasRenderingContext2D, x: number, y: number,
                        radius: number, thickness: number, tint: FlareVec3,
                        liftAmount: number, alpha: number): void {
@@ -1305,8 +1321,13 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
   ];
   for (const ghost of geometry.ghosts) {
     const col = ghostCols[(ghost.index + (ghost.side === 1 ? 0 : 1)) % 3]!;
-    drawFlareDisc(ctx, ghost.x, ghost.y, ghost.radius, col, 0.0,
-      clampAlpha(strength * 0.10));
+    if (ghost.hollow) {
+      drawFlareHollowDisc(ctx, ghost.x, ghost.y, ghost.radius, col, 0.0,
+        clampAlpha(strength * 0.12));
+    } else {
+      drawFlareDisc(ctx, ghost.x, ghost.y, ghost.radius, col, 0.0,
+        clampAlpha(strength * 0.10));
+    }
   }
 }
 

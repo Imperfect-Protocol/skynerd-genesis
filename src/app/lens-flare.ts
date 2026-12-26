@@ -51,6 +51,8 @@ export interface FlareGhost {
   readonly radius: number;
   readonly index: number;
   readonly side: -1 | 1;
+  /** The big central reflection is hollow inside (soft radial gradient). */
+  readonly hollow: boolean;
 }
 
 export interface FlareAngularGeometry {
@@ -67,10 +69,16 @@ export interface FlareAngularGeometry {
 }
 
 /** MichaelNerd ring aspect (width:height) — only the ring is squashed
- *  vertically to a 3:2 ellipse; flare streaks stay perfectly straight and
+ *  vertically to a 4:3 ellipse; flare streaks stay perfectly straight and
  *  unsquished. */
-export const FLARE_ASPECT = 3.0 / 2.0;
+export const FLARE_ASPECT = 4.0 / 3.0;
 export const FLARE_VERTICAL_SQUASH = 1.0 / FLARE_ASPECT;
+
+/** MichaelNerd ghost chain size pattern (small, medium, big, medium, small)
+ *  and the big ghost's radius as a fraction of the outer ring radius. */
+export const GHOST_SIZE_PATTERN: readonly number[] =
+  [0.45, 0.70, 1.0, 0.70, 0.45];
+export const BIG_GHOST_RING_FRACTION = 0.36;
 
 /** Fixed angular sizes (radians) — independent of brightness/exposure. */
 export const FLARE_ANGULAR: Readonly<
@@ -311,18 +319,20 @@ export function screenGhosts(
   const dx = center.x - sun.x;
   const dy = center.y - sun.y;
   const scale = scaleOverride ?? height / 0.375;
-  const radius = FLARE_ANGULAR.michaelbay.ghostRadius * scale;
+  const ringRadius = FLARE_ANGULAR.michaelbay.ringRadius * scale;
+  const bigRadius = BIG_GHOST_RING_FRACTION * ringRadius;
   const ghosts: FlareGhost[] = [];
   for (let index = 1; index <= 5; index++) {
+    const size = GHOST_SIZE_PATTERN[index - 1] ?? 1.0;
     for (const side of [-1, 1] as const) {
       const offset = side * step * index;
       ghosts.push({
         x: sun.x + dx * (1 + offset),
         y: sun.y + dy * (1 + offset),
-        radius: Math.max(4.0,
-          radius * (0.85 + 0.2 * ((index * 3) % 4))),
+        radius: Math.max(0.5, bigRadius * size),
         index,
         side,
+        hollow: index === 3,
       });
     }
   }

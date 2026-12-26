@@ -59,10 +59,11 @@ import {
   CONTROL_TOWER_BOXES, buildControlTowerFaces,
 } from "../src/app/cockpit.js";
 import {
-  FLARE_ANGULAR, FLARE_ASPECT, FLARE_COLOURS, FLARE_VERTICAL_SQUASH,
-  FlareVisibilityEma, eyePolarFlare, flareAngularGeometry, flareTintFor,
-  flareVisibilityScale, lensFlareGeometry, lensFlareStrength,
-  sampleSunVisibility, screenGhosts, screenStreak,
+  BIG_GHOST_RING_FRACTION, FLARE_ANGULAR, FLARE_ASPECT, FLARE_COLOURS,
+  FLARE_VERTICAL_SQUASH, FlareVisibilityEma, GHOST_SIZE_PATTERN,
+  eyePolarFlare, flareAngularGeometry, flareTintFor, flareVisibilityScale,
+  lensFlareGeometry, lensFlareStrength, sampleSunVisibility, screenGhosts,
+  screenStreak,
 } from "../src/app/lens-flare.js";
 import {
   PROJECTION_FOV, clampProjectionFov, curvedSideParams, eyeToWorld,
@@ -1423,6 +1424,23 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && ghosts.some((ghost) => ghost.side === 1 && ghost.index === 5)
     && ghosts.some((ghost) => ghost.side === -1 && ghost.index === 5)
     && ghosts.every((ghost) => ghost.radius >= 4));
+  const ghostSide = ghosts.filter((ghost) => ghost.side === 1)
+    .sort((a, b) => a.index - b.index);
+  const ring600 = FLARE_ANGULAR.michaelbay.ringRadius * (600 / 0.375);
+  check("ghost sizes follow small-medium-big-medium-small, big = 36% of ring, hollow",
+    ghostSide.length === 5
+    && ghostSide[0]!.radius < ghostSide[1]!.radius
+    && ghostSide[1]!.radius < ghostSide[2]!.radius
+    && ghostSide[3]!.radius < ghostSide[2]!.radius
+    && ghostSide[4]!.radius < ghostSide[3]!.radius
+    && Math.abs(ghostSide[0]!.radius - ghostSide[4]!.radius) < 1e-9
+    && Math.abs(ghostSide[1]!.radius - ghostSide[3]!.radius) < 1e-9
+    && Math.abs(ghostSide[2]!.radius
+      - BIG_GHOST_RING_FRACTION * ring600) < 1e-9
+    && GHOST_SIZE_PATTERN.length === 5
+    && ghostSide[2]!.hollow && !ghostSide[0]!.hollow
+    && !ghostSide[1]!.hollow && !ghostSide[3]!.hollow
+    && !ghostSide[4]!.hollow);
 
   const pana = lensFlareGeometry("panavision", sun.x, sun.y, 800, 600, 0.1);
   const panaBright = lensFlareGeometry("panavision", sun.x, sun.y, 800, 600, 9.0);
@@ -1554,8 +1572,8 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && pana2D.horizontal.start.y === 180
     && pana2D.horizontal.end.y === 180
     && pana2D.vertical.start.x === 320 && pana2D.vertical.end.x === 320
-    && FLARE_ASPECT === 1.5
-    && Math.abs(FLARE_VERTICAL_SQUASH - 2 / 3) < 1e-12);
+    && FLARE_ASPECT === 4 / 3
+    && Math.abs(FLARE_VERTICAL_SQUASH - 3 / 4) < 1e-12);
   const nerdTint = flareTintFor("panavision", [1, 1, 1]);
   const bayTint = flareTintFor("michaelbay", [1, 1, 1]);
   check("NERDVision flare shifts blue and MichaelNerd shifts purple",
@@ -1691,6 +1709,7 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && cockpitSource.includes("FLARE_VERTICAL_SQUASH")
     && cockpitSource.includes("ctx.scale(1.0, FLARE_VERTICAL_SQUASH)")
     && cockpitSource.includes("flareTintFor(RENDER_STATE.flare")
+    && cockpitSource.includes("drawFlareHollowDisc")
     && mainSource.includes("drawPanelLensFlare(els.flareCanvas")
     && html.includes('id="flareCanvas"')
     && cockpitSource.includes("sideCameraOf")

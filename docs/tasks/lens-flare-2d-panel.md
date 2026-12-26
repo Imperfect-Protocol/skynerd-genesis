@@ -5,8 +5,10 @@
 Render lens flares as camera-space 2D effects on the whole cockpit-view panel:
 3D projection math determines the flare centre X,Y, then the entire panel is
 one flat render target (perfect ring circles, straight NERDVision streaks).
-Only the MichaelNerd ring is squashed vertically to a 3:2 ellipse; flare
-streaks stay straight and unsquished.
+Only the MichaelNerd ring is squashed vertically to a 4:3 ellipse; flare
+streaks stay straight and unsquished. MichaelNerd ghost reflections follow a
+small-medium-big-medium-small size pattern, with the big reflection 36% of
+the outer ring radius and hollow inside via a soft radial gradient.
 NERDVision shifts blue and MichaelNerd shifts purple.
 
 ## Files
@@ -27,6 +29,7 @@ NERDVision shifts blue and MichaelNerd shifts purple.
 Completed 2026-12-26. Projected the flare centre from 3D eye direction to
 whole-panel X,Y with the active projection law, drew all flare components as
 2D Canvas ink on a single full-panel additive `#flareCanvas` (perfect ring
-circles and straight streaks), squashed only the MichaelNerd ring to 3:2, shifted NERDVision blue and
+circles and straight streaks), squashed only the MichaelNerd ring to 4:3, added small-medium-big-medium-small
+ghost sizing with a hollow 36%-of-ring big reflection, shifted NERDVision blue and
 MichaelNerd purple, disabled the GPU per-pixel flare, and sped up the visibility EMA to
 0.25 s.
