@@ -29,6 +29,8 @@ Add a **Projection** dropdown with three cockpit modes:
 - Three-View and Partly Curved use three panes; Three-View restores flat
   yawed pinhole side cameras while Partly Curved uses the curved side law.
 - Eye-polar flare remains shared across three-view yawed panes.
+- Projection initialization does not relayout before the render-state
+  declarations are initialized (the splash screen dismisses normally).
 - Node/web builds, docs-check and full test suite green.
 
 ## Outcome

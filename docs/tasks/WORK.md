@@ -403,7 +403,7 @@
 - **Status:** Done
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/projection-mode-dropdown.md](projection-mode-dropdown.md)
-- **Summary:** Added the Projection dropdown with Flat (one full-width flat viewport), Three-View (three flat pinhole panes), and Partly Curved (flat centre + curved eye-centred side panes, default). Passed shared eye axes through the GPU uniform so the eye-polar flare stays continuous even across yawed three-view panes, and fixed high-bank side-pane terrain overdraw by routing behind-eye vertices through standard near-plane clipping. Added dropdown/mode tests; node/web builds, docs-check and full suite green.
+- **Summary:** Added the Projection dropdown with Flat (one full-width flat viewport), Three-View (three flat pinhole panes), and Partly Curved (flat centre + curved eye-centred side panes, default). Passed shared eye axes through the GPU uniform so the eye-polar flare stays continuous even across yawed three-view panes, and fixed high-bank side-pane terrain overdraw by routing behind-eye vertices through standard near-plane clipping. Added dropdown/mode tests; fixed early projection initialization so module evaluation reaches splash dismissal and boot; node/web builds, docs-check and full suite green.
 
 
 ## flare-visibility-and-projection-polish

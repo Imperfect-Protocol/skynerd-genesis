@@ -392,7 +392,7 @@ function applyProjection(value: string): void {
   layoutSidebar();
 }
 if (els.projection !== null) {
-  applyProjection(els.projection.value);
+  RENDER_STATE.projection = els.projection.value as ProjectionMode;
   els.projection.addEventListener("change", () => {
     applyProjection(els.projection!.value);
   });
