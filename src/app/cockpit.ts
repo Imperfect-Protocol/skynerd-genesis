@@ -41,8 +41,8 @@ import type { WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { RENDER_STATE } from "./render-state.js";
 import {
-  FLARE_VERTICAL_SQUASH, FlareVisibilityEma, flareOcclusionEdgeOffset,
-  flareStreakCentreOffset, flareTintFor, lensFlareGeometry, lensFlareStrength,
+  FLARE_VERTICAL_SQUASH, FlareVisibilityEma, flareTintFor,
+  flareVisibleCentreOffset, lensFlareGeometry, lensFlareStrength,
   sampleSunVisibility,
   type FlareVec3, type LensFlareGeometry, type SmoothedSunVisibility,
 } from "./lens-flare.js";
@@ -1402,13 +1402,16 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
   const hotRadius = geometry.mode === "panavision"
     ? geometry.haloRadius : geometry.coreRadius;
   const stencil = terrainStencilOf(cam, sunDir, hotRadius);
-  const edge = stencil.centerBlocked
-    ? flareOcclusionEdgeOffset(stencil.visible, FLARE_STENCIL_RES) : null;
-  const streakOffset = flareStreakCentreOffset(edge, hotRadius);
-  const streakCenter = {
-    x: geometry.sun.x + streakOffset.x,
-    y: geometry.sun.y + streakOffset.y,
+  const visibleCentre = flareVisibleCentreOffset(stencil.visible,
+    FLARE_STENCIL_RES);
+  const centreOffset = visibleCentre === null
+    ? { x: 0.0, y: 0.0 }
+    : { x: visibleCentre.x * hotRadius, y: visibleCentre.y * hotRadius };
+  const flareCentre = {
+    x: geometry.sun.x + centreOffset.x,
+    y: geometry.sun.y + centreOffset.y,
   };
+  const streakCenter = flareCentre;
   const horizontalHalf = Math.abs(
     geometry.horizontal.end.x - geometry.horizontal.start.x) * 0.5;
   const verticalHalf = Math.abs(
@@ -1445,10 +1448,10 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
   // Only the MichaelNerd ring is squashed to a 4:3 ellipse; its streaks
   // and ghost chain stay unsquished (perfect straight lines / circles).
   ctx.save();
-  ctx.translate(geometry.sun.x, geometry.sun.y);
+  ctx.translate(flareCentre.x, flareCentre.y);
   ctx.scale(1.0, FLARE_VERTICAL_SQUASH);
-  ctx.translate(-geometry.sun.x, -geometry.sun.y);
-  drawFlareRing(ctx, geometry.sun.x, geometry.sun.y,
+  ctx.translate(-flareCentre.x, -flareCentre.y);
+  drawFlareRing(ctx, flareCentre.x, flareCentre.y,
     geometry.ringRadius, geometry.ringThickness, tint, 0.30,
     clampAlpha(strength * 0.10));
   ctx.restore();
@@ -1460,16 +1463,18 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
   ];
   for (const ghost of geometry.ghosts) {
     const col = ghostCols[(ghost.index + (ghost.side === 1 ? 0 : 1)) % 3]!;
+    const gx = ghost.x + centreOffset.x;
+    const gy = ghost.y + centreOffset.y;
     // Ghost reflections share the outer ring's 4:3 aspect ratio.
     ctx.save();
-    ctx.translate(ghost.x, ghost.y);
+    ctx.translate(gx, gy);
     ctx.scale(1.0, FLARE_VERTICAL_SQUASH);
-    ctx.translate(-ghost.x, -ghost.y);
+    ctx.translate(-gx, -gy);
     if (ghost.hollow) {
-      drawFlareHollowDisc(ctx, ghost.x, ghost.y, ghost.radius, col, 0.0,
+      drawFlareHollowDisc(ctx, gx, gy, ghost.radius, col, 0.0,
         clampAlpha(strength * 0.12));
     } else {
-      drawFlareDisc(ctx, ghost.x, ghost.y, ghost.radius, col, 0.0,
+      drawFlareDisc(ctx, gx, gy, ghost.radius, col, 0.0,
         clampAlpha(strength * 0.10));
     }
     ctx.restore();

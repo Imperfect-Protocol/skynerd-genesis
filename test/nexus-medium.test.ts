@@ -62,11 +62,9 @@ import {
   BIG_GHOST_RING_FRACTION, FLARE_ANGULAR, FLARE_ASPECT, FLARE_COLOURS,
   FLARE_SIZE_SCALE, FLARE_VERTICAL_SQUASH, FlareVisibilityEma,
   GHOST_SIZE_PATTERN,
-  eyePolarFlare, flareAngularGeometry, flareOcclusionEdgeOffset,
-  flareStreakCentreOffset, flareTintFor,
-  flareVisibilityScale,
-  lensFlareGeometry, lensFlareStrength, sampleSunVisibility, screenGhosts,
-  screenStreak,
+  eyePolarFlare, flareAngularGeometry, flareTintFor, flareVisibleCentreOffset,
+  flareVisibilityScale, lensFlareGeometry, lensFlareStrength,
+  sampleSunVisibility, screenGhosts, screenStreak,
 } from "../src/app/lens-flare.js";
 import {
   PROJECTION_FOV, clampProjectionFov, curvedSideParams, eyeToWorld,
@@ -1564,14 +1562,16 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
   for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) {
     mask[y * 5 + x] = x >= 3 ? 1 : 0;
   }
-  const edge = flareOcclusionEdgeOffset(mask, 5);
-  const streakOffset = flareStreakCentreOffset(edge, 20);
-  const noEdgeOffset = flareStreakCentreOffset(null, 20);
-  check("flare streaks anchor to the occluding terrain edge when centre is blocked",
-    edge !== null && edge.x > 0.1 && Math.abs(edge.y) < 1e-9
-    && Math.abs(streakOffset.y) < 1e-9
-    && streakOffset.x > edge.x * 20 && streakOffset.x < 20
-    && noEdgeOffset.x === 0 && noEdgeOffset.y === 0);
+  const visibleCentre = flareVisibleCentreOffset(mask, 5);
+  const allVisible = new Float32Array(25).fill(1);
+  const noneVisible = new Float32Array(25);
+  check("flare centres on the centroid of the visible central glow area",
+    visibleCentre !== null && visibleCentre.x > 0.5
+    && Math.abs(visibleCentre.y) < 1e-9
+    && flareVisibleCentreOffset(allVisible, 5) !== null
+    && Math.abs(flareVisibleCentreOffset(allVisible, 5)!.x) < 1e-9
+    && Math.abs(flareVisibleCentreOffset(allVisible, 5)!.y) < 1e-9
+    && flareVisibleCentreOffset(noneVisible, 5) === null);
   const flat2D = lensFlareGeometry("michaelbay", 320, 180, 900, 480,
     1.0, 1.0, 600, 240);
   const pana2D = lensFlareGeometry("panavision", 320, 180, 900, 480,
@@ -1734,13 +1734,13 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && cockpitSource.includes("drawFlareHollowDisc")
     && cockpitSource.includes("drawStenciledFlareDisc")
     && cockpitSource.includes("terrainStencilOf")
-    && cockpitSource.includes("flareOcclusionEdgeOffset")
-    && cockpitSource.includes("flareStreakCentreOffset")
+    && cockpitSource.includes("flareVisibleCentreOffset")
+    && cockpitSource.includes("flareCentre")
     && cockpitSource.includes("streakCenter")
     && cockpitSource.includes("worldToEye(eye, sunDir)")
     && cockpitSource.includes("ground.intersectRay(cam.px")
     && cockpitSource.includes("Feather/bleed the stencil edges")
-    && cockpitSource.includes("ghost.x, ghost.y")
+    && cockpitSource.includes("ghost.x + centreOffset.x")
     && cockpitSource.includes("FLARE_VERTICAL_SQUASH")
     && mainSource.includes("drawPanelLensFlare(els.flareCanvas")
     && html.includes('id="flareCanvas"')

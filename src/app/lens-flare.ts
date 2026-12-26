@@ -88,24 +88,29 @@ export function flareOcclusionEdgeOffset(
   return null;
 }
 
-/** Place the streak centre midway between the occlusion-edge point and the
- *  outer edge of the central glow in the same direction from the sun centre.
- *  No occlusion edge -> sun centre (0,0 offset). */
-export function flareStreakCentreOffset(
-  edge: { readonly x: number; readonly y: number } | null,
-  hotRadius: number,
-): { readonly x: number; readonly y: number } {
-  if (edge === null || hotRadius <= 0.0) {
-    return { x: 0.0, y: 0.0 };
+/** Normalised (-1..1) centroid of the visible (unoccluded) area in a
+ *  terrain visibility stencil grid; null when nothing is visible. */
+export function flareVisibleCentreOffset(
+  visible: ArrayLike<number>,
+  res: number,
+): { readonly x: number; readonly y: number } | null {
+  if (res < 1 || visible.length < res * res) {
+    return null;
   }
-  const px = edge.x * hotRadius;
-  const py = edge.y * hotRadius;
-  const r = Math.hypot(px, py);
-  if (r <= 1e-9) {
-    return { x: 0.0, y: 0.0 };
+  let sumX = 0.0;
+  let sumY = 0.0;
+  let count = 0;
+  for (let y = 0; y < res; y++) {
+    for (let x = 0; x < res; x++) {
+      if ((visible[y * res + x] ?? 0) <= 0.5) {
+        continue;
+      }
+      sumX += ((x + 0.5) - res * 0.5) / (res * 0.5);
+      sumY += ((y + 0.5) - res * 0.5) / (res * 0.5);
+      count += 1;
+    }
   }
-  const mid = (r + hotRadius) * 0.5 / r;
-  return { x: px * mid, y: py * mid };
+  return count === 0 ? null : { x: sumX / count, y: sumY / count };
 }
 
 export interface FlareStreak {
