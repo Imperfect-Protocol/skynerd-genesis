@@ -504,3 +504,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/sun-mood-brightness-attenuation.md](sun-mood-brightness-attenuation.md)
 - **Summary:** Applied per-sun brightness attenuation in SKY_MOODS: noon +3 dB, sunrise -6 dB, sunset -6 dB, dawn/dusk unchanged (+0 dB); added pipeline test.
+
+
+## star-streak-fade-and-sun-dim
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/star-streak-fade-and-sun-dim.md](star-streak-fade-and-sun-dim.md)
+- **Summary:** Reduced small star streak additive alpha further and dimmed sunrise/sunset sun brightness an extra 2 dB (now -8 dB). Updated pipeline test and docs.

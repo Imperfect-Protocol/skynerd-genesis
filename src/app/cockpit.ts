@@ -1459,12 +1459,12 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
     ctx.globalCompositeOperation = "lighter";
     ctx.filter = `blur(${blurPx.toFixed(2)}px)`;
     drawFlareStreak(ctx, streak.start, streak.end, glowWidth,
-      streak.colour, 0.0, clampAlpha(strength * 0.022));
+      streak.colour, 0.0, clampAlpha(strength * 0.010));
     drawFlareStreak(ctx, streak.start, streak.end,
       Math.max(streak.thickness * 1.5, streak.glowRadius),
-      streak.colour, 0.0, clampAlpha(strength * 0.04));
+      streak.colour, 0.0, clampAlpha(strength * 0.020));
     drawFlareStreak(ctx, streak.start, streak.end, streak.thickness,
-      streak.colour, 0.0, clampAlpha(strength * 0.10));
+      streak.colour, 0.0, clampAlpha(strength * 0.050));
     ctx.restore();
   }
   if (geometry.mode === "panavision") {
