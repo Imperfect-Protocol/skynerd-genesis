@@ -848,7 +848,8 @@ export class MissionFlight implements MachineHost {
       this.aircraft.command(this.commands, this.dt, undefined);
       this.aircraft.step(this.dt, this.aircraft.body.position.z
         - this.world.terrainHeight(this.aircraft.body.position.x,
-                                    this.aircraft.body.position.y));
+                                    this.aircraft.body.position.y),
+        (x, y) => this.world.terrainHeight(x, y));
       this.tick += 1;
       this.commands = this.controller.relax(this.commands, this.dt);
       this.pendingReward += this.dense.tick(this.aircraft.body) + 0.0005;

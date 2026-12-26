@@ -27,7 +27,9 @@
  * (src/app/ground.ts) — flat today, a height field with mountains and
  * valleys tomorrow.
  */
-import { mphOf, vsHundredsOf, altFtOf, rpmOf } from "./units.js";
+import {
+  mphOf, vsHundredsOf, altFtOf, rpmOf, rpmBarLitCount,
+} from "./units.js";
 import { Ground } from "./ground.js";
 import { Flora, hash01, SUN_DIR,
          type TreeSpot, type HouseSpot, type CloudSpot,
@@ -38,6 +40,7 @@ import { SURFACE_LIMITS } from "../physics/surfaces.js";
 import type { WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { RENDER_STATE } from "./render-state.js";
+import { lensFlareGeometry } from "./lens-flare.js";
 import { groundRender } from "./ground-render.js";
 
 /** One aircraft's instantaneous reading, for the cockpit and controls. */
@@ -54,6 +57,7 @@ export interface DroneView {
   speed: number;    // m/s
   vs: number;       // m/s, vertical speed
   throttle: number; // commanded 0..1
+  engineOn: boolean; // false = engine shut off (0 RPM, 0 bars)
   ail: number;      // physical surface positions, rad
   elev: number;
   rud: number;
@@ -104,6 +108,7 @@ export function droneViewOf(entry: SceneAircraft): DroneView {
     // getters: the yoke, the pedals, and the throttle lever as the
     // selected aircraft actually holds them.
     throttle: machine.throttle,
+    engineOn: machine.engineOn,
     ail: machine.aileron, elev: machine.elevator, rud: machine.rudder,
     handChoices: choices === null
       ? null : [choices[0], choices[1], choices[2], choices[3]],
@@ -165,7 +170,7 @@ function fitCanvas(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
 // the same perspective projection.
 
 /** The pinhole camera: position + orientation (unit axes) + focal length. */
-interface Camera {
+export interface Camera {
   px: number; py: number; pz: number;    // position, world metres
   fx: number; fy: number; fz: number;   // forward, unit
   ux: number; uy: number; uz: number;   // up, unit
@@ -457,56 +462,157 @@ interface WorldObject {
 /** The shared flora, reading the ground's own land-use plan. */
 const flora = new Flora(ground.land);
 
-/** The control tower: standing beside the runway, a shaft with a glass
- *  cab on top — a true 3D object, projected corner by corner through the
- *  camera, so it slides past on takeoff and parks on the horizon in
- *  cruise. */
+/** The control tower: a true 3D three-box assembly beside the runway —
+ *  a two-storey base building, a tall narrow shaft and a wider glass cab
+ *  with a roof slab. */
+export interface TowerBox {
+  readonly id: "base" | "shaft" | "cab";
+  readonly x: number;
+  readonly y: number;
+  /** Height above local terrain, metres. */
+  readonly baseZ: number;
+  readonly width: number;
+  readonly depth: number;
+  readonly height: number;
+  readonly storeys?: number;
+  readonly glass?: boolean;
+}
+
+export const CONTROL_TOWER_POSITION = { x: 260.0, y: -95.0 } as const;
+export const CONTROL_TOWER_BOXES: readonly TowerBox[] = [
+  { id: "base", x: CONTROL_TOWER_POSITION.x, y: CONTROL_TOWER_POSITION.y,
+    baseZ: 0.0, width: 16.0, depth: 12.0, height: 8.0, storeys: 2 },
+  { id: "shaft", x: CONTROL_TOWER_POSITION.x, y: CONTROL_TOWER_POSITION.y,
+    baseZ: 8.0, width: 6.0, depth: 6.0, height: 22.0 },
+  { id: "cab", x: CONTROL_TOWER_POSITION.x, y: CONTROL_TOWER_POSITION.y,
+    baseZ: 30.0, width: 12.0, depth: 12.0, height: 4.0, glass: true },
+];
+
+export interface TowerFace {
+  readonly depth: number;
+  readonly part: TowerBox["id"];
+  readonly kind: "wall" | "glass" | "roof";
+  readonly pts: readonly [number, number][];
+  readonly colour: string;
+}
+
+/** Sort tower faces far-to-near for the painter's algorithm. */
+export function sortTowerFaces(faces: readonly TowerFace[]): TowerFace[] {
+  return [...faces].sort((a, b) => b.depth - a.depth);
+}
+
+/** Build all visible tower faces projected through the camera, shaded by
+ *  orientation (sun from the -x side) and tagged by part/kind. */
+export function buildControlTowerFaces(cam: Camera): TowerFace[] {
+  const faces: TowerFace[] = [];
+  const faceDepth = (x: number, y: number, z: number): number =>
+    (x - cam.px) * cam.fx + (y - cam.py) * cam.fy + (z - cam.pz) * cam.fz;
+  const addFace = (part: TowerBox["id"], kind: TowerFace["kind"],
+                   corners: readonly [number, number, number][],
+                   colour: string): void => {
+    const projected: [number, number][] = [];
+    for (const [x, y, z] of corners) {
+      const p = projectPoint(cam, x, y, z);
+      if (p === null) return;
+      projected.push(p);
+    }
+    let cx = 0, cy = 0, cz = 0;
+    for (const [x, y, z] of corners) {
+      cx += x; cy += y; cz += z;
+    }
+    const count = corners.length;
+    faces.push({
+      depth: faceDepth(cx / count, cy / count, cz / count),
+      part, kind, pts: projected, colour,
+    });
+  };
+  const terrainZ = ground.heightAt(CONTROL_TOWER_POSITION.x,
+                                   CONTROL_TOWER_POSITION.y);
+  for (const box of CONTROL_TOWER_BOXES) {
+    const x0 = box.x - box.width / 2, x1 = box.x + box.width / 2;
+    const y0 = box.y - box.depth / 2, y1 = box.y + box.depth / 2;
+    const z0 = terrainZ + box.baseZ;
+    const z1 = z0 + box.height;
+    const wallBase = box.glass ? z0 + 1.2 : z0;
+    const wallTop = z1;
+    const wallColour: readonly [number, number, number] = box.id === "base"
+      ? [166, 174, 170]
+      : box.id === "shaft" ? [104, 132, 146] : [118, 146, 160];
+    const addWall = (kind: TowerFace["kind"], zLow: number, zHigh: number,
+                     colourBase: readonly [number, number, number]): void => {
+      addFace(box.id, kind,
+        [[x0, y0, zLow], [x1, y0, zLow], [x1, y0, zHigh], [x0, y0, zHigh]],
+        shadeOf(colourBase, 0.9));
+      addFace(box.id, kind,
+        [[x0, y1, zLow], [x1, y1, zLow], [x1, y1, zHigh], [x0, y1, zHigh]],
+        shadeOf(colourBase, 0.8));
+      addFace(box.id, kind,
+        [[x0, y0, zLow], [x0, y1, zLow], [x0, y1, zHigh], [x0, y0, zHigh]],
+        shadeOf(colourBase, 1.0));
+      addFace(box.id, kind,
+        [[x1, y0, zLow], [x1, y1, zLow], [x1, y1, zHigh], [x1, y0, zHigh]],
+        shadeOf(colourBase, 0.72));
+    };
+    if (box.glass) {
+      // lower solid band and glass band
+      addWall("wall", z0, z0 + 1.2, wallColour);
+      addWall("glass", z0 + 1.2, z1, [146, 196, 224] as const);
+      addFace(box.id, "roof",
+        [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+        shadeOf([62, 78, 88] as const, 1.1));
+    } else {
+      addWall("wall", z0, z1, wallColour);
+      if (box.id === "base") {
+        addFace(box.id, "roof",
+          [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+          shadeOf([126, 136, 138] as const, 1.05));
+      }
+    }
+  }
+  return sortTowerFaces(faces);
+}
+
+/** The control tower object: planted beside the runway, projected corner
+ *  by corner through the camera and depth-sorted. */
 function pushTower(objects: WorldObject[], cam: Camera): void {
-  const TW = { x: 260.0, y: -95.0, base: 6.0, h: 26.0 };   // world metres
-  const TWz = ground.heightAt(TW.x, TW.y);  // planted on the terrain
+  const TW = CONTROL_TOWER_POSITION;
+  const TWz = ground.heightAt(TW.x, TW.y);
   const centreDepth = (TW.x - cam.px) * cam.fx + (TW.y - cam.py) * cam.fy
     + (TWz - cam.pz) * cam.fz;
   if (centreDepth < 30.0 || centreDepth > 2000.0) {
-    return;                                  // behind, beside, or beyond 1 km
+    return;
   }
+  const faces = buildControlTowerFaces(cam);
+  if (faces.length === 0) return;
   objects.push({
     depth: centreDepth,
     shadow: (ctx, cam2) => {
-      const sx = TW.x + TW.h * 0.7;
-      const sy = TW.y + TW.base;
+      const sx = TW.x + 14.0;
+      const sy = TW.y + 8.0;
       const pS = projectPoint(cam2, sx, sy, ground.heightAt(sx, sy));
       if (pS === null) {
         return;
       }
       ctx.fillStyle = "rgba(16,22,14,0.30)";
       ctx.beginPath();
-      ctx.ellipse(pS[0], pS[1], TW.base * 1.6 * cam2.f / centreDepth,
-                  TW.base * 0.6 * cam2.f / centreDepth, 0, 0, 2 * Math.PI);
+      ctx.ellipse(pS[0], pS[1], 18.0 * cam2.f / centreDepth,
+                  8.0 * cam2.f / centreDepth, 0, 0, 2 * Math.PI);
       ctx.fill();
     },
-    draw: (ctx, cam2) => {
-      const quad = (pts: ([number, number] | null)[], fill: string): void => {
-        if (pts.some((p) => p === null)) {
-          return;
-        }
+    draw: (ctx) => {
+      for (const face of faces) {
         ctx.beginPath();
-        ctx.moveTo(pts[0]![0], pts[0]![1]);
-        for (let i = 1; i < pts.length; i++) {
-          ctx.lineTo(pts[i]![0], pts[i]![1]);
+        ctx.moveTo(face.pts[0]![0], face.pts[0]![1]);
+        for (let i = 1; i < face.pts.length; i++) {
+          ctx.lineTo(face.pts[i]![0], face.pts[i]![1]);
         }
         ctx.closePath();
-        ctx.fillStyle = fill;
+        ctx.fillStyle = face.colour;
         ctx.fill();
-      };
-      const p = (ox: number, oz: number): [number, number] | null =>
-        projectPoint(cam2, TW.x + ox, TW.y, TWz + oz);
-      quad([p(-TW.base, 0.0), p(TW.base, 0.0), p(TW.base * 0.6, TW.h),
-            p(-TW.base * 0.6, TW.h)], "#35586b");
-      quad([p(-TW.base * 0.9, TW.h), p(TW.base * 0.9, TW.h),
-            p(TW.base * 0.9, TW.h + 4.0), p(-TW.base * 0.9, TW.h + 4.0)], "#9fd8ff");
-      ctx.strokeStyle = "#dff2fc";
-      ctx.lineWidth = 0.7;
-      ctx.stroke();
+        ctx.strokeStyle = "rgba(20,30,34,0.28)";
+        ctx.lineWidth = 0.5;
+        ctx.stroke();
+      }
     },
   });
 }
@@ -995,6 +1101,17 @@ function drawLensFlare(ctx: CanvasRenderingContext2D, cam: Camera): void {
   }
   const [sx, sy] = at;
   const tint = mood.disc;
+  const W = cam.W;
+  const H = cam.H;
+  // the flare blooms with the hour: stronger at the low glaring sun
+  const s = Math.min(1.0, Math.max(0.0, (mood.discSize - 0.035) / 0.055));
+  const strength = align ** 2 * (0.75 + 0.6 * s)
+                    * iris.exposure * RENDER_STATE.brightness * GLARE_BOOST;
+  const geometry = lensFlareGeometry(RENDER_STATE.flare, sx, sy,
+    W, H, strength);
+  if (geometry === null) {
+    return;
+  }
   // THE FLARE'S INK IS THE SKY'S GLARE FAMILY: the same colour the sky's
   // glow uses (the disc tint lifted toward white — skyFs's mix(tint,
   // 1.0, 0.25)), so the streaks and ghosts belong to the light that
@@ -1007,50 +1124,44 @@ function drawLensFlare(ctx: CanvasRenderingContext2D, cam: Camera): void {
   ];
   const css = (c: readonly number[], a: number): string =>
     `rgba(${c[0]},${c[1]},${c[2]},${a.toFixed(3)})`;
-  const tintCss = (a: number): string => css(tint, a);
-  const W = cam.W;
-  const H = cam.H;
-  const cx = W / 2.0;
-  const cy = H / 2.0;
-  // the flare blooms with the hour: stronger at the low glaring sun
-  const s = Math.min(1.0, Math.max(0.0, (mood.discSize - 0.035) / 0.055));
-  const strength = align ** 2 * (0.75 + 0.6 * s)
-                    * iris.exposure * RENDER_STATE.brightness * GLARE_BOOST;
   ctx.globalCompositeOperation = "lighter";
-  if (RENDER_STATE.flare === "panavision") {
+  if (geometry.mode === "panavision") {
     // THE ANAMORPHIC STREAK: long, thin — the panavision stamp, worn
-    // in the sky's own glare colour
-    const len = W * 0.9 * strength;
-    const thick = Math.max(1.5, H * 0.006);
+    // in the sky's own glare colour. Screen-axis aligned: both ends
+    // share the sun's screen y.
+    const h = geometry.horizontal;
     const edge = glare(0.25);
     const mid = glare(0.40);
-    const grad = ctx.createLinearGradient(sx - len, sy, sx + len, sy);
+    const grad = ctx.createLinearGradient(
+      h.start.x, h.start.y, h.end.x, h.end.y);
     grad.addColorStop(0.0, css(edge, 0));
     grad.addColorStop(0.35, css(edge, 0.35 * strength));
     grad.addColorStop(0.5, css(mid, 0.55 * strength));
     grad.addColorStop(0.65, css(edge, 0.35 * strength));
     grad.addColorStop(1.0, css(edge, 0));
     ctx.fillStyle = grad;
-    ctx.fillRect(sx - len, sy - thick, len * 2.0, thick * 2.0);
+    ctx.fillRect(h.start.x, sy - h.thickness,
+      h.end.x - h.start.x, h.thickness * 2.0);
     // the soft halo around the source itself — the sky's glow family
-    const halo = Math.max(12.0, H * 0.10 * strength);
+    const halo = geometry.haloRadius;
     const g2 = ctx.createRadialGradient(sx, sy, 0.0, sx, sy, halo);
     g2.addColorStop(0.0, css(glare(0.30), 0.22 * strength));
     g2.addColorStop(1.0, css(glare(0.30), 0));
     ctx.fillStyle = g2;
     ctx.fillRect(sx - halo, sy - halo, halo * 2.0, halo * 2.0);
     // the whisper of a vertical streak (the lens's true axis)
-    const vlen = H * 0.22 * strength;
-    const vthick = Math.max(1.0, H * 0.003);
-    const g3 = ctx.createLinearGradient(sx, sy - vlen, sx, sy + vlen);
+    const v = geometry.vertical;
+    const g3 = ctx.createLinearGradient(
+      v.start.x, v.start.y, v.end.x, v.end.y);
     g3.addColorStop(0.0, css(mid, 0));
     g3.addColorStop(0.5, css(glare(0.50), 0.18 * strength));
     g3.addColorStop(1.0, css(mid, 0));
     ctx.fillStyle = g3;
-    ctx.fillRect(sx - vthick, sy - vlen, vthick * 2.0, vlen * 2.0);
-  } else if (RENDER_STATE.flare === "michaelbay") {
+    ctx.fillRect(sx - v.thickness, v.start.y,
+      v.thickness * 2.0, v.end.y - v.start.y);
+  } else if (geometry.mode === "michaelbay") {
     // THE BLOCKBUSTER: hot core + cross streaks + ring + ghost chain
-    const core = Math.max(6.0, H * 0.05 * strength);
+    const core = geometry.coreRadius;
     const g1 = ctx.createRadialGradient(sx, sy, 0.0, sx, sy, core);
     g1.addColorStop(0.0, `rgba(255,255,255,${(0.5 * strength).toFixed(3)})`);
     g1.addColorStop(0.5, css(glare(0.45), 0.28 * strength));
@@ -1059,34 +1170,34 @@ function drawLensFlare(ctx: CanvasRenderingContext2D, cam: Camera): void {
     ctx.fillRect(sx - core, sy - core, core * 2.0, core * 2.0);
     // the cross: two bright streaks through the source, in the glare
     // family (the same colour the sky's glow carries)
-    const hlen = W * 0.55 * strength;
-    const hthick = Math.max(2.0, H * 0.008);
+    const h = geometry.horizontal;
     const streak = glare(0.25);
-    const gh = ctx.createLinearGradient(sx - hlen, sy, sx + hlen, sy);
+    const gh = ctx.createLinearGradient(
+      h.start.x, h.start.y, h.end.x, h.end.y);
     gh.addColorStop(0.0, css(streak, 0));
     gh.addColorStop(0.5, css(streak, 0.5 * strength));
     gh.addColorStop(1.0, css(streak, 0));
     ctx.fillStyle = gh;
-    ctx.fillRect(sx - hlen, sy - hthick, hlen * 2.0, hthick * 2.0);
-    const vlen = H * 0.4 * strength;
-    const gv = ctx.createLinearGradient(sx, sy - vlen, sx, sy + vlen);
+    ctx.fillRect(h.start.x, sy - h.thickness,
+      h.end.x - h.start.x, h.thickness * 2.0);
+    const v = geometry.vertical;
+    const gv = ctx.createLinearGradient(
+      v.start.x, v.start.y, v.end.x, v.end.y);
     gv.addColorStop(0.0, css(streak, 0));
     gv.addColorStop(0.5, css(streak, 0.3 * strength));
     gv.addColorStop(1.0, css(streak, 0));
     ctx.fillStyle = gv;
-    ctx.fillRect(sx - hthick, sy - vlen, hthick * 2.0, vlen * 2.0);
+    ctx.fillRect(sx - v.thickness, v.start.y,
+      v.thickness * 2.0, v.end.y - v.start.y);
     // the ring, wide around the source
-    const ring = Math.max(30.0, H * 0.28 * strength);
     ctx.strokeStyle = css(glare(0.30), 0.10 * strength);
     ctx.lineWidth = Math.max(2.0, H * 0.01);
     ctx.beginPath();
-    ctx.arc(sx, sy, ring, 0.0, 2.0 * Math.PI);
+    ctx.arc(sx, sy, geometry.ringRadius, 0.0, 2.0 * Math.PI);
     ctx.stroke();
     // THE GHOST CHAIN: discs marching through the frame centre, their
     // hues DERIVED FROM THE SUN'S TINT (warm lifts and cool/violet
     // mixes of it — bokeh of the same light, never fixed RGB)
-    const ax = cx - sx;                      // centre relative to sun
-    const ay = cy - sy;
     const mix3 = (a: readonly number[], b: readonly number[], t: number):
         readonly number[] => [
       Math.round(a[0] * (1 - t) + b[0] * t),
@@ -1098,19 +1209,17 @@ function drawLensFlare(ctx: CanvasRenderingContext2D, cam: Camera): void {
       mix3(tint, [120, 190, 255], 0.45),             // tinted cool
       mix3(tint, [200, 140, 255], 0.45),             // tinted violet
     ];
-    for (let k = 1; k <= 5; k++) {
-      for (const side of [1, -1] as const) {
-        const t = side * (0.18 * k);
-        const gx = sx + ax + ax * t;
-        const gy = sy + ay + ay * t;
-        const gr = Math.max(4.0, H * 0.030 * (0.85 + 0.2 * ((k * 3) % 4)));
-        const gg = ctx.createRadialGradient(gx, gy, 0.0, gx, gy, gr);
-        const col = ghostCols[(k + (side === 1 ? 0 : 1)) % 3];
-        gg.addColorStop(0.0, css(col, 0.10 * strength));
-        gg.addColorStop(1.0, css(col, 0));
-        ctx.fillStyle = gg;
-        ctx.fillRect(gx - gr, gy - gr, gr * 2.0, gr * 2.0);
-      }
+    for (const ghost of geometry.ghosts) {
+      const gx = ghost.x;
+      const gy = ghost.y;
+      const gr = ghost.radius;
+      const gg = ctx.createRadialGradient(gx, gy, 0.0, gx, gy, gr);
+      const col = ghostCols[(ghost.index
+        + (ghost.side === 1 ? 0 : 1)) % 3];
+      gg.addColorStop(0.0, css(col, 0.10 * strength));
+      gg.addColorStop(1.0, css(col, 0));
+      ctx.fillStyle = gg;
+      ctx.fillRect(gx - gr, gy - gr, gr * 2.0, gr * 2.0);
     }
   }
   ctx.globalCompositeOperation = "source-over";
@@ -1172,13 +1281,14 @@ function pushCloud(objects: WorldObject[], cam: Camera, c: CloudSpot): void {
   });
 }
 
-/** One draw of the landscape's objects: the tower, the trees, the
- * houses and the clouds — collected from the flora's deterministic
- * world and depth-sorted (painter's algorithm, far to near), ground
- * shadows painted first. `withTrees` false when the GPU pipeline
- * already instanced the forest (its clump owns the trees then). */
-function drawWorldObjects(ctx: CanvasRenderingContext2D, cam: Camera,
+/** Draw solid landscape objects on the normal-blend object layer:
+ *  tower, painter trees/boulders (CPU path) and hamlet houses, with
+ *  ground shadows first and far-to-near painter sorting. */
+function drawSolidObjects(ctx: CanvasRenderingContext2D, cam: Camera,
                           withTrees: boolean): void {
+  ctx.save();
+  ctx.globalCompositeOperation = "source-over";
+  ctx.globalAlpha = 1.0;
   const objects: WorldObject[] = [];
   pushTower(objects, cam);
   if (withTrees) {
@@ -1201,12 +1311,6 @@ function drawWorldObjects(ctx: CanvasRenderingContext2D, cam: Camera,
   for (const h of houses) {
     pushHouse(objects, cam, h);
   }
-  const clouds: CloudSpot[] = [];
-  flora.cloudsNear(cam.px - 8000.0, cam.py - 8000.0,
-                   cam.px + 8000.0, cam.py + 8000.0, clouds);
-  for (const c of clouds) {
-    pushCloud(objects, cam, c);
-  }
   for (const o of objects) {
     if (o.shadow !== undefined) {
       o.shadow(ctx, cam);
@@ -1216,6 +1320,29 @@ function drawWorldObjects(ctx: CanvasRenderingContext2D, cam: Camera,
   for (const o of objects) {
     o.draw(ctx, cam);
   }
+  ctx.restore();
+}
+
+/** Draw clouds on the additive light layer, far to near. */
+function drawCloudLayer(ctx: CanvasRenderingContext2D, cam: Camera): void {
+  const clouds: CloudSpot[] = [];
+  flora.cloudsNear(cam.px - 8000.0, cam.py - 8000.0,
+                   cam.px + 8000.0, cam.py + 8000.0, clouds);
+  const objects: WorldObject[] = [];
+  for (const c of clouds) {
+    pushCloud(objects, cam, c);
+  }
+  objects.sort((a, b) => b.depth - a.depth);
+  for (const o of objects) {
+    o.draw(ctx, cam);
+  }
+}
+
+/** Legacy combined helper: solid objects then clouds on one context. */
+function drawWorldObjects(ctx: CanvasRenderingContext2D, cam: Camera,
+                          withTrees: boolean): void {
+  drawSolidObjects(ctx, cam, withTrees);
+  drawCloudLayer(ctx, cam);
 }
 
 /** The HDG tape across the top: ticks and cardinal letters, the current
@@ -1433,7 +1560,8 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
                                 world?: WorldRenderer | null,
                                 lightCanvas?: HTMLCanvasElement | null,
                                 focal?: number,
-                                glareCanvas?: HTMLCanvasElement | null): void {
+                                glareCanvas?: HTMLCanvasElement | null,
+                                objectsCanvas?: HTMLCanvasElement | null): void {
   const ctx = fitCanvas(canvas);
   const W = canvas.clientWidth;
   const H = canvas.clientHeight;
@@ -1479,6 +1607,13 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
     glareCtx.clearRect(0, 0, glareCanvas!.clientWidth,
                        glareCanvas!.clientHeight);
   }
+  const objectCtx = objectsCanvas !== null && objectsCanvas !== undefined
+    ? fitCanvas(objectsCanvas)
+    : null;
+  if (objectCtx !== null) {
+    objectCtx.clearRect(0, 0, objectsCanvas!.clientWidth,
+                        objectsCanvas!.clientHeight);
+  }
 
   // the windshield: the GPU pipeline renders the world layer when it
   // is handed in and ready; otherwise the CPU path — the per-pixel
@@ -1490,19 +1625,21 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   // On the CPU path THIS canvas holds the opaque world itself, so it
   // must composite normally (adding it would double-brighten).
   canvas.style.mixBlendMode = gpuWorld ? "plus-lighter" : "normal";
+  canvas.style.zIndex = gpuWorld ? "4" : "1";
   if (gpuWorld) {
     const eyeHeight = cam.pz - ground.heightAt(cam.px, cam.py);
     world!.setGlare(glareAmount(cam, world!.featuresOf.glare));
-    world!.setFlareAlign(sunAlign(cam));
     world!.setExposure(iris.exposure * glareFactor(cam, world!.featuresOf.glare));
-    world!.renderFrame(cam, eyeHeight);    // the sun, flare and glare veil: light ink on the additive layer
-    // — the sky's own glow family, ADDED to the world's own glare
+    world!.renderFrame(cam, eyeHeight);    // the sun and glare veil: light ink on the additive layer
+    // — the sky's own glow family, ADDED to the world's own glare.
+    // The lens flare is a 2D screen-space effect on the additive light
+    // layer for BOTH render paths; the GPU world's polar flare stays
+    // disabled (mode 0), so nothing rotates with the airframe.
     const ink = lightCtx ?? ctx;
+    drawLensFlare(ink, cam);
     if (ink === ctx) {
       ctx.globalCompositeOperation = "lighter";
     }
-    // The GPU sky shader renders the polar sun disc/glow and the
-    // tone-map pass renders the polar lens flare across all panes.
     if (world!.featuresOf.glare) {
       drawSunGlare(glareCtx ?? ink, cam);
     }
@@ -1577,9 +1714,12 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
     ctx.stroke();
     ctx.fillText(String(d), midX + ux * (half + 4), midY + uy * (half + 4) + 3);
   }
-  // the landscape's objects: tower, trees, houses, clouds, depth-sorted
-  // (the GPU pipeline instanced the forest itself — no painter trees)
-  drawWorldObjects(ctx, cam, !gpuWorld);
+  // solid objects go on the normal-blend object layer (CPU fallback draws
+  // them on its normal cockpit canvas so HUD ordering is preserved);
+  // clouds stay on the additive light/HUD layer.
+  const solidTarget = gpuWorld && objectCtx !== null ? objectCtx : ctx;
+  drawSolidObjects(solidTarget, cam, !gpuWorld);
+  drawCloudLayer(gpuWorld ? (lightCtx ?? ctx) : ctx, cam);
   // traffic: other drones in the forward view
   ctx.font = "10px Rajdhani, 'SF Mono', monospace";
   for (const other of others) {
@@ -1752,7 +1892,8 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
                                  world: WorldRenderer | null,
                                  deg: number,
                                  focal: number,
-                                 glareCanvas?: HTMLCanvasElement | null):
+                                 glareCanvas?: HTMLCanvasElement | null,
+                                 objectsCanvas?: HTMLCanvasElement | null):
                                  void {
   if (canvas === null || world === null || !world.ready) {
     if (inkCanvas !== null) {
@@ -1760,6 +1901,9 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
     }
     if (glareCanvas !== null && glareCanvas !== undefined) {
       hideInk(glareCanvas);
+    }
+    if (objectsCanvas !== null && objectsCanvas !== undefined) {
+      hideInk(objectsCanvas);
     }
     return;
   }
@@ -1772,17 +1916,17 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
     if (glareCanvas !== null && glareCanvas !== undefined) {
       hideInk(glareCanvas);
     }
+    if (objectsCanvas !== null && objectsCanvas !== undefined) {
+      hideInk(objectsCanvas);
+    }
     return;                          // the pane is hidden: nothing to do
   }
   const cam = yawedCameraOf(view, W, H, deg);
   cam.f = focal;                     // the shared windshield focal
-  // the world, the iris, the eye height — the windshield's own laws
-  // The flare is one optical field for the whole curved windshield:
-  // every pane uses the centre pane's sun alignment so the polar flare
-  // matches across the seams.
-  const centreCam = cameraOf(view, 1, 1);
+  // the world, the iris, the eye height — the windshield's own laws.
+  // Each pane projects the sun through its own yawed camera and draws
+  // the 2D screen-space flare on its own additive ink layer.
   world.setGlare(glareAmount(cam, world.featuresOf.glare));
-  world.setFlareAlign(sunAlign(centreCam));
   world.setExposure(iris.exposure * glareFactor(cam, world.featuresOf.glare));
   const eyeHeight = cam.pz - ground.heightAt(cam.px, cam.py);
   world.renderFrame(cam, eyeHeight);
@@ -1793,9 +1937,17 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
   }
   const ink = fitCanvas(inkCanvas);
   ink.clearRect(0, 0, inkCanvas.clientWidth, inkCanvas.clientHeight);
-  // The GPU world's tone-map pass renders the polar lens flare; the
-  // pane ink layer only carries the objects the GPU does not instance.
-  drawWorldObjects(ink, cam, false);   // the tower, houses, clouds
+  // Solid objects (tower, houses) draw on the pane's normal-blend
+  // object layer; clouds stay on the additive ink layer.
+  const objectCtx = objectsCanvas !== null && objectsCanvas !== undefined
+    ? fitCanvas(objectsCanvas) : null;
+  if (objectCtx !== null) {
+    objectCtx.clearRect(0, 0, objectsCanvas!.clientWidth,
+                        objectsCanvas!.clientHeight);
+  }
+  drawSolidObjects(objectCtx ?? ink, cam, false);
+  drawCloudLayer(ink, cam);
+  drawLensFlare(ink, cam);
   // THE PANE'S GLARE: its own top layer, separate from the light ink.
   if (glareCanvas !== null && glareCanvas !== undefined) {
     const glare = fitCanvas(glareCanvas);
@@ -2133,9 +2285,13 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   // Idle at the right edge, full at the left; green at idle, red at the
   // redline — the segment ramp runs right (idle) to left (full), lit
   // from the right edge as the revs rise.
-  const rpm = rpmOf(inThr);
+  const engineOn = s.engineOn !== false;
+  const rpm = rpmOf(inThr, engineOn);
   const maxRpm = rpmOf(1.0);
-  const revs = Math.max(0.0, Math.min(1.0, rpm / maxRpm));
+  const idleRpm = rpmOf(0.0);
+  const revs = engineOn
+    ? Math.max(0.0, Math.min(1.0, (rpm - idleRpm) / (maxRpm - idleRpm)))
+    : 0.0;
   const barH = Math.max(10.0, Math.min(22.0, H * 0.30));
   const barY = midY - barH / 2;
   // warning lights above the throttle bar: climb, descend, spin left,
@@ -2169,13 +2325,16 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   }
   const SEGS = 14;
   const segW = (rpmR - rpmL) / SEGS;
+  // Idle lights exactly one bar; full throttle lights all SEGS; an engine
+  // that is running never shows zero bars.
+  const litCount = rpmBarLitCount(inThr, engineOn, SEGS);
   for (let i = 0; i < SEGS; i++) {
     const xR = rpmR - i * segW;             // i counts leftwards from idle
     const t = i / (SEGS - 1);               // 0 at idle, 1 at full
     const r = Math.round(70 + (255 - 70) * t);
     const g = Math.round(210 + (70 - 210) * t);
     const b = Math.round(90 + (60 - 90) * t);
-    const lit = (i + 0.5) / SEGS <= revs;
+    const lit = i < litCount;
     ctx.fillStyle = lit ? `rgb(${r},${g},${b})` : "#0c1a26";
     ctx.fillRect(xR - segW + 1.5, barY, segW - 3, barH);
   }
@@ -2192,7 +2351,9 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   // the number, bottom edge, under the bar's right end
   ctx.font = "bold 12px Rajdhani, 'SF Mono', monospace";
   ctx.fillStyle = rpm > 2450 ? "#ff6a5a" : "#35d0ff";
-  ctx.fillText(`RPM ${rpm.toFixed(0)} \u00b7 THR ${Math.round(inThr * 100)}%`,
+  ctx.fillText(engineOn
+    ? `RPM ${rpm.toFixed(0)} \u00b7 THR ${Math.round(inThr * 100)}%`
+    : `RPM 0 \u00b7 ENGINE OFF`,
               (rpmL + rpmR) / 2, textY);
   ctx.font = "11px Rajdhani, 'SF Mono', monospace";
 

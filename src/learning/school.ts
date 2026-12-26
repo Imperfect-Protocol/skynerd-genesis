@@ -19,29 +19,14 @@ export function stepMachine(host: MachineHost, aircraft: Aircraft,
                             cursor: PhaseCursor, commands: Float64Array,
                             auxiliary?: AuxiliaryControlTargets): boolean {
   aircraft.command(commands, host.dt, auxiliary);
-  // Height above the terrain: ground effect lives in the physics.
+  // Height above the terrain: ground effect lives in the physics; the
+  // gear samples the same height field under each wheel.
   const agl = aircraft.body.position.z
     - host.world.terrainHeight(aircraft.body.position.x,
                                aircraft.body.position.y);
-  aircraft.step(host.dt, agl);
+  aircraft.step(host.dt, agl,
+    (x, y) => host.world.terrainHeight(x, y));
   const phase = cursor.current;
-  if (phase.pin === true) {
-    // The runway: hold the aircraft at 100 ft while it cannot fly (vz
-    // would go negative) — the takeoff roll, and the sag after rotation
-    // until the wing carries it. It unpins itself the moment it flies.
-    if (aircraft.body.position.z < SYLLABUS.runwayM + 0.001) {
-      aircraft.body.position = new Vec3(aircraft.body.position.x,
-                                        aircraft.body.position.y,
-                                        SYLLABUS.runwayM);
-      aircraft.body.velocity = new Vec3(aircraft.body.velocity.x,
-                                        aircraft.body.velocity.y,
-                                        Math.max(0.0, aircraft.body.velocity.z));
-      // The gear: wings level, deck at the ground attitude until an
-      // element commands rotation — a pitch target or a held elevator
-      // pull. The roll shows pitch 0, yoke neutral.
-      holdGroundDeck(aircraft.body, !phase.rotates);
-    }
-  }
   cursor.advance(aircraft.body);
   if (host.grounded(aircraft.body) && phase.pin !== true) {
     return false;
@@ -128,7 +113,7 @@ export class InstructorTwin {
  * Redesigned for the C172 airframe (1111 kg, stall ~50 mph, cruise 85 mph
  * at 2300 RPM): each lesson is a PHASE-BASED PROCEDURE — a real
  * takeoff (yoke neutral on the roll, pitch 0 on the gear, rotate at
- * 60 mph into a 15° climb to 1000 ft), full 180° turns held
+ * 62 mph into a 15° climb to 1000 ft), full 180° turns held
  * level with the elevator, steep turns with top rudder, and the complete
  * stall / spin recovery sequences — flown by feedback laws, smoothly.
  *
@@ -137,7 +122,7 @@ export class InstructorTwin {
  *      do into the student's servo tensor),
  *   2. the student repeats it alone,
  *   3. the repeat is GRADED AGAINST THE MANEUVER'S KNOWN GOALS —
- *      "rotate at 60 mph", "climb at 15° pitch", "bank 20-30°",
+ *      "rotate at 60-65 mph", "climb at 15° pitch", "bank 20-30°",
  *      "recover to 3000 ft"… — and the loop moves to the next maneuver on
  *      a pass, or the instructor demonstrates the same one again on a
  *      fail, until the lesson passes or its attempt cap is reached.
@@ -164,7 +149,6 @@ export class InstructorTwin {
  * 0-6 grade.
  */
 import { Vec3 } from "../core/vec.js";
-import { Quaternion } from "../core/quaternion.js";
 import { World, RUNWAY, isOnRunway } from "../core/world.js";
 import { NumpyPcg64 } from "../core/rng.js";
 import { RigidBody } from "../physics/rigid-body.js";
@@ -177,6 +161,9 @@ import {
 import { GearContact } from "../physics/gear.js";
 import type { AuxiliaryControlTargets } from "../physics/auxiliary-controls.js";
 import { FlightInstruments, type SenseReading } from "./instruments.js";
+import {
+  gustCompensationOf, gustDisturbanceOf, type GustDisturbance,
+} from "./gust-compensation.js";
 import {
   ServoPolicy, TensorNetwork, TensorContext, PULSE_EVERY,
   ACTION_HOLD, ACTION_DELTA, GOAL_FREE_FLIGHT,
@@ -216,7 +203,7 @@ const RUDDER_LIMIT = SURFACE_LIMITS[2][1];
 export const MAX_PITCH_RAD = 20.0 * Math.PI / 180.0;
 const PITCH_GUARD_RAD = 18.0 * Math.PI / 180.0;
 const PITCH_RATE_NORMAL = 5.0 * Math.PI / 180.0;   // 5 deg/s corrections
-const PITCH_RATE_LEVEL_OFF = 1.5 * Math.PI / 180.0; // 1.5 deg/s level-off
+const PITCH_RATE_LEVEL_OFF = 5.0 * Math.PI / 180.0; // 5 deg/s level-off
 const PITCH_RATE_GENTLE = 5.0 * Math.PI / 180.0;   // 5 deg/s recovery pull-up
 const CAPTURE_DONE = 0.03;    // rad (~1.7 deg) excess: capture -> normal hold
 const CAPTURE_RATE_DEAD = 0.02; // rad/s: arrival is gentle — rate dead too
@@ -250,7 +237,7 @@ export function gradeName(score: number): string {
 }
 
 // GOAL-BASED GRADING: every maneuver is scored against its named goals —
-// one per taught phase ("roll on the wheels to 60 mph", "hold 15° pitch",
+// one per taught phase ("roll on the wheels to 62 mph", "hold 15° pitch",
 // "hold 25° bank", "level off smoothly at 1000 ft"…). Each goal phase of
 // the demonstration contributes its decision-tick count as weight; the
 // student's repeat earns ok-ticks in that phase, capped at the nominal
@@ -284,9 +271,10 @@ export const LEVEL_FLIGHT_TOLERANCES = {
 
 // The syllabus numbers, in SI (the user's C172 procedure spec).
 export const SYLLABUS = {
-  rotateMps: 60.0 / 2.23694,        // 60 mph
-  stallMps: 50.0 / 2.23694,         // 50 mph
-  stallEntryMps: 51.0 / 2.23694,    // decelerate through 51 mph
+  rotateMps: 62.0 / 2.23694,        // 62 mph (60-65 mph rotation band)
+  stallMps: 42.5 / 2.23694,         // ~40-45 mph stall target
+  stallEntryMps: 45.0 / 2.23694,    // decelerate to 40-45 mph stall
+  stallRecoveryMps: 80.0 / 2.23694, // hold neutral until ASI reaches 80 mph
   diveOutMps: 65.0 / 2.23694,       // legacy stall dive target
   spinPullUpMps: 60.0 / 2.23694,    // legacy spin dive target
   recoverySpeedMps: 70.0 / 2.23694, // glide down to 70 mph before pull-up
@@ -314,6 +302,8 @@ export const SYLLABUS = {
   cruiseSpeedMps: LEVEL_FLIGHT_SPEED_MPS, // 80 mph — restored level speed
   steepSpeedMps: 48.0,             // 107 mph — the 2 g steep-turn equilibrium
   steepClimbSpeedMps: 40.0,        // ~90 mph — what full power holds at 2 g
+  steepClimbVsMps: 2.8,            // positive climb target in the 60 deg turn
+  steepClimbPitchRad: 20.0 * Math.PI / 180.0, // sustained 60 deg climb attitude
   climbSpeedMps: 36.0,             // ~80 mph — what the 15° climb holds at full power
   exerciseStartMps: 80.0 / 2.23694,  // 80 mph — EVERY exercise start except takeoff
   cruiseThrottle: 0.8,               // 2300 RPM
@@ -385,31 +375,14 @@ export function startCommandsFor(
     : Float64Array.from(TRIM_COMMAND);
 }
 
-/**
- * The landing gear while the wheels are on the runway: wings level, and
- * the deck no lower than the ground attitude (pitch 0). While no phase
- * commands rotation the deck is HELD level — that is the takeoff roll,
- * yoke neutral, the pitch gauge reading 0. Once a phase pitches up (the
- * rotation) only the floor applies: the nose comes up off the gear freely.
- */
-function holdGroundDeck(body: RigidBody, deckLocked: boolean): void {
-  const pitch = pitchOf(body);
-  const bank = bankRadTargetOf(body);
-  const heldPitch = deckLocked ? 0.0 : Math.max(0.0, pitch);
-  body.rateP = 0.0;                                  // the wheels hold wings level
-  body.rateQ = deckLocked || pitch < 0.0 ? 0.0 : Math.min(0.0, body.rateQ);
-  if (Math.abs(bank) < 1e-9 && Math.abs(pitch - heldPitch) < 1e-9) {
-    return;
-  }
-  const [forward] = body.bodyAxes;
-  const yaw = Math.atan2(forward.y, forward.x);
-  body.attitude = Quaternion.fromEuler(yaw, -heldPitch, 0.0);
-}
-
 /** What a phase law sees of the aircraft. */
 export interface PhaseReadings {
   airspeed: number;      // m/s
   altitudeM: number;
+  /** Lateral position in world metres (+Y is left of the runway +X line). */
+  y: number;
+  /** World lateral ground velocity, m/s (+Y is left). */
+  lateralVelocity: number;
   bank: number;          // rad, positive right
   pitch: number;         // rad, positive nose up
   rateP: number;
@@ -434,6 +407,8 @@ export interface PhaseReadings {
   phaseStartAltitudeM: number;
   /** Turn coordinator reading (0 = no turn). */
   turnCoordinator: number;
+  /** Deterministic gust/wind sample in body axes. */
+  gust: GustDisturbance;
 }
 
 /** The relational pattern one maneuver element closes, for pattern learning. */
@@ -689,17 +664,31 @@ export abstract class FlightElement {
     const base = levelAttitudeRad(r.airspeed, r.bank);
     const altitudeTarget = this.law.altitudeTarget
       ?? (this.law.levelHold === true ? cursor.phaseStartAltitudeM : undefined);
-    const vsGain = 0.008;
-    const vsClamp = 0.035;
+    const steepBank = Math.abs(r.bank) > 0.75;
+    const vsGain = steepBank ? 0.10 : 0.010;
+    const vsClamp = steepBank ? 0.55 : 0.040;
+    const vsError = (this.law.vsTarget ?? 0.0) - r.vsMps;
+    let vsIntegralPitch = 0.0;
+    if (steepBank) {
+      cursor.vsIntegral = clamp(cursor.vsIntegral
+        + vsError * SCHOOL_DT, 20.0);
+      vsIntegralPitch = clamp(0.012 * cursor.vsIntegral, 0.12);
+    } else {
+      cursor.vsIntegral *= 0.98;
+    }
     if (altitudeTarget !== undefined) {
       const altitudeError = altitudeTarget - r.altitudeM;
+      let altitudeIntegralPitch = 0.0;
+      if (this.law.levelHold === true && !steepBank) {
+        cursor.altitudeIntegral = clamp(cursor.altitudeIntegral
+          + altitudeError * SCHOOL_DT, 200.0);
+        altitudeIntegralPitch = 0.0;
+      }
       return base + clamp(
-        0.0012 * altitudeError
-        + vsGain * ((this.law.vsTarget ?? 0.0) - r.vsMps),
-        vsClamp);
+        0.0012 * altitudeError + vsGain * vsError, vsClamp)
+        + vsIntegralPitch + altitudeIntegralPitch;
     }
-    return base + clamp(
-      vsGain * ((this.law.vsTarget ?? 0.0) - r.vsMps), vsClamp);
+    return base + clamp(vsGain * vsError, vsClamp) + vsIntegralPitch;
   }
 
   /** The element's deck-pitch target, including a gentle power-idle
@@ -778,7 +767,8 @@ export abstract class FlightElement {
     // Near or past the critical AoA, ailerons are neutral unless this
     // element explicitly commands a spin-entry deflection: rolling with
     // stalled ailerons aggravates the stall instead of levelling it.
-    if (this.law.aileronOverride === undefined) {
+    if (this.law.aileronOverride === undefined
+        && this.law.allowStall !== true) {
       const critical = SCHOOL_TABLES.criticalAoa(r.airspeed);
       if (Math.abs(r.alpha) > 0.70 * critical) {
         aileron = 0.0;
@@ -803,11 +793,14 @@ export abstract class FlightElement {
       // A sinking flight path raises the nose slowly (outer VS loop).
       const targetPitch = this.commandedPitchTarget(r, cursor);
       const gentle = this.law.gentlePitch === true;
+      const steepBank = Math.abs(r.bank) > 0.75;
       // Command a SLOW pitch rate toward the target; never a big step.
       // Positive q is nose-down in this body convention.
       const maxRate = gentle ? PITCH_RATE_GENTLE
-        : capture ? PITCH_RATE_LEVEL_OFF : PITCH_RATE_NORMAL;
-      const rateGain = gentle ? 0.35 : capture ? 0.25 : 0.55;
+        : capture ? PITCH_RATE_LEVEL_OFF
+        : steepBank ? 2.0 * PITCH_RATE_NORMAL : PITCH_RATE_NORMAL;
+      const rateGain = gentle ? 0.35 : capture ? 0.55
+        : steepBank ? 0.9 : 0.55;
       const pitchError = targetPitch - r.pitch;
       const desiredPitchRate = Math.max(-maxRate,
         Math.min(maxRate, rateGain * pitchError));
@@ -815,8 +808,10 @@ export abstract class FlightElement {
       // rate command moves the attitude; this avoids a big elevator step
       // at phase changes and lets the integral trim the residual.
       const trimAlpha = Math.max(-0.20, Math.min(0.30, r.alpha));
-      const stickFF = (SCHOOL_TABLES.cm0 + SCHOOL_TABLES.cmAlpha * trimAlpha)
-        / SCHOOL_TABLES.cmDe;
+      const rawStickFF = (SCHOOL_TABLES.cm0
+        + SCHOOL_TABLES.cmAlpha * trimAlpha) / SCHOOL_TABLES.cmDe;
+      const stickFF = targetPitch < r.pitch - 0.02
+        ? 0.1 * rawStickFF : rawStickFF;
       // Anti-windup: only trim near the target, never during a long
       // pull-up or level-off transit.
       const integralGain = gentle ? 0.02 : capture ? 0.04 : 0.08;
@@ -824,8 +819,13 @@ export abstract class FlightElement {
       if (Math.abs(pitchError) <= (gentle ? 0.08 : 0.12)) {
         cursor.pitchIntegral = clamp(cursor.pitchIntegral
           + integralGain * pitchError * SCHOOL_DT, integralLimit);
+      } else {
+        // Far from the target, unwind stale trim so it cannot hold the
+        // aircraft nose-up against a large level-off error.
+        cursor.pitchIntegral *= 0.95;
       }
-      const rateKd = gentle ? 0.45 : capture ? 0.55 : 0.65;
+      const rateKd = gentle ? 0.45 : capture ? 0.65
+        : steepBank ? 0.9 : 0.65;
       elevator = stickFF
         + rateKd * (desiredPitchRate - r.deckPitchRate)
         + cursor.pitchIntegral;
@@ -866,18 +866,18 @@ export abstract class FlightElement {
     // rudder: fixed, top rudder (steep turns), anti-spin, or pro-spin entry
     let rudder: number;
     if (this.law.rudder === "top") {
-      // A GENTLE top rudder: enough to see on the pedals (right rudder in
-      // a left steep turn), not enough to crab the nose off the path.
+      // Fully depressed opposite (top) rudder in the steep turn: right
+      // rudder in a left bank, left rudder in a right bank.
       rudder = this.law.bankTarget === undefined ? 0.0
-        : -Math.sign(this.law.bankTarget) * 0.05;
+        : -Math.sign(this.law.bankTarget) * RUDDER_LIMIT;
     } else if (this.law.rudder === "antiSpin") {
       // Right-handed FLU: r > 0 is a LEFT spin, so anti-spin is RIGHT
       // rudder (positive command) for a positive rateR.
       rudder = clamp(0.5 * r.rateR,
         this.law.allowStall === true ? 0.20 : RUDDER_LIMIT);
     } else if (this.law.levelHold === true && this.law.rudder === 0.0) {
-      // Turn coordinator zero: gently damp residual yaw in the level hold.
-      rudder = clamp(1.2 * r.rateR, 0.28);
+      // Turn coordinator zero: damp residual yaw in the level hold.
+      rudder = clamp(2.5 * r.rateR, 0.35);
     } else if (this.law.rudder === "proSpin") {
       // Full rudder WITH the spin's rotation: left spin = left rudder,
       // right spin = right rudder.
@@ -888,10 +888,24 @@ export abstract class FlightElement {
     // throttle: the element's setting, nudged by a speed hold when the
     // element asks for one — the instructor flies attitude on the yoke
     // and SPEED ON THE POWER, the way a real pilot does.
-    const speedGain = this.law.levelHold === true ? 0.08 : 0.05;
+    const speedGain = this.law.levelHold === true ? 0.25 : 0.05;
     const throttle = this.law.speedTarget === undefined
       ? this.law.throttle
       : this.law.throttle + speedGain * (this.law.speedTarget - r.airspeed);
+    const gust = gustCompensationOf(r.gust);
+    if (this.law.elevatorOverride === undefined
+        && this.law.gentlePitch !== true
+        && this.law.pitchTarget === undefined) {
+      elevator += gust.elevator;
+    }
+    if (this.law.aileronOverride === undefined) {
+      aileron += gust.aileron;
+    }
+    if (this.law.rudder === 0.0 || this.law.rudder === "top") {
+      // Takeoff's centerline law adds its own gust term; turns/steep turns
+      // still get the shared lateral trim.
+      if (this.law.rudder !== "top") rudder += gust.rudder;
+    }
     if (this.law.gentlePitch === true) {
       aileron = clamp(aileron, 0.20);
       rudder = clamp(rudder, 0.20);
@@ -921,6 +935,12 @@ export class PhaseCursor {
   private lastHeading = 0.0;
   /** Consecutive level-flight ticks in the current phase. */
   levelTicks = 0;
+  /** Integral of VSI error in a steep turn, m (anti-windup clamped). */
+  vsIntegral = 0;
+  /** Integral of altitude error in level hold, m*s (anti-windup clamped). */
+  altitudeIntegral = 0;
+  /** Integral of bank error in a steep turn, rad*s (anti-windup clamped). */
+  bankIntegral = 0;
   /** Altitude at the start of the current phase. */
   phaseStartAltitudeM = 0;
   /** Altitude when the current consecutive level-flight run began. */
@@ -983,6 +1003,9 @@ export class PhaseCursor {
       this.phaseStartAltitudeM = body.position.z;
       this.levelAnchorAltitudeM = body.position.z;
       this.pitchIntegral = 0.0;   // the stick feedforward retrims instantly
+      this.vsIntegral = 0.0;
+      this.bankIntegral = 0.0;
+      this.altitudeIntegral = 0.0;
       this.captureDone = false;
       if (!carry) {
         this.turned = 0.0;
@@ -1020,6 +1043,8 @@ export class PhaseCursor {
     return {
       airspeed: speed,
       altitudeM: body.position.z,
+      y: body.position.y,
+      lateralVelocity: body.velocity.y,
       bank: bankRadTargetOf(body),
       pitch: pitchOf(body),
       rateP: body.rateP,
@@ -1035,6 +1060,7 @@ export class PhaseCursor {
       levelTicks: this.levelTicks,
       phaseStartAltitudeM: this.phaseStartAltitudeM,
       turnCoordinator,
+      gust: gustDisturbanceOf(body),
     };
   }
 
@@ -1413,7 +1439,7 @@ export const GoalChecks = {
   }),
   /**
    * All-or-nothing on the first sample anywhere in the repeat that meets
-   * the trigger — used for "rotate at 60 mph": the first nose-up is the
+   * the trigger — used for "rotate at 60-65 mph": the first nose-up is the
    * rotation, and its airspeed is the grade.
    */
   firstWhere: (label: string, trigger: (s: GoalSample) => boolean,
@@ -1436,6 +1462,15 @@ export const GoalChecks = {
 // law parameters, its exit condition, and its named goals.
 // ============================================================================
 
+/** Shared runway centerline steering law for roll and rotation: lateral
+ *  offset, heading, yaw rate and deterministic lateral gust feedforward,
+ *  all bounded to the mechanical rudder stop. */
+export function runwaySteeringRudder(r: PhaseReadings): number {
+  const gust = gustCompensationOf(r.gust);
+  return clamp(0.09 * r.y + 1.8 * r.heading + 0.45 * r.rateR
+    + gust.rudder, RUDDER_LIMIT);
+}
+
 /**
  * TAKEOFF ROLL: full throttle, yoke neutral, wings level on the gear —
  * roll on the ground until rotation speed.
@@ -1450,9 +1485,17 @@ export class RunwayRollElement extends FlightElement {
   }
 
   readonly goals = [GoalChecks.hold(
-    "roll on the ground, wings level, nose on the wheels, until 60 mph",
+    "roll on the ground, wings level, nose on the wheels, until 62 mph",
     (s) => Math.abs(s.pitch) <= 0.06
            && Math.abs(s.bank) <= GOAL_TOLERANCES.wingsLevel)];
+
+  override targets(r: PhaseReadings, cursor: PhaseCursor,
+                   clampToLimits: boolean = true): Float64Array {
+    const out = super.targets(r, cursor, clampToLimits);
+    const rudder = runwaySteeringRudder(r);
+    out[2] = clampToLimits ? clamp(rudder, RUDDER_LIMIT) : rudder;
+    return out;
+  }
 
   done(r: PhaseReadings): boolean {
     return r.airspeed >= SYLLABUS.rotateMps;
@@ -1460,7 +1503,7 @@ export class RunwayRollElement extends FlightElement {
 }
 
 /**
- * ROTATION: at 60 mph pull the yoke and HOLD THE PULL through ground
+ * ROTATION: at 62 mph (60-65 band) pull the yoke and HOLD THE PULL through ground
  * effect — the deck comes up to the 15° climb attitude while the wing
  * starts to carry.
  */
@@ -1476,13 +1519,34 @@ export class RotateElement extends FlightElement {
 
   readonly goals = [
     GoalChecks.firstWhere(
-      "rotate at 60 mph (not before, not much after)",
+      "rotate at 60-65 mph (target 62 mph)",
       (s) => s.pitch > 0.07,
-      (s) => s.airspeed >= 0.9 * SYLLABUS.rotateMps
-             && s.airspeed <= 1.2 * SYLLABUS.rotateMps),
+      (s) => s.airspeed >= 60.0 / 2.23694
+             && s.airspeed <= 65.0 / 2.23694),
     GoalChecks.hold("hold 15° pitch through ground effect to 100 ft",
       (s) => Math.abs(s.pitch - SYLLABUS.pitchClimb) <= GOAL_TOLERANCES.pitchHold),
   ];
+
+  override targets(r: PhaseReadings, cursor: PhaseCursor,
+                   clampToLimits: boolean = true): Float64Array {
+    const out = super.targets(r, cursor, clampToLimits);
+    const rudder = runwaySteeringRudder(r);
+    out[2] = clampToLimits ? clamp(rudder, RUDDER_LIMIT) : rudder;
+    // Once airborne, a small cross-track bank keeps the liftoff track on
+    // the runway centerline (wheels level while still rolling on the gear).
+    if (r.altitudeM > SYLLABUS.runwayM + 0.2) {
+      const bankTarget = clamp(0.04 * r.y + 0.35 * r.lateralVelocity, 0.35);
+      out[0] = clamp(out[0] + 1.2 * (bankTarget - r.bank) - 0.4 * r.rateP,
+        AILERON_LIMIT);
+    }
+    // On the gear the nose strut resists pitch-up: add a bounded pull so
+    // the elevator can unload it and establish the climb attitude.
+    const pull = clamp(SYLLABUS.pitchClimb - r.pitch, 0.28);
+    out[1] = clampToLimits
+      ? clamp(out[1] + pull, ELEVATOR_LIMIT)
+      : out[1] + pull;
+    return out;
+  }
 
   done(r: PhaseReadings): boolean {
     return r.altitudeM >= SYLLABUS.runwayM + SYLLABUS.liftOffToM;
@@ -1503,7 +1567,8 @@ export class ClimbElement extends FlightElement {
               options: { pitchTarget?: number; gentle?: boolean } = {}) {
     const pitchTarget = options.pitchTarget ?? SYLLABUS.pitchClimb;
     super({ pitchTarget, gentlePitch: options.gentle === true,
-            bankTarget: 0.0, rudder: 0.0, throttle: 1.0 });
+            bankTarget: 0.0, rudder: 0.0, throttle: 1.0,
+            allowStall: options.gentle === true });
     this.pitchTarget = pitchTarget;
   }
 
@@ -1590,7 +1655,8 @@ export class RollInElement extends FlightElement {
               rudder: RudderLaw, vsTarget: number = 0.0,
               pitchTarget?: number) {
     super({ bankTarget: bank, carryTurn: true, vsTarget,
-            speedTarget, rudder, throttle, pitchTarget });
+            speedTarget, rudder, throttle, pitchTarget,
+            allowStall: Math.abs(bank) > 0.8 });
   }
 
   done(r: PhaseReadings): boolean {
@@ -1609,7 +1675,7 @@ export class TurnElement extends FlightElement {
   constructor(bank: number, speedTarget: number, throttle: number,
               rudder: RudderLaw, leadOut: number, steep: boolean) {
     super({ bankTarget: bank, carryTurn: true, vsTarget: 0.0,
-            speedTarget, rudder, throttle });
+            speedTarget, rudder, throttle, allowStall: steep });
     this.leadOut = leadOut;
     this.speedTarget = speedTarget;
     this.steep = steep;
@@ -1747,7 +1813,8 @@ export class ClimbingTurnElement extends FlightElement {
               leadOut: number, private readonly steep: boolean,
               pitchTarget?: number) {
     super({ bankTarget: bank, carryTurn: true, vsTarget,
-            speedTarget, rudder, throttle, pitchTarget });
+            speedTarget, rudder, throttle, pitchTarget,
+            allowStall: steep });
     this.leadOut = leadOut;
     this.goals = [
       steep
@@ -1757,12 +1824,17 @@ export class ClimbingTurnElement extends FlightElement {
         : GoalChecks.hold("hold the bank in the 20-30° band",
             (s) => Math.abs(s.bank) >= 0.9 * SYLLABUS.bankTurn
                    && Math.abs(s.bank) <= 1.3 * SYLLABUS.bankTurn),
-      GoalChecks.hold("hold the climb through the turn",
-        (s) => s.vsMps >= (this.steep ? -0.8 : this.vsTarget * 0.5)),
+      GoalChecks.hold(
+        steep ? "hold positive VSI through the steep climbing turn"
+              : "hold the climb through the turn",
+        (s) => s.vsMps > (steep ? 0.0 : this.vsTarget * 0.5)),
       GoalChecks.hold(
         steep ? "hold ~90 mph through the steep climbing turn"
               : "hold 80 mph through the climbing turn",
         (s) => Math.abs(s.airspeed - speedTarget) <= (steep ? 5.0 : 4.0)),
+      ...(steep ? [GoalChecks.hold(
+        "hold a positive nose attitude in the steep climbing turn",
+        (s) => s.pitch >= 0.06 && s.pitch <= 0.40)] : []),
     ];
   }
 
@@ -1786,7 +1858,8 @@ export class DescendingTurnElement extends FlightElement {
               leadOut: number, private readonly steep: boolean,
               pitchTarget?: number) {
     super({ bankTarget: bank, carryTurn: true, vsTarget,
-            speedTarget, rudder, throttle, pitchTarget });
+            speedTarget, rudder, throttle, pitchTarget,
+            allowStall: steep });
     this.leadOut = leadOut;
     this.goals = [
       steep
@@ -1810,9 +1883,8 @@ export class DescendingTurnElement extends FlightElement {
   }
 }
 
-/** STALL ENTRY: idle, yoke straight (aileron strictly neutral), pitch up
- *  into the C172 stall-training attitude (~18° nose-up) until near stall.
- *  Shown only. */
+/** STALL ENTRY: idle, yoke straight (aileron strictly neutral), nose-up
+ *  entry deep enough to really stall, decelerating to 40-45 mph. Shown only. */
 export class StallEntryElement extends FlightElement {
   readonly name: ElementName = "stall entry";
   readonly stamp = false;
@@ -1824,76 +1896,83 @@ export class StallEntryElement extends FlightElement {
   }
 
   done(r: PhaseReadings): boolean {
-    return r.airspeed <= SYLLABUS.stallEntryMps || r.alpha >= 0.29;
+    return r.airspeed <= SYLLABUS.stallEntryMps;
   }
 }
 
-/** WAIT: hold it into the break with yoke straight. Shown only. */
+/** WAIT: with no arguments, neutral controls at idle until the stalled
+ *  nose drops through 0 deg. With an explicit alpha threshold/aft
+ *  elevator, the spin-entry wait keeps holding into the break. Shown only. */
 export class StallWaitElement extends FlightElement {
   readonly name: ElementName = "wait";
   readonly stamp = false;
-  private readonly alphaThreshold: number;
+  private readonly alphaThreshold: number | null;
 
-  constructor(alphaThreshold: number = 0.30,
-              aftElevator?: number) {
+  constructor(alphaThreshold?: number, aftElevator?: number) {
+    const spinWait = alphaThreshold !== undefined || aftElevator !== undefined;
     super({
-      vsTarget: aftElevator === undefined ? 0.0 : undefined,
-      elevatorOverride: aftElevator,
+      vsTarget: spinWait && aftElevator === undefined ? 0.0 : undefined,
+      elevatorOverride: spinWait ? (aftElevator ?? 0.0) : 0.0,
       aileronOverride: 0.0,
       rudder: 0.0,
       throttle: SYLLABUS.idleThrottle, allowStall: true,
     });
-    this.alphaThreshold = alphaThreshold;
+    this.alphaThreshold = spinWait ? (alphaThreshold ?? 0.30) : null;
   }
 
   done(r: PhaseReadings): boolean {
-    return r.alpha >= this.alphaThreshold || r.vsMps < -3.0;
+    if (this.alphaThreshold !== null) {
+      return r.alpha >= this.alphaThreshold || r.vsMps < -3.0;
+    }
+    return r.pitch <= 0.0;
   }
 }
 
-/** BREAK: neutral yoke, let the nose drop through the stall. Shown only. */
+/** BREAK / NEUTRAL DIVE: neutral controls (aileron/elevator/rudder
+ *  neutral, idle) while the nose drops and speed builds to 80 mph. */
 export class StallBreakElement extends FlightElement {
   readonly name: ElementName = "break";
   readonly stamp = false;
 
   constructor() {
     super({ elevatorOverride: 0.0, aileronOverride: 0.0,
-            bankTarget: 0.0, rudder: "antiSpin",
+            rudder: 0.0,
             throttle: SYLLABUS.idleThrottle, allowStall: true });
   }
 
+  readonly goals = [
+    GoalChecks.hold("hold wings and yoke neutral while speed builds",
+      (s) => Math.abs(s.bank) <= 0.35),
+    GoalChecks.atPhaseEnd("build speed to 80 mph with neutral controls",
+      (s) => s.airspeed >= 0.97 * SYLLABUS.stallRecoveryMps),
+  ];
+
   done(r: PhaseReadings): boolean {
-    return r.pitch < 0.0;
+    return r.airspeed >= SYLLABUS.stallRecoveryMps;
   }
 }
 
-/** PUSH: the stall recovery — break the stall, glide at 70 mph. */
+/** PUSH: the gentle recovery pull at idle until the nose reaches the 0 deg
+ *  level attitude; only after this phase does full throttle apply. */
 export class PushElement extends FlightElement {
   readonly name: ElementName = "push";
   readonly stamp = true;
 
   constructor() {
-    super({ pitchTarget: SYLLABUS.recoveryGlidePitch, gentlePitch: true,
-            glideSpeedMps: SYLLABUS.recoverySpeedMps,
-            bankTarget: 0.0, rudder: "antiSpin",
+    super({ pitchTarget: 0.0, gentlePitch: true,
+            bankTarget: 0.0, rudder: 0.0,
             throttle: SYLLABUS.idleThrottle, allowStall: true });
   }
 
   readonly goals = [
-    GoalChecks.hold("gently lower the nose (break the stall)",
-      (s) => s.alpha < 0.2 && s.vsMps < -1.0),
-    GoalChecks.atPhaseEnd("glide down to 70 mph",
-      (s) => s.airspeed >= 0.95 * SYLLABUS.recoverySpeedMps),
+    GoalChecks.atPhaseEnd("gently pull to 0° level attitude",
+      (s) => Math.abs(s.pitch) <= 0.05),
   ];
 
   done(r: PhaseReadings): boolean {
-    // Glide down slowly at 70 mph, unstalled and wings level; only then
-    // does the gentle 10° recovery pull-up begin.
-    return r.airspeed >= SYLLABUS.recoverySpeedMps
-      && r.airspeed <= SYLLABUS.recoverySpeedMps * 1.05
-      && Math.abs(r.pitch - SYLLABUS.recoveryGlidePitch) <= 0.05
-      && r.alpha < 0.2
-      && Math.abs(r.bank) <= 0.35;
+    return Math.abs(r.pitch) <= 0.02
+      && Math.abs(r.rateQ) <= 0.10
+      && r.alpha < SCHOOL_TABLES.criticalAoa(r.airspeed) * 0.85;
   }
 }
 
@@ -1956,7 +2035,8 @@ export class OppositeRudderElement extends FlightElement {
     (s) => Math.abs(s.rateR) <= GOAL_TOLERANCES.spinStopped)];
 
   done(r: PhaseReadings): boolean {
-    return Math.abs(r.rateR) <= 0.1;
+    return Math.abs(r.rateR) <= 0.1 && Math.abs(r.rateP) <= 0.25
+      && Math.abs(r.bank) <= 0.6;
   }
 }
 
@@ -1967,20 +2047,21 @@ export class DiveElement extends FlightElement {
   readonly stamp = true;
 
   constructor() {
-    super({ elevatorOverride: 0.0, aileronOverride: 0.0,
+    super({ elevatorOverride: 0.0, bankTarget: 0.0,
             rudder: 0.0,
             throttle: SYLLABUS.idleThrottle, allowStall: true });
   }
 
   readonly goals = [
-    GoalChecks.hold("let the nose drop at idle, wings/yoke neutral",
+    GoalChecks.hold("let the nose drop at idle, wings rolling level",
       (s) => s.vsMps < -1.0),
     GoalChecks.atPhaseEnd("build speed to 70-80 mph",
       (s) => s.airspeed >= 0.95 * SYLLABUS.recoverySpeedMps),
   ];
 
   done(r: PhaseReadings): boolean {
-    return r.airspeed >= SYLLABUS.recoverySpeedMps;
+    return r.airspeed >= SYLLABUS.recoverySpeedMps
+      && Math.abs(r.bank) <= 0.35;
   }
 }
 
@@ -2344,8 +2425,10 @@ export class SoloFlight extends ExamFlight {
   private readonly timeEpoch: number;
   private patternBrain: PatternBrain | null;
   private studentBrain: PatternBrain | null;
-  private secondSeatKind: "none" | "instructor" | "passenger" | "model"
+  private secondSeatKind: "none" | "instructor" | "player" | "model"
     = "none";
+  private basePicControlsValue: Float64Array;
+  private lastPlayerCorrection = new Float64Array(4);
   private studentProposal: Float64Array | null = null;
   private patternControls: Float64Array | null = null;
   private patternPreviousControls: Float64Array;
@@ -2383,7 +2466,7 @@ export class SoloFlight extends ExamFlight {
               examCapSeconds?: number, learnEnabled: boolean = true,
               freeFlight: boolean = false,
               studentBrain?: PatternBrain | null,
-              secondSeatKind: "none" | "instructor" | "passenger" | "model"
+              secondSeatKind: "none" | "instructor" | "player" | "model"
                 = studentBrain ? "model" : "none") {
     // THE ATTEMPT CAP — the show's safety: an attempt that never
     // completes (an AI stuck on the runway, a cursor that cannot
@@ -2403,6 +2486,8 @@ export class SoloFlight extends ExamFlight {
     this.patternBrain = patternBrain ?? null;
     this.studentBrain = studentBrain ?? null;
     this.secondSeatKind = secondSeatKind;
+    this.basePicControlsValue = Float64Array.from(
+      startCommandsFor(lesson.startKind));
     this.patternPreviousControls = Float64Array.from(
       startCommandsFor(lesson.startKind));
     this.patternBrain?.reset(startCommandsFor(lesson.startKind));
@@ -2448,21 +2533,37 @@ export class SoloFlight extends ExamFlight {
     this.patternBrain?.reset(this.commandsNow);
   }
 
-  setSecondSeat(kind: "none" | "instructor" | "passenger" | "model",
+  setSecondSeat(kind: "none" | "instructor" | "player" | "model",
                 studentBrain: PatternBrain | null): void {
     this.secondSeatKind = kind;
     this.studentBrain = kind === "model" ? studentBrain : null;
     this.studentBrain?.reset(this.commandsNow);
     this.studentProposal = null;
+    this.playerOverlay.reset();
+    this.lastPlayerCorrection.fill(0);
+  }
+
+  get secondSeatIsPlayer(): boolean {
+    return this.secondSeatKind === "player";
+  }
+
+  /** Base PIC commands before any Second Seat Player overlay. */
+  get basePicControls(): Float64Array {
+    return Float64Array.from(this.basePicControlsValue);
+  }
+
+  /** Latest bounded Second Seat Player correction offsets. */
+  get playerCorrection(): Float64Array {
+    return Float64Array.from(this.lastPlayerCorrection);
   }
 
   setStudentBrain(studentBrain: PatternBrain | null): void {
     this.setSecondSeat(studentBrain === null ? "none" : "model", studentBrain);
   }
 
-  /** The PIC's actual lever commands at this tick (the blue plot line). */
+  /** The PIC's base lever commands at this tick (the blue plot line). */
   get picControls(): Float64Array {
-    return Float64Array.from(this.commandsNow);
+    return Float64Array.from(this.basePicControlsValue);
   }
 
   /** The learning-only Student's proposed levers (the orange plot line),
@@ -2470,6 +2571,10 @@ export class SoloFlight extends ExamFlight {
   get studentControls(): Float64Array | null {
     if (this.secondSeatKind === "instructor") {
       return Float64Array.from(this.twin.hand.commands);
+    }
+    if (this.secondSeatKind === "player") {
+      // Final corrected controls (not a learned model proposal).
+      return Float64Array.from(this.commandsNow);
     }
     if (this.secondSeatKind !== "model") {
       return null;
@@ -2565,7 +2670,7 @@ export class SoloFlight extends ExamFlight {
                brakeLeft: auxiliary.brakeLeft,
                brakeRight: auxiliary.brakeRight };
     }
-    if (this.mode === "both-player") {
+    if (this.mode === "both-player" || this.secondSeatKind === "player") {
       const auxiliary = this.playerOverlay.auxiliaryTargets;
       return { choices: this.patternBrain?.choices ?? this.ai.choices,
                fresh: this.tick % DECISION_EVERY < DECISION_EVERY / 2,
@@ -2645,12 +2750,19 @@ export class SoloFlight extends ExamFlight {
           Float64Array.from(this.commandsNow), dt);
       }
     }
+    this.basePicControlsValue = Float64Array.from(this.commandsNow);
+    this.lastPlayerCorrection.fill(0);
     if (this.mode === "both-player") {
       this.commandsNow = this.playerOverlay.step(sighting, this.commandsNow);
+      this.lastPlayerCorrection = this.playerOverlay.correction;
+    } else if (this.secondSeatKind === "player" && this.mode !== "player") {
+      this.commandsNow = this.playerOverlay.step(sighting, this.commandsNow);
+      this.lastPlayerCorrection = this.playerOverlay.correction;
     }
     if (this.mode === "player") {
       this.auxiliaryTargets = this.player.auxiliaryTargets;
-    } else if (this.mode === "both-player") {
+    } else if (this.mode === "both-player"
+               || this.secondSeatKind === "player") {
       this.auxiliaryTargets = this.playerOverlay.auxiliaryTargets;
     } else {
       this.auxiliaryTargets = undefined;
@@ -2879,7 +2991,7 @@ export class FlightSchool {
     let goalId = 2;
     const nextGoalId = (): number => goalId++;
 
-    // --- TAKEOFF: roll on the ground to 60 mph, rotate and hold the pull
+    // --- TAKEOFF: roll on the ground to 62 mph, rotate and hold the pull
     // through ground effect to 100 ft, climb at 15° to 1000 ft, level off
     // smoothly there. The student is taught the elements roll -> rotate
     // -> climb -> level off, and chooses each from memory. ---------------
@@ -3005,10 +3117,11 @@ export class FlightSchool {
     // machine can give at 2 g) or DESCENDING at idle — power at the
     // stop either way, the vertical speed on the elevator. ---------
     const steepClimbingTurnElements = (bank: number): FlightElement[] => [
-      new RollInElement(bank, S.steepClimbSpeedMps, 1.0, "top", 0.5),
-      new ClimbingTurnElement(bank, 0.5, S.steepClimbSpeedMps, 1.0, "top",
-                              S.steepLeadOut, true),
-      new RollOutElement(S.steepClimbSpeedMps, 1.0, 0.5),
+      new RollInElement(bank, S.steepClimbSpeedMps, 1.0, "top",
+                        S.steepClimbVsMps),
+      new ClimbingTurnElement(bank, S.steepClimbVsMps, S.steepClimbSpeedMps,
+                              1.0, "top", S.steepLeadOut, true),
+      new RollOutElement(S.steepClimbSpeedMps, 1.0, S.steepClimbVsMps),
       new SettleElement(),
     ];
     const steepDescendingTurnElements = (bank: number): FlightElement[] => [
@@ -3046,7 +3159,7 @@ export class FlightSchool {
     // never taught.
     lessons.push(["stall_recovery", DESIRE_RECOVER, [0.0, 0.0, 1.0], [
       new StallEntryElement(),
-      new StallWaitElement(0.34, 0.12),
+      new StallWaitElement(),
       new StallBreakElement(),
       new PushElement(),
       new ClimbElement(S.stallAltM,
@@ -3120,7 +3233,7 @@ export class FlightSchool {
       ...steepElements(-S.bankSteep),
       ...steepElements(S.bankSteep),
       new StallEntryElement(),
-      new StallWaitElement(0.34, 0.12),
+      new StallWaitElement(),
       new StallBreakElement(),
       new PushElement(),
       new ClimbElement(S.stallAltM,

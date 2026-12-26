@@ -89,6 +89,7 @@ button, select {
   transition: color 120ms, border-color 120ms;
 }
 button:hover, select:hover { border-color: var(--accent); color: #e4f6ff; }
+button:disabled { opacity: 0.42; cursor: default; border-color: var(--line); color: var(--dim); }
 label { color: var(--dim); font-size: 11px; text-transform: uppercase;
         letter-spacing: 0.08em; display: inline-flex; gap: 6px; align-items: center; }
 label select { text-transform: none; }
@@ -336,21 +337,36 @@ label select { text-transform: none; }
  * composited plus-lighter — true ADDITIVE (screen family), so their
  * ink ADDS to the world's own glow exactly like the sky shader's
  * col +=, never alpha-pastes over it */
+#worldCanvas, #worldCanvasL, #worldCanvasR {
+  z-index: 1;
+}
+/* THE SOLID OBJECT LAYER: tower, houses, trees and boulders drawn
+ * source-over on a normal-blend canvas between the world and the
+ * additive light/HUD layers, so buildings occlude the world behind. */
+#objectsCanvas, #objectsCanvasL, #objectsCanvasR {
+  mix-blend-mode: normal;
+  pointer-events: none;
+  z-index: 2;
+}
 #lightCanvas {
   mix-blend-mode: plus-lighter;
   pointer-events: none;
+  z-index: 3;
 }
 #lightCanvasL, #lightCanvasR {
   mix-blend-mode: plus-lighter;
   pointer-events: none;
+  z-index: 3;
 }
-/* THE HUD GLASS: the cockpit ink (tapes, ladder, markers, objects)
- * composites ADDITIVELY too — the instruments read like luminous
- * glass over the world, adding their light instead of pasting over
- * the scene (the classic fighter-HUD look) */
+/* THE HUD GLASS: the cockpit ink (tapes, ladder, markers) composites
+ * ADDITIVELY too — the instruments read like luminous glass over the
+ * world, adding their light instead of pasting over the scene. On the
+ * CPU path drawCockpitView sets this canvas to normal z-index 1 and
+ * draws the opaque world itself here. */
 #cockpitCanvas {
   mix-blend-mode: plus-lighter;
   pointer-events: none;
+  z-index: 4;
 }
 /* THE CONTROLS STRIP: the pilot's console FLOATS on top of the
  * windshield's bottom-centre — an opaque slab over the world.

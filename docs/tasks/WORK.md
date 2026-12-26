@@ -337,3 +337,50 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/deep-dive-documentation-and-links.md](deep-dive-documentation-and-links.md)
 - **Summary:** Created the docs/documentation deep-dive set (README, chapters 01–11, glossary, CONTRIBUTING, REVIEW_CHECKLIST, 07 component pages for all 9 tensors plus fuzzy/plan/spec providers, and 08 per-tensor ML pages) with metadata blocks, T10 taxonomy, audited dimensions, training status, code references and limits. Added `src/app/documentation.ts` node-to-GitHub mapping for every architecture node, `Read documentation →` link in the boot info panel, header `Documentation` link in `index.html`, and CSS. Added `tools/docs-check.mjs` (lint/links/spell) with `tools/docs-dictionary.txt` and npm docs scripts; added T11 mapping/link tests. Node/web builds clean; docs-check all green; suite passes 402 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` failure.
+
+## solid-buildings-and-3d-tower
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/solid-buildings-and-3d-tower.md](solid-buildings-and-3d-tower.md)
+- **Summary:** Added normal-blend solid object canvases for centre/side panes (`objectsCanvas`, `objectsCanvasL/R`) layered between world and additive light/HUD, with `drawSolidObjects` source-over and clouds kept additive. Rebuilt the control tower as a 3D three-box assembly (two-storey base 16×12×8 m, 6×6×22 m shaft, wider 12×12×4 m glass cab with roof slab), shaded by orientation and sorted far-to-near via exported `CONTROL_TOWER_BOXES`/`buildControlTowerFaces`/`sortTowerFaces`. Node/web builds clean; full suite 549 checks green (including previously failing brain-control-chart test).
+
+## instructor-procedures-idle-rpm-stall-spin
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/instructor-procedures-idle-rpm-stall-spin.md](instructor-procedures-idle-rpm-stall-spin.md)
+- **Summary:** Added shared RPM law (`IDLE_RPM=700`, full 2700, 0 only engine off, 1/14 bar at idle), `Aircraft`/`RigidBody.engineOn` with thrust/RPM cut, runway stopped idle `A` shutdown and `Q`/restart; player/cockpit/DroneView agree. Made instructor gust-aware with pure `gust-compensation.ts` (global + local wing roll/alpha compensation, consistent lateral/vertical signs) + VSI integral and shared `runwaySteeringRudder()`; removed the `stepMachine()` attitude teleport/yaw-rate zeroing in favour of bounded nosewheel/ground steering in `gear.ts`/`rigid-body.ts`. Validated calm/crosswind takeoff centered and rotating 62 mph, steep climbing turns 60° bank/full opposite rudder/positive VSI (calm + gusty), stall sequence 40-45 mph neutral nose drop → neutral dive to 80 mph → gentle pull to 0° → full throttle → level off. Tuned stall/spin physics and added T13 tests; regenerated physics reference and instructor phase ticks. Node/web builds clean; full suite green.
+
+## second-seat-player-overlay-recording
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/second-seat-player-overlay-recording.md](second-seat-player-overlay-recording.md)
+- **Summary:** Replaced Second Seat `Passenger` with `Player` across seating, UI, types and docs. Added bounded Player overlay corrections on top of PIC Instructor/AI/Student controls (trim/flaps/brakes included), with no double application when PIC is Player and no weight learning. Replaced the single-session recorder with pure multi-run `CorrectionRecorder` (keeps every restart/lesson/scenario/PIC/Second-Seat run, never clears, bounded per-run capacity/dropped count) capturing per-tick metadata, base/correction/final controls, surfaces, aircraft state, surface AoA/stall and gust context. Toolbar/fullscreen expose one JSON-only `download corrections` button exporting `corrections/2` with all runs, all Student 1..4 whole-model snapshots, pristine AI metadata/reference hash and pretraining metadata; download uses Blob/anchor with URL revocation and never clears. Node/web builds clean; docs-check green; full suite green.
+
+
+## screen-space-lens-flares
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/screen-space-lens-flares.md](screen-space-lens-flares.md)
+- **Summary:** Added pure screen-space 2D flare geometry (`src/app/lens-flare.ts`) with screen-axis streaks and screen sun-centre ghost chain independent of camera roll/attitude. `drawLensFlare` now renders on the additive light layer for both CPU and GPU paths and on each side pane's own yawed projection; removed `setFlareAlign` reliance and set `GPU_FLARE_MODE = 0` in `main.ts` so the GPU world-polar rotating flare is permanently disabled. Preserved flare families/tints/strength/exposure additively under instruments; added T15 geometry and wiring tests. Node/web builds clean; docs-check green; full suite green.
+
+
+## physics-first-gear-stall-spin-repair
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/physics-first-gear-stall-spin-repair.md](physics-first-gear-stall-spin-repair.md)
+- **Summary:** Removed `stepMachine()` runway-pin attitude/position/velocity/rate rewrites and `holdGroundDeck`; implemented per-wheel height-map gear contact with local ground normal, spring/damper loads, tyre friction and physical nose-wheel steering (zero speed = no yaw). Removed all named ad-hoc aero hacks and replaced them with coherent physical parameters: high-lift wing CL envelope/curvature preserving low-alpha slope, dynamic aileron-to-wing stall coupling, separated-flow damping reduction, fin/rudder geometry, and fixed local-air wind double-counting. Tuned instructor takeoff rotation/cross-track/gust/level-hold laws and validated calm/crosswind/gusty takeoff, steep turns, stall sequence and gust/aileron/spin persistence/recovery. Added gear spring/height-map/stationary-rudder/rolling-steering and source-audit tests; regenerated frozen physics reference and instructor ticks. Node/web builds clean; docs-check green; full suite 562 checks green.

@@ -115,14 +115,15 @@ export class Aircraft {
   }
 
   /** One physics tick: the body answers its actuators. */
-  step(dt: number, agl: number): void {
+  step(dt: number, agl: number,
+       terrainHeight?: (x: number, y: number) => number): void {
     const auxiliary: AuxiliaryControls = {
       flapRad: this.flapActuator.positionRad,
       brakeLeft: this.wheelBrakeActuator.left,
       brakeRight: this.wheelBrakeActuator.right,
     };
     this.body.step(this.actuators, dt, GRAVITY, RHO_SEA_LEVEL, agl,
-      auxiliary);
+      auxiliary, terrainHeight);
   }
 
   /** The inputs last commanded through command() — a copy, sealed. */
@@ -192,6 +193,15 @@ export class Aircraft {
   /** Throttle lever position, 0..1 (the machine's channel). */
   get throttle(): number {
     return this.actuators.positions[THROTTLE];
+  }
+
+  /** Engine running state (default true). Off cuts thrust and reads 0 RPM. */
+  get engineOn(): boolean {
+    return this.body.engineOn;
+  }
+
+  set engineOn(value: boolean) {
+    this.body.engineOn = value;
   }
 
   /** Control surface positions, rad (where the actuators actually are). */

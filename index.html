@@ -32,7 +32,7 @@
         </label>
         <label>PIC
           <select id="pic">
-            <option value="player" selected title="Arrows yoke · Z/X rudder · Q/A throttle · F/G flaps · C/V wheel brakes">Player</option>
+            <option value="player" selected title="Arrows yoke · Z/X rudder · Q/A throttle (A idle+stopped shuts engine) · F/G flaps · C/V wheel brakes">Player</option>
             <option value="instructor">Instructor</option>
             <option value="ai">AI</option>
             <option value="student:1">Student 1</option>
@@ -45,7 +45,7 @@
           <select id="secondSeat">
             <option value="none" selected>None</option>
             <option value="instructor">Instructor</option>
-            <option value="passenger">Passenger</option>
+            <option value="player">Player</option>
             <option value="ai">AI</option>
             <option value="student:1">Student 1</option>
             <option value="student:2">Student 2</option>
@@ -55,6 +55,7 @@
         </label>
         <button id="next" title="N — next maneuver">&#9654; next maneuver</button>
         <button id="restart" title="R — restart">&#8635; restart</button>
+        <button id="downloadCorrections" title="download Second Seat Player correction recording and Student models as JSON" disabled>download corrections</button>
         <span id="badge"></span>
       </div>
       <div class="bar-row">
@@ -125,11 +126,14 @@
       </div>
       <div class="cockpit-view" id="cockpit-view">
         <canvas id="worldCanvasL"></canvas>
+        <canvas id="objectsCanvasL"></canvas>
         <canvas id="lightCanvasL"></canvas>
         <canvas id="worldCanvas"></canvas>
+        <canvas id="objectsCanvas"></canvas>
         <canvas id="lightCanvas"></canvas>
         <canvas id="cockpitCanvas"></canvas>
         <canvas id="worldCanvasR"></canvas>
+        <canvas id="objectsCanvasR"></canvas>
         <canvas id="lightCanvasR"></canvas>
         <canvas id="controlsCanvas"></canvas>
         <canvas id="glareCanvasL"></canvas>
@@ -150,6 +154,7 @@
         <select id="fullscreenScenario"></select>
       </label>
       <button id="fullscreenRestart" title="R — restart">&#8635; restart</button>
+      <button id="fullscreenDownloadCorrections" title="download correction recording and Student models as JSON" disabled>download corrections</button>
     </div>
 
     <div id="results">

@@ -7,7 +7,8 @@
  *                        keys command only half deflection
  *   Alt / Option (held)  fine yoke: quarter deflection (beats Shift)
  *   Z / X                rudder left / right
- *   Q / A                throttle up / down
+ *   Q / A                throttle up / down (A at idle + stopped on runway
+ *                        shuts the engine off; Q restarts it)
  *   D / E                trim pull / push (persistent elevator bias)
  *   F / G                flaps down / up (one detent per press)
  *   C / V                left / right wheel brake (held)
@@ -23,6 +24,7 @@ import {
 import type { AuxiliaryControlTargets } from "../physics/auxiliary-controls.js";
 import { PlayerAuxiliaryControls } from "./player-auxiliary.js";
 import type { Pilot, PilotSighting } from "./pilot-contracts.js";
+import { isOnRunway } from "../core/world.js";
 
 export class PlayerInput {
   private readonly keys = new Set<string>();
@@ -115,6 +117,7 @@ export class PlayerPilot implements Pilot {
   private readonly auxiliary = new PlayerAuxiliaryControls();
   private initialized = false;
   private trimValue = 0.0;
+  private throttleDownHeld = false;
 
   get trim(): number {
     return this.trimValue;
@@ -177,7 +180,29 @@ export class PlayerPilot implements Pilot {
       this.levers[3] = approach(this.levers[3]!, 0.0, maxThrottleStep);
     }
     this.levers[3] = Math.max(0.0, Math.min(1.0, this.levers[3]!));
+    this.updateEngineState(sighting);
     return Float64Array.from(this.levers);
+  }
+
+  /** Engine shutdown/restart on the runway: A edge-triggered at idle and
+   *  fully stopped shuts the engine off; Q restarts it when stopped. */
+  private updateEngineState(sighting: PilotSighting): void {
+    const body = sighting.body;
+    if (body === undefined || sighting.groundM === undefined) return;
+    const down = this.input.throttleDown;
+    const pressed = down && !this.throttleDownHeld;
+    this.throttleDownHeld = down;
+    const onRunway = isOnRunway(body.position.x, body.position.y);
+    const stopped = Math.hypot(body.velocity.x, body.velocity.y) <= 0.5
+      && Math.abs(body.velocity.z) <= 0.5;
+    const onGround = body.position.z <= sighting.groundM + 2.0;
+    if (body.engineOn && pressed && onRunway && stopped && onGround
+        && this.levers[3]! <= 0.001) {
+      body.engineOn = false;
+    } else if (!body.engineOn && this.input.throttleUp
+               && onRunway && stopped && onGround) {
+      body.engineOn = true;
+    }
   }
 
   relax(commands: Float64Array, _dt: number): Float64Array {
@@ -209,6 +234,11 @@ export class PlayerOverlay {
 
   get auxiliaryTargets(): AuxiliaryControlTargets {
     return this.auxiliary.targets(this.input);
+  }
+
+  /** Current bounded overlay offsets [aileron, elevator, rudder, throttle]. */
+  get correction(): Float64Array {
+    return Float64Array.from(this.offsets);
   }
 
   constructor(private readonly input: PlayerInput = playerInput) {}

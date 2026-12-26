@@ -24,11 +24,11 @@ export interface SeatOption {
   readonly title?: string;
 }
 
-export type SecondSeatKind = "none" | "instructor" | "passenger" | "model";
+export type SecondSeatKind = "none" | "instructor" | "player" | "model";
 
 export interface ResolvedSecondSeat {
   readonly kind: SecondSeatKind;
-  /** 0 = AI, i = Student i; null for none/instructor/passenger. */
+  /** 0 = AI, i = Student i; null for none/instructor/player. */
   readonly brainIndex: number | null;
 }
 
@@ -38,7 +38,7 @@ export interface ResolvedSeating {
   readonly mode: ControlMode;
   /** 0 = AI baseline (loaded whole model); i = Student i (1-based). */
   readonly brainIndex: number;
-  /** Second Seat kind: none/instructor/passenger/model. */
+  /** Second Seat kind: none/instructor/player/model. */
   readonly secondSeatKind: SecondSeatKind;
   /** Second Seat model index (0 = AI, i = Student i) or null. */
   readonly secondSeatBrainIndex: number | null;
@@ -67,7 +67,7 @@ function brainIndexOf(value: string): number {
 export function picOptions(studentCount: number): SeatOption[] {
   const options: SeatOption[] = [
     { value: "player", label: "Player",
-      title: "Arrows yoke \u00b7 Z/X rudder \u00b7 Q/A throttle \u00b7 F/G flaps \u00b7 C/V wheel brakes" },
+      title: "Arrows yoke \u00b7 Z/X rudder \u00b7 Q/A throttle (A idle+stopped shuts engine) \u00b7 F/G flaps \u00b7 C/V wheel brakes" },
     { value: "instructor", label: "Instructor" },
     { value: "ai", label: "AI", title: "the trained-weights brain from file" },
   ];
@@ -81,14 +81,14 @@ export function picOptions(studentCount: number): SeatOption[] {
 }
 
 /** The Second Seat dropdown's 8 options (N = 4): None, Instructor,
- *  Passenger, AI, Student 1..N. */
+ *  Player, AI, Student 1..N. */
 export function secondSeatOptions(studentCount: number): SeatOption[] {
   const options: SeatOption[] = [
     { value: "none", label: "None" },
     { value: "instructor", label: "Instructor",
       title: "deterministic instructor hand as a comparison reference" },
-    { value: "passenger", label: "Passenger",
-      title: "passive occupant: no lever output and no weight updates" },
+    { value: "player", label: "Player",
+      title: "player keyboard corrections overlaid on PIC's levers" },
     { value: "ai", label: "AI", title: "the trained-weights brain from file" },
   ];
   for (let i = 1; i <= studentCount; i++) {
@@ -113,8 +113,8 @@ export function resolveSecondSeat(value: string): ResolvedSecondSeat {
   if (value === "instructor") {
     return { kind: "instructor", brainIndex: null };
   }
-  if (value === "passenger") {
-    return { kind: "passenger", brainIndex: null };
+  if (value === "player") {
+    return { kind: "player", brainIndex: null };
   }
   const index = brainIndexOf(value);
   if (index >= 0) {
@@ -124,7 +124,7 @@ export function resolveSecondSeat(value: string): ResolvedSecondSeat {
 }
 
 /** Compatibility alias: model brain index (0 = AI, i = Student i) or
- *  null for None/Instructor/Passenger. */
+ *  null for None/Instructor/Player. */
 export function resolveStudentBrain(student: string): number | null {
   return resolveSecondSeat(student).brainIndex;
 }

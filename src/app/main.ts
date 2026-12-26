@@ -40,6 +40,9 @@ import {
 import { FlightSchoolShow } from "./school-show.js";
 import { drawControlCharts } from "./control-chart.js";
 import { PlayRecorder } from "./play-recorder.js";
+import {
+  buildCorrectionExport, correctionsJson, correctionFilename,
+} from "./correction-recorder.js";
 import { WavesShow } from "./waves-show.js";
 import {
   AstraMonitor, type AstraSnapshot, type AstraTensorView,
@@ -134,6 +137,10 @@ const els = {
   secondSeat: document.getElementById("secondSeat") as HTMLSelectElement,
   next: document.getElementById("next") as HTMLButtonElement,
   restart: document.getElementById("restart") as HTMLButtonElement,
+  downloadCorrections:
+    document.getElementById("downloadCorrections") as HTMLButtonElement | null,
+  fullscreenDownloadCorrections:
+    document.getElementById("fullscreenDownloadCorrections") as HTMLButtonElement | null,
   zoomIn: document.getElementById("zoomIn") as HTMLButtonElement,
   zoomOut: document.getElementById("zoomOut") as HTMLButtonElement,
   zoomReset: document.getElementById("zoomReset") as HTMLButtonElement,
@@ -159,9 +166,12 @@ const els = {
   cockpitFoot: document.getElementById("cockpit-foot")!,
   cockpitView: document.getElementById("cockpit-view") as HTMLElement | null,
   worldCanvas: document.getElementById("worldCanvas") as HTMLCanvasElement | null,
+  objectsCanvas: document.getElementById("objectsCanvas") as HTMLCanvasElement | null,
   lightCanvas: document.getElementById("lightCanvas") as HTMLCanvasElement | null,
   worldCanvasL: document.getElementById("worldCanvasL") as HTMLCanvasElement | null,
   worldCanvasR: document.getElementById("worldCanvasR") as HTMLCanvasElement | null,
+  objectsCanvasL: document.getElementById("objectsCanvasL") as HTMLCanvasElement | null,
+  objectsCanvasR: document.getElementById("objectsCanvasR") as HTMLCanvasElement | null,
   lightCanvasL: document.getElementById("lightCanvasL") as HTMLCanvasElement | null,
   lightCanvasR: document.getElementById("lightCanvasR") as HTMLCanvasElement | null,
   glareCanvas: document.getElementById("glareCanvas") as HTMLCanvasElement | null,
@@ -216,7 +226,7 @@ const sideWorlds: GpuWorldRenderer[] = [];
       gpuWorld.setFeatures(renderFeatures);
       gpuWorld.setTimeOfDay(RENDER_STATE.tod);
       gpuWorld.setBrightness(RENDER_STATE.brightness);
-      gpuWorld.setFlare(flareModeOf(RENDER_STATE.flare));
+      gpuWorld.setFlare(GPU_FLARE_MODE);
       // the side panes: the same world on the same device, one
       // renderer per strip canvas
       const sides = await Promise.all([
@@ -230,7 +240,7 @@ const sideWorlds: GpuWorldRenderer[] = [];
           side.setFeatures(renderFeatures);
           side.setTimeOfDay(RENDER_STATE.tod);
           side.setBrightness(RENDER_STATE.brightness);
-          side.setFlare(flareModeOf(RENDER_STATE.flare));
+          side.setFlare(GPU_FLARE_MODE);
           sideWorlds.push(side);
         }
       }
@@ -268,18 +278,17 @@ function applyBrightness(): void {
   }
 }
 
-/** The lens flare family reaches every pane's polar flare shader. */
-function flareModeOf(flare: LensFlare): number {
-  return flare === "panavision" ? 1 : flare === "michaelbay" ? 2 : 0;
-}
+/** Lens flares are drawn as 2D screen-space ink in cockpit.ts; the GPU
+ *  world's polar world-angular flare is permanently disabled (mode 0)
+ *  so no flare can rotate with the camera roll or attitude. */
+const GPU_FLARE_MODE = 0;
 
 function applyFlare(): void {
-  const mode = flareModeOf(RENDER_STATE.flare);
   if (gpuWorld !== null) {
-    gpuWorld.setFlare(mode);
+    gpuWorld.setFlare(GPU_FLARE_MODE);
   }
   for (const side of sideWorlds) {
-    side.setFlare(mode);
+    side.setFlare(GPU_FLARE_MODE);
   }
 }
 
@@ -540,23 +549,29 @@ function layoutSidebar(): void {
     const wC = Math.round(viewW - wL - wR);
     centreW = wC;
     placeCanvas(els.worldCanvasL, 0, wL, viewH);
+    placeCanvas(els.objectsCanvasL, 0, wL, viewH);
     placeCanvas(els.lightCanvasL, 0, wL, viewH);
     placeCanvas(els.glareCanvasL, 0, wL, viewH);
     placeCanvas(els.worldCanvas, wL, wC, viewH);
+    placeCanvas(els.objectsCanvas, wL, wC, viewH);
     placeCanvas(els.lightCanvas, wL, wC, viewH);
     placeCanvas(els.cockpitCanvas, wL, wC, viewH);
     placeCanvas(els.glareCanvas, wL, wC, viewH);
     placeCanvas(els.worldCanvasR, wL + wC, wR, viewH);
+    placeCanvas(els.objectsCanvasR, wL + wC, wR, viewH);
     placeCanvas(els.lightCanvasR, wL + wC, wR, viewH);
     placeCanvas(els.glareCanvasR, wL + wC, wR, viewH);
   } else {
     hideCanvas(els.worldCanvasL);
     hideCanvas(els.worldCanvasR);
+    hideCanvas(els.objectsCanvasL);
+    hideCanvas(els.objectsCanvasR);
     hideCanvas(els.lightCanvasL);
     hideCanvas(els.lightCanvasR);
     hideCanvas(els.glareCanvasL);
     hideCanvas(els.glareCanvasR);
     placeCanvas(els.worldCanvas, 0, viewW, viewH);
+    placeCanvas(els.objectsCanvas, 0, viewW, viewH);
     placeCanvas(els.lightCanvas, 0, viewW, viewH);
     placeCanvas(els.cockpitCanvas, 0, viewW, viewH);
     placeCanvas(els.glareCanvas, 0, viewW, viewH);
@@ -789,7 +804,8 @@ function drawPanel(): void {
   const foot = view.alive
     ? `${altFtOf(view.z).toFixed(0)} ft \u00b7 ` +
       `${view.vs >= 0 ? "+" : ""}${vsHundredsOf(view.vs).toFixed(1)}\u00d7100fpm \u00b7 ` +
-      `${mphOf(view.speed).toFixed(0)} mph \u00b7 ${rpmOf(view.throttle).toFixed(0)} rpm`
+      `${mphOf(view.speed).toFixed(0)} mph \u00b7 ` +
+      `${rpmOf(view.throttle, view.engineOn).toFixed(0)} rpm`
     : "crashed \u2014 the flight ended on the ground";
   // THE CURVED WINDSHIELD: the view is three seamless panes — left,
   // centre, right — one eye, one shared focal (the whole view spans
@@ -803,7 +819,8 @@ function drawPanel(): void {
   const focal = viewW / 2.0 / Math.tan(FOV_HALF);
   drawCockpitView(els.cockpitCanvas, title, view, [], foot,
                   els.cockpitTitle, els.cockpitFoot, gpuWorld,
-                  els.lightCanvas, focal, els.glareCanvas);
+                  els.lightCanvas, focal, els.glareCanvas,
+                  els.objectsCanvas);
   const snapshot = astraSnapshotFor(aiSubject().subject);
   drawControlsView(els.controlsCanvas, view, snapshot === null ? null : {
     climb: snapshot.interoceptive.climb,
@@ -819,10 +836,10 @@ function drawPanel(): void {
                   + Math.atan(sideW / (2.0 * focal))) * 180.0 / Math.PI;
   drawSideViewport(els.worldCanvasL, els.lightCanvasL, view,
                    sideWorlds[0] ?? null, -yawDeg, focal,
-                   els.glareCanvasL);
+                   els.glareCanvasL, els.objectsCanvasL);
   drawSideViewport(els.worldCanvasR, els.lightCanvasR, view,
                    sideWorlds[1] ?? null, yawDeg, focal,
-                   els.glareCanvasR);
+                   els.glareCanvasR, els.objectsCanvasR);
 }
 
 // --- narration + status ------------------------------------------------------------
@@ -1331,6 +1348,7 @@ function frame(ts: number): void {
   refreshAircraftDropdown();
   refreshSeatingDropdowns();
   refreshScenarioDropdown();
+  updateCorrectionDownloads();
   requestAnimationFrame(frame);
 }
 
@@ -1496,6 +1514,55 @@ function populateSeatingDropdowns(studentCount: number): void {
 }
 
 // --- controls -------------------------------------------------------------------------
+
+/** Download all recorded Second Seat = Player runs + Student snapshots. */
+function downloadCorrections(): void {
+  const school = state.school;
+  if (school === null) return;
+  const recorder = school.correctionRecorder;
+  if (recorder.count === 0) return;
+  const exported = buildCorrectionExport(recorder, {
+    students: state.students.map((snapshot, index) => ({
+      id: index + 1, snapshot,
+    })),
+    ai: state.brain,
+    pretraining: {
+      checkpoint: "weights/unified-tensor-network.csv",
+      trainingSeed: state.brain?.trainingSeed ?? null,
+      students: state.students.length,
+    },
+  });
+  const filename = correctionFilename(exported.exportedAt, "json");
+  const blob = new Blob([correctionsJson(exported)], {
+    type: "application/json;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function updateCorrectionDownloads(): void {
+  const count = state.school?.correctionRecorder.count ?? 0;
+  const disabled = count === 0;
+  for (const button of [els.downloadCorrections,
+    els.fullscreenDownloadCorrections]) {
+    if (button !== null) {
+      button.disabled = disabled;
+      button.title = disabled
+        ? "no Second Seat Player corrections recorded"
+        : `download ${count} recorded correction rows as JSON`;
+    }
+  }
+}
+
+els.downloadCorrections?.addEventListener("click", downloadCorrections);
+els.fullscreenDownloadCorrections?.addEventListener("click", downloadCorrections);
 
 els.play.addEventListener("click", () => {
   state.playing = !state.playing;

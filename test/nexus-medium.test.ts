@@ -28,7 +28,7 @@ import {
   getAiBaselineSnapshot, getUnifiedNetwork,
 } from "../src/app/weights-store.js";
 import {
-  FlightSchool, SoloFlight, RUNWAY,
+  FlightSchool, SoloFlight, RUNWAY, InstructorTwin,
 } from "../src/learning/school.js";
 import { FlightInstruments } from "../src/learning/instruments.js";
 import { TRIM_SPEED } from "../src/learning/flight.js";
@@ -41,6 +41,27 @@ import {
   UNIFIED_TENSOR_SPECS, formatTensorDimensions,
 } from "../src/app/unified-tensor-view.js";
 import { ASTRA_CUBE_SPOTS } from "../src/app/boot-brain.js";
+import {
+  PlayerInput, PlayerOverlay, PlayerPilot, playerInput,
+} from "../src/learning/player-pilot.js";
+import {
+  buildCorrectionExport, correctionsJson, correctionFilename, snapshotHash,
+} from "../src/app/correction-recorder.js";
+import { RigidBody } from "../src/physics/rigid-body.js";
+import { SurfacesState } from "../src/physics/surfaces.js";
+import { GustField, CALM_WIND_SCENARIO } from "../src/physics/gusts.js";
+import { SURFACE_LIMITS } from "../src/physics/surfaces.js";
+import type { PilotSighting } from "../src/learning/pilot-contracts.js";
+import {
+  windScenarioForCondition, conditionsForLesson,
+} from "../src/learning/training-scenarios.js";
+import {
+  CONTROL_TOWER_BOXES, buildControlTowerFaces,
+} from "../src/app/cockpit.js";
+import {
+  lensFlareGeometry, screenGhosts, screenStreak,
+} from "../src/app/lens-flare.js";
+import { gustCompensationOf } from "../src/learning/gust-compensation.js";
 import {
   DOCUMENTATION_GITHUB_BASE, NODE_DOCUMENTATION_PATHS,
   documentationIndexUrl, documentationPathForNode, documentationUrlForNode,
@@ -109,9 +130,9 @@ section("PIC / Student dropdowns and mapping (PIC always in command)");
       "Student 1", "Student 2", "Student 3", "Student 4"]));
   const secondSeats = secondSeatOptions(PRETRAIN_STUDENTS)
     .map((option) => option.label);
-  check("Second Seat options are None, Instructor, Passenger, AI, Student 1..4 (8)",
+  check("Second Seat options are None, Instructor, Player, AI, Student 1..4 (8)",
     JSON.stringify(secondSeats)
-    === JSON.stringify(["None", "Instructor", "Passenger", "AI",
+    === JSON.stringify(["None", "Instructor", "Player", "AI",
       "Student 1", "Student 2", "Student 3", "Student 4"]));
   check("default PIC is Player and default Second Seat is None",
     DEFAULT_PIC === "player" && DEFAULT_SECOND_SEAT === "none"
@@ -119,7 +140,7 @@ section("PIC / Student dropdowns and mapping (PIC always in command)");
 
   const pics = ["player", "instructor", "ai",
     "student:1", "student:2", "student:3", "student:4"];
-  const studentChoices = ["none", "instructor", "passenger", "ai",
+  const studentChoices = ["none", "instructor", "player", "ai",
     "student:1", "student:2", "student:3", "student:4"];
   let invariant = true;
   for (const pic of pics) {
@@ -141,15 +162,15 @@ section("PIC / Student dropdowns and mapping (PIC always in command)");
   }
   check("all PIC × Second Seat combinations depend on PIC only and never use both-*",
     invariant);
-  check("Second Seat distinguishes None/Instructor/Passenger/model",
+  check("Second Seat distinguishes None/Instructor/Player/model",
     resolveSecondSeat("none").kind === "none"
     && resolveSecondSeat("instructor").kind === "instructor"
-    && resolveSecondSeat("passenger").kind === "passenger"
+    && resolveSecondSeat("player").kind === "player"
     && resolveSecondSeat("ai").brainIndex === 0
     && resolveSecondSeat("student:2").brainIndex === 2
     && resolveStudentBrain("none") === null
     && resolveStudentBrain("instructor") === null
-    && resolveStudentBrain("passenger") === null);
+    && resolveStudentBrain("player") === null);
   check("legacy selection/mode helpers stay mapped onto full-control PIC",
     seatingFromLegacy("ai#2").pic === "student:2"
     && seatingFromLegacy("both-player#1").pic === "player"
@@ -279,7 +300,7 @@ section("FlightSchoolShow: whole-model instances + persistence + PIC/Student");
     show.studentModels[2] === student3Ref
     && modelJson(show.studentModels[2]) === student3After);
 
-  // Second Seat None / Passenger hide the orange series.
+  // Second Seat None hides the orange series; Player shows final corrected controls.
   show.setPic("player");
   show.setSecondSeat("none");
   show.flyLesson("level_cruise");
@@ -287,12 +308,13 @@ section("FlightSchoolShow: whole-model instances + persistence + PIC/Student");
   const noneFrame = show.controlTrace.frames[show.controlTrace.frames.length - 1];
   check("Second Seat None produces no orange series",
     noneFrame !== undefined && noneFrame.student === null);
-  show.setSecondSeat("passenger");
+  show.setSecondSeat("player");
   for (let tick = 0; tick < 5; tick++) show.step();
-  const passengerFrame = show.controlTrace.frames[
+  const playerFrame = show.controlTrace.frames[
     show.controlTrace.frames.length - 1];
-  check("Second Seat Passenger produces no orange series or band",
-    passengerFrame !== undefined && passengerFrame.student === null);
+  check("Second Seat Player shows the final corrected controls",
+    playerFrame !== undefined && playerFrame.student !== null
+    && playerFrame.student.length === 4);
   show.setPic("ai");
   show.setSecondSeat("instructor");
   show.flyLesson("level_cruise");
@@ -312,6 +334,181 @@ section("FlightSchoolShow: whole-model instances + persistence + PIC/Student");
     modelJson(show.aiModel) === aiPristine
     && show.controlTrace.frames[show.controlTrace.frames.length - 1]?.student
       !== null);
+}
+
+section("Second Seat Player overlay + downloadable corrections (T14)");
+{
+  // Pure overlay math on top of a base PIC command.
+  const input = new PlayerInput();
+  const overlay = new PlayerOverlay(input);
+  const sighting = { dt: 0.01 } as PilotSighting;
+  const base = [0.10, 0.05, 0.02, 0.50];
+  input.setKey("ArrowRight", true);
+  input.setKey("ArrowDown", true);
+  input.setKey("KeyX", true);
+  input.setKey("KeyQ", true);
+  let out = Float64Array.from(base);
+  for (let tick = 0; tick < 100; tick++) out = overlay.step(sighting, base);
+  check("PlayerOverlay adds bounded corrections on top of base PIC levers",
+    out[0]! > base[0]! && out[1]! > base[1]!
+    && out[2]! > base[2]! && out[3]! > base[3]!
+    && overlay.correction[0]! > 0 && overlay.correction[1]! > 0
+    && overlay.correction[2]! > 0 && overlay.correction[3]! > 0);
+  input.setKey("ArrowRight", false);
+  input.setKey("ArrowDown", false);
+  input.setKey("KeyX", false);
+  input.setKey("KeyQ", false);
+  input.setKey("KeyF", true);
+  input.setKey("KeyC", true);
+  input.setKey("KeyD", true);
+  out = overlay.step(sighting, base);
+  check("PlayerOverlay carries trim, flap and wheel-brake auxiliary inputs",
+    overlay.trim > 0 && overlay.auxiliaryTargets.flapSelector === 1
+    && overlay.auxiliaryTargets.brakeLeft === 1
+    && out[1]! > base[1]!);
+  const clamped = overlay.step(sighting, [0.35, 0.35, 0.31, 0.98]);
+  check("PlayerOverlay clamps final commands to mechanical limits",
+    clamped[0]! <= 0.349 && clamped[1]! <= 0.489
+    && clamped[2]! <= 0.31 && clamped[3]! <= 1.0);
+  input.clear();
+
+  // PIC Instructor + Second Seat Player: keyboard corrects instructor and records.
+  const show = FlightSchoolShow.withFreshPolicy();
+  show.setPic("instructor");
+  show.setSecondSeat("player");
+  show.flyLesson("level_cruise");
+  playerInput.clear();
+  playerInput.setKey("ArrowRight", true);
+  for (let tick = 0; tick < 30; tick++) show.step();
+  playerInput.clear();
+  const frame = show.controlTrace.frames[show.controlTrace.frames.length - 1];
+  const runs = show.correctionRecorder.runs;
+  const firstRun = runs[0];
+  check("PIC Instructor + Second Seat Player overlays keyboard corrections",
+    frame !== undefined && frame.student !== null
+    && frame.student[0] !== frame.pic[0]
+    && runs.length === 1 && firstRun !== undefined
+    && firstRun.rows.length === 30
+    && firstRun.metadata.picChoice === "instructor"
+    && firstRun.metadata.secondSeatChoice === "player"
+    && firstRun.rows.some((row) => row.playerCorrection[0] !== 0));
+  const row = firstRun?.rows[firstRun.rows.length - 1];
+  check("correction recorder captures base, correction, final controls and state",
+    row !== undefined && row.runId === firstRun!.metadata.runId
+    && row.picControls.length === 4 && row.playerCorrection.length === 4
+    && row.finalControls.length === 4 && row.surfaces.length === 4
+    && row.position.length === 3 && row.velocity.length === 3
+    && row.attitude.length === 3 && row.rates.length === 3
+    && Number.isFinite(row.asi) && Number.isFinite(row.alpha)
+    && Number.isFinite(row.beta) && Number.isFinite(row.altitude)
+    && Number.isFinite(row.vsi) && row.gustWind !== null
+    && row.gustAlpha !== null
+    && Object.keys(row.surfaceAoA).length === 10
+    && Object.keys(row.stall).length === 10);
+
+  // Multi-run persistence across lesson switch/restart; export includes Students + AI.
+  show.flyLesson("takeoff");
+  for (let tick = 0; tick < 5; tick++) show.step();
+  const afterLesson = show.correctionRecorder.runs;
+  check("lesson switch creates a new run and never erases earlier runs",
+    afterLesson.length === 2 && afterLesson[0]!.rows.length === 30
+    && afterLesson[1]!.rows.length === 5
+    && afterLesson[0]!.metadata.runId !== afterLesson[1]!.metadata.runId
+    && afterLesson[0]!.metadata.endedAt !== null);
+  const countBeforeExport = show.correctionRecorder.count;
+  const exported = buildCorrectionExport(show.correctionRecorder, {
+    students: show.studentModels.map((snapshot, index) => ({
+      id: index + 1, snapshot,
+    })),
+    ai: show.aiModel,
+    pretraining: { checkpoint: "weights/unified-tensor-network.csv" },
+    exportedAt: "2026-12-26T10:00:00Z",
+  });
+  const parsed = JSON.parse(correctionsJson(exported));
+  check("JSON export is corrections/2 with all runs, Students and pristine AI metadata",
+    parsed.schemaVersion === "corrections/2"
+    && parsed.exportedAt === "2026-12-26T10:00:00Z"
+    && parsed.runs.length === 2
+    && parsed.runs[0].rows.length === 30
+    && parsed.runs[1].rows.length === 5
+    && parsed.students.length === 4
+    && parsed.students.every((entry: { id: number; order: number;
+      hash: string; snapshot: unknown }, index: number) =>
+      entry.id === index + 1 && entry.order === index + 1
+      && typeof entry.hash === "string" && entry.snapshot !== null)
+    && parsed.students[0].hash === snapshotHash(show.studentModels[0]!)
+    && parsed.ai.id === 0 && parsed.ai.pristine === true
+    && parsed.ai.referenceHash === snapshotHash(show.aiModel)
+    && parsed.pretraining.checkpoint === "weights/unified-tensor-network.csv"
+    && show.correctionRecorder.count === countBeforeExport);
+  check("JSON filename is safe and timestamped",
+    correctionFilename("2026-12-26T10:00:00Z")
+      === "skynerd-corrections-2026-12-26T10-00-00Z.json");
+
+  // PIC AI + Second Seat Player: corrections apply, AI instance 0 stays pristine.
+  show.setPic("ai");
+  show.setSecondSeat("player");
+  show.flyLesson("level_cruise");
+  const aiBefore = modelJson(show.aiModel);
+  playerInput.setKey("ArrowLeft", true);
+  for (let tick = 0; tick < 20; tick++) show.step();
+  playerInput.clear();
+  const aiFrame = show.controlTrace.frames[show.controlTrace.frames.length - 1];
+  check("PIC AI + Second Seat Player corrects AI controls without changing AI weights",
+    aiFrame !== undefined && aiFrame.student !== null
+    && aiFrame.student[0] !== aiFrame.pic[0]
+    && modelJson(show.aiModel) === aiBefore);
+
+  // Restart and Second-Seat changes start fresh runs without erasing any.
+  show.flyLesson("level_cruise");
+  for (let tick = 0; tick < 3; tick++) show.step();
+  const afterRestart = show.correctionRecorder.runs;
+  check("restart creates a new run and preserves all earlier runs",
+    afterRestart.length === 4
+    && afterRestart[2]!.rows.length === 20
+    && afterRestart[3]!.rows.length === 3
+    && afterRestart[2]!.metadata.endedAt !== null
+    && afterRestart[3]!.metadata.endedAt === null);
+  show.setSecondSeat("none");
+  const afterSeatChange = show.correctionRecorder.runs;
+  check("Second-Seat change ends the active run without clearing history",
+    afterSeatChange.length === 4
+    && afterSeatChange[3]!.metadata.endedAt !== null
+    && afterSeatChange[3]!.metadata.endReason === "second-seat-changed"
+    && show.correctionRecorder.count === 58);
+
+  // PIC Player + Second Seat Player: one keyboard stream, no double application.
+  const noDouble = (secondSeat: string): Float64Array => {
+    const s = FlightSchoolShow.withFreshPolicy();
+    s.setSeating("player", secondSeat);
+    s.flyLesson("level_cruise");
+    playerInput.clear();
+    playerInput.setKey("ArrowRight", true);
+    for (let tick = 0; tick < 25; tick++) s.step();
+    playerInput.clear();
+    return Float64Array.from(s.aircraftEntry.aircraft.handCommands);
+  };
+  const single = noDouble("none");
+  const doubled = noDouble("player");
+  check("PIC Player + Second Seat Player does not double-apply the keyboard",
+    single.every((value, index) => value === doubled[index]));
+
+  const html = readFileSync(new URL("../../index.html", import.meta.url).pathname, "utf8");
+  const mainSource = readFileSync(new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
+  check("toolbar and fullscreen expose one JSON correction download button",
+    html.includes('id="downloadCorrections"')
+    && html.includes('id="fullscreenDownloadCorrections"')
+    && !html.includes('id="downloadCsv"')
+    && !html.includes('id="downloadJson"')
+    && html.includes('<option value="player">Player</option>')
+    && !html.includes("passenger")
+    && mainSource.includes("downloadCorrections")
+    && mainSource.includes("buildCorrectionExport")
+    && mainSource.includes("correctionsJson")
+    && mainSource.includes("state.students")
+    && mainSource.includes("state.brain")
+    && mainSource.includes("URL.createObjectURL")
+    && mainSource.includes("URL.revokeObjectURL"));
 }
 
 section("early-Done equivalence: PIC AI vs PIC Student 1 trajectories");
@@ -832,6 +1029,366 @@ section("deep-dive documentation and in-app links (T11)");
   check("documentation checker script and dictionary exist",
     fileExists(`${repoRoot}tools/docs-check.mjs`)
     && fileExists(`${repoRoot}tools/docs-dictionary.txt`));
+}
+
+
+section("instructor procedures, idle RPM, stall and spin physics (T13)");
+{
+  const school = new FlightSchool(new FlightInstruments(TRIM_SPEED), undefined, {
+    instructorData: null,
+  });
+  const conditionOf = (lessonName: string, name: string) =>
+    windScenarioForCondition(conditionsForLesson(lessonName)
+      .find((condition) => condition.name === name)!);
+
+  // Gust feedforward signs/strength: a lateral wind toward +Y (left)
+  // asks for left rudder (negative), an updraft asks nose-down, and
+  // asymmetric wing lift asks for counter-roll aileron.
+  const gustComp = gustCompensationOf({
+    lateral: 8.0, vertical: 4.0, longitudinal: 0.0,
+    wingRoll: 0.5, wingAlphaRoll: 0.02,
+  });
+  check("gust compensation counters lateral, vertical and wing-roll disturbances",
+    gustComp.rudder < -0.1 && gustComp.elevator < -0.05
+    && gustComp.aileron < -0.01
+    && Math.abs(gustCompOfLateral(-8.0) - (-gustCompOfLateral(8.0))) < 1e-9);
+  function gustCompOfLateral(lateral: number): number {
+    return gustCompensationOf({
+      lateral, vertical: 0, longitudinal: 0,
+      wingRoll: 0, wingAlphaRoll: 0,
+    }).rudder;
+  }
+
+  const schoolSource = readFileSync(
+    new URL("../../src/learning/school.ts", import.meta.url).pathname, "utf8");
+  const gearSource = readFileSync(
+    new URL("../../src/physics/gear.ts", import.meta.url).pathname, "utf8");
+  const aeroSource = readFileSync(
+    new URL("../../src/physics/aero.ts", import.meta.url).pathname, "utf8");
+  check("no attitude teleport or ad-hoc gear/aero hacks remain",
+    !schoolSource.includes("holdGroundDeck")
+    && !schoolSource.includes("body.attitude =")
+    && !schoolSource.includes("body.position =")
+    && !gearSource.includes("0.45 * totalNormal")
+    && !aeroSource.includes("spinRateScale")
+    && !aeroSource.includes("gustAlphaScale")
+    && !aeroSource.includes("addRollYawMoment")
+    && !aeroSource.includes("highAlphaLiftBoost")
+    && !aeroSource.includes("thrustMax = 3000"));
+
+  // Takeoff: centered roll/rotation, 60-65 mph rotation, gust/crosswind safe.
+  for (const conditionName of ["calm", "crosswind-left", "crosswind-right"]) {
+    const lesson = school.lessons.get("takeoff")!;
+    lesson.windScenario = conditionName === "calm"
+      ? CALM_WIND_SCENARIO : conditionOf("takeoff", conditionName);
+    const twin = new InstructorTwin(lesson);
+    let tick = 0;
+    let maxRollY = 0;
+    let maxRotateY = 0;
+    let liftY = 0;
+    let rotateAsi = 0;
+    let seenRotate = false;
+    while (tick < 20000 && twin.flying) {
+      twin.observe();
+      twin.step(school);
+      const readings = twin.cursor.readings(twin.aircraft.body);
+      const phase = twin.cursor.current.name;
+      if (phase === "roll") maxRollY = Math.max(maxRollY, Math.abs(readings.y));
+      if (phase === "rotate") {
+        if (!seenRotate) {
+          seenRotate = true;
+          rotateAsi = readings.airspeed * 2.23694;
+        }
+        maxRotateY = Math.max(maxRotateY, Math.abs(readings.y));
+        if (liftY === 0 && readings.altitudeM > SYLLABUS.runwayM + 0.1) {
+          liftY = Math.abs(readings.y);
+        }
+      }
+      tick += 1;
+    }
+    check(`instructor takeoff stays centered and rotates 60-65 mph (${conditionName})`,
+      !twin.flying && maxRollY < RUNWAY.half && maxRotateY < RUNWAY.half
+      && liftY < RUNWAY.half
+      && rotateAsi >= 60 && rotateAsi <= 65);
+  }
+
+  // Steep climbing turns: 60 deg bank, full opposite rudder, positive VSI.
+  for (const gusty of [false, true]) {
+    for (const name of ["steep_climbing_turn_left_180",
+      "steep_climbing_turn_right_180"]) {
+      const lesson = school.lessons.get(name)!;
+      lesson.windScenario = gusty
+        ? conditionOf("steep_turn_left_180", "gusty-steep")
+        : CALM_WIND_SCENARIO;
+      const twin = new InstructorTwin(lesson);
+      let tick = 0;
+      let samples = 0;
+      let sumVs = 0;
+      let maxBank = 0;
+      let maxRud = 0;
+      let minPitch = Infinity;
+      while (tick < 20000 && twin.flying) {
+        twin.observe();
+        twin.step(school);
+        const readings = twin.cursor.readings(twin.aircraft.body);
+        if (twin.cursor.current.name === "climbing turn") {
+          samples += 1;
+          sumVs += readings.vsMps;
+          maxBank = Math.max(maxBank, Math.abs(readings.bank));
+          maxRud = Math.max(maxRud, Math.abs(twin.aircraft.rudder));
+          minPitch = Math.min(minPitch, readings.pitch);
+        }
+        tick += 1;
+      }
+      check(`steep climbing turn holds 60 deg bank, full opposite rudder and positive VSI (${name}${gusty ? ", gusty" : ""})`,
+        !twin.flying && samples > 100 && sumVs / samples > 0.2
+        && maxBank >= 0.85 * SYLLABUS.bankSteep
+        && maxBank <= 1.15 * SYLLABUS.bankSteep
+        && maxRud >= 0.9 * SURFACE_LIMITS[2][1]
+        && minPitch > 0.05);
+    }
+  }
+
+  // Stall procedure: 40-45 mph stall, neutral nose drop, neutral to 80 mph,
+  // gentle pull to 0 deg, then full throttle climb/level.
+  {
+    const lesson = school.lessons.get("stall_recovery")!;
+    lesson.windScenario = CALM_WIND_SCENARIO;
+    const twin = new InstructorTwin(lesson);
+    let tick = 0;
+    let minAsi = Infinity;
+    let lastPhase = "";
+    const transitions: string[] = [];
+    let waitMaxBank = 0;
+    let breakMaxControl = 0;
+    let breakMinAsi = Infinity;
+    let breakMaxAsi = 0;
+    let pushMaxThrottle = 0;
+    let pushEndPitch = 0;
+    let climbMaxThrottle = 0;
+    while (tick < 20000 && twin.flying) {
+      twin.observe();
+      twin.step(school);
+      const readings = twin.cursor.readings(twin.aircraft.body);
+      const phase = twin.cursor.current.name;
+      const asi = readings.airspeed * 2.23694;
+      if (phase !== lastPhase) {
+        transitions.push(phase);
+        if (lastPhase === "push") pushEndPitch = readings.pitch;
+        lastPhase = phase;
+      }
+      minAsi = Math.min(minAsi, asi);
+      if (phase === "wait") waitMaxBank = Math.max(waitMaxBank, Math.abs(readings.bank));
+      if (phase === "break") {
+        breakMinAsi = Math.min(breakMinAsi, asi);
+        breakMaxAsi = Math.max(breakMaxAsi, asi);
+        breakMaxControl = Math.max(breakMaxControl,
+          Math.abs(twin.aircraft.aileron), Math.abs(twin.aircraft.elevator),
+          Math.abs(twin.aircraft.rudder));
+      }
+      if (phase === "push") pushMaxThrottle = Math.max(pushMaxThrottle,
+        twin.aircraft.throttle);
+      if (phase === "climb") climbMaxThrottle = Math.max(climbMaxThrottle,
+        twin.aircraft.throttle);
+      tick += 1;
+    }
+    check("stall demonstration reaches 40-45 mph with neutral nose drop",
+      !twin.flying && minAsi >= 40 && minAsi <= 45
+      && waitMaxBank < 0.3 && breakMaxControl < 0.02);
+    check("stall neutral dive builds to 80 mph then gentle pull to 0 deg and full throttle",
+      breakMinAsi <= 46 && breakMaxAsi >= 79
+      && pushMaxThrottle < 0.05 && Math.abs(pushEndPitch) <= 0.05
+      && climbMaxThrottle > 0.95
+      && transitions.join(">") === "stall entry>wait>break>push>climb>level off");
+  }
+
+  // Engine shutdown/restart on runway + guards.
+  {
+    const groundM = school.world.terrainHeight(0, 0);
+    const makeSighting = (body: RigidBody) => ({
+      dt: 0.01, tick: 0, body, groundM,
+    }) as unknown as PilotSighting;
+    const input = new PlayerInput();
+    const pilot = new PlayerPilot(input);
+    const body = new RigidBody(new Vec3(0, 0, SYLLABUS.runwayM), new Vec3(0, 0, 0));
+    const sighting = makeSighting(body);
+    pilot.step(sighting, Float64Array.of(0, 0, 0, 0));
+    input.setKey("KeyA", true);
+    pilot.step(sighting, Float64Array.of(0, 0, 0, 0));
+    input.setKey("KeyA", false);
+    const shutDown = body.engineOn === false;
+    input.setKey("KeyQ", true);
+    pilot.step(sighting, Float64Array.of(0, 0, 0, 0));
+    input.setKey("KeyQ", false);
+    const restarted = body.engineOn === true;
+    const moving = new RigidBody(new Vec3(0, 0, SYLLABUS.runwayM), new Vec3(4, 0, 0));
+    input.setKey("KeyA", true);
+    pilot.step(makeSighting(moving), Float64Array.of(0, 0, 0, 0));
+    input.setKey("KeyA", false);
+    const airborne = new RigidBody(new Vec3(0, 0, SYLLABUS.runwayM + 50), new Vec3(0, 0, 0));
+    input.setKey("KeyA", true);
+    pilot.step(makeSighting(airborne), Float64Array.of(0, 0, 0, 0));
+    input.setKey("KeyA", false);
+    const offRunway = new RigidBody(new Vec3(0, 50, SYLLABUS.runwayM), new Vec3(0, 0, 0));
+    input.setKey("KeyA", true);
+    pilot.step(makeSighting(offRunway), Float64Array.of(0, 0, 0, 0));
+    input.clear();
+    check("A at idle + stopped on runway shuts engine off; Q restarts it",
+      shutDown && restarted && moving.engineOn && airborne.engineOn
+      && offRunway.engineOn);
+  }
+
+  // Physics: gust-only no spin, full aileron spins, persists, anti-rudder stops.
+  const spinRun = (options: {
+    aileron: number; elevator: number; rudder: number;
+    gustSeed?: number | null; ticks: number;
+    switchAt?: number; switchControls?: readonly [number, number, number, number];
+  }): { maxBank: number; maxRateR: number; lateRateR: number; endRateR: number } => {
+    const speed = 24;
+    const alpha = 0.36;
+    const gust = options.gustSeed === undefined || options.gustSeed === null
+      ? null : new GustField(options.gustSeed);
+    const body = new RigidBody(
+      new Vec3(0, 0, 300),
+      new Vec3(speed * Math.cos(alpha), 0, -speed * Math.sin(alpha)),
+      0, 0, 0.1, null, gust);
+    const servos = new SurfacesState();
+    let maxBank = 0;
+    let maxRateR = 0;
+    let lateRateSum = 0;
+    let lateSamples = 0;
+    for (let tick = 0; tick < options.ticks; tick++) {
+      const switched = options.switchAt !== undefined && tick >= options.switchAt;
+      const controls = switched && options.switchControls !== undefined
+        ? options.switchControls
+        : [options.aileron, options.elevator, options.rudder, 0] as const;
+      servos.command(Float64Array.from(controls), 0.01);
+      body.step(servos, 0.01);
+      maxBank = Math.max(maxBank, Math.abs(body.bank));
+      maxRateR = Math.max(maxRateR, Math.abs(body.rateR));
+      if (tick >= Math.floor(options.ticks * 0.75)) {
+        lateRateSum += Math.abs(body.rateR);
+        lateSamples += 1;
+      }
+    }
+    return {
+      maxBank, maxRateR,
+      lateRateR: lateSamples === 0 ? 0 : lateRateSum / lateSamples,
+      endRateR: body.rateR,
+    };
+  };
+  const gustNeutral = spinRun({
+    aileron: 0, elevator: 0, rudder: 0, gustSeed: 7, ticks: 1200,
+  });
+  const aileronSpin = spinRun({
+    aileron: 0.35, elevator: 0.15, rudder: 0, gustSeed: null, ticks: 900,
+  });
+  const stopped = spinRun({
+    aileron: 0.35, elevator: 0.15, rudder: 0, gustSeed: null,
+    ticks: 1200, switchAt: 300, switchControls: [0, 0, 0.31, 0],
+  });
+  check("gust-only stalled neutral flight does not spin",
+    gustNeutral.maxBank < 0.2 && gustNeutral.maxRateR < 0.2);
+  check("full aileron at stall enters and maintains a spin",
+    aileronSpin.maxBank > 0.8 && aileronSpin.maxRateR > 0.5
+    && aileronSpin.lateRateR > 0.5
+    && Math.abs(aileronSpin.endRateR) > 0.5);
+  check("opposite rudder stops the developed spin",
+    Math.abs(stopped.endRateR) < 0.25);
+}
+
+section("screen-space 2D lens flares (T15)");
+{
+  const sun = { x: 220, y: 140 };
+  const center = { x: 400, y: 300 };
+  const hStreak = screenStreak(sun, 180, 4, "horizontal");
+  const vStreak = screenStreak(sun, 90, 3, "vertical");
+  check("flare streaks stay screen-axis aligned at the projected sun",
+    hStreak.start.y === sun.y && hStreak.end.y === sun.y
+    && hStreak.start.x < sun.x && hStreak.end.x > sun.x
+    && vStreak.start.x === sun.x && vStreak.end.x === sun.x
+    && vStreak.start.y < sun.y && vStreak.end.y > sun.y);
+  const ghosts = screenGhosts(sun, center, 600);
+  const collinear = ghosts.every((ghost) =>
+    Math.abs((ghost.x - sun.x) * (center.y - sun.y)
+      - (ghost.y - sun.y) * (center.x - sun.x)) < 1e-6);
+  check("MichaelNerd ghost chain marches along the screen sun-centre line",
+    ghosts.length === 10 && collinear
+    && ghosts.some((ghost) => ghost.side === 1 && ghost.index === 5)
+    && ghosts.some((ghost) => ghost.side === -1 && ghost.index === 5)
+    && ghosts.every((ghost) => ghost.radius >= 4));
+  const pana = lensFlareGeometry("panavision", sun.x, sun.y, 800, 600, 0.8);
+  const bay = lensFlareGeometry("michaelbay", sun.x, sun.y, 800, 600, 0.8);
+  check("2D flare geometry covers both families and none is empty",
+    pana !== null && bay !== null
+    && pana.horizontal.start.y === sun.y
+    && pana.vertical.start.x === sun.x
+    && bay.horizontal.start.y === sun.y
+    && bay.vertical.start.x === sun.x
+    && bay.ghosts.length === 10
+    && lensFlareGeometry("none", sun.x, sun.y, 800, 600, 0.8) === null);
+  const mainSource = readFileSync(
+    new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
+  const cockpitSource = readFileSync(
+    new URL("../../src/app/cockpit.ts", import.meta.url).pathname, "utf8");
+  check("GPU world-polar flare is disabled and both paths draw 2D flare",
+    mainSource.includes("GPU_FLARE_MODE = 0")
+    && !mainSource.includes("flareModeOf")
+    && !cockpitSource.includes("setFlareAlign")
+    && cockpitSource.includes("drawLensFlare(ink, cam)")
+    && cockpitSource.includes("drawLensFlare(ctx, cam)")
+    && cockpitSource.includes("lensFlareGeometry"));
+}
+
+section("solid buildings and 3D control tower (T12)");
+{
+  const boxes = CONTROL_TOWER_BOXES;
+  const base = boxes.find((box) => box.id === "base");
+  const shaft = boxes.find((box) => box.id === "shaft");
+  const cab = boxes.find((box) => box.id === "cab");
+  check("control tower is a three-box assembly with two-storey base and wider cab",
+    boxes.length === 3 && base !== undefined && shaft !== undefined
+    && cab !== undefined
+    && base.storeys === 2 && base.height === 8
+    && base.width === 16 && base.depth === 12
+    && shaft.height === 22 && shaft.width === 6 && shaft.depth === 6
+    && cab.width === 12 && cab.depth === 12 && cab.height === 4
+    && cab.width > shaft.width && cab.depth > shaft.depth
+    && shaft.baseZ === base.baseZ + base.height
+    && cab.baseZ === shaft.baseZ + shaft.height);
+  const cam = {
+    px: 100, py: 0, pz: 10, fx: 1, fy: 0, fz: 0,
+    ux: 0, uy: 0, uz: 1, rx: 0, ry: -1, rz: 0,
+    f: 300, cx: 400, cy: 300, W: 800, H: 600,
+  };
+  const faces = buildControlTowerFaces(cam);
+  const countPart = (id: string): number =>
+    faces.filter((face) => face.part === id).length;
+  check("tower faces have expected counts, glass band and far-to-near sorting",
+    faces.length === 18
+    && countPart("base") === 5
+    && countPart("shaft") === 4
+    && countPart("cab") === 9
+    && faces.filter((face) => face.part === "cab" && face.kind === "glass")
+      .length === 4
+    && faces.every((face, index) =>
+      index === 0 || faces[index - 1]!.depth >= face.depth)
+    && faces.every((face) => face.pts.length >= 3));
+  const html = readFileSync(new URL("../../index.html", import.meta.url).pathname, "utf8");
+  const css = readFileSync(new URL("../../web/style.css", import.meta.url).pathname, "utf8");
+  const cockpit = readFileSync(new URL("../../src/app/cockpit.ts", import.meta.url).pathname, "utf8");
+  const main = readFileSync(new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
+  check("solid objects draw on normal-blend object layers in all panes",
+    ["objectsCanvas", "objectsCanvasL", "objectsCanvasR"]
+      .every((id) => html.includes(`id="${id}"`))
+    && /#objectsCanvas, #objectsCanvasL, #objectsCanvasR \{[^}]*mix-blend-mode: normal;/s.test(css)
+    && cockpit.includes('ctx.globalCompositeOperation = "source-over"')
+    && cockpit.includes("drawSolidObjects(solidTarget, cam, !gpuWorld)")
+    && cockpit.includes("drawCloudLayer(gpuWorld ? (lightCtx ?? ctx) : ctx, cam)")
+    && cockpit.includes("drawSolidObjects(objectCtx ?? ink, cam, false)")
+    && cockpit.includes("drawCloudLayer(ink, cam)")
+    && ["objectsCanvas", "objectsCanvasL", "objectsCanvasR"]
+      .every((name) => main.includes(`els.${name}`)));
 }
 
 finish("nexus-medium.test");

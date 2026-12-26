@@ -20,6 +20,7 @@ import {
 import {
   GearContact,
   DEFAULT_GEAR_CONTACT_CONFIG,
+  NOSE_WHEEL_STEER_MAX_RAD,
   type GearContactConfig,
   type WheelContactDiag,
 } from "./gear.js";
@@ -35,6 +36,8 @@ export class RigidBody {
   /** Body-frame angular momentum, kg m²/s. */
   angularMomentum = Vec3.zero();
   slowSeconds = 0.0;
+  /** Engine running state; false cuts thrust and reads 0 RPM. */
+  engineOn = true;
   readonly tables: AeroTables;
   readonly gusts: GustField | null;
   lastDiag: AeroDiag | null = null;
@@ -102,6 +105,7 @@ export class RigidBody {
     rho: number = RHO_SEA_LEVEL,
     agl: number = Number.POSITIVE_INFINITY,
     auxiliary?: AuxiliaryControls,
+    terrainHeight?: (x: number, y: number) => number,
   ): AeroDiag {
     if (!(dt > 0.0) || !Number.isFinite(dt)) {
       throw new Error("dt must be finite and positive");
@@ -114,13 +118,18 @@ export class RigidBody {
       : { positions: servos.positions, flapRad: auxiliary.flapRad };
     const aero = evaluateAero(
       this.velocity, forward, left, up, aeroServos, tables, rho, agl,
-      rates, this.gusts, this.position, this.simulationTime,
+      rates, this.gusts, this.position, this.simulationTime, true,
+      this.engineOn,
     );
     this.lastDiag = aero.diag;
 
+    const rudderCommand = servos.positions[2] ?? 0.0;
+    const noseSteerRad = Math.max(-NOSE_WHEEL_STEER_MAX_RAD,
+      Math.min(NOSE_WHEEL_STEER_MAX_RAD, rudderCommand));
     const gear = this.gearContact.evaluate(
       this.position, this.velocity, forward, left, up, rates, agl,
       auxiliary?.brakeLeft ?? 0.0, auxiliary?.brakeRight ?? 0.0,
+      noseSteerRad, terrainHeight,
     );
     this.lastGearDiag = gear.wheels;
     const pointForces = [...aero.pointForces, ...gear.pointForces];

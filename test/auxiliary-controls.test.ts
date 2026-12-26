@@ -246,6 +246,72 @@ section("wheel brake actuator and contact-patch forces");
   check("no-brake contact keeps the original rolling contact model",
     evaluate(new Vec3(10, 0, 0), 0.0, 0.0).wheels.every(
       (wheel) => wheel.brakeForce === 0));
+
+  // Per-wheel spring/damper contact on the height map.
+  const flat = (_x: number, _y: number): number => 0;
+  const atDatum = gear.evaluate(position, Vec3.zero(), forward, left, up,
+    [0, 0, 0], GEAR_DATUM_HEIGHT_M, 0, 0, 0, flat);
+  const lowered = gear.evaluate(
+    new Vec3(0, 0, GEAR_DATUM_HEIGHT_M - 0.02), Vec3.zero(),
+    forward, left, up, [0, 0, 0], GEAR_DATUM_HEIGHT_M, 0, 0, 0, flat);
+  const raised = gear.evaluate(
+    new Vec3(0, 0, GEAR_DATUM_HEIGHT_M + 0.05), Vec3.zero(),
+    forward, left, up, [0, 0, 0], GEAR_DATUM_HEIGHT_M, 0, 0, 0, flat);
+  const normalSum = atDatum.wheels.reduce((sum, wheel) =>
+    sum + wheel.normalForce, 0);
+  const loweredSum = lowered.wheels.reduce((sum, wheel) =>
+    sum + wheel.normalForce, 0);
+  check("gear springs carry static load and compress/extend with height",
+    atDatum.wheels.length === 3 && normalSum > 0
+    && Math.abs(normalSum - gear.config.mass * 9.80665) < 1.0
+    && lowered.wheels.every((wheel, index) =>
+      wheel.compression > atDatum.wheels[index]!.compression)
+    && loweredSum > normalSum + 100
+    && raised.wheels.length === 0);
+  const slope = (x: number, _y: number): number => 0.05 * x;
+  const sloped = gear.evaluate(position, Vec3.zero(), forward, left, up,
+    [0, 0, 0], GEAR_DATUM_HEIGHT_M, 0, 0, 0, slope);
+  const slopedNose = sloped.wheels.find((wheel) => wheel.name === "gear_nose")!;
+  const slopedMain = sloped.wheels.find((wheel) =>
+    wheel.name === "gear_main_left")!;
+  const slopedForce = sloped.pointForces.reduce((sum, point) =>
+    sum.add(point.forceBody), Vec3.zero());
+  check("each wheel samples the terrain height map and local ground normal",
+    sloped.wheels.length === 3
+    && slopedNose.compression > slopedMain.compression
+    && Math.abs(slopedForce.x) > 100
+    && Math.abs(slopedForce.z - normalSum) < 200);
+
+  // Stationary rudder must not rotate the aircraft; rolling steering does.
+  const stationary = new RigidBody(
+    new Vec3(0, 0, GEAR_DATUM_HEIGHT_M), Vec3.zero());
+  stationary.engineOn = false;
+  const stationaryServos = new SurfacesState();
+  for (let tick = 0; tick < 200; tick++) {
+    stationaryServos.command(Float64Array.of(0, 0, 1.0, 0), 0.01);
+    stationary.step(stationaryServos, 0.01, undefined, undefined,
+      GEAR_DATUM_HEIGHT_M, undefined, flat);
+  }
+  const stationaryHeading = Math.atan2(
+    stationary.bodyAxes[0].y, stationary.bodyAxes[0].x);
+  check("stationary rudder input produces no yaw or turn",
+    Math.abs(stationaryHeading) < 1e-4
+    && Math.abs(stationary.rateR) < 1e-4
+    && Math.abs(stationary.position.x) < 1e-4
+    && Math.abs(stationary.position.y) < 1e-4);
+  const steerHeading = (rudder: number): number => {
+    const rolling = new RigidBody(
+      new Vec3(0, 0, GEAR_DATUM_HEIGHT_M), new Vec3(10, 0, 0));
+    const servos = new SurfacesState();
+    for (let tick = 0; tick < 100; tick++) {
+      servos.command(Float64Array.of(0, 0, rudder, 0), 0.01);
+      rolling.step(servos, 0.01, undefined, undefined,
+        GEAR_DATUM_HEIGHT_M, undefined, flat);
+    }
+    return Math.atan2(rolling.bodyAxes[0].y, rolling.bodyAxes[0].x);
+  };
+  check("rolling nose-wheel steering turns through tyre contact forces",
+    steerHeading(0.2) < -0.01 && steerHeading(-0.2) > 0.01);
 }
 
 section("aircraft-level taxi, takeoff, flight and landing");

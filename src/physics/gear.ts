@@ -26,6 +26,11 @@ const WORLD_UP = new Vec3(0, 0, 1);
 
 export const GEAR_DATUM_HEIGHT_M = 5.0 * FT;
 
+/** Mechanical nose-wheel steering stop (radians). Rudder pedal input is
+ *  linked to the nose wheel through this bounded angle; the resulting yaw
+ *  comes only from tyre/contact-patch friction while rolling. */
+export const NOSE_WHEEL_STEER_MAX_RAD = 20.0 * Math.PI / 180.0;
+
 export interface GearWheelConfig {
   readonly name: "gear_nose" | "gear_main_left" | "gear_main_right";
   /** Wheel-centre hardpoint relative to CG, in body FLU axes. */
@@ -186,8 +191,11 @@ export class GearContact {
   }
 
   /**
-   * Evaluate wheel forces for a horizontal runway whose height is inferred
-   * from datum AGL. `agl` is the body's origin height above the runway plane.
+   * Evaluate wheel forces against a flat runway plane (`agl`) or a terrain
+   * height field (`terrainHeight(x, y)`). When a height field is supplied,
+   * each wheel samples the ground at its own contact position and builds the
+   * local ground normal from the height gradient; the spring/damper normal
+   * force acts along that normal and tyre friction lies in its tangent plane.
    * Returned forces are body-axis point loads ready for the momentum integrator.
    */
   evaluate(
@@ -200,22 +208,25 @@ export class GearContact {
     agl: number,
     brakeLeft: number = 0.0,
     brakeRight: number = 0.0,
+    noseSteerRad: number = 0.0,
+    terrainHeight?: (x: number, y: number) => number,
   ): GearContactResult {
-    if (!Number.isFinite(agl)) return { pointForces: [], wheels: [] };
+    if (terrainHeight === undefined && !Number.isFinite(agl)) {
+      return { pointForces: [], wheels: [] };
+    }
     const brakingMu = this.config.brakingFrictionCoefficient
       ?? this.config.lateralFrictionCoefficient;
     const clampedBrakeLeft = Number.isFinite(brakeLeft)
       ? Math.max(0.0, Math.min(1.0, brakeLeft)) : 0.0;
     const clampedBrakeRight = Number.isFinite(brakeRight)
       ? Math.max(0.0, Math.min(1.0, brakeRight)) : 0.0;
-    const groundZ = positionWorld.z - agl;
+    const flatGroundZ = terrainHeight === undefined
+      ? positionWorld.z - agl : 0.0;
     const omegaWorld = forward.scale(ratesBody[0])
       .add(left.scale(ratesBody[1])).add(up.scale(ratesBody[2]));
-    const groundForward = safeNormalize(
-      forward.sub(WORLD_UP.scale(forward.dot(WORLD_UP))),
-      new Vec3(1, 0, 0),
-    );
-    const groundLeft = safeNormalize(WORLD_UP.cross(groundForward), new Vec3(0, 1, 0));
+    const clampedSteer = Math.max(-NOSE_WHEEL_STEER_MAX_RAD,
+      Math.min(NOSE_WHEEL_STEER_MAX_RAD,
+        Number.isFinite(noseSteerRad) ? noseSteerRad : 0.0));
 
     const pointForces: PointForce[] = [];
     const diagnostics: WheelContactDiag[] = [];
@@ -225,20 +236,48 @@ export class GearContact {
         .add(left.scale(wheel.positionBody.y))
         .add(up.scale(wheel.positionBody.z));
       const wheelCenterWorld = positionWorld.add(hardpointWorld);
-      const compression = Math.max(0.0,
-        wheel.radius - (wheelCenterWorld.z - groundZ));
+      let groundNormal = WORLD_UP;
+      let groundHeight = flatGroundZ;
+      if (terrainHeight !== undefined) {
+        const x = wheelCenterWorld.x;
+        const y = wheelCenterWorld.y;
+        groundHeight = terrainHeight(x, y);
+        const eps = 0.25;
+        const dhdx = (terrainHeight(x + eps, y)
+          - terrainHeight(x - eps, y)) / (2.0 * eps);
+        const dhdy = (terrainHeight(x, y + eps)
+          - terrainHeight(x, y - eps)) / (2.0 * eps);
+        groundNormal = new Vec3(-dhdx, -dhdy, 1.0).normalized();
+      }
+      const heightAlongNormal = terrainHeight === undefined
+        ? wheelCenterWorld.z - groundHeight
+        : wheelCenterWorld.sub(new Vec3(wheelCenterWorld.x,
+            wheelCenterWorld.y, groundHeight)).dot(groundNormal);
+      const compression = Math.max(0.0, wheel.radius - heightAlongNormal);
       if (compression <= 0.0) continue;
 
       // The physical force acts at the tyre/ground contact patch, not at CG.
-      const contactOffsetWorld = hardpointWorld.sub(WORLD_UP.scale(wheel.radius));
-      const pointVelocityWorld = velocityWorld.add(omegaWorld.cross(contactOffsetWorld));
-      const normalVelocity = pointVelocityWorld.dot(WORLD_UP);
+      const contactOffsetWorld = hardpointWorld.sub(
+        groundNormal.scale(wheel.radius));
+      const pointVelocityWorld = velocityWorld.add(
+        omegaWorld.cross(contactOffsetWorld));
+      const normalVelocity = pointVelocityWorld.dot(groundNormal);
       const normalForce = Math.max(0.0,
         wheel.springRate * compression - wheel.damping * normalVelocity);
       if (normalForce <= 0.0) continue;
 
-      const longitudinalSpeed = pointVelocityWorld.dot(groundForward);
-      const lateralSpeed = pointVelocityWorld.dot(groundLeft);
+      const groundForward = safeNormalize(
+        forward.sub(groundNormal.scale(forward.dot(groundNormal))),
+        new Vec3(1, 0, 0),
+      );
+      const groundLeft = safeNormalize(
+        groundNormal.cross(groundForward), new Vec3(0, 1, 0));
+      const steer = wheel.name === "gear_nose" ? clampedSteer : 0.0;
+      const wheelForward = groundForward.scale(Math.cos(steer))
+        .sub(groundLeft.scale(Math.sin(steer)));
+      const wheelLeft = groundNormal.cross(wheelForward);
+      const longitudinalSpeed = pointVelocityWorld.dot(wheelForward);
+      const lateralSpeed = pointVelocityWorld.dot(wheelLeft);
       const rollingForce = -this.config.rollingResistance * normalForce
         * Math.tanh(longitudinalSpeed / 0.35);
       const lateralFrictionLimit = this.config.lateralFrictionCoefficient
@@ -276,9 +315,9 @@ export class GearContact {
         lateralFrictionLimit > 0.0
           ? lateralForce / lateralFrictionLimit : 0.0,
       );
-      const forceWorld = WORLD_UP.scale(normalForce)
-        .add(groundForward.scale(longitudinalForce))
-        .add(groundLeft.scale(lateralForce));
+      const forceWorld = groundNormal.scale(normalForce)
+        .add(wheelForward.scale(longitudinalForce))
+        .add(wheelLeft.scale(lateralForce));
 
       // Convert contact-patch lever arm and force into the same body frame used
       // by aerodynamic point forces and the rigid-body momentum integrator.
