@@ -14,7 +14,8 @@ sun centre; a terrain stencil ray-mask cuts out only the hot centre (core /
 halo) when terrain occludes the sun, with feathered/bleeding edges through
 mountain silhouettes, leaving rings, streaks and ghosts intact. The outer flare (streaks, ring, ghosts) centres on the
 centroid of the visible area of the central glow; when fully visible that is
-the actual sun centre. The hot core/halo itself stays at the actual sun centre
+the actual sun centre. The flare is hidden unless at least 3 of the 5 sun
+visibility rays are unoccluded; EMA tau is 0.12 s. The hot core/halo itself stays at the actual sun centre
 and is masked by the feathered terrain stencil.
 NERDVision shifts blue and MichaelNerd shifts purple.
 

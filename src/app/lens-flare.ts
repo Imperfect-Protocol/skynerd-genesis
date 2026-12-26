@@ -229,7 +229,7 @@ export class FlareVisibilityEma {
   private centerValue: FlareVec3 = [1, 0, 0];
   private initialized = false;
 
-  constructor(readonly tauSeconds: number = 0.25) {}
+  constructor(readonly tauSeconds: number = 0.12) {}
 
   reset(): void {
     this.scaleValue = 1.0;
@@ -268,14 +268,15 @@ export class FlareVisibilityEma {
  *  hit) -> 2.5x; centre blocked but edges visible -> between 1x and 2.5x. */
 export function flareVisibilityScale(centerHit: boolean,
                                      edgeHits: number): number {
+  const edges = Math.max(0, Math.min(4, Math.round(edgeHits)));
+  const totalRays = (centerHit ? 1 : 0) + edges;
+  if (totalRays < 3) {
+    return 0.0;
+  }
   if (centerHit) {
     return 2.5;
   }
-  const hits = Math.max(0, Math.min(4, Math.round(edgeHits)));
-  if (hits <= 0) {
-    return 0.0;
-  }
-  return 1.0 + (hits - 1) * (1.5 / 4.0);
+  return 1.0 + (edges - 1) * (1.5 / 4.0);
 }
 
 const SUN_EDGE_SAMPLES: readonly (readonly [number, number])[] = [

@@ -1498,6 +1498,13 @@ export function drawPanelLensFlare(canvas: HTMLCanvasElement | null,
       || visibility === null || visibility.scale <= 0.0) {
     return;
   }
+  // Hard visibility gate: the flare never shows unless at least 3 of the 5
+  // sun-visibility rays (centre + 4 edge) are unoccluded.
+  const unoccludedRays = (visibility.centerHit ? 1 : 0)
+    + Math.max(0, Math.min(4, visibility.edgeHits));
+  if (unoccludedRays < 3) {
+    return;
+  }
   const cam = cameraOf(view, layout.centreWidth, layout.viewHeight,
     layout.centerY);
   if (layout.focal > 0) {

@@ -1467,11 +1467,15 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
       === flareAngularGeometry("michaelbay")!.ringRadius
     && flareAngularGeometry("none") === null);
 
-  check("5-ray sun visibility scales flare size: 0 -> none, 1 -> 1x, 5 -> 2.5x",
+  check("5-ray sun visibility requires 3 unoccluded rays before showing",
     flareVisibilityScale(false, 0) === 0
-    && flareVisibilityScale(false, 1) === 1
+    && flareVisibilityScale(false, 1) === 0
+    && flareVisibilityScale(false, 2) === 0
+    && Math.abs(flareVisibilityScale(false, 3) - 1.75) < 1e-12
     && Math.abs(flareVisibilityScale(false, 4) - 2.125) < 1e-12
-    && flareVisibilityScale(true, 0) === 2.5
+    && flareVisibilityScale(true, 0) === 0
+    && flareVisibilityScale(true, 1) === 0
+    && flareVisibilityScale(true, 2) === 2.5
     && flareVisibilityScale(true, 4) === 2.5);
   const sunUp = [0, 0, 1] as const;
   const clearSample = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
@@ -1480,13 +1484,20 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     (_o, dir) => Math.abs(dir[0]) < 1e-6 && Math.abs(dir[1]) < 1e-6);
   const blockedSample = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
     () => true);
+  const centreOnlySample = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
+    (_o, dir) => dir[0] !== 0 || dir[1] !== 0);
+  const centrePlusOneEdge = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
+    (_o, dir) => !(dir[0] > 0.01 && dir[1] > 0.01));
   check("sun ray sampler casts centre + 4 edge rays and returns visibility",
     clearSample.centerHit && clearSample.edgeHits === 4
     && clearSample.scale === 2.5
     && !partialSample.centerHit && partialSample.edgeHits === 4
     && Math.abs(partialSample.scale - 2.125) < 1e-12
     && !blockedSample.centerHit && blockedSample.edgeHits === 0
-    && blockedSample.scale === 0);
+    && blockedSample.scale === 0
+    && centreOnlySample.centerHit && centreOnlySample.edgeHits === 0
+    && centreOnlySample.scale === 0
+    && centrePlusOneEdge.scale === 0);
   const centreOnlyBlocked = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
     (_o, dir) => dir[0] === 0 && dir[1] === 0);
   const leftEdgesOnly = sampleSunVisibility([0, 0, 500], sunUp, 0.05,
@@ -1737,6 +1748,7 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && cockpitSource.includes("flareVisibleCentreOffset")
     && cockpitSource.includes("flareCentre")
     && cockpitSource.includes("streakCenter")
+    && cockpitSource.includes("unoccludedRays < 3")
     && cockpitSource.includes("worldToEye(eye, sunDir)")
     && cockpitSource.includes("ground.intersectRay(cam.px")
     && cockpitSource.includes("Feather/bleed the stencil edges")
