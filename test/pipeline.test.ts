@@ -50,6 +50,12 @@ section("graphics: the app imports the imperfect-graphics package");
   }
   check("the local src/graphics.ts shim is gone (package import used)",
     localGraphicsShimGone);
+  check("sun mood brightness attenuation: noon +3dB, sunrise/sunset -6dB, dawn/dusk 0dB",
+    Math.abs(SKY_MOODS.noon.brightness - 10 ** (3 / 20)) < 1e-12
+    && Math.abs(SKY_MOODS.sunrise.brightness - 10 ** (-6 / 20)) < 1e-12
+    && Math.abs(SKY_MOODS.sunset.brightness - 10 ** (-6 / 20)) < 1e-12
+    && Math.abs(SKY_MOODS.dawn.brightness - 0.15) < 1e-12
+    && Math.abs(SKY_MOODS.dusk.brightness - 0.12) < 1e-12);
 }
 
 section("pipeline: the world renderer's laws, headless");
