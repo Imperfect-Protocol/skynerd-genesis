@@ -1563,7 +1563,7 @@ export function drawPanelLensFlare(canvas: HTMLCanvasElement | null,
   }
   const geometry = lensFlareGeometry(RENDER_STATE.flare,
     panel[0], panel[1], W, H, 1.0, visibility.scale, layout.focal,
-    H * 0.5, -view.bank);
+    H * 0.5, view.bank);
   if (geometry === null) {
     return;
   }
