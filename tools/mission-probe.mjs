@@ -214,11 +214,13 @@ stepS(5.0);
 check(conveyor.pairCount === 3,
       `10 s: the third pair (${conveyor.pairCount})`);
 const labels = conveyor.scene.aircraft.map((e) => e.label).sort();
-check(labels[0] === "Pair 1 \u00b7 left" && labels[1] === "Pair 1 \u00b7 right"
-      && labels.includes("Pair 3 \u00b7 left"),
-      `labels are pairs (${labels.slice(0, 2).join(" / ")})`);
-check(conveyor.drones.every((d) => d.flight.controlsMode === "both-suggest"),
-      "every drone launches under the Pair: Instructor default");
+check(labels.includes("Pair 1 \u00b7 left \u00b7 Instructor")
+      && labels.includes("Pair 1 \u00b7 right \u00b7 AI")
+      && labels.some((label) => label.startsWith("Pair 3 \u00b7 left \u00b7 AI")),
+      `labels name the seated pilots (${labels.slice(0, 2).join(" / ")})`);
+check(conveyor.drones.every((d) => d.flight.controlsMode === "instructor"
+      || d.flight.controlsMode === "ai"),
+      "pair 1 seats Instructor + AI; later pairs seat AI/Student brains");
 
 // --- the SingularityTensor round ---------------------------------------------------
 

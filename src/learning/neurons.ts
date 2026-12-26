@@ -87,7 +87,6 @@ export class PulseNeuron {
    *  incremental pass's work list (consolidate spreads only what the
    *  training actually touched, never the whole brain). */
   readonly dirty = new Set<number>();
-
   constructor(spec: NeuronSpec) {
     this.name = spec.name;
     this.ema = spec.ema;

@@ -22,7 +22,7 @@ import {
 } from "./sparse.js";
 import {
   GPU_WORKGROUP_SIZE, MAX_SHARED_WEIGHT_FLOATS,
-  deltaRuleWgsl, mlpWgsl, sparseWgsl,
+  deltaRuleWgsl, mlpWgsl, sparseWgsl, memoryWgsl,
 } from "./wgsl.js";
 
 export interface GpuMlpModel {
@@ -84,6 +84,19 @@ export interface GpuDeltaRuleBank {
 
 export type GpuFairnessPolicy = "fifo" | "weighted-fair";
 
+/** The largest gather (cell-index list) one memory sample may carry.
+ *  Longer lists are rejected — the servo's option sweep (61 exact
+ *  cells) plus the four sensors' fuzzy class sweeps (~24 classes x 3
+ *  neighbour cells each) fit well inside this. */
+export const MAX_MEMORY_GATHER = 512;
+
+interface RegisteredMemory {
+  /** The resident cell weights, plus ONE trailing sentinel zero cell
+   *  (gathers pad to gatherCap with the sentinel's index). */
+  values: Float32Array;
+  weightBuffer: WgpuBufferLike | null;
+}
+
 export interface GpuTensorEngineOptions {
   readonly device?: WgpuDeviceLike | null;
   /** Number of pipeline slots (in-flight flushes). Default 2, max 3 useful. */
@@ -120,7 +133,7 @@ export interface GpuTensorStats {
   readonly fallbacks: number;
 }
 
-type JobKind = "mlp" | "sparse" | "deltaRules";
+type JobKind = "mlp" | "sparse" | "deltaRules" | "memory";
 
 interface Job {
   readonly kind: JobKind;
@@ -251,6 +264,19 @@ function mlpCpu(model: GpuMlpModel, input: readonly number[]): Float32Array {
   return output;
 }
 
+/** THE MEMORY GATHER'S CPU REFERENCE — exactly what the WGSL kernel
+ *  computes: the sum of the resident cell weights at the gather's
+ *  indices (the caller packs the fuzzy ±1-neighbour weighting into
+ *  the index list itself, so the kernel stays a pure gather). */
+function memoryCpu(values: Float32Array,
+                   gather: readonly number[]): Float32Array {
+  let sum = 0.0;
+  for (const index of gather) {
+    sum += values[index] ?? 0.0;
+  }
+  return Float32Array.of(sum);
+}
+
 function deltaRulesCpu(bank: GpuDeltaRuleBank,
                        observation: readonly (number | null)[]): Float32Array {
   const output = new Float32Array(bank.rules.length);
@@ -303,6 +329,19 @@ function sparseLayoutEntries(): readonly WgpuBindGroupLayoutEntryLike[] {
   ];
 }
 
+function memoryLayoutEntries(): readonly WgpuBindGroupLayoutEntryLike[] {
+  return [
+    { binding: 0, visibility: STAGE_COMPUTE,
+      buffer: { type: "uniform" } },
+    { binding: 1, visibility: STAGE_COMPUTE,
+      buffer: { type: "read-only-storage" } },
+    { binding: 2, visibility: STAGE_COMPUTE,
+      buffer: { type: "read-only-storage" } },
+    { binding: 3, visibility: STAGE_COMPUTE,
+      buffer: { type: "storage" } },
+  ];
+}
+
 function deltaLayoutEntries(): readonly WgpuBindGroupLayoutEntryLike[] {
   return [
     { binding: 0, visibility: STAGE_COMPUTE,
@@ -332,9 +371,11 @@ export class GpuTensorEngine {
   private readonly mlps = new Map<string, RegisteredMlp>();
   private readonly sparse = new Map<string, RegisteredSparse>();
   private readonly deltas = new Map<string, RegisteredDelta>();
+  private readonly memories = new Map<string, RegisteredMemory>();
   private sparsePipeline: WgpuComputePipelineLike | null = null;
   private sparseLayout: WgpuBindGroupLayoutLike | null = null;
-  private deltaPipeline: WgpuComputePipelineLike | null = null;
+  private memoryPipeline: WgpuComputePipelineLike | null = null;
+  private memoryLayout: WgpuBindGroupLayoutLike | null = null;  private deltaPipeline: WgpuComputePipelineLike | null = null;
   private deltaLayout: WgpuBindGroupLayoutLike | null = null;
   private readonly slots: PipelineSlot[] = [];
   private readonly clientQueues = new Map<string, Job[]>();
@@ -455,6 +496,85 @@ export class GpuTensorEngine {
     }
     this.sparse.set(id, registered);
     this.invalidateSlotKey("sparse", id);
+  }
+
+  /** Register a MEMORY BANK — the students' sparse cell weights as one
+   *  resident buffer. The registered copy gets one trailing sentinel
+   *  zero cell: gathers pad to the gather capacity with its index, so
+   *  the kernel reads a fixed window per sample. Re-registering
+   *  replaces the bank (the learning loop calls `updateMemory`
+   *  instead when only the weights moved). */
+  registerMemory(id: string, values: Float32Array): void {
+    this.replaceMemory(id, values);
+  }
+
+  /** Re-upload a memory bank's weights (after a learning burst) — the
+   *  gather structure is unchanged, only the values move. */
+  updateMemory(id: string, values: Float32Array): void {
+    const registered = this.memories.get(id);
+    if (registered === undefined) {
+      throw new Error(`gpu-tensor: unknown memory ${id}`);
+    }
+    if (values.length + 1 !== registered.values.length) {
+      // The cell count moved (new keys grew the memory): re-register.
+      this.replaceMemory(id, values);
+      return;
+    }
+    registered.values.set(values);
+    if (registered.weightBuffer !== null && this.device !== null) {
+      this.device.queue.writeBuffer(registered.weightBuffer, 0,
+        registered.values);
+      this.counters.bytesUploaded += registered.values.byteLength;
+    }
+  }
+
+  /** Replace (or create) a memory bank's resident buffer. */
+  private replaceMemory(id: string, values: Float32Array): void {
+    const existing = this.memories.get(id);
+    if (existing !== undefined && existing.weightBuffer !== null) {
+      existing.weightBuffer.destroy();
+    }
+    const padded = new Float32Array(values.length + 1);
+    padded.set(values);
+    const registered: RegisteredMemory = { values: padded,
+      weightBuffer: null };
+    if (this.device !== null && this.gpuAvailable) {
+      this.ensureMemoryPipeline();
+      registered.weightBuffer = this.upload(padded,
+        BUF.STORAGE | BUF.COPY_DST);
+    }
+    this.memories.set(id, registered);
+    this.invalidateSlotKey("memory", id);
+  }
+
+  /** THE QUEUED GATHERS: each sample is one gather — a list of cell
+   *  indices into the bank's weights — and its result is the summed
+   *  weight at those cells (the caller packs any weighting INTO the
+   *  indices by repeating them, and the fuzzy ±1 neighbours by
+   *  listing them). Batched across samples, flushed through ONE
+   *  command encoder like every other job kind. */
+  inferMemory(id: string,
+              gathers: readonly (readonly number[])[],
+              options: GpuJobOptions = {}): Promise<Float32Array[]> {
+    const registered = this.memories.get(id);
+    if (registered === undefined) {
+      return Promise.reject(new Error(`gpu-tensor: unknown memory ${id}`));
+    }
+    const limit = registered.values.length - 1;
+    for (const gather of gathers) {
+      if (gather.length > MAX_MEMORY_GATHER) {
+        return Promise.reject(new Error(
+          `gpu-tensor: memory ${id} gather of ${gather.length} indices `
+          + `exceeds ${MAX_MEMORY_GATHER}`));
+      }
+      for (const index of gather) {
+        if (!Number.isSafeInteger(index) || index < 0 || index >= limit) {
+          return Promise.reject(new Error(
+            `gpu-tensor: memory ${id} gather index ${index} out of range`));
+        }
+      }
+    }
+    return this.enqueue("memory", id, gathers, undefined, options);
   }
 
   registerDeltaRules(bank: GpuDeltaRuleBank): void {
@@ -892,6 +1012,10 @@ export class GpuTensorEngine {
           const registered = this.sparse.get(group.modelId)!;
           results[groupIndex] = sparseMatVecCpu(registered.matrix,
             job.inputs![sample]);
+        } else if (group.kind === "memory") {
+          const registered = this.memories.get(group.modelId)!;
+          results[groupIndex] = memoryCpu(registered.values,
+            job.inputs![sample]);
         } else {
           const registered = this.deltas.get(group.modelId)!;
           results[groupIndex] = deltaRulesCpu(registered.bank,
@@ -979,8 +1103,30 @@ export class GpuTensorEngine {
     return device.createBuffer({ size: align16(bytes), usage });
   }
 
-  private ensureSparsePipeline(): void {
-    if (this.sparsePipeline !== null || this.device === null) {
+  /** THE MEMORY KERNEL'S PIPELINE — one shared pipeline; each bank's
+   *  weights ride its own resident buffer in the slot's bind group. */
+  private ensureMemoryPipeline(): void {
+    if (this.memoryPipeline !== null || this.device === null) {
+      return;
+    }
+    const device = this.device;
+    const module = device.createShaderModule({
+      code: memoryWgsl(MAX_MEMORY_GATHER),
+    });
+    const layout = device.createBindGroupLayout({
+      entries: memoryLayoutEntries(),
+    });
+    const pipelineLayout = device.createPipelineLayout({
+      bindGroupLayouts: [layout],
+    });
+    this.memoryLayout = layout;
+    this.memoryPipeline = device.createComputePipeline({
+      layout: pipelineLayout,
+      compute: { module, entryPoint: "main" },
+    });
+  }
+
+  private ensureSparsePipeline(): void {    if (this.sparsePipeline !== null || this.device === null) {
       return;
     }
     const device = this.device;
@@ -1056,6 +1202,9 @@ export class GpuTensorEngine {
       const registered = this.sparse.get(group.modelId)!;
       inputFloats = registered.matrix.cols * capacity;
       outputFloats = registered.matrix.rows * capacity;
+    } else if (group.kind === "memory") {
+      inputFloats = MAX_MEMORY_GATHER * capacity;
+      outputFloats = capacity;   // one summed weight per sample
     } else {
       const registered = this.deltas.get(group.modelId)!;
       inputFloats = registered.bank.terms * capacity;
@@ -1107,6 +1256,17 @@ export class GpuTensorEngine {
           { binding: 3, resource: { buffer: weights.values } },
           { binding: 4, resource: { buffer: input } },
           { binding: 5, resource: { buffer: output } },
+        ],
+      });
+    } else if (group.kind === "memory") {
+      const registered = this.memories.get(group.modelId)!;
+      bindGroup = device.createBindGroup({
+        layout: this.memoryLayout!,
+        entries: [
+          { binding: 0, resource: { buffer: params } },
+          { binding: 1, resource: { buffer: input } },
+          { binding: 2, resource: { buffer: registered.weightBuffer! } },
+          { binding: 3, resource: { buffer: output } },
         ],
       });
     } else {
@@ -1194,6 +1354,34 @@ export class GpuTensorEngine {
         pass.dispatchWorkgroups(
           Math.ceil(rows / GPU_WORKGROUP_SIZE), batch, 1);
         const outputFloats = rows * batch;
+        const bytes = outputFloats * 4;
+        copies.push({ resource, bytes });
+        readbacks.push({ group, resource, outputFloats, bytes });
+      } else if (group.kind === "memory") {
+        const registered = this.memories.get(group.modelId)!;
+        const sentinel = registered.values.length - 1;   // the zero cell
+        const packed = new Float32Array(MAX_MEMORY_GATHER * batch);
+        packed.fill(sentinel);
+        for (const chunk of group.chunks) {
+          for (let offset = 0; offset < chunk.count; offset++) {
+            const gather = chunk.job.inputs![chunk.start + offset];
+            const sample = chunk.groupOffset + offset;
+            const base = sample * MAX_MEMORY_GATHER;
+            for (let k = 0; k < gather.length; k++) {
+              packed[base + k] = gather[k];
+            }
+          }
+        }
+        device.queue.writeBuffer(resource.input, 0, packed);
+        this.counters.bytesUploaded += packed.byteLength;
+        const params = new Uint32Array([batch, MAX_MEMORY_GATHER, 0, 0]);
+        device.queue.writeBuffer(resource.params, 0, params);
+        this.counters.bytesUploaded += params.byteLength;
+        pass.setPipeline(this.memoryPipeline!);
+        pass.setBindGroup(0, resource.bindGroup);
+        pass.dispatchWorkgroups(
+          Math.ceil(batch / GPU_WORKGROUP_SIZE), 1, 1);
+        const outputFloats = batch;
         const bytes = outputFloats * 4;
         copies.push({ resource, bytes });
         readbacks.push({ group, resource, outputFloats, bytes });

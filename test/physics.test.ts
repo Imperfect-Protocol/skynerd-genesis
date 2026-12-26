@@ -110,10 +110,10 @@ section("lifting-surface stall and deterministic procedural gusts");
     new Vec3(36.0 * Math.cos(0.05), 0.0, -36.0 * Math.sin(0.05)),
     forward, leftAxis, up, { positions: [-0.2618, 0.0, 0.0, 0.5] }, tables,
   ).moment.x;
-  check("every wing/aileron/elevator/stabiliser/fin has its own local AoA",
-    evaluation.diag.surfaces.length === 8
+  check("every wing/aileron/flap/elevator/stabiliser/fin has its own local AoA",
+    evaluation.diag.surfaces.length === 10
     && evaluation.diag.surfaces.map((s) => s.name).join("|")
-      === "left_wing|left_aileron|right_wing|right_aileron|stabilizer|elevator|fin|rudder"
+      === "left_wing|left_aileron|right_wing|right_aileron|stabilizer|elevator|fin|rudder|left_flap|right_flap"
     && left.alpha > rightPanel.alpha
     && Math.abs(left.criticalAlpha - tables.criticalAoa(speed)) < 1e-12);
   check("a stalled left aileron loses lift and kills roll authority",
@@ -125,6 +125,14 @@ section("lifting-surface stall and deterministic procedural gusts");
     && Math.abs(left.aileronAlpha
       - (leftWing.alpha + tables.aileronAoaEffectiveness * 0.35)) < 0.03
     && left.wingAlpha === 0.0 && leftWing.alpha > 0.0);
+  const stabilizer = evaluation.diag.surfaces.find(
+    (s) => s.name === "stabilizer")!;
+  const elevator = evaluation.diag.surfaces.find(
+    (s) => s.name === "elevator")!;
+  check("elevator local AoA includes hinge deflection while stall uses parent incidence",
+    Math.abs((stabilizer.alpha - elevator.alpha) - 0.1) < 1e-3
+    && Math.abs(elevator.stallEffectiveAlpha
+      - stabilizer.effectiveAlpha) < 1e-3);
   check("a stalled right aileron loses lift and drops the right wing",
     (() => {
       const alphaR = 0.28;

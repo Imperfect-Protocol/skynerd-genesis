@@ -22,6 +22,7 @@ import {
 } from "../brain/tensors/manoeuvre.js";
 import {
   FuzzyFeatureBuilder, UnifiedTensorNetwork,
+  type UnifiedNetworkSnapshot,
 } from "../brain/learning/unified-network.js";
 import {
   PlanExecutor, planForManoeuvre,
@@ -220,14 +221,15 @@ function makeTensorView(spec: UnifiedTensorSpec,
 export class AstraMonitor {
   private readonly world = new World({ halfExtent: 800.0 });
   private readonly episode = episodeId("ui-unified-monitor");
-  private readonly featureBuilder: FuzzyFeatureBuilder;
-  private readonly chartBuilder: FuzzyFeatureBuilder;
+  private featureBuilder: FuzzyFeatureBuilder;
+  private chartBuilder: FuzzyFeatureBuilder;
   private readonly inertial: FuzzyInertialTensor;
   private readonly navigation: FuzzyNavigationTensor;
-  private readonly interoceptive: FuzzyInteroceptiveTensor;
+  private interoceptive: FuzzyInteroceptiveTensor;
   private readonly controls: FuzzyControlsTensor;
-  private readonly network: UnifiedTensorNetwork | null;
+  private network: UnifiedTensorNetwork | null;
   private readonly pretrained: PretrainedBrain | null;
+  private profile: AircraftProfile;
   private readonly planExecutors = new Map<string, PlanExecutor>();
   private readonly chartPlans = new Map<string, PlanExecutor>();
   private snapshot: AstraSnapshot | null = null;
@@ -240,21 +242,34 @@ export class AstraMonitor {
 
   constructor(profile: AircraftProfile = DEFAULT_PROFILE,
               _request?: unknown,
-              pretrained?: PretrainedBrain | null) {
+              pretrained?: PretrainedBrain | null,
+              snapshot?: UnifiedNetworkSnapshot | null) {
     this.pretrained = pretrained ?? null;
-    const snapshot = getUnifiedNetwork();
+    this.profile = profile;
+    this.inertial = new FuzzyInertialTensor(profile);
+    this.navigation = new FuzzyNavigationTensor(profile);
+    this.controls = new FuzzyControlsTensor(profile);
+    this.interoceptive = new FuzzyInteroceptiveTensor(profile, null);
+    this.featureBuilder = new FuzzyFeatureBuilder(profile, null);
+    this.chartBuilder = new FuzzyFeatureBuilder(profile, null);
+    this.network = null;
+    this.setSnapshot(snapshot ?? getUnifiedNetwork());
+  }
+
+  /** Point the monitor at the active whole-model snapshot. */
+  setSnapshot(snapshot: UnifiedNetworkSnapshot | null): void {
     const interoceptiveWeights = snapshot === null ? null : {
       inputSize: snapshot.interoceptiveInputSize,
       outputCount: snapshot.interoceptiveOutputCount,
       weights: snapshot.interoceptiveWeights,
       biases: snapshot.interoceptiveBiases,
     };
-    this.featureBuilder = new FuzzyFeatureBuilder(profile, interoceptiveWeights);
-    this.chartBuilder = new FuzzyFeatureBuilder(profile, interoceptiveWeights);
-    this.inertial = new FuzzyInertialTensor(profile);
-    this.navigation = new FuzzyNavigationTensor(profile);
-    this.interoceptive = new FuzzyInteroceptiveTensor(profile, interoceptiveWeights);
-    this.controls = new FuzzyControlsTensor(profile);
+    this.featureBuilder = new FuzzyFeatureBuilder(this.profile,
+      interoceptiveWeights);
+    this.chartBuilder = new FuzzyFeatureBuilder(this.profile,
+      interoceptiveWeights);
+    this.interoceptive = new FuzzyInteroceptiveTensor(this.profile,
+      interoceptiveWeights);
     this.network = snapshot === null
       ? null : UnifiedTensorNetwork.fromSnapshot(snapshot);
   }

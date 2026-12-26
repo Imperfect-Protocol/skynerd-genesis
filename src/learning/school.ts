@@ -16,8 +16,9 @@ export interface MachineHost {
   grounded(body: RigidBody): boolean;
 }
 export function stepMachine(host: MachineHost, aircraft: Aircraft,
-                            cursor: PhaseCursor, commands: Float64Array): boolean {
-  aircraft.command(commands, host.dt);
+                            cursor: PhaseCursor, commands: Float64Array,
+                            auxiliary?: AuxiliaryControlTargets): boolean {
+  aircraft.command(commands, host.dt, auxiliary);
   // Height above the terrain: ground effect lives in the physics.
   const agl = aircraft.body.position.z
     - host.world.terrainHeight(aircraft.body.position.x,
@@ -164,7 +165,7 @@ export class InstructorTwin {
  */
 import { Vec3 } from "../core/vec.js";
 import { Quaternion } from "../core/quaternion.js";
-import { World } from "../core/world.js";
+import { World, RUNWAY, isOnRunway } from "../core/world.js";
 import { NumpyPcg64 } from "../core/rng.js";
 import { RigidBody } from "../physics/rigid-body.js";
 import { SurfacesState, SURFACE_LIMITS } from "../physics/surfaces.js";
@@ -174,10 +175,12 @@ import {
   CALM_WIND_SCENARIO, GustField, deriveGustSeed, type WindScenario,
 } from "../physics/gusts.js";
 import { GearContact } from "../physics/gear.js";
+import type { AuxiliaryControlTargets } from "../physics/auxiliary-controls.js";
 import { FlightInstruments, type SenseReading } from "./instruments.js";
 import {
   ServoPolicy, TensorNetwork, TensorContext, PULSE_EVERY,
-  ACTION_HOLD, ACTION_DELTA, type TensorStateView,
+  ACTION_HOLD, ACTION_DELTA, GOAL_FREE_FLIGHT,
+  type TensorStateView, type FiredTrace,
 } from "./servo-tensor.js";
 import { levelOf } from "./instruments.js";
 import { ControlMode } from "./guardian.js";
@@ -1151,6 +1154,10 @@ export interface HandInputs {
   /** Player key directions per channel (-1/0/+1) for AERT lights. */
   readonly playerDirections?: readonly number[] | null;
   readonly trim?: number;
+  /** Player flap selector detent (0..3) and wheel-brake demands (0..1). */
+  readonly flapSelector?: number;
+  readonly brakeLeft?: number;
+  readonly brakeRight?: number;
 }
 
 /** Shared tick machinery: phase advance, the pin, ground contact.
@@ -1163,6 +1170,8 @@ abstract class ClassroomFlight implements Stepper {
   tick = 0;
   protected ended = false;
   protected readonly steps: number;
+  /** Auxiliary targets commanded by the Player, if any; AI/instructor neutral. */
+  protected auxiliaryTargets: AuxiliaryControlTargets | undefined = undefined;
 
   constructor(readonly lesson: Lesson, protected readonly school: FlightSchool,
               protected readonly policy: ServoPolicy,
@@ -1224,12 +1233,15 @@ abstract class ClassroomFlight implements Stepper {
    *  complete). Used for the flight's own aircraft AND the shadow
    *  instructor's twin. */
   protected stepAircraft(aircraft: Aircraft, cursor: PhaseCursor,
-                         commands: Float64Array): boolean {
-    return stepMachine(this.school, aircraft, cursor, commands);
+                         commands: Float64Array,
+                         auxiliary?: AuxiliaryControlTargets): boolean {
+    return stepMachine(this.school, aircraft, cursor, commands, auxiliary);
   }
 
-  protected tickPhysics(commands: Float64Array): boolean {
-    const alive = this.stepAircraft(this.aircraft, this.cursor, commands);
+  protected tickPhysics(commands: Float64Array,
+                        auxiliary?: AuxiliaryControlTargets): boolean {
+    const alive = this.stepAircraft(this.aircraft, this.cursor, commands,
+      auxiliary ?? this.auxiliaryTargets);
     this.tick += 1;
     if (!alive || this.tick >= this.steps) {
       this.ended = true;
@@ -1972,6 +1984,38 @@ export class DiveElement extends FlightElement {
   }
 }
 
+/** FREE FLIGHT: the runway start with no element chain to complete —
+ *  the pinned runway phase keeps the machine alive through takeoff,
+ *  flight, and touchdown; the flight ends only on the ground at a full
+ *  stop (SoloFlight's freeFlight end condition). */
+export class FreeFlightElement extends FlightElement {
+  readonly name: ElementName = "free flight";
+  readonly stamp = false;
+  override readonly pin = true;
+
+  constructor() {
+    super({ bankTarget: 0.0, vsTarget: 0.0, levelHold: true,
+            speedTarget: SYLLABUS.cruiseSpeedMps,
+            rudder: 0.0, throttle: SYLLABUS.cruiseThrottle });
+  }
+
+  override get rotates(): boolean {
+    return true;
+  }
+
+  done(): boolean {
+    return false;
+  }
+}
+
+/** The synthetic Free Flight lesson (not part of the curriculum map):
+ *  starts on the runway at rest with a pinned, never-finishing phase. */
+export function makeFreeFlightLesson(gustSeed = 0): Lesson {
+  return new Lesson("free_flight", DESIRE_LEVEL, [0.0, 0.0, 0.0],
+    [new FreeFlightElement()],
+    { startKind: "runway", goalId: GOAL_FREE_FLIGHT, gustSeed });
+}
+
 /**
  * The student repeats the maneuver alone: pure memory replay, the stick
  * spring active, scored 0-6 against the lesson's NAMED GOALS. Every
@@ -2152,13 +2196,22 @@ export class ShadowFlight extends ExamFlight {
   private readonly twin: InstructorTwin;
   /** The classroom epoch the teach pulses fire at. */
   private readonly timeEpoch: number;
+  /** The student's own recent decisions (WHAT FIRED each window) —
+   *  the per-observation Hebbian credit's eligibility window. */
+  private readonly recentTraces: FiredTrace[] = [];
+  /** Optional whole-model brain (UnifiedManoeuvreBrain): when present
+   *  it is the authority at the controls and learns from the twin. */
+  private readonly patternBrain: PatternBrain | null;
 
   constructor(school: FlightSchool, lesson: Lesson, policy: ServoPolicy,
               rng: NumpyPcg64, timeEpoch: number,
-              twin?: InstructorTwin, examCapSeconds?: number) {
+              twin?: InstructorTwin, examCapSeconds?: number,
+              patternBrain?: PatternBrain | null) {
     super(school, lesson, policy, rng, examCapSeconds);
     this.timeEpoch = timeEpoch;
     this.twin = twin ?? new InstructorTwin(lesson);
+    this.patternBrain = patternBrain ?? null;
+    this.patternBrain?.reset(startCommandsFor(lesson.startKind));
   }
 
   step(): boolean {
@@ -2169,7 +2222,23 @@ export class ShadowFlight extends ExamFlight {
     // The instructor's tick: the raw targets and the stampable actions
     // (computed pre-ease), then its own flight.
     const teaching = this.twin.observe();
-    if (this.tick % DECISION_EVERY === 0) {
+    if (this.patternBrain !== null) {
+      const controlsBefore = Float64Array.from(this.commandsNow);
+      const prediction = this.patternBrain.predict(this.tick, this.aircraft,
+        this.school.world, this.cursor, controlsBefore, dt);
+      this.commandsNow = Float64Array.from(prediction.controls);
+      this.chosenIndex = Math.min(this.cursor.index,
+        this.lesson.phases.length - 1);
+      if (this.tick % DECISION_EVERY === 0) {
+        const rawTargets = this.twin.rawTargets;
+        if (rawTargets !== null
+            && this.patternBrain.learnFromInstructor !== undefined) {
+          this.patternBrain.learnFromInstructor(this.tick, this.aircraft,
+            this.school.world, this.cursor, rawTargets, dt);
+        }
+        this.trace.record(this.chosenIndex, this.cursor.readings(this.body));
+      }
+    } else if (this.tick % DECISION_EVERY === 0) {
       // The student's decision, exactly the exam's.
       const sense = this.school.instruments.senseReading(
         this.body, this.aircraft.surfacePositions,
@@ -2192,9 +2261,19 @@ export class ShadowFlight extends ExamFlight {
       // THE TEACHING COMPARISON: the instructor's lever against the
       // student's, the teacher's classes against the student's fired
       // ones, the instructor's element against the student's — the
-      // error wave's fuel, computed at the same decision tick.
-      this.network.teach(teaching.elementId, teaching.actions,
-                         this.timeEpoch);
+      // error wave's fuel, computed at the same decision tick. The
+      // wave teaches the CORRECT cells (the backpropagation half);
+      // its returned error size is the Hebbian half's per-observation
+      // credit: the student's own WHAT-FIRED trace is promoted when
+      // it matched the instructor and cancelled when it deviated.
+      const error = this.network.teach(teaching.elementId,
+        teaching.actions, this.timeEpoch);
+      this.recentTraces.push(decision.trace);
+      if (this.recentTraces.length > 10) {
+        this.recentTraces.shift();
+      }
+      this.policy.reinforce(this.recentTraces,
+        0.5 * (1.0 - 2.0 * error), this.timeEpoch);
       this.trace.record(this.chosenIndex, this.cursor.readings(this.body));
     }
     const instructorFlying = this.twin.step(this.school);
@@ -2251,12 +2330,32 @@ export interface PatternBrain {
   readonly choices?: Int32Array | null;
 }
 
+export const FREE_FLIGHT_STOP_SPEED_MPS = 0.5;
+export const FREE_FLIGHT_STOP_HOLD_TICKS = 50;
+export const FREE_FLIGHT_TIME_CAP_S = 30 * 60;
+export type FreeFlightState =
+  | "runway-roll" | "rotate" | "climb-to-1000" | "air-time"
+  | "land-on-runway" | "stopped" | "failed";
+export type FreeFlightFailure = "time-cap" | "out-of-bounds" | "crashed";
+export { RUNWAY, isOnRunway };
+
 export class SoloFlight extends ExamFlight {
   private readonly twin: InstructorTwin;
   private readonly timeEpoch: number;
-  private readonly patternBrain: PatternBrain | null;
+  private patternBrain: PatternBrain | null;
+  private studentBrain: PatternBrain | null;
+  private secondSeatKind: "none" | "instructor" | "passenger" | "model"
+    = "none";
+  private studentProposal: Float64Array | null = null;
   private patternControls: Float64Array | null = null;
   private patternPreviousControls: Float64Array;
+  private readonly freeFlight: boolean;
+  private stopTicks = 0;
+  private landedStoppedState = false;
+  private freeFlightStateValue: FreeFlightState = "runway-roll";
+  private freeFlightElapsed = 0.0;
+  private freeFlightCheckpoint = false;
+  private freeFlightFailure: FreeFlightFailure | null = null;
   /** THE CONTROLLER at the machine's controls — the polymorphic socket
    *  (all mode logic lives in the AircraftController classes, never
    *  here). Swapped whole when the controls dropdown changes. */
@@ -2281,7 +2380,11 @@ export class SoloFlight extends ExamFlight {
   constructor(school: FlightSchool, lesson: Lesson, ai: AiPilot,
               rng: NumpyPcg64, timeEpoch: number, mode: ControlMode,
               twin?: InstructorTwin, patternBrain?: PatternBrain,
-              examCapSeconds?: number, learnEnabled: boolean = true) {
+              examCapSeconds?: number, learnEnabled: boolean = true,
+              freeFlight: boolean = false,
+              studentBrain?: PatternBrain | null,
+              secondSeatKind: "none" | "instructor" | "passenger" | "model"
+                = studentBrain ? "model" : "none") {
     // THE ATTEMPT CAP — the show's safety: an attempt that never
     // completes (an AI stuck on the runway, a cursor that cannot
     // advance) ends after 2.2x the demonstration's length, graded
@@ -2289,16 +2392,21 @@ export class SoloFlight extends ExamFlight {
     // inherited exam machinery (its own epsilon and network) is inert
     // here: the solo flight's brain is the AiPilot.
     super(school, lesson, new ServoPolicy(), rng,
-          examCapSeconds ?? school.demoSeconds(lesson) * 2.2 + 5.0,
+          freeFlight ? undefined
+            : examCapSeconds ?? school.demoSeconds(lesson) * 2.2 + 5.0,
           learnEnabled);
+    this.freeFlight = freeFlight;
     this.timeEpoch = timeEpoch;
     this.mode = mode;
     this.twin = twin ?? new InstructorTwin(lesson);
     this.ai = ai;
     this.patternBrain = patternBrain ?? null;
+    this.studentBrain = studentBrain ?? null;
+    this.secondSeatKind = secondSeatKind;
     this.patternPreviousControls = Float64Array.from(
       startCommandsFor(lesson.startKind));
     this.patternBrain?.reset(startCommandsFor(lesson.startKind));
+    this.studentBrain?.reset(startCommandsFor(lesson.startKind));
     // A fresh attempt over the same memory: the runtime resets at the
     // maneuver's first element, and the repeat flies what it remembers.
     ai.beginFlight(lesson.phases[this.chosenIndex].elementId);
@@ -2326,6 +2434,80 @@ export class SoloFlight extends ExamFlight {
 
   get controlsMode(): ControlMode {
     return this.mode;
+  }
+
+  /** Swap the PIC and/or learning-only whole-model brains live. */
+  setBrains(patternBrain: PatternBrain | null,
+            studentBrain: PatternBrain | null): void {
+    this.setPicBrain(patternBrain);
+    this.setSecondSeat(studentBrain === null ? "none" : "model", studentBrain);
+  }
+
+  setPicBrain(patternBrain: PatternBrain | null): void {
+    this.patternBrain = patternBrain;
+    this.patternBrain?.reset(this.commandsNow);
+  }
+
+  setSecondSeat(kind: "none" | "instructor" | "passenger" | "model",
+                studentBrain: PatternBrain | null): void {
+    this.secondSeatKind = kind;
+    this.studentBrain = kind === "model" ? studentBrain : null;
+    this.studentBrain?.reset(this.commandsNow);
+    this.studentProposal = null;
+  }
+
+  setStudentBrain(studentBrain: PatternBrain | null): void {
+    this.setSecondSeat(studentBrain === null ? "none" : "model", studentBrain);
+  }
+
+  /** The PIC's actual lever commands at this tick (the blue plot line). */
+  get picControls(): Float64Array {
+    return Float64Array.from(this.commandsNow);
+  }
+
+  /** The learning-only Student's proposed levers (the orange plot line),
+   *  or null when Student = None. Never sent to the aircraft. */
+  get studentControls(): Float64Array | null {
+    if (this.secondSeatKind === "instructor") {
+      return Float64Array.from(this.twin.hand.commands);
+    }
+    if (this.secondSeatKind !== "model") {
+      return null;
+    }
+    return this.studentProposal === null ? null
+      : Float64Array.from(this.studentProposal);
+  }
+
+  get freeFlightMode(): boolean {
+    return this.freeFlight;
+  }
+
+  get landedStopped(): boolean {
+    return this.landedStoppedState;
+  }
+
+  get freeFlightLanded(): boolean {
+    return this.landedStoppedState;
+  }
+
+  get freeFlightFailed(): boolean {
+    return this.freeFlightFailure !== null;
+  }
+
+  get freeFlightFailureReason(): FreeFlightFailure | null {
+    return this.freeFlightFailure;
+  }
+
+  get freeFlightState(): FreeFlightState {
+    return this.freeFlightStateValue;
+  }
+
+  get freeFlightElapsedSeconds(): number {
+    return this.freeFlightElapsed;
+  }
+
+  get freeFlightCheckpointReached(): boolean {
+    return this.freeFlightCheckpoint;
   }
 
   /** The instructor's hand is physically on the levers right now. */
@@ -2375,15 +2557,23 @@ export class SoloFlight extends ExamFlight {
    *  instructor eases (no discrete decisions) while it holds. */
   override get handInputs(): HandInputs {
     if (this.mode === "player") {
+      const auxiliary = this.player.auxiliaryTargets;
       return { choices: null, fresh: false,
                playerDirections: this.player.directions,
-               trim: this.player.trim };
+               trim: this.player.trim,
+               flapSelector: auxiliary.flapSelector,
+               brakeLeft: auxiliary.brakeLeft,
+               brakeRight: auxiliary.brakeRight };
     }
     if (this.mode === "both-player") {
+      const auxiliary = this.playerOverlay.auxiliaryTargets;
       return { choices: this.patternBrain?.choices ?? this.ai.choices,
                fresh: this.tick % DECISION_EVERY < DECISION_EVERY / 2,
                playerDirections: this.playerOverlay.directions,
-               trim: this.playerOverlay.trim };
+               trim: this.playerOverlay.trim,
+               flapSelector: auxiliary.flapSelector,
+               brakeLeft: auxiliary.brakeLeft,
+               brakeRight: auxiliary.brakeRight };
     }
     return this.controller.heldByInstructor
       ? { choices: null, fresh: false }
@@ -2431,7 +2621,9 @@ export class SoloFlight extends ExamFlight {
         this.patternPreviousControls = Float64Array.from(
           prediction.controls);
       }
-      if ((this.mode === "both-suggest" || this.mode === "both-guarded")
+      if ((this.mode === "ai" || this.mode === "both-suggest"
+          || this.mode === "both-guarded")
+          && this.tick % DECISION_EVERY === 0
           && this.patternBrain.learnFromInstructor !== undefined) {
         const rawTargets = this.twin.rawTargets;
         if (rawTargets !== null) {
@@ -2440,8 +2632,28 @@ export class SoloFlight extends ExamFlight {
         }
       }
     }
+    if (this.studentBrain !== null) {
+      const proposal = this.studentBrain.predict(this.tick, this.aircraft,
+        this.school.world, this.cursor, controlsBefore, dt);
+      this.studentProposal = Float64Array.from(proposal.controls);
+      // Second Seat Student i learns continuously from the PIC's actual
+      // lever commands (PIC stays fully in control; AI never learns).
+      if (this.tick % DECISION_EVERY === 0
+          && this.studentBrain.learnFromInstructor !== undefined) {
+        this.studentBrain.learnFromInstructor(this.tick, this.aircraft,
+          this.school.world, this.cursor,
+          Float64Array.from(this.commandsNow), dt);
+      }
+    }
     if (this.mode === "both-player") {
       this.commandsNow = this.playerOverlay.step(sighting, this.commandsNow);
+    }
+    if (this.mode === "player") {
+      this.auxiliaryTargets = this.player.auxiliaryTargets;
+    } else if (this.mode === "both-player") {
+      this.auxiliaryTargets = this.playerOverlay.auxiliaryTargets;
+    } else {
+      this.auxiliaryTargets = undefined;
     }
     // The AI's claim drives the grading only — never the machine's
     // cursor (the instructor flies the TRUE element; the early-yoke
@@ -2464,6 +2676,28 @@ export class SoloFlight extends ExamFlight {
       }
       this.trace.record(this.chosenIndex, this.cursor.readings(this.body));
     }
+    this.twin.step(this.school);
+    if (this.freeFlight) {
+      // FREE FLIGHT MISSION STATE MACHINE: runway roll -> rotate ->
+      // climb to 1000 ft checkpoint -> air time -> runway landing ->
+      // full stop (or failed: crash / out-of-bounds / 30 min cap).
+      const machineFlying = this.stepAircraft(this.aircraft, this.cursor,
+        this.commandsNow, this.auxiliaryTargets);
+      this.tick += 1;
+      if (!(this.patternBrain !== null && !this.controller.heldByInstructor)) {
+        this.commandsNow = this.controller.relax(this.commandsNow, dt);
+      }
+      if (!machineFlying) {
+        this.release();
+        return false;
+      }
+      const outcome = this.advanceFreeFlight(dt);
+      if (outcome !== "flying") {
+        this.release();
+        return false;
+      }
+      return true;
+    }
     const twinFlying = this.twin.step(this.school);
     const machineFlying = this.tickPhysics(this.commandsNow);
     if (!(this.patternBrain !== null && !this.controller.heldByInstructor)) {
@@ -2474,6 +2708,93 @@ export class SoloFlight extends ExamFlight {
       return false;
     }
     return true;
+  }
+
+  /** One tick of the Free Flight mission state machine. Returns
+   *  "flying" while alive, or "landed"/"failed" when the mission ends. */
+  private advanceFreeFlight(dt: number): "flying" | "landed" | "failed" {
+    this.freeFlightElapsed += dt;
+    const body = this.body;
+    const terrain = this.school.world.terrainHeight(
+      body.position.x, body.position.y);
+    const onGround = this.school.grounded(body)
+      || body.position.z <= terrain + 2.0;
+    const airborne = !onGround;
+    const onRunway = isOnRunway(body.position.x, body.position.y);
+    const horizontal = Math.hypot(body.velocity.x, body.velocity.y);
+    if (!this.school.world.isInsideBounds(body.position)) {
+      return this.failFreeFlight("out-of-bounds");
+    }
+    if (this.freeFlightElapsed >= FREE_FLIGHT_TIME_CAP_S) {
+      return this.failFreeFlight("time-cap");
+    }
+    if (onGround && !onRunway) {
+      return this.failFreeFlight("crashed");
+    }
+    switch (this.freeFlightStateValue) {
+      case "runway-roll":
+        if (airborne) {
+          this.freeFlightStateValue = "climb-to-1000";
+        } else if (this.aircraft.asi >= SYLLABUS.rotateMps) {
+          this.freeFlightStateValue = "rotate";
+        }
+        break;
+      case "rotate":
+        if (airborne) {
+          this.freeFlightStateValue = "climb-to-1000";
+        }
+        break;
+      case "climb-to-1000":
+        if (airborne && body.position.z >= SYLLABUS.climbToM) {
+          this.freeFlightCheckpoint = true;
+          this.freeFlightStateValue = "air-time";
+        } else if (!airborne && onRunway) {
+          // Landing before the 1000 ft checkpoint is not a completed
+          // mission; allow a retry from the runway.
+          this.freeFlightStateValue = this.aircraft.asi >= SYLLABUS.rotateMps
+            ? "rotate" : "runway-roll";
+        }
+        break;
+      case "air-time":
+        if (!airborne && onRunway) {
+          this.freeFlightStateValue = "land-on-runway";
+          this.stopTicks = 0;
+        }
+        break;
+      case "land-on-runway":
+        if (airborne) {
+          this.freeFlightStateValue = "air-time";
+          this.stopTicks = 0;
+        } else if (onRunway && horizontal <= FREE_FLIGHT_STOP_SPEED_MPS) {
+          this.stopTicks += 1;
+        } else {
+          this.stopTicks = 0;
+        }
+        if (this.stopTicks >= FREE_FLIGHT_STOP_HOLD_TICKS) {
+          this.aircraft.body.velocity = new Vec3(0.0, 0.0, 0.0);
+          this.freeFlightStateValue = "stopped";
+          this.landedStoppedState = true;
+          return "landed";
+        }
+        break;
+      case "stopped":
+        return "landed";
+      case "failed":
+        return "failed";
+    }
+    if (this.freeFlightStateValue !== "land-on-runway"
+        && airborne && body.position.z >= SYLLABUS.climbToM) {
+      this.freeFlightCheckpoint = true;
+      this.freeFlightStateValue = "air-time";
+    }
+    return "flying";
+  }
+
+  private failFreeFlight(reason: FreeFlightFailure):
+    "flying" | "landed" | "failed" {
+    this.freeFlightStateValue = "failed";
+    this.freeFlightFailure = reason;
+    return "failed";
   }
 }
 
@@ -2517,9 +2838,10 @@ export class FlightSchool {
                 readonly gustSeed?: number;
                 readonly instructorData?: InstructorDataFile | null;
                 readonly instructorPath?: string;
+                readonly halfExtent?: number;
               } = {}) {
     this.instruments = instruments;
-    this.world = world ?? new World({ halfExtent: 800.0 });
+    this.world = world ?? new World({ halfExtent: options.halfExtent ?? 800.0 });
     this.gustSeed = options.gustSeed ?? 0;
     this.defineCurriculum();
     for (const [name, lesson] of this.lessons) {

@@ -76,6 +76,12 @@ export interface DroneView {
   playerDirections: readonly number[] | null;
   /** Elevator trim, rad, as held by the player pilot. */
   trim: number;
+  /** Selected flap detent (0..3) and actual flap deflection in degrees. */
+  flapSelector: number;
+  flapPositionDeg: number;
+  /** Independent left/right main-wheel brake pressures, 0..1. */
+  brakeLeft: number;
+  brakeRight: number;
 }
 
 /**
@@ -104,6 +110,10 @@ export function droneViewOf(entry: SceneAircraft): DroneView {
     handFresh: entry.hand.fresh,
     playerDirections: entry.hand.playerDirections ?? null,
     trim: entry.hand.trim ?? 0.0,
+    flapSelector: machine.flapSelector,
+    flapPositionDeg: machine.flapPositionDegrees,
+    brakeLeft: machine.brakeLeft,
+    brakeRight: machine.brakeRight,
     alive: !entry.dead,
   };
 }
@@ -1906,7 +1916,17 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
     ctx.fillStyle = engaged
       ? `rgb(${pedalLit[0]},${pedalLit[1]},${pedalLit[2]})`
       : "#14283a";
-    ctx.fillRect(cx - 7, midY + disp - pedalH / 2, 14, pedalH);
+    const pedalTop = midY + disp - pedalH / 2;
+    ctx.fillRect(cx - 7, pedalTop, 14, pedalH);
+    // Toe-brake pressure: the brake pedal pushes its own wheel brake,
+    // shown as an amber column filling from the pedal's foot end.
+    const brakePressure = Math.max(0.0, Math.min(1.0,
+      side < 0 ? s.brakeLeft : s.brakeRight));
+    if (brakePressure > 0.0) {
+      const brakeH = Math.round(pedalH * 0.55 * brakePressure);
+      ctx.fillStyle = "#ff8c3a";
+      ctx.fillRect(cx - 4, pedalTop + pedalH - 3 - brakeH, 8, brakeH);
+    }
   }
 
   // --- the yoke: aileron rotates the wheel, elevator pushes/pulls it ------
@@ -1974,6 +1994,49 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   ctx.font = "10px Rajdhani, 'SF Mono', monospace";
   ctx.fillText("TRIM", trimX - 16, trimY - 7);
   ctx.fillText(`${(trim * 180 / Math.PI).toFixed(1)}°`, trimX - 16, trimY + 16);
+
+  // --- flap selector: four-detent centre-pedestal quadrant ------------------
+  const flapDegrees = [0, 10, 20, 30] as const;
+  const selectedDetent = Math.max(0, Math.min(3,
+    Math.round(s.flapSelector)));
+  const flapActualDeg = Math.max(0.0, Math.min(30.0, s.flapPositionDeg));
+  const flapW = 18.0;
+  const flapGap = 3.0;
+  const flapTotalW = 4 * flapW + 3 * flapGap;
+  const flapCenter = W * 0.57;
+  const flapTop = H - 34.0;
+  const flapLeft = flapCenter - flapTotalW / 2;
+  ctx.font = "9px Rajdhani, 'SF Mono', monospace";
+  ctx.fillStyle = "#9fb8c8";
+  ctx.textAlign = "center";
+  ctx.fillText(`FLAPS ${Math.round(flapActualDeg)}\u00b0`,
+    flapCenter, flapTop - 3.0);
+  ctx.font = "bold 9px Rajdhani, 'SF Mono', monospace";
+  for (let detent = 0; detent < 4; detent++) {
+    const fx = flapLeft + detent * (flapW + flapGap);
+    const selected = detent === selectedDetent;
+    const reached = flapActualDeg >= flapDegrees[detent]! - 1.0;
+    ctx.fillStyle = selected
+      ? (reached ? "#5a3410" : "#33230f") : "#0c1a26";
+    ctx.fillRect(fx, flapTop, flapW, 13.0);
+    ctx.strokeStyle = selected ? "#ffb84a" : "#233045";
+    ctx.lineWidth = selected ? 1.5 : 1.0;
+    ctx.strokeRect(fx + 0.5, flapTop + 0.5, flapW - 1, 12.0);
+    ctx.fillStyle = selected ? "#ffd58a" : (reached ? "#9fb8c8" : "#3d5a70");
+    ctx.fillText(`${flapDegrees[detent]}\u00b0`, fx + flapW / 2,
+      flapTop + 9.5);
+  }
+  ctx.lineWidth = 1;
+  const flapTrackY = flapTop + 16.0;
+  ctx.strokeStyle = "#233045";
+  ctx.beginPath();
+  ctx.moveTo(flapLeft, flapTrackY);
+  ctx.lineTo(flapLeft + flapTotalW, flapTrackY);
+  ctx.stroke();
+  const flapMarkerX = flapLeft
+    + (flapActualDeg / 30.0) * flapTotalW;
+  ctx.fillStyle = flapActualDeg > 0.05 ? "#ffb84a" : "#3d5a70";
+  ctx.fillRect(flapMarkerX - 1.0, flapTrackY - 2.0, 2.0, 4.0);
 
   // --- the direction grid: two rows of four boxes ---------------------------
   // RL ED RR TU

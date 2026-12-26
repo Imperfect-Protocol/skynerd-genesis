@@ -31,13 +31,19 @@ export interface PlaySample {
   readonly alpha: number;
   readonly beta: number;
   readonly alt: number;
-  /** Local AoA of each of the seven lifting surfaces, keyed by name. */
+  /** Local AoA of each lifting surface, keyed by name. */
   readonly aoa: Readonly<Record<string, number>>;
   /** Stall flags for the same surfaces (1 = stalled). */
   readonly stall: Readonly<Record<string, number>>;
   /** Player key directions per channel (-1/0/+1) and elevator trim (rad). */
   readonly dirs: readonly number[] | null;
   readonly trim: number | null;
+  /** Flap selector detent (0..3), actual flap degrees, and main-wheel
+   *  brake pressures (0..1). */
+  readonly flapSelector: number;
+  readonly flapPositionDeg: number;
+  readonly brakeLeft: number;
+  readonly brakeRight: number;
 }
 
 export type PlaySampleInput = Omit<PlaySample, "seq">;

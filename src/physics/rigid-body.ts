@@ -23,6 +23,7 @@ import {
   type GearContactConfig,
   type WheelContactDiag,
 } from "./gear.js";
+import type { AuxiliaryControls } from "./auxiliary-controls.js";
 
 export class RigidBody {
   position: Vec3;
@@ -100,6 +101,7 @@ export class RigidBody {
     gravity: Vec3 = GRAVITY,
     rho: number = RHO_SEA_LEVEL,
     agl: number = Number.POSITIVE_INFINITY,
+    auxiliary?: AuxiliaryControls,
   ): AeroDiag {
     if (!(dt > 0.0) || !Number.isFinite(dt)) {
       throw new Error("dt must be finite and positive");
@@ -108,14 +110,17 @@ export class RigidBody {
     const tables = this.tables;
     const [forward, left, up] = this.bodyAxes;
     const rates: [number, number, number] = [this.rateP, this.rateQ, this.rateR];
+    const aeroServos = auxiliary === undefined ? servos
+      : { positions: servos.positions, flapRad: auxiliary.flapRad };
     const aero = evaluateAero(
-      this.velocity, forward, left, up, servos, tables, rho, agl,
+      this.velocity, forward, left, up, aeroServos, tables, rho, agl,
       rates, this.gusts, this.position, this.simulationTime,
     );
     this.lastDiag = aero.diag;
 
     const gear = this.gearContact.evaluate(
       this.position, this.velocity, forward, left, up, rates, agl,
+      auxiliary?.brakeLeft ?? 0.0, auxiliary?.brakeRight ?? 0.0,
     );
     this.lastGearDiag = gear.wheels;
     const pointForces = [...aero.pointForces, ...gear.pointForces];

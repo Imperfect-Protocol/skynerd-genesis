@@ -31,13 +31,13 @@ section("full-screen pretraining architecture graph");
     && ARCHITECTURE_NODES.some((node) =>
       node.kind === "plan" && node.id === "PlanExecutor")
     && new Set(ARCHITECTURE_NODES.map((node) => node.layer)).size >= 5);
-  check("tensor cubes keep input-shape -> output-shape labels",
+  check("tensor cubes keep their audited dimensionality labels",
     ASTRA_CUBE_SPOTS.every((spot) => {
       const spec = UNIFIED_TENSOR_SPECS.find((entry) => entry.id === spot.id);
       if (spec !== undefined) {
         return spot.dims === spec.dims
-          && spot.label === `${spec.inputDims}->${spec.outputDims}`
-          && spot.label.includes("->");
+          && spot.label === spec.dims
+          && (spec.inputAxes.length === 0 || spot.label.includes(" -> "));
       }
       return spot.label.length > 0 && spot.kind !== "tensor";
     }));

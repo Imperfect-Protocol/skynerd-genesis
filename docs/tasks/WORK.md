@@ -157,3 +157,183 @@
 - **Completed:** 2026-12-25
 - **Details:** [docs/tasks/accurate-flight-physics.md](accurate-flight-physics.md)
 - **Summary:** Kept the DATCOM elevator, retuned the C172 to published data (`cmAlpha` 0.9, `cm0` -0.05, `cmDe` 1.155, Cmq floor -12.4, flapped-tail CL envelope ±1.8), and fixed the core integrator bug in `src/physics/rigid-body.ts`: the body-frame Euler equation's `−ω×v` term leaked back into the world velocity because it was converted with the start-of-step axes; attitude now advances first and the conversion uses the new axes, so the flight path follows the nose. Also fixed the AoA chart's wing clobber (`control-trace.ts`), the `clP` sign in the school roll feedforward, stale `vertical_stabilizer` names in tests/chart, and the stale bank sign + thrust model in `tools/verify-c172.mjs`. Takeoff rotation at 61-67 mph preserved; cruise equilibria 91/98/108 mph; pitch-hold +373 fpm at 85.7 mph. Regenerated `reference/c172-physics-frozen.json` and `weights/instructor-phase-ticks.json`. `npm test` reaches the documented 212/213 (only the pre-existing brain-control-chart takeoff-tracking failure).
+
+## genetic-student-pretraining
+
+- **Who:** ASI:One (ASI:Work)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/genetic-student-pretraining.md](genetic-student-pretraining.md)
+- **Summary:** Replaced the per-lesson pattern-brain boot with a genetic classroom (`src/learning/genetic-classroom.ts`): N=10 ServoPolicy students fly the curriculum headlessly per generation, fitness = Σ best per-lesson report-card scores, top-5 survive unchanged and the rest are rebred via uniform crossover (`weaveBrains`, extracted from `AiPilot.weaveWith`) + multiplicative Gaussian-bounded mutation (`mutateBrain`). Done freezes the top-5, which land in the classroom as selectable brains: `Solo/Pair: Student i`, `Pair: Player & Student i`, `Pair: Instructor & Student i` (`mode#i` dropdown encoding, live memory swap with park/restore so every student keeps its own Hebbian learning). A selected student's own tensor brain flies (no per-lesson pattern brain); the legacy `Solo: AI` pattern-plan mode remains. 171 new checks in `test/genetic-classroom.test.ts`; full suite green except the documented brain-control-chart takeoff-tracking failure.
+
+## mixed-backprop-hebbian-learning
+
+- **Who:** ASI:One (ASI:Work)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/mixed-backprop-hebbian-learning.md](mixed-backprop-hebbian-learning.md)
+- **Summary:** Implemented the mixed backpropagation + Hebbian learning across all eight tensors. `TensorNetwork.decide` now materializes a `FiredTrace` (the sensors' classified cells, the goal's held self-loop, both panels' wire companies + bridge, the servo's moved levers) with every decision; `ServoPolicy.reinforce` fires ALL of them with the signed, eligibility-decayed reward — positive = Hebbian promote, negative = anti-Hebbian noise cancellation. The error wave's hops now attenuate multiplicatively by the local error (the weighted negated difference, the chain rule) instead of the old additive growth, and `teach()` returns its error size. Solo flight learns: `AiPilot.step` runs the twin's error wave and turns the same delta into Hebbian credit (±0.5, matched = promote, deviated = cancel) — previously solo `ai` mode learned nothing. New `test/mixed-learning.test.ts` (8 checks); full suite green except the documented brain-control-chart takeoff-cap failure.
+
+## worker-gpu-pretraining
+
+- **Who:** ASI:One (ASI:Work)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/worker-gpu-pretraining.md](worker-gpu-pretraining.md)
+- **Summary:** Pre-training now runs on a fixed pool of 4 Web Workers (the M2's performance cores): `pretrain-worker.ts` flies each worker's student slice on ShadowFlights (error wave + per-observation Hebbian/anti-Hebbian every window), `pretrain-orchestrator.ts` dispatches classes with a fresh random sample budget per class (the GA's mix-and-match trigger), breeds between classes (top-5 elites survive, N−5 rebred via crossover + mutation), and the boot table shows tensors (real per-tensor memory-update counts) and flight lessons (total samples, current-class samples, iterations) — no student rows. Done freezes the k-best into the classroom, still learning in flight. Offline weights training untouched (classic backprop). GPU: memory-gather kernel + resident banks + CPU-fallback parity landed in `src/brain/gpu`; the sparse-map recall oracle is the documented remaining step (see the task doc's honest caveat). 13 new checks; suite green except the documented brain-control-chart failure.
+
+## player-flaps-wheel-brakes
+
+- **Who:** OpenCode (DeepSeek)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/player-flaps-wheel-brakes.md](player-flaps-wheel-brakes.md)
+- **Summary:** Added player-only four-detent wing flaps (F/R) and independent left/right main-wheel toe brakes (C/V; trim remains D/E). Flaps are separate `left_flap`/`right_flap` lifting surfaces at wing hinge stations with their planform area deducted from the parent wing panels, local-airflow/wake loads, lift/drag/stall/pitching-moment increments, 6°/s slew, and Vfe limits (110 KIAS at 10°, 85 KIAS at 20°/30°). Wheel brakes act at the existing main-wheel contact patches through a shared tyre friction circle with differential-braking yaw, slew, and diagnostics. `Aircraft`/`RigidBody` accept optional neutral-default auxiliary controls so AI/instructor stay neutral; player targets propagate only through `player`/`both-player`; cockpit selector/toe-brake indication and recorder fields added. Regenerated `reference/c172-physics-frozen.json` via `tools/freeze-physics.mjs` because splitting out the flap force points changes local-flow distribution slightly. `auxiliary-controls.test` passes (207 checks); builds pass; full suite still hits only the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## flap-aoa-plots
+
+- **Who:** OpenCode (DeepSeek)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/flap-aoa-plots.md](flap-aoa-plots.md)
+- **Summary:** Added `left_flap`/`right_flap` to the left/right wing SURFACE AoA faces alongside wing and aileron, with deeper colour (`0.35×` vs wing `0.5×`) and stronger stroke (`1.8 px` vs wing `1.0 px`). Updated live readouts, `AOA_SURFACES` (now 10 lifting surfaces), and control-chart plot tests.
+
+## flaps-balloon-and-bindings
+
+- **Who:** OpenCode (DeepSeek)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/flaps-balloon-and-bindings.md](flaps-balloon-and-bindings.md)
+- **Summary:** Restored `R` as the flight restart key and moved Flaps Up to `G` (`F`/`G` flap detents, `C`/`V` wheel brakes; `KeyR` no longer captured by player controls). Moved `left_flap`/`right_flap` force points onto the wing quarter-chord line (`x = 0`) with the wing centroid preserved, removing the excessive trailing-edge nose-down moment so flap extension balloons the aircraft: from trimmed cruise, full flap extension raises VSI from about -0.7 to +1.4 m/s after 3 s (net +2.1 m/s) and pitches the nose up instead of down. Updated aerodynamic tests, added a trimmed-cruise balloon regression check, updated control hints, and regenerated `reference/c172-physics-frozen.json`. Builds/typechecks pass; `auxiliary-controls.test` passes 209 checks; full suite still stops only on the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## flap-aoa-plot-visible
+
+- **Who:** OpenCode (DeepSeek)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/flap-aoa-plot-visible.md](flap-aoa-plot-visible.md)
+- **Summary:** Made flap AoA diagnostics report the local airflow angle relative to the deflected flap chord (`rotateAroundAxis` about span/dihedral) while keeping flap force/stall physics on the parent-section incidence + hinge circulation increment. The SURFACE AoA plot now separates the thicker deeper flap trace from the wing trace as flaps extend (10°/20°/30° deflection), with a regression check on `surfaceAoAsFromDiag`. Builds/typechecks pass; `auxiliary-controls.test` passes 210 checks; full suite still stops only on the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## hinged-surface-aoa-plots
+
+- **Who:** OpenCode (DeepSeek)
+- **Started:** 2026-12-25
+- **Status:** Done
+- **Completed:** 2026-12-25
+- **Details:** [docs/tasks/hinged-surface-aoa-plots.md](hinged-surface-aoa-plots.md)
+- **Summary:** Fixed the stabilizer/elevator AoA plot showing one line: the elevator is hinged in physics, but its diagnostic alpha was the fixed parent stabilizer incidence, so it plotted over the stabilizer trace. `SurfaceAeroDiag.alpha` now uses the deflected chord for both flaps (trailing-edge-down -> `alpha + deflection`, correcting the prior sign) and elevators (trailing-edge-up -> `alpha - deflection`), while force/stall models keep parent-section incidence and circulation increments. Added physics/auxiliary regression checks; node/web builds and typechecks pass; full suite still stops only on the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## nexus-medium-pretraining-plan
+
+- **Who:** Nexus Medium (executing planner plan)
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/nexus-medium-pretraining-plan.md](nexus-medium-pretraining-plan.md)
+- **Summary:** Rebuilt pre-training around atomic whole lessons (fixed 60,000 samples per student per lesson, early flight restarts the same lesson, 0/N→N/N wrap, per-lesson completion counts where 10 students = 10 iterations, generation-barrier weights-only GA) with the two-group table (`TENSORS POST-TRAINED`, `GROUPED FLIGHT LESSONS`); students keep stable ids/rng streams and independent deep copies of the AI baseline derived from `weights/unified-tensor-network.csv`, and Done returns all N brains in Student 1..N order. Replaced the single Controls dropdown with independent `PIC` (Player/Instructor/AI/Student 1..N; default Player) and `Student` (None/AI/Student 1..N) selects, added Drone Attack default seating (pair 1 Instructor+AI, later pairs Student 1+2..9+10 wrapping) with per-drone brain copies and seated labels, and added Scenario 2: Free Flight (runway start, touchdown stays alive, full-stop landing ends without auto-advance, restart respawns). New/extended tests: `test/pretrain-orchestrator.test.ts`, `test/nexus-medium.test.ts`; full suite green except the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## pretrain-table-diagram-and-lesson-accounting
+
+- **Who:** Nexus Medium (executing planner correctness pass)
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/pretrain-table-diagram-and-lesson-accounting.md](pretrain-table-diagram-and-lesson-accounting.md)
+- **Summary:** Replaced the legacy 8-tensor boot-table rows with a direct projection of the 3D architecture diagram's 9 tensor nodes (Inertial, Navigation, Interoceptive, Controls, Temporal, Manoeuvre, Intuition, Skills, Executive) using `humanizeLabel`; removed `TENSOR_ROW_NAMES` and the legacy `tensorFireCounts`/`tensorFires` plumbing, showing diagram activity in row details and `–` accuracy for tensor rows. Added per-lesson accuracy streaming/aggregation (`LessonProgress.accuracy`, `PretrainProgress.lessons[].accuracy`, retained `result.best` at generation end) and fixed per-lesson sample/iteration accounting so completed lessons hold `N/N` instead of dropping to `0/N` while active lessons keep their own `0/N → N/N` counter and invariants. Set `PRETRAIN_STUDENTS = 4`, `PRETRAIN_ELITES = 2` (5 independent brain models: AI + Student 1..4), derived UI counts from constants, and deep-copied model snapshots twice in Drone Attack so every drone owns an independent copy. Implemented the Free Flight mission state machine (`runway-roll → rotate → climb-to-1000 → air-time → land-on-runway → stopped`, plus `failed` for crash/out-of-bounds/30 min cap) with runway-only landing geometry (`RUNWAY`/`isOnRunway` in `src/core/world.ts`), full-stop zeroing, explicit failure narration, and restart reset. Added pure Node-testable `pretrain-boot-rows.ts` and tests for diagram alignment, distinct per-lesson accuracies, two-generation sample/iteration consistency, N=4 brain inventory, Drone Attack pairs/copies, and Free Flight states. Full suite green except the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## whole-model-pic-student-and-freeflight
+
+- **Who:** Nexus Medium (executing revised planner pass)
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/whole-model-pic-student-and-freeflight.md](whole-model-pic-student-and-freeflight.md)
+- **Summary:** Switched the AI/Student brain path to whole `UnifiedNetworkSnapshot` models (`cloneUnifiedSnapshot` deep-copies every bank; `getAiBaselineSnapshot` returns a fresh clone of the loaded CSV model; pre-training fine-tunes students through `UnifiedManoeuvreBrain` and GA recombines/mutates whole-model banks only). Made PIC the sole controller selector (`Player`/`Instructor`/`AI`/`Student i`, no `both-*`), with Student as a separate learning-only brain whose updates persist on canonical student instances without affecting PIC; added live PIC/Student brain swapping, active-model `AstraMonitor` snapshots, and PIC-vs-Student control trace/chart fields and labels (`Student=None` hides the orange series). Updated Drone Attack to store whole-model copies, seat stored originals for pairs 1–3 and fresh copies from pair 4 onward, and isolate per-drone working brains. Fixed Free Flight bounds with a 9000 m mission area, non-dead bounded-mission narration, and removed the runwayM+0.5 ground tolerance so flight near 100 ft is airborne. Updated tests for whole-model equality/isolation, PIC×Student invariants, early-Done AI vs Student 1 equivalence, Drone Attack source rules, and Free Flight bounds. Full suite green except the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## second-seat-dropdown
+
+- **Who:** Nexus Medium (revised planner pass)
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/second-seat-dropdown.md](second-seat-dropdown.md)
+- **Summary:** Renamed the second dropdown to `Second Seat` with the 8 options `None`, `Instructor`, `Passenger`, `AI`, `Student 1..4`; PIC remains the sole controller selector. `Second Seat = Instructor` plots the deterministic instructor hand as the orange comparison line, `Passenger`/`None` hide the orange line/band, and `AI`/`Student i` remain separate learning-only whole-model brains. Updated `seating.ts`, `index.html`, `main.ts`, `school-show.ts`, `SoloFlight`, tests, and probes. Node/web builds clean; suite passes 378 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## panel-collapse-scenario-sync
+
+- **Who:** Nexus Medium (revised planner pass)
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/panel-collapse-scenario-sync.md](panel-collapse-scenario-sync.md)
+- **Summary:** Added the pure `dragPanelWidth()` 64 px collapse/reopen law for the map and plots grips (`map-hidden`/`plots-hidden` classes, independent `syncPlotsVisibility()` for data-driven hides, resize preserves hidden state) and changed full-screen `#leftPanel` to `rgba(8, 19, 29, 0.20)` with no backdrop blur. Added `FlightSchoolShow.currentScenario()` and `refreshScenarioDropdown()` using pure `syncLessonScenario()` so auto/manual Next Manoeuvre keeps `state.scenario`, `els.scenario`, and the fullscreen mirror in sync while leaving Drone Attack and Free Flight untouched. Node/web builds clean; suite passes 385 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## ai-pristine-second-seat-learning
+
+- **Who:** Nexus Medium (final revised planner pass)
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/ai-pristine-second-seat-learning.md](ai-pristine-second-seat-learning.md)
+- **Summary:** Enforced that instance 0 (`AI`) never learns anywhere: `Second Seat = AI` now uses the pristine snapshot with learning disabled (comparison-only orange line), while `Second Seat = Student i` learns continuously from the PIC's actual lever commands and persists in `students[i - 1]`; `Instructor`/`Passenger`/`None` update no weights. Added an AI-pristine Second Seat check. Node/web builds clean; suite passes 386 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## tensor-dimension-notation
+
+- **Who:** Nexus Medium (quick visual pass)
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/tensor-dimension-notation.md](tensor-dimension-notation.md)
+- **Summary:** Added `formatTensorShape()` / `formatTensorDimensions()` and audited numeric input/output axes for all 9 tensors in `UNIFIED_TENSOR_SPECS`; tensor cube labels now render one canonical `input shape -> output shape` string (e.g. `5×1 -> 33×1`, `2×1 -> 32×1`, `21×1 -> 21×1`), with rank/dims derived from axes and no duplicated `· dims` in info/hover/cube labels. NavigationTensor's audited input stays 2 raw readings -> 32 fuzzy classes. Node/web builds clean; suite passes 390 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## tensor-actual-dimensions
+
+- **Who:** Nexus Medium (T9 revised pass)
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/tensor-actual-dimensions.md](tensor-actual-dimensions.md)
+- **Summary:** Updated tensor dimensionality to show audited actual stored shapes: relays Inertial/Navigation/Controls render `63×1`, `32×1`, `42×1` with no arrow; Temporal `480×1`, Manoeuvre `21×67`, Skills `21×21` own-shape only; genuine vector tensors render `596×1 -> 5×1` (Interoceptive), `372×1 -> 1×1` (Intuition), `546×1 -> 4×1` (Executive). `formatTensorDimensions` handles empty input axes as own-shape only. Node/web builds clean; suite passes 391 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` takeoff-tracking failure.
+
+## diagram-description-taxonomy
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/diagram-description-taxonomy.md](diagram-description-taxonomy.md)
+- **Summary:** Added ordered `READINGS`/`PARAMETERS`/`INPUTS`/`STORES`/`OUTPUTS` node field taxonomy (`architecture-fields.ts`) and populated honest fields for every architecture node. Fuzzy encoders now show readings/parameters/outputs; relay and derived tensors show `STORES` only (NavigationTensor: `ReLU fuzzy classes: ALT, HEAD`); genuine tensor consumers show `INPUTS`; spec providers show `PARAMETERS`. Selection info panel and hover balloon both render the same ordered rows via `nodeFieldRows`, omitting empty fields. Node/web builds clean; suite passes 396 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` failure.
+
+## diagram-field-dimensions-and-training-status
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/diagram-field-dimensions-and-training-status.md](diagram-field-dimensions-and-training-status.md)
+- **Summary:** Completed the expanded T10 requirements: added `PASS-THROUGH` and `TRAINING` rows (ordered after `OUTPUTS`) and dimensions on every non-training listed item across all architecture nodes. `IntuitionTensor` now shows its stored `21×372 -> 21×1` per-manoeuvre bank, the explicit 372-feature `INPUTS` breakdown (284 current+delta, 22 Skills, 66 Manoeuvre), `1×1` urgency output, and `PASS-THROUGH` metadata (parameters 66×1, manoeuvreIndex/phaseIndex/headTo 1×1). Every node's `TRAINING` row and description state deterministic vs learned/evolved/online-trained status with rationale and fixed safety guards. Node/web builds clean; suite passes 397 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` failure.
+
+## diagram-labels-below-balloons
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/diagram-labels-below-balloons.md](diagram-labels-below-balloons.md)
+- **Summary:** Raised the selection info description balloon (`#bootInfo`, z-index 40) and hover balloon (`.brain-tooltip`, z-index 50) above the diagram label overlay (`#bootLabels`, z-index 20) so labels no longer draw on top of description balloons.
+
+## deep-dive-documentation-and-links
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/deep-dive-documentation-and-links.md](deep-dive-documentation-and-links.md)
+- **Summary:** Created the docs/documentation deep-dive set (README, chapters 01–11, glossary, CONTRIBUTING, REVIEW_CHECKLIST, 07 component pages for all 9 tensors plus fuzzy/plan/spec providers, and 08 per-tensor ML pages) with metadata blocks, T10 taxonomy, audited dimensions, training status, code references and limits. Added `src/app/documentation.ts` node-to-GitHub mapping for every architecture node, `Read documentation →` link in the boot info panel, header `Documentation` link in `index.html`, and CSS. Added `tools/docs-check.mjs` (lint/links/spell) with `tools/docs-dictionary.txt` and npm docs scripts; added T11 mapping/link tests. Node/web builds clean; docs-check all green; suite passes 402 checks through `nexus-medium.test` with only the documented pre-existing `brain-control-chart.test` failure.

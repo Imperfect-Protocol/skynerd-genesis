@@ -3,10 +3,10 @@
  * Steering X, Steering Y, Rudder, Throttle, followed by a SURFACE AoA
  * section with paired faces: left wing + left aileron (wing darker),
  * right wing + right aileron (wing darker), stabilizer + elevator, and
- * vertical stabilizer. Control faces carry the
- * instructor's line, the AI's line, and a translucent 25% band between
- * them. Vertices are the ControlTrace's 10 ms frames drawn every 1 px,
- * newest at the right edge.
+ * vertical stabilizer. Control faces carry the PIC's line (blue), the
+ * learning Student's line (orange, omitted for Student None), and a
+ * translucent 25% band between them. Vertices are the ControlTrace's
+ * 10 ms frames drawn every 1 px, newest at the right edge.
  *
  * This module is pure drawing: the geometry is exported so tests can
  * check the vertices without a browser canvas.
@@ -35,20 +35,42 @@ export const AOA_SECTION_HEADER = "SURFACE AoA (deg)";
 export const AOA_COLORS = [
   "#57d9a3", "#3c82ff", "#ffb84a", "#b48cff",
 ] as const;
-export const AOA_FACES = [
+export interface AoaChartSeries {
+  readonly name: string;
+  readonly darker: boolean;
+  /** Wing flap: deeper colour and a stronger stroke than its parent wing. */
+  readonly flap?: boolean;
+}
+
+export interface AoaChartFaceSpec {
+  readonly label: string;
+  readonly color: string;
+  readonly series: readonly AoaChartSeries[];
+}
+
+/** Colour multipliers and stroke weights for the SURFACE AoA series. */
+export const AOA_WING_COLOR_FACTOR = 0.5;
+export const AOA_FLAP_COLOR_FACTOR = 0.35;
+export const AOA_WING_LINE_WIDTH = 1.0;
+export const AOA_CONTROL_LINE_WIDTH = 1.1;
+export const AOA_FLAP_LINE_WIDTH = 1.8;
+
+export const AOA_FACES: readonly AoaChartFaceSpec[] = [
   {
-    label: "Left wing / aileron AoA",
+    label: "Left wing / flap / aileron AoA",
     color: AOA_COLORS[0],
     series: [
       { name: "left_wing", darker: true },
+      { name: "left_flap", darker: true, flap: true },
       { name: "left_aileron", darker: false },
     ],
   },
   {
-    label: "Right wing / aileron AoA",
+    label: "Right wing / flap / aileron AoA",
     color: AOA_COLORS[1],
     series: [
       { name: "right_wing", darker: true },
+      { name: "right_flap", darker: true, flap: true },
       { name: "right_aileron", darker: false },
     ],
   },
@@ -68,7 +90,7 @@ export const AOA_FACES = [
       { name: "rudder", darker: false },
     ],
   },
-] as const;
+];
 const DEG_PER_RAD = 180.0 / Math.PI;
 /** Fixed symmetric AoA chart scale: -20° .. +20°. */
 export const AOA_CHART_RANGE_DEG = 20;
@@ -79,9 +101,12 @@ export function aoaChartRangeDeg(_trace: ControlTrace,
                                  _endIndex: number = 0): number {
   return AOA_CHART_RANGE_DEG;
 }
-export const INSTRUCTOR_COLOR = "#35c8ff";
-export const AI_COLOR = "#ff9f45";
-export const BAND_COLOR = "#ff9f45";
+export const PIC_COLOR = "#35c8ff";
+export const STUDENT_COLOR = "#ff9f45";
+/** Deprecated compatibility aliases. */
+export const INSTRUCTOR_COLOR = PIC_COLOR;
+export const AI_COLOR = STUDENT_COLOR;
+export const BAND_COLOR = STUDENT_COLOR;
 export const TENSOR_COLORS = [
   "#57d9a3", "#3c82ff", "#ffb84a", "#8ce2ff", "#7aa2f7",
   "#b48cff", "#ff80c5", "#ff6a7a", "#ffd666",
@@ -106,9 +131,14 @@ export interface ChartPoint {
 
 export interface ControlChartFace {
   readonly label: string;
+  readonly pic: readonly ChartPoint[];
+  /** Null when Student = None (no orange line, no band). */
+  readonly student: readonly ChartPoint[] | null;
+  /** Compatibility aliases (deprecated): pic / student (or []). */
   readonly instructor: readonly ChartPoint[];
   readonly ai: readonly ChartPoint[];
-  /** Instructor path forward, AI path backward: one closed polygon. */
+  /** PIC path forward, Student path backward: one closed polygon;
+   *  empty when Student = None. */
   readonly band: readonly ChartPoint[];
 }
 
@@ -136,23 +166,29 @@ export function controlChartFace(
   const frames = trace.frames;
   const start = Math.max(0, Math.min(frames.length - 1, startIndex));
   const end = Math.max(start - 1, Math.min(frames.length - 1, endIndex));
-  const points = (hand: "instructor" | "ai"): ChartPoint[] => {
+  const points = (hand: "pic" | "student"): ChartPoint[] => {
     const out: ChartPoint[] = [];
     for (let index = start; index <= end; index++) {
       const frame = frames[index]!;
+      const series = hand === "pic" ? frame.pic : frame.student;
+      if (series === null) continue;
       out.push({
         x: (index - start) * CHART_SAMPLE_SPACING,
-        y: (1.0 - chartFraction(channel, frame[hand][channel] ?? 0.0))
+        y: (1.0 - chartFraction(channel, series[channel] ?? 0.0))
           * height,
       });
     }
     return out;
   };
-  const instructor = points("instructor");
-  const ai = points("ai");
+  const pic = points("pic");
+  const hasStudent = frames.slice(start, end + 1)
+    .some((frame) => frame.student !== null);
+  const student = hasStudent ? points("student") : null;
   return {
-    label, instructor, ai,
-    band: [...instructor, ...ai.slice().reverse()],
+    label, pic, student,
+    instructor: pic,
+    ai: student ?? [],
+    band: student === null ? [] : [...pic, ...student.slice().reverse()],
   };
 }
 
@@ -176,22 +212,26 @@ function strokeFace(ctx: CanvasRenderingContext2D, face: ControlChartFace,
       }
     });
   };
-  ctx.beginPath();
-  points(face.band);
-  ctx.closePath();
-  ctx.fillStyle = `rgba(255, 159, 69, ${BAND_ALPHA})`;
-  ctx.fill();
+  if (face.student !== null && face.band.length > 0) {
+    ctx.beginPath();
+    points(face.band);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(255, 159, 69, ${BAND_ALPHA})`;
+    ctx.fill();
+  }
   ctx.lineWidth = 1.2;
-  ctx.strokeStyle = INSTRUCTOR_COLOR;
+  ctx.strokeStyle = PIC_COLOR;
   ctx.beginPath();
-  points(face.instructor);
+  points(face.pic);
   ctx.stroke();
-  // Draw the AI line last so it sits on top of the instructor line and
+  // Draw the Student line last so it sits on top of the PIC line and
   // is visibly present even when the two controls coincide.
-  ctx.strokeStyle = AI_COLOR;
-  ctx.beginPath();
-  points(face.ai);
-  ctx.stroke();
+  if (face.student !== null) {
+    ctx.strokeStyle = STUDENT_COLOR;
+    ctx.beginPath();
+    points(face.student);
+    ctx.stroke();
+  }
 }
 
 /** Paint the four control faces plus grouped tensor-output plots into the
@@ -252,7 +292,7 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
   const endIndex = frames.length - 1;
   ctx.font = "10px monospace";
   ctx.textBaseline = "top";
-  ctx.fillStyle = INSTRUCTOR_COLOR;
+  ctx.fillStyle = PIC_COLOR;
   ctx.font = "600 10px monospace";
   ctx.textBaseline = "middle";
   ctx.fillText("CONTROL TRACE", 4, CHART_GROUP_HEADER_HEIGHT / 2);
@@ -275,7 +315,7 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
     ctx.lineTo(contentWidth, y + faceHeight / 2);
     ctx.stroke();
     strokeFace(ctx, face, 0, y);
-    ctx.fillStyle = INSTRUCTOR_COLOR;
+    ctx.fillStyle = PIC_COLOR;
     ctx.fillText(face.label, 6, y + 3);
   });
   let y = CHART_GROUP_HEADER_HEIGHT + faceHeight * CONTROL_CHANNELS.length
@@ -332,7 +372,8 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
     });
     // Paint the area between the main surface and its control surface.
     const mainPoints = seriesPoints[0];
-    const controlPoints = seriesPoints[1];
+    const controlIndex = face.series.findIndex((series) => !series.darker);
+    const controlPoints = seriesPoints[controlIndex >= 0 ? controlIndex : 1];
     if (mainPoints !== undefined && controlPoints !== undefined
         && mainPoints.length > 1 && controlPoints.length > 1) {
       ctx.beginPath();
@@ -351,15 +392,21 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
       ctx.restore();
     }
     seriesPoints.forEach((points, seriesIndex) => {
+      const series = face.series[seriesIndex]!;
       if (points.length > 1) {
         ctx.beginPath();
         ctx.moveTo(points[0]!.x, points[0]!.y);
         for (let index = 1; index < points.length; index++) {
           ctx.lineTo(points[index]!.x, points[index]!.y);
         }
-        ctx.lineWidth = 1.1;
-        ctx.strokeStyle = face.series[seriesIndex]!.darker
-          ? darkenColour(face.color, 0.5) : face.color;
+        ctx.lineWidth = series.flap === true
+          ? AOA_FLAP_LINE_WIDTH
+          : series.darker ? AOA_WING_LINE_WIDTH : AOA_CONTROL_LINE_WIDTH;
+        ctx.strokeStyle = series.flap === true
+          ? darkenColour(face.color, AOA_FLAP_COLOR_FACTOR)
+          : series.darker
+            ? darkenColour(face.color, AOA_WING_COLOR_FACTOR)
+            : face.color;
         ctx.stroke();
       }
     });

@@ -27,9 +27,10 @@ export interface BootPretrainRow {
   readonly label: string;
   readonly iteration: number;
   readonly target: number;
-  /** Current sample within the active epoch/pass, and its total. */
-  readonly sample: number;
-  readonly samples: number;
+  /** Current sample within the active epoch/pass, and its total.
+   *  Null = not applicable (e.g. diagram tensor rows). */
+  readonly sample: number | null;
+  readonly samples: number | null;
   readonly accuracy: number | null;
   readonly status: BootRowStatus;
   /** Optional tensor-map detail (role / rank / dimensions). */

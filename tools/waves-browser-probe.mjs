@@ -33,10 +33,11 @@ check(wavesLabel !== undefined,
 await scenario.selectOption({ label: wavesLabel });
 await page.waitForTimeout(1000);
 
-// the controls default: Pair: Instructor
-const controls = await page.locator("#controls").textContent();
-check(/Pair: Instructor/.test(controls),
-      `the controls default to Pair: Instructor (${controls.trim()})`);
+// the in-flight selection defaults: PIC Player, Student None
+const pic = await page.locator("#pic").inputValue();
+const secondSeat = await page.locator("#secondSeat").inputValue();
+check(pic === "player" && secondSeat === "none",
+      `the PIC/Second Seat defaults are Player/None (${pic}/${secondSeat})`);
 
 // 10x speed, then let the conveyor roll
 await page.locator("#speed").selectOption("10");

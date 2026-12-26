@@ -275,18 +275,124 @@ function featureVector(features: readonly number[], size: number): number[] {
   return out;
 }
 
-/** Deep-copy the mutable execution banks so one brain's online practice
+/** Deep-copy EVERY mutable bank/array so one brain's online practice
  *  does not leak into another brain or the loaded checkpoint. */
 export function cloneUnifiedSnapshot(
   snapshot: UnifiedNetworkSnapshot,
 ): UnifiedNetworkSnapshot {
   return {
     ...snapshot,
+    manoeuvreNames: [...snapshot.manoeuvreNames],
+    elementNames: [...snapshot.elementNames],
+    phaseCounts: [...snapshot.phaseCounts],
+    interoceptiveWeights: snapshot.interoceptiveWeights.map((row) => [...row]),
+    interoceptiveBiases: [...snapshot.interoceptiveBiases],
     executiveWeights: snapshot.executiveWeights.map((mission) =>
       mission.map((element) => element === null ? null
         : element.map((row) => [...row]))),
     executiveBiases: snapshot.executiveBiases.map((mission) =>
       mission.map((biases) => biases === null ? null : [...biases])),
+    manoeuvreWeights: snapshot.manoeuvreWeights.map((row) => [...row]),
+    skillsElements: snapshot.skillsElements.map((mission) =>
+      mission.map((phase) => [...phase])),
+    skillsExpectedAnomaly: snapshot.skillsExpectedAnomaly.map((row) => [...row]),
+    skillsEmergency: snapshot.skillsEmergency.map((row) => [...row]),
+    intuitionWeights: snapshot.intuitionWeights.map((row) => [...row]),
+    intuitionBiases: [...snapshot.intuitionBiases],
+  };
+}
+
+function pickNumber(a: number, b: number | undefined,
+                    rng: { uniform(): number }): number {
+  return b !== undefined && rng.uniform() < 0.5 ? b : a;
+}
+
+/** Whole-model GA crossover: every numeric bank mixes values from the
+ *  two parent snapshots by the dice stream; the result is a fresh deep
+ *  copy (never aliases either parent). */
+export function weaveUnifiedSnapshots(
+  a: UnifiedNetworkSnapshot,
+  b: UnifiedNetworkSnapshot,
+  rng: { uniform(): number },
+): UnifiedNetworkSnapshot {
+  const mix1 = (av: readonly number[], bv: readonly number[] | undefined):
+    number[] => av.map((value, index) =>
+      pickNumber(value, bv?.[index], rng));
+  const mix2 = (av: readonly (readonly number[])[], bv: readonly (readonly number[])[] | undefined):
+    number[][] => av.map((row, index) => mix1(row, bv?.[index]));
+  const mix3 = (av: readonly (readonly (readonly number[])[] | null)[],
+                bv: readonly (readonly (readonly number[])[] | null)[] | undefined):
+    (number[][] | null)[] => av.map((element, index) => {
+      if (element === null) return null;
+      const other = bv?.[index] ?? null;
+      return element.map((row, rowIndex) =>
+        mix1(row, other?.[rowIndex]));
+    });
+  return {
+    ...cloneUnifiedSnapshot(a),
+    interoceptiveWeights: mix2(a.interoceptiveWeights, b.interoceptiveWeights),
+    interoceptiveBiases: mix1(a.interoceptiveBiases, b.interoceptiveBiases),
+    executiveWeights: a.executiveWeights.map((mission, missionIndex) =>
+      mix3(mission, b.executiveWeights[missionIndex])),
+    executiveBiases: a.executiveBiases.map((mission, missionIndex) =>
+      mission.map((biases, elementIndex) =>
+        biases === null ? null : mix1(biases,
+          b.executiveBiases[missionIndex]?.[elementIndex] ?? undefined))),
+    manoeuvreWeights: mix2(a.manoeuvreWeights, b.manoeuvreWeights),
+    skillsElements: a.skillsElements.map((mission, missionIndex) =>
+      mix2(mission, b.skillsElements[missionIndex])),
+    skillsExpectedAnomaly: mix2(a.skillsExpectedAnomaly,
+      b.skillsExpectedAnomaly),
+    skillsEmergency: mix2(a.skillsEmergency, b.skillsEmergency),
+    intuitionWeights: mix2(a.intuitionWeights, b.intuitionWeights),
+    intuitionBiases: mix1(a.intuitionBiases, b.intuitionBiases),
+  };
+}
+
+function mutateNumericTree(value: unknown, rng: { uniform(): number },
+                          rate: number, jitter: number): unknown {
+  if (!Array.isArray(value)) {
+    return value;
+  }
+  if (value.length === 0) {
+    return [];
+  }
+  if (typeof value[0] === "number") {
+    return (value as number[]).map((entry) => {
+      if (rng.uniform() >= rate) {
+        return entry;
+      }
+      const scaled = entry * (1.0 + jitter * (2.0 * rng.uniform() - 1.0));
+      return Math.max(-100, Math.min(100, scaled));
+    });
+  }
+  return value.map((child) => child === null ? null
+    : mutateNumericTree(child, rng, rate, jitter));
+}
+
+/** Whole-model GA mutation: a small multiplicative jitter on a random
+ *  fraction of every learned bank, returning a fresh deep copy. */
+export function mutateUnifiedSnapshot(
+  snapshot: UnifiedNetworkSnapshot,
+  rng: { uniform(): number },
+  rate: number = 0.05,
+  jitter: number = 0.10,
+): UnifiedNetworkSnapshot {
+  const copy = cloneUnifiedSnapshot(snapshot);
+  const mutate = <T>(value: T): T =>
+    mutateNumericTree(value, rng, rate, jitter) as T;
+  return {
+    ...copy,
+    interoceptiveWeights: mutate(copy.interoceptiveWeights),
+    interoceptiveBiases: mutate(copy.interoceptiveBiases),
+    executiveWeights: mutate(copy.executiveWeights),
+    executiveBiases: mutate(copy.executiveBiases),
+    manoeuvreWeights: mutate(copy.manoeuvreWeights),
+    skillsElements: mutate(copy.skillsElements),
+    skillsExpectedAnomaly: mutate(copy.skillsExpectedAnomaly),
+    skillsEmergency: mutate(copy.skillsEmergency),
+    intuitionWeights: mutate(copy.intuitionWeights),
+    intuitionBiases: mutate(copy.intuitionBiases),
   };
 }
 

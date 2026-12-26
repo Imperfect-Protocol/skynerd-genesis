@@ -6,7 +6,8 @@
  * preloads it before the boot dialog or Flight School starts.
  */
 import {
-  parseUnifiedNetworkCsv, type UnifiedNetworkSnapshot,
+  cloneUnifiedSnapshot, parseUnifiedNetworkCsv,
+  type UnifiedNetworkSnapshot,
 } from "../brain/learning/unified-network.js";
 
 export const UNIFIED_NETWORK_FILE = "unified-tensor-network.csv";
@@ -51,6 +52,14 @@ export function getUnifiedNetwork(): UnifiedNetworkSnapshot | null {
 export function setUnifiedNetwork(snapshot: UnifiedNetworkSnapshot | null): void {
   unifiedCache = snapshot;
   unifiedLoaded = true;
+}
+
+/** COPY WHOLE MODEL: the AI baseline is a fresh whole-model deep copy of
+ *  the loaded CSV checkpoint (every field, every weight/bias bank). It
+ *  is never a fingerprint-derived prior or a different model type. */
+export function getAiBaselineSnapshot(): UnifiedNetworkSnapshot | null {
+  const loaded = getUnifiedNetwork();
+  return loaded === null ? null : cloneUnifiedSnapshot(loaded);
 }
 
 /** Browser/startup preload for the unified network. Safe to repeat. */

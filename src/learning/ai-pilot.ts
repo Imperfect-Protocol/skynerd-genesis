@@ -7,6 +7,7 @@ import type { NumpyPcg64 } from "../core/rng.js";
 import {
   ServoPolicy, TensorNetwork, TensorContext, ELEMENT_FREE_FLIGHT,
   type NetworkDecision, type TensorStateView, type BrainSnapshot,
+  type FiredTrace,
 } from "./servo-tensor.js";
 import type { PulseNeuron } from "./neurons.js";
 import type { SenseReading } from "./instruments.js";
@@ -16,6 +17,14 @@ import type { Pilot, PilotSighting } from "./pilot-contracts.js";
  *  protocol's decision clock (school.ts's DECISION_EVERY is 20 ticks
  *  at 100 Hz — the same number; pilot.ts cannot import the school). */
 const DEFAULT_DECISION_EVERY = 20;
+
+/** THE HEBBIAN HALF'S AMPLITUDE — the in-flight credit's scale: a
+ *  perfect match with the instructor teaches +0.5 across all eight
+ *  tensors, a worst-case miss teaches −0.5 (the anti-Hebbian
+ *  cancellation), everything between scales linearly. Half the error
+ *  wave's own ±1 pump: the promote/cancel shapes the memory around
+ *  what fired; the negated difference still owns the correction. */
+const HEBBIAN_CREDIT = 0.5;
 
 /**
  * THE BRAIN'S TOKEN — an opaque snapshot of everything the AI has
@@ -115,8 +124,10 @@ export class AiPilot implements Pilot {
    *  controllers tell it (the instructor's hands mean the AI's
    *  suggestion earns no flight credit). */
   private handsOn = true;
-  /** The AI's own recent decisions, awaiting their flight's reward. */
-  private readonly recent: Array<[readonly number[], Int32Array]> = [];
+  /** The AI's own recent decisions, awaiting their flight's reward:
+   *  each entry is WHAT FIRED that window (the Hebbian rule's
+   *  observation), not just the servo's key. */
+  private readonly recent: FiredTrace[] = [];
 
   constructor(options: AiPilotOptions) {
     this.rng = options.seedRng;
@@ -163,8 +174,12 @@ export class AiPilot implements Pilot {
       this.commanded = this.policy.commandFrom(
         this.commanded ?? new Float64Array(4), this.lastChoices);
     }
-    if (this.lastDecision.acted && this.handsOn) {
-      this.recent.push([this.lastDecision.key, this.lastDecision.actions]);
+    // Every window with its own hands on the levers joins the
+    // reinforcement's eligibility — holds included (the sensors', the
+    // goal's and the panels' co-active cells teach on hold windows
+    // too; the servo's part of the trace skips its null command).
+    if (this.handsOn) {
+      this.recent.push(this.lastDecision.trace);
       if (this.recent.length > 10) {
         this.recent.shift();
       }
@@ -188,6 +203,18 @@ export class AiPilot implements Pilot {
       return commands;
     }
     this.decide(sighting);
+    // THE MIXED LEARNING, EVERY SOLO WINDOW: the twin instructor's
+    // shadow lesson rides in the sighting (the pair controllers teach
+    // through learnFromInstructor instead). The error wave — the
+    // backpropagation half — teaches the CORRECT cells upstream; its
+    // returned error size is the Hebbian half's credit: matching the
+    // instructor promotes what fired (all eight tensors), deviating
+    // from it cancels the noise.
+    if (sighting.teaching !== null) {
+      const error = this.network.teach(sighting.teaching.elementId,
+        sighting.teaching.actions, sighting.epoch);
+      this.credit(HEBBIAN_CREDIT * (1.0 - 2.0 * error), sighting.epoch);
+    }
     return this.applyTo(commands);
   }
 
@@ -291,41 +318,8 @@ export class AiPilot implements Pilot {
    *  business; the boot trainer only asks.
    */
   weaveWith(other: AiPilot, rng: NumpyPcg64): AiBrainState {
-    const snapA = this.policy.snapshot();
-    const snapB = other.policy.snapshot();
-    const tensors = ["location", "energy", "flight", "controls", "leftSkill",
-                     "rightSkill", "goal", "servo"] as const;
-    const merged: Record<string, { values: Map<number, Float32Array>;
-                                   epochs: Map<number, Int32Array> }> = {};
-    for (const tensor of tensors) {
-      const a = snapA[tensor], b = snapB[tensor];
-      const values = new Map<number, Float32Array>();
-      const epochs = new Map<number, Int32Array>();
-      for (const [key, layers] of a.values) {
-        const fromB = rng.uniform() < 0.5 && b.values.has(key);
-        values.set(key, Float32Array.from(
-          fromB ? b.values.get(key)! : layers));
-        epochs.set(key, Int32Array.from(
-          fromB ? b.epochs.get(key)! : a.epochs.get(key)!));
-      }
-      for (const [key, layers] of b.values) {
-        if (!values.has(key) && rng.uniform() < 0.5) {
-          values.set(key, Float32Array.from(layers));
-          epochs.set(key, Int32Array.from(b.epochs.get(key)!));
-        }
-      }
-      merged[tensor] = { values, epochs };
-    }
-    return {
-      location: merged.location, energy: merged.energy,
-      flight: merged.flight, controls: merged.controls,
-      leftSkill: merged.leftSkill, rightSkill: merged.rightSkill,
-      goal: merged.goal, servo: merged.servo,
-      errorSigns: snapA.errorSigns.map((sign, i) =>
-        rng.uniform() < 0.5 ? sign : snapB.errorSigns[i]),
-    };
+    return weaveBrains(this.policy.snapshot(), other.policy.snapshot(), rng);
   }
-
   /**
    * THE SWARM'S MEMORY PRIMITIVE: blend a random subset of a donor's
    * memory into this brain at the given rate — the flock's births
@@ -454,4 +448,90 @@ export class AiPilot implements Pilot {
   markHands(on: boolean): void {
     this.handsOn = on;
   }
+}
+
+/** The brain tensors the genetic operators walk (snapshot key order). */
+const BRAIN_TENSORS = ["location", "energy", "flight", "controls",
+  "leftSkill", "rightSkill", "goal", "servo"] as const;
+
+/**
+ * GENETIC CROSS-OVER over brain tokens: each memory cell from either
+ * parent, the dice deciding; error-neuron signs inherit the same way.
+ * A clone when both parents are one token. This is the one crossover
+ * law — `AiPilot.weaveWith` and the genetic classroom both ask it.
+ */
+export function weaveBrains(snapA: AiBrainState, snapB: AiBrainState,
+                            rng: NumpyPcg64): AiBrainState {
+  const merged: Record<string, { values: Map<number, Float32Array>;
+                                 epochs: Map<number, Int32Array> }> = {};
+  for (const tensor of BRAIN_TENSORS) {
+    const a = snapA[tensor], b = snapB[tensor];
+    const values = new Map<number, Float32Array>();
+    const epochs = new Map<number, Int32Array>();
+    for (const [key, layers] of a.values) {
+      const fromB = rng.uniform() < 0.5 && b.values.has(key);
+      values.set(key, Float32Array.from(
+        fromB ? b.values.get(key)! : layers));
+      epochs.set(key, Int32Array.from(
+        fromB ? b.epochs.get(key)! : a.epochs.get(key)!));
+    }
+    for (const [key, layers] of b.values) {
+      if (!values.has(key) && rng.uniform() < 0.5) {
+        values.set(key, Float32Array.from(layers));
+        epochs.set(key, Int32Array.from(b.epochs.get(key)!));
+      }
+    }
+    merged[tensor] = { values, epochs };
+  }
+  return {
+    location: merged.location!, energy: merged.energy!,
+    flight: merged.flight!, controls: merged.controls!,
+    leftSkill: merged.leftSkill!, rightSkill: merged.rightSkill!,
+    goal: merged.goal!, servo: merged.servo!,
+    errorSigns: snapA.errorSigns.map((sign, i) =>
+      rng.uniform() < 0.5 ? sign : snapB.errorSigns[i]),
+  };
+}
+
+/** The genetic mutation's reach: fraction of learned weights jittered. */
+export const MUTATION_RATE = 0.05;
+/** Multiplicative jitter half-width (a weight moves within ±10%). */
+export const MUTATION_JITTER = 0.10;
+/** PulseNeuron weight range (all eight tensors share it). */
+const WEIGHT_MIN = 0.0;
+const WEIGHT_MAX = 5.0;
+
+/**
+ * THE GA's MUTATION: a small multiplicative jitter on a random fraction
+ * of the learned weights, clamped to the neurons' weight range. Runs on
+ * a copy — the parents' tokens are never touched.
+ */
+export function mutateBrain(state: AiBrainState, rng: NumpyPcg64,
+                            rate: number = MUTATION_RATE,
+                            jitter: number = MUTATION_JITTER): AiBrainState {
+  const mutated: Record<string, { values: Map<number, Float32Array>;
+                                  epochs: Map<number, Int32Array> }> = {};
+  for (const tensor of BRAIN_TENSORS) {
+    const snap = state[tensor];
+    const values = new Map<number, Float32Array>();
+    for (const [key, layers] of snap.values) {
+      const copy = Float32Array.from(layers);
+      for (let i = 0; i < copy.length; i++) {
+        if (rng.uniform() < rate) {
+          const factor = 1.0 + (rng.uniform() * 2.0 - 1.0) * jitter;
+          copy[i] = Math.min(WEIGHT_MAX,
+            Math.max(WEIGHT_MIN, copy[i] * factor));
+        }
+      }
+      values.set(key, copy);
+    }
+    mutated[tensor] = { values, epochs: snap.epochs };
+  }
+  return {
+    location: mutated.location!, energy: mutated.energy!,
+    flight: mutated.flight!, controls: mutated.controls!,
+    leftSkill: mutated.leftSkill!, rightSkill: mutated.rightSkill!,
+    goal: mutated.goal!, servo: mutated.servo!,
+    errorSigns: [...state.errorSigns],
+  };
 }

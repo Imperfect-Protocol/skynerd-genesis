@@ -15,6 +15,8 @@ import { BoxGeometry, Camera, GpuDevice } from "imperfect-graphics";
 import {
   ARCHITECTURE_EDGES, ARCHITECTURE_NODES, type ArchitectureNodeSpec,
 } from "./architecture-graph.js";
+import { nodeFieldRows } from "./architecture-fields.js";
+import { documentationUrlForNode } from "./documentation.js";
 
 /** Every cube's fill (0..1): the tensor's live activity EMA. */
 export type AstraBrainActivity = Readonly<Record<string, number>>;
@@ -29,8 +31,13 @@ export interface CubeSpot {
   readonly dims: string;
   /** Shape notation: all input axes -> all output axes. */
   readonly label: string;
-  readonly inputs: string;
-  readonly outputs: string;
+  readonly readings?: string;
+  readonly parameters?: string;
+  readonly inputs?: string;
+  readonly stores?: string;
+  readonly outputs?: string;
+  readonly passThrough?: string;
+  readonly training?: string;
   readonly description: string;
   readonly rgb: readonly [number, number, number];
   readonly fx: number;
@@ -145,7 +152,10 @@ export function unifiedCubeSpots(): readonly CubeSpot[] {
       spots.push({
         id: node.id, name: node.name, kind: node.kind, layer: node.layer,
         role: node.role, rank: node.rank, dims: node.dims,
-        label: node.label, inputs: node.inputs, outputs: node.outputs,
+        label: node.label,
+        readings: node.readings, parameters: node.parameters,
+        inputs: node.inputs, stores: node.stores, outputs: node.outputs,
+        passThrough: node.passThrough, training: node.training,
         description: node.description,
         rgb: node.kind === "spec"
           ? SPEC_RGB : PALETTE[colour++ % PALETTE.length], fx, fy,
@@ -353,7 +363,7 @@ function escapeHtml(text: string): string {
 }
 
 /** Human-readable architecture label: camelCase / dot paths -> words. */
-function humanizeLabel(text: string): string {
+export function humanizeLabel(text: string): string {
   return text
     .replace(/\(\)/g, "")
     .replace(/\./g, " ")
@@ -385,14 +395,19 @@ function updateSelectionInfo(spots: readonly CubeSpot[],
   }
   const more = selectedIds.length > 1
     ? `<div class="bi-more">+${selectedIds.length - 1} more selected</div>` : "";
+  const rows = nodeFieldRows(spot).map((row) =>
+    `<div class="bi-row"><span class="bi-key">${row.label}</span> ` +
+    `${escapeHtml(row.value)}</div>`).join("");
+  const docLink = `<div class="bi-doc"><a class="bi-doc-link" ` +
+    `href="${escapeHtml(documentationUrlForNode(spot.id))}" ` +
+    `target="_blank" rel="noopener noreferrer">Read documentation →</a></div>`;
   panel.innerHTML =
     `<div class="bi-kicker">${escapeHtml(spot.kind)} &middot; ${escapeHtml(spot.role)}</div>` +
     `<div class="bi-title">${escapeHtml(humanizeLabel(spot.name))}</div>` +
     `<div class="bi-desc">${escapeHtml(spot.description)}</div>` +
-    `<div class="bi-meta">${escapeHtml(displayLabelOf(spot))} &middot; ${escapeHtml(spot.dims)}</div>` +
-    `<div class="bi-row"><span class="bi-key">Inputs</span> ${escapeHtml(spot.inputs)}</div>` +
-    `<div class="bi-row"><span class="bi-key">Outputs</span> ${escapeHtml(spot.outputs)}</div>` +
-    more;
+    `<div class="bi-meta">${escapeHtml(displayLabelOf(spot))}`
+    + `${spot.kind === "tensor" ? "" : ` &middot; ${escapeHtml(spot.dims)}`}</div>` +
+    rows + docLink + more;
   panel.hidden = false;
 }
 
@@ -459,11 +474,13 @@ function ensureBrainHover(canvas: HTMLCanvasElement): BrainHover {
     if (!balloonsEnabled()) return;
     if (hover.activeId === spot.id) return;
     hover.activeId = spot.id;
+    const rows = nodeFieldRows(spot).map((row) =>
+      `<div class="bt-row"><span class="bt-key">${row.label}</span><br>` +
+      `${escapeHtml(row.value)}</div>`).join("");
     tooltip.innerHTML = `
       <div class="bt-title">${escapeHtml(humanizeLabel(spot.name))}</div>
-      <div class="bt-meta">${escapeHtml(spot.role)} &middot; ${escapeHtml(displayLabelOf(spot))} &middot; ${escapeHtml(spot.dims)}</div>
-      <div class="bt-row"><span class="bt-key">Inputs</span><br>${escapeHtml(spot.inputs)}</div>
-      <div class="bt-row"><span class="bt-key">Output</span><br>${escapeHtml(spot.outputs)}</div>`;
+      <div class="bt-meta">${escapeHtml(spot.role)} &middot; ${escapeHtml(displayLabelOf(spot))}${spot.kind === "tensor" ? "" : ` &middot; ${escapeHtml(spot.dims)}`}</div>
+      ${rows}`;
     tooltip.style.display = "block";
   };
   const positionTooltip = (hit: ProjectedSpot): void => {

@@ -9,6 +9,8 @@
  *   Z / X                rudder left / right
  *   Q / A                throttle up / down
  *   D / E                trim pull / push (persistent elevator bias)
+ *   F / G                flaps down / up (one detent per press)
+ *   C / V                left / right wheel brake (held)
  *
  * Keys set held targets; the pilot moves the lever targets at bounded
  * rates, and the yoke/rudder spring back to neutral when released.
@@ -18,6 +20,8 @@
 import {
   SURFACE_LIMITS, surfaceDeflectionRad, trimTabDeflectionRad,
 } from "../physics/surfaces.js";
+import type { AuxiliaryControlTargets } from "../physics/auxiliary-controls.js";
+import { PlayerAuxiliaryControls } from "./player-auxiliary.js";
 import type { Pilot, PilotSighting } from "./pilot-contracts.js";
 
 export class PlayerInput {
@@ -49,6 +53,10 @@ export class PlayerInput {
   get throttleDown(): boolean { return this.keys.has("KeyA"); }
   get trimPull(): boolean { return this.keys.has("KeyD"); }
   get trimPush(): boolean { return this.keys.has("KeyE"); }
+  get flapsDown(): boolean { return this.keys.has("KeyF"); }
+  get flapsUp(): boolean { return this.keys.has("KeyG"); }
+  get brakeLeft(): boolean { return this.keys.has("KeyC"); }
+  get brakeRight(): boolean { return this.keys.has("KeyV"); }
   /** Shift held: the yoke keys command full deflection instead of half. */
   get shift(): boolean {
     return this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
@@ -73,6 +81,7 @@ export const playerInput = new PlayerInput();
 export const PLAYER_CONTROL_CODES: readonly string[] = [
   "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown",
   "KeyZ", "KeyX", "KeyQ", "KeyA", "KeyD", "KeyE",
+  "KeyF", "KeyG", "KeyC", "KeyV",
   "ShiftLeft", "ShiftRight", "AltLeft", "AltRight",
 ];
 
@@ -103,11 +112,16 @@ function directionsOf(input: PlayerInput): readonly number[] {
 
 export class PlayerPilot implements Pilot {
   private readonly levers = new Float64Array(4);
+  private readonly auxiliary = new PlayerAuxiliaryControls();
   private initialized = false;
   private trimValue = 0.0;
 
   get trim(): number {
     return this.trimValue;
+  }
+
+  get auxiliaryTargets(): AuxiliaryControlTargets {
+    return this.auxiliary.targets(this.input);
   }
 
   constructor(private readonly input: PlayerInput = playerInput) {}
@@ -117,6 +131,7 @@ export class PlayerPilot implements Pilot {
     for (let channel = 0; channel < 4; channel++) {
       this.levers[channel] = commands[channel] ?? 0.0;
     }
+    this.auxiliary.reset();
     this.initialized = true;
   }
 
@@ -125,6 +140,7 @@ export class PlayerPilot implements Pilot {
       this.reseat(commands);
     }
     const dt = sighting.dt;
+    this.auxiliary.step(this.input);
     const maxSurfaceStep = SURFACE_RATE_RAD_S * dt;
     const maxThrottleStep = THROTTLE_RATE_PER_S * dt;
     const [ailMin, ailMax] = SURFACE_LIMITS[0]!;
@@ -184,10 +200,15 @@ export class PlayerPilot implements Pilot {
  *  back to zero; throttle offset holds where it was left. */
 export class PlayerOverlay {
   private readonly offsets = new Float64Array(4);
+  private readonly auxiliary = new PlayerAuxiliaryControls();
   private trimValue = 0.0;
 
   get trim(): number {
     return this.trimValue;
+  }
+
+  get auxiliaryTargets(): AuxiliaryControlTargets {
+    return this.auxiliary.targets(this.input);
   }
 
   constructor(private readonly input: PlayerInput = playerInput) {}
@@ -195,6 +216,7 @@ export class PlayerOverlay {
   reset(): void {
     this.offsets.fill(0.0);
     this.trimValue = 0.0;
+    this.auxiliary.reset();
   }
 
   get directions(): readonly number[] {
@@ -203,6 +225,7 @@ export class PlayerOverlay {
 
   step(sighting: PilotSighting, base: ArrayLike<number>): Float64Array {
     const dt = sighting.dt;
+    this.auxiliary.step(this.input);
     const surfaceStep = SURFACE_RATE_RAD_S * dt;
     const throttleStep = THROTTLE_RATE_PER_S * dt;
     const [ailMin, ailMax] = SURFACE_LIMITS[0]!;

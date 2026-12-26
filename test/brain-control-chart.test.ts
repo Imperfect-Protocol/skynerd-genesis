@@ -8,9 +8,10 @@ import {
   TRACE_SECONDS_PER_TICK, channelFraction,
 } from "../src/app/control-trace.js";
 import {
-  AOA_CHART_RANGE_DEG, AOA_FACE_HEIGHT, AOA_FACES, AOA_SECTION_HEADER,
-  BAND_ALPHA, CHART_SAMPLE_SPACING, allControlChartFaces, aoaChartRangeDeg,
-  controlChartContentWidth, controlChartFace,
+  AOA_CHART_RANGE_DEG, AOA_FACE_HEIGHT, AOA_FACES, AOA_FLAP_COLOR_FACTOR,
+  AOA_FLAP_LINE_WIDTH, AOA_SECTION_HEADER, AOA_WING_COLOR_FACTOR,
+  AOA_WING_LINE_WIDTH, BAND_ALPHA, CHART_SAMPLE_SPACING, allControlChartFaces,
+  aoaChartRangeDeg, controlChartContentWidth, controlChartFace,
 } from "../src/app/control-chart.js";
 import { FlightSchoolShow } from "../src/app/school-show.js";
 
@@ -96,20 +97,29 @@ section("FlightSchoolShow records live instructor and AI samples");
   check("every live frame carries a local AoA for each lifting surface",
     frames.every((frame) => AOA_SURFACES.every((surface) =>
       Number.isFinite(frame.surfaceAoA[surface.name])))
-    && AOA_SURFACES.length === 8);
+    && AOA_SURFACES.length === 10
+    && AOA_SURFACES.some((surface) => surface.name === "left_flap")
+    && AOA_SURFACES.some((surface) => surface.name === "right_flap"));
   check("the AoA section sits after Throttle with paired surface faces",
     AOA_SECTION_HEADER === "SURFACE AoA (deg)"
     && AOA_FACE_HEIGHT > 0
     && AOA_FACES.length === 4
     && AOA_FACES.map((face) => face.series.map((s) => s.name).join("+"))
-      .join("|") === "left_wing+left_aileron|right_wing+right_aileron"
+      .join("|") === "left_wing+left_flap+left_aileron"
+        + "|right_wing+right_flap+right_aileron"
         + "|stabilizer+elevator|fin+rudder"
     && AOA_FACES[0]!.series[0]!.darker === true
     && AOA_FACES[1]!.series[0]!.darker === true
     && AOA_FACES[3]!.series[0]!.darker === true
+    && AOA_FACES[0]!.series[1]!.flap === true
+    && AOA_FACES[1]!.series[1]!.flap === true
+    && AOA_FACES[0]!.series[2]!.flap !== true
     && AOA_CHART_RANGE_DEG === 20
     && aoaChartRangeDeg(show.controlTrace) === 20
     && aoaChartRangeDeg(new ControlTrace()) === 20);
+  check("wing flaps plot deeper and stronger than their parent wings",
+    AOA_FLAP_COLOR_FACTOR < AOA_WING_COLOR_FACTOR
+    && AOA_FLAP_LINE_WIDTH > AOA_WING_LINE_WIDTH);
   show.flyLesson("level_cruise");
   check("a new attempt starts a fresh 10 ms trace",
     show.controlTrace.frames.length === 0);

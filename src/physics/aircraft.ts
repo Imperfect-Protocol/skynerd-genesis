@@ -30,6 +30,13 @@ import {
   SurfacesState, AILERON, ELEVATOR, RUDDER, THROTTLE,
 } from "./surfaces.js";
 import { GRAVITY, RHO_SEA_LEVEL } from "./aero.js";
+import { FlapActuator } from "./flaps.js";
+import { WheelBrakeActuator } from "./wheel-brakes.js";
+import {
+  type AuxiliaryControlTargets,
+  type AuxiliaryControls,
+  NEUTRAL_AUXILIARY_TARGETS,
+} from "./auxiliary-controls.js";
 import type { AircraftController } from "../learning/aircraft-controller.js";
 
 /**
@@ -50,6 +57,10 @@ export interface HandDecisions {
   readonly playerDirections?: readonly number[] | null;
   /** Current elevator trim (rad), when a player is at the controls. */
   readonly trim?: number;
+  /** Player flap selector detent (0..3) and brake demands (0..1). */
+  readonly flapSelector?: number;
+  readonly brakeLeft?: number;
+  readonly brakeRight?: number;
 }
 
 /** One aircraft — see the file header. */
@@ -58,6 +69,11 @@ export class Aircraft {
   private readonly actuators = new SurfacesState();
   /** The inputs last commanded — sealed: written only by command(). */
   private readonly inputs = new Float64Array(4);
+  /** Physical auxiliary actuators: wing flaps and independent wheel brakes. */
+  private readonly flapActuator = new FlapActuator();
+  private readonly wheelBrakeActuator = new WheelBrakeActuator();
+  /** Last commanded auxiliary targets — sealed: written only by command(). */
+  private auxiliaryTargetsValue: AuxiliaryControlTargets = NEUTRAL_AUXILIARY_TARGETS;
 
   constructor(body: RigidBody) {
     this.body = body;
@@ -85,16 +101,28 @@ export class Aircraft {
    * the machine HERE and nowhere else: the commanded targets become the
    * machine's inputs and the actuators slew toward them.
    */
-  command(targets: ArrayLike<number>, dt: number): void {
+  command(targets: ArrayLike<number>, dt: number,
+          auxiliary: AuxiliaryControlTargets = NEUTRAL_AUXILIARY_TARGETS): void {
     for (let channel = 0; channel < 4; channel++) {
       this.inputs[channel] = targets[channel];
     }
     this.actuators.command(targets, dt);
+    this.auxiliaryTargetsValue = auxiliary;
+    this.flapActuator.command(auxiliary.flapSelector, dt,
+      this.body.airAirspeed());
+    this.wheelBrakeActuator.command(auxiliary.brakeLeft,
+      auxiliary.brakeRight, dt);
   }
 
   /** One physics tick: the body answers its actuators. */
   step(dt: number, agl: number): void {
-    this.body.step(this.actuators, dt, GRAVITY, RHO_SEA_LEVEL, agl);
+    const auxiliary: AuxiliaryControls = {
+      flapRad: this.flapActuator.positionRad,
+      brakeLeft: this.wheelBrakeActuator.left,
+      brakeRight: this.wheelBrakeActuator.right,
+    };
+    this.body.step(this.actuators, dt, GRAVITY, RHO_SEA_LEVEL, agl,
+      auxiliary);
   }
 
   /** The inputs last commanded through command() — a copy, sealed. */
@@ -177,5 +205,37 @@ export class Aircraft {
 
   get rudder(): number {
     return this.actuators.positions[RUDDER];
+  }
+
+  // --- auxiliary controls: flaps and independent wheel brakes ---------------
+
+  /** Selected flap detent index (0..3: 0°, 10°, 20°, 30°). */
+  get flapSelector(): number {
+    return this.flapActuator.selector;
+  }
+
+  /** Actual flap deflection, radians from the clean wing. */
+  get flapPositionRad(): number {
+    return this.flapActuator.positionRad;
+  }
+
+  /** Actual flap deflection, degrees from the clean wing. */
+  get flapPositionDegrees(): number {
+    return this.flapActuator.positionDegrees;
+  }
+
+  /** Left main-wheel toe-brake pressure, 0..1. */
+  get brakeLeft(): number {
+    return this.wheelBrakeActuator.left;
+  }
+
+  /** Right main-wheel toe-brake pressure, 0..1. */
+  get brakeRight(): number {
+    return this.wheelBrakeActuator.right;
+  }
+
+  /** The auxiliary targets last commanded through command() — a sealed copy. */
+  get auxiliaryTargets(): AuxiliaryControlTargets {
+    return { ...this.auxiliaryTargetsValue };
   }
 }

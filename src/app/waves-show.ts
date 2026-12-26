@@ -43,7 +43,10 @@ import {
 } from "../learning/mission.js";
 import { SingularityTensor, type SingularityMember } from "../learning/singularity.js";
 import { SYLLABUS } from "../learning/school.js";
-import { ServoPolicy, type BrainSnapshot, type TensorStateView } from "../learning/servo-tensor.js";
+import type { TensorStateView } from "../learning/servo-tensor.js";
+import {
+  cloneUnifiedSnapshot, type UnifiedNetworkSnapshot,
+} from "../brain/learning/unified-network.js";
 import type { AiPilot } from "../learning/pilot.js";
 import { Scene, type SceneAircraft } from "./scene.js";
 import type { Aircraft } from "../physics/aircraft.js";
@@ -91,12 +94,58 @@ interface ConveyorDrone {
   readonly pilot: AiPilot;
   readonly flight: MissionFlight;
   readonly entry: SceneAircraft;
+  /** The seated model source (canonical for pairs 0..2, clone after). */
+  readonly modelSnapshot: UnifiedNetworkSnapshot | null;
+  /** This drone's own working whole-model copy. */
+  workingModel: UnifiedNetworkSnapshot | null;
 }
 
 /** The swarm's connections right now: every live pair within range. */
 export interface SwarmLink {
   a: SceneAircraft;
   b: SceneAircraft;
+}
+
+/** One seat's default pilot model for the pair conveyor. */
+export type DroneSeatPilot = "instructor" | "ai" | "student";
+
+export interface DroneSeat {
+  readonly pilot: DroneSeatPilot;
+  readonly studentNumber: number | null;
+  readonly label: string;
+  readonly controlsMode: ControlMode;
+}
+
+/** The pair/seat seating rule: pair 0 = Instructor (left) + AI (right);
+ *  later pairs seat (Student 1, Student 2), (Student 3, Student 4), …
+ *  wrapping forever. Pure so Node tests can verify the sequence. */
+export function droneSeatFor(pair: number, flankSign: number,
+                             studentCount: number): DroneSeat {
+  const left = flankSign < 0.0;
+  if (pair === 0) {
+    return left
+      ? { pilot: "instructor", studentNumber: null,
+          label: "Instructor", controlsMode: "instructor" }
+      : { pilot: "ai", studentNumber: null,
+          label: "AI", controlsMode: "ai" };
+  }
+  if (studentCount <= 0) {
+    return left
+      ? { pilot: "ai", studentNumber: null,
+          label: "AI", controlsMode: "ai" }
+      : { pilot: "ai", studentNumber: null,
+          label: "AI", controlsMode: "ai" };
+  }
+  const pairCount = Math.max(1, Math.ceil(studentCount / 2));
+  const pairIndex = (pair - 1) % pairCount;
+  let number = pairIndex * 2 + (left ? 1 : 2);
+  if (number > studentCount) {
+    number = 1;   // odd pool: the unpaired seat wraps to Student 1
+  }
+  return {
+    pilot: "student", studentNumber: number,
+    label: `Student ${number}`, controlsMode: "ai",
+  };
 }
 
 /** The drone attack, live — see the file header. */
@@ -107,9 +156,11 @@ export class WavesShow {
   /** The swarm's master dice: flock inheritance, and each new drone's
    *  own stream drawn from it at spawn. */
   private readonly rng: NumpyPcg64;
-  /** The boot-trained brain: every newborn drone is transplanted with
-   *  these tensors before the flock's living mosaic teaches on top. */
-  private readonly brainSnapshot: BrainSnapshot | null;
+  /** Whole-model instances: AI (0) and Student 1..N, snapshotted at
+   *  construction. First 3 pairs seat the stored originals; later pairs
+   *  receive fresh cloneUnifiedSnapshot() copies. */
+  private readonly aiSnapshot: UnifiedNetworkSnapshot | null;
+  private readonly studentSnapshots: readonly UnifiedNetworkSnapshot[];
   private simTime = 0.0;
   private nextPairAt = 0.0;
   /** The next pair's number (0-based; the first pair is 0). */
@@ -123,17 +174,34 @@ export class WavesShow {
    *  together, and its super-goal over the formation. */
   private readonly singularity = new SingularityTensor();
   private roundTick = 0;
-  /** Whose hands fly every NEW drone from the runway — the scenario
-   *  starts in Pair: Player, like the classroom (the controls dropdown
-   *  overrides it per drone, sticky). */
-  readonly defaultControlsMode: ControlMode = "both-player";
+  /** Fallback control mode for a seat without its own default — the
+   *  scenario's PIC default is Player, while each seated role sets its
+   *  own mode (Instructor/AI/Student). */
+  readonly defaultControlsMode: ControlMode = "player";
 
   constructor(seed: { state: string; inc: string },
-              brain?: ServoPolicy) {
+              aiBrain?: UnifiedNetworkSnapshot | null,
+              studentBrains: readonly UnifiedNetworkSnapshot[] = []) {
     this.rng = new NumpyPcg64(BigInt(seed.state), BigInt(seed.inc));
-    this.brainSnapshot = brain === undefined ? null : brain.snapshot();
+    this.aiSnapshot = aiBrain == null ? null : cloneUnifiedSnapshot(aiBrain);
+    this.studentSnapshots = studentBrains.map((snapshot) =>
+      cloneUnifiedSnapshot(snapshot));
     this.launchPair();
     this.nextPairAt = PAIR_LAUNCH_EVERY;
+  }
+
+  /** The 5 stored model copies (AI + Student 1..N). */
+  get modelSnapshots(): readonly (UnifiedNetworkSnapshot | null)[] {
+    return [this.aiSnapshot, ...this.studentSnapshots];
+  }
+
+  /** The selected drone's seated model snapshot (for AstraMonitor). */
+  get selectedModelSnapshot(): UnifiedNetworkSnapshot | null {
+    const current = this.scene.current;
+    if (current === null) return null;
+    const drone = this.drones.find((d) => d.entry === current
+      && d.flight.episodeOutcome === null);
+    return drone?.workingModel ?? null;
   }
 
   /** How many pairs have lifted off so far. */
@@ -413,11 +481,40 @@ export class WavesShow {
       const state = this.rng.draw64();
       const inc = this.rng.draw64();
       const pilot = MissionFlight.pilot(new NumpyPcg64(state, inc));
-      // THE BRAIN TRANSPLANT: the newborn receives the boot-trained
-      // tensors first, then the flock's living mosaic teaches on top —
-      // every drone starts from what the flight school learned.
-      if (this.brainSnapshot !== null) {
-        pilot.inherit(this.brainSnapshot);
+      const seat = droneSeatFor(pair, flankSign,
+        this.studentSnapshots.length);
+      const storedSource = seat.pilot === "ai" ? this.aiSnapshot
+        : seat.pilot === "student"
+          ? this.studentSnapshots[(seat.studentNumber ?? 1) - 1]
+            ?? this.aiSnapshot
+          : null;
+      // First 3 pairs seat the stored original model; from the 4th pair
+      // onward every drone gets a fresh clone of that stored original.
+      const modelSnapshot = storedSource === null ? null
+        : pair <= 2 ? storedSource : cloneUnifiedSnapshot(storedSource);
+      const workingModel = modelSnapshot === null ? null
+        : cloneUnifiedSnapshot(modelSnapshot);
+      // Whole-model contract for the drone pilot: extract/inherit operate
+      // on this drone's own independent working copy (never the stored
+      // model snapshot, source model, or another drone).
+      const baseInherit = pilot.inherit.bind(pilot);
+      if (workingModel !== null) {
+        (pilot as unknown as {
+          extract: () => UnifiedNetworkSnapshot;
+          inherit: (snapshot: UnifiedNetworkSnapshot | unknown) => void;
+        }).extract = () => cloneUnifiedSnapshot(workingModel);
+        (pilot as unknown as {
+          inherit: (snapshot: UnifiedNetworkSnapshot | unknown) => void;
+        }).inherit = (snapshot: unknown) => {
+          if (snapshot !== null && typeof snapshot === "object"
+              && "executiveWeights" in snapshot) {
+            const replacement = cloneUnifiedSnapshot(
+              snapshot as UnifiedNetworkSnapshot);
+            Object.assign(workingModel, replacement);
+          } else {
+            baseInherit(snapshot as never);
+          }
+        };
       }
       this.flock.seedNewborn(pilot, this.rng);
       this.flock.enroll(pilot);
@@ -431,20 +528,23 @@ export class WavesShow {
         flankSign,
         startPosition: position,
         epsilonOverride: PAIR_EPSILON,
-        mode: this.defaultControlsMode,
+        mode: seat.controlsMode ?? this.defaultControlsMode,
         worldHalfExtent: MISSION_AREA_M,
         gustSeed: deriveGustSeed(pair + 1,
           flankSign < 0 ? "drone-left" : "drone-right"),
       });
       const entry = this.scene.add({
-        label: `Pair ${pair + 1} \u00b7 ${flankSign < 0.0 ? "left" : "right"}`,
+        label: `Pair ${pair + 1} \u00b7 ${flankSign < 0.0 ? "left" : "right"}`
+          + ` \u00b7 ${seat.label}`,
         aircraft: flight.aircraft,
         hand: { choices: null, fresh: false },
         trail: [{ x: position.x, y: position.y, z: position.z }],
         flying: true,
         dead: false,
       });
-      this.drones.push({ pair, pilot, flight, entry });
+      this.drones.push({
+        pair, pilot, flight, entry, modelSnapshot, workingModel,
+      });
     }
   }
 
@@ -492,8 +592,8 @@ export class WavesShow {
     const outputs = this.tensorMonitor.sampleSeries(
       drone.entry.aircraft, flight.tick, DRONE_ATTACK_MISSION,
       flight.phaseIndex);
-    this.controlTrace.sample(flight.tick, flight.instructorControls,
-      flight.aiControls, outputs,
+    this.controlTrace.sample(flight.tick, flight.picControls,
+      flight.studentControls, outputs,
       surfaceAoAsFromDiag(drone.entry.aircraft.body.lastDiag));
   }
 

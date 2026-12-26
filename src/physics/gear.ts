@@ -60,6 +60,9 @@ export interface GearContactConfig {
   readonly dampingRatio: number;
   readonly rollingResistance: number;
   readonly lateralFrictionCoefficient: number;
+  /** Main-wheel tyre/runway braking friction coefficient. Defaults to the
+   *  lateral coefficient when omitted from a custom config. */
+  readonly brakingFrictionCoefficient?: number;
   readonly lateralCorneringStiffness: number;
 }
 
@@ -83,6 +86,7 @@ export const DEFAULT_GEAR_CONTACT_CONFIG: GearContactConfig = {
   dampingRatio: 0.80,
   rollingResistance: 0.020,
   lateralFrictionCoefficient: 0.70,
+  brakingFrictionCoefficient: 0.70,
   lateralCorneringStiffness: 8000.0,
 };
 
@@ -90,9 +94,22 @@ export interface WheelContactDiag {
   readonly name: string;
   readonly compression: number;
   readonly normalForce: number;
+  /** Total longitudinal tyre force along ground-forward (N, negative opposes roll). */
   readonly longitudinalForce: number;
   readonly lateralForce: number;
   readonly pointVelocityWorld: Vec3;
+  /** Commanded toe-brake pressure at this wheel, 0..1 (0 on the nose wheel). */
+  readonly brakeDemand: number;
+  /** Actual longitudinal braking force contributed after grip limiting (N). */
+  readonly brakeForce: number;
+  /** Rolling-resistance part of longitudinalForce (N). */
+  readonly rollingResistanceForce: number;
+  /** Lateral tyre friction limit this step, N. */
+  readonly lateralFrictionLimit: number;
+  /** Longitudinal tyre braking friction limit this step, N. */
+  readonly brakingFrictionLimit: number;
+  /** Combined tyre friction demand / limit (1 = at the friction limit). */
+  readonly frictionUtilization: number;
 }
 
 export interface GearContactResult {
@@ -181,8 +198,16 @@ export class GearContact {
     up: Vec3,
     ratesBody: readonly [number, number, number],
     agl: number,
+    brakeLeft: number = 0.0,
+    brakeRight: number = 0.0,
   ): GearContactResult {
     if (!Number.isFinite(agl)) return { pointForces: [], wheels: [] };
+    const brakingMu = this.config.brakingFrictionCoefficient
+      ?? this.config.lateralFrictionCoefficient;
+    const clampedBrakeLeft = Number.isFinite(brakeLeft)
+      ? Math.max(0.0, Math.min(1.0, brakeLeft)) : 0.0;
+    const clampedBrakeRight = Number.isFinite(brakeRight)
+      ? Math.max(0.0, Math.min(1.0, brakeRight)) : 0.0;
     const groundZ = positionWorld.z - agl;
     const omegaWorld = forward.scale(ratesBody[0])
       .add(left.scale(ratesBody[1])).add(up.scale(ratesBody[2]));
@@ -214,11 +239,42 @@ export class GearContact {
 
       const longitudinalSpeed = pointVelocityWorld.dot(groundForward);
       const lateralSpeed = pointVelocityWorld.dot(groundLeft);
-      const longitudinalForce = -this.config.rollingResistance * normalForce
+      const rollingForce = -this.config.rollingResistance * normalForce
         * Math.tanh(longitudinalSpeed / 0.35);
-      const lateralForce = -Math.sign(lateralSpeed) * Math.min(
+      const lateralFrictionLimit = this.config.lateralFrictionCoefficient
+        * normalForce;
+      const brakingFrictionLimit = brakingMu * normalForce;
+      let lateralForce = -Math.sign(lateralSpeed) * Math.min(
         this.config.lateralCorneringStiffness * Math.abs(lateralSpeed),
-        this.config.lateralFrictionCoefficient * normalForce,
+        lateralFrictionLimit,
+      );
+      let longitudinalForce = rollingForce;
+      let brakeForce = 0.0;
+      const brakeDemand = wheel.name === "gear_main_left"
+        ? clampedBrakeLeft
+        : wheel.name === "gear_main_right" ? clampedBrakeRight : 0.0;
+      if (brakeDemand > 0.0 && brakingFrictionLimit > 0.0) {
+        const desiredBrake = -brakeDemand * brakingFrictionLimit
+          * Math.tanh(longitudinalSpeed / 0.35);
+        let combinedLongitudinal = rollingForce + desiredBrake;
+        let combinedLateral = lateralForce;
+        const longRatio = combinedLongitudinal / brakingFrictionLimit;
+        const latRatio = lateralFrictionLimit > 0.0
+          ? combinedLateral / lateralFrictionLimit : 0.0;
+        const utilization = Math.hypot(longRatio, latRatio);
+        if (utilization > 1.0) {
+          combinedLongitudinal /= utilization;
+          combinedLateral /= utilization;
+        }
+        longitudinalForce = combinedLongitudinal;
+        lateralForce = combinedLateral;
+        brakeForce = combinedLongitudinal - rollingForce;
+      }
+      const frictionUtilization = Math.hypot(
+        brakingFrictionLimit > 0.0
+          ? longitudinalForce / brakingFrictionLimit : 0.0,
+        lateralFrictionLimit > 0.0
+          ? lateralForce / lateralFrictionLimit : 0.0,
       );
       const forceWorld = WORLD_UP.scale(normalForce)
         .add(groundForward.scale(longitudinalForce))
@@ -244,6 +300,12 @@ export class GearContact {
         longitudinalForce,
         lateralForce,
         pointVelocityWorld,
+        brakeDemand,
+        brakeForce,
+        rollingResistanceForce: rollingForce,
+        lateralFrictionLimit,
+        brakingFrictionLimit,
+        frictionUtilization,
       });
     }
 

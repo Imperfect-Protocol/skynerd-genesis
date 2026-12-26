@@ -319,6 +319,37 @@ export interface NetworkDecision {
   readonly key: readonly number[];
   /** Whether the servo tensor actually fired (false = stunned). */
   readonly acted: boolean;
+  /** WHAT FIRED — every tensor's active cells this window: the
+   *  sensors' classified classes, the goal's held intention, the two
+   *  panels' wire companies, the servo's moved levers. The mixed
+   *  Hebbian/anti-Hebbian reinforcement credits exactly these. */
+  readonly trace: FiredTrace;
+}
+
+/**
+ * WHAT FIRED, ONE DECISION WINDOW — the reinforcement's observation.
+ * Each field is the list of memory keys the named tensor had active
+ * when the window closed: the Hebbian rule strengthens them all on a
+ * good outcome and weakens them all on a bad one (the anti-Hebbian
+ * noise cancellation), while the error wave teaches the CORRECT cells
+ * separately (the negated difference). The servo acts on its key only
+ * when it actually fired (servoActions null = stunned or hold-all).
+ */
+export interface FiredTrace {
+  /** The goal tensor's self-loop key: [goal, element, bus, goal,
+   *  element] — the intention that held under this situation. */
+  readonly goalKey: readonly number[];
+  /** The servo tensor's observation key (empty before the first
+   *  forward from the panels). */
+  readonly servoKey: readonly number[];
+  /** The servo's fired command, or null when it did not fire. */
+  readonly servoActions: Int32Array | null;
+  /** Per sensor tensor, the classified cell [...sensorKey, code]. */
+  readonly sensorKeys: ReadonlyArray<readonly number[]>;
+  /** The left panel's wire company + its bridge cell. */
+  readonly leftWireKeys: ReadonlyArray<readonly number[]>;
+  /** The right panel's wire company + its bridge cell. */
+  readonly rightWireKeys: ReadonlyArray<readonly number[]>;
 }
 
 /**
@@ -664,8 +695,7 @@ export class ServoPolicy {
 
   /** One sensor's tensor, by index (0 loc, 1 energy, 2 flight,
    *  3 controls) — the runtime's firing laws read their own tensor. */
-  sensorTensorOf(sensorIndex: number): PulseNeuron {
-    return sensorIndex === 0 ? this.locationTensor
+  sensorTensorOf(sensorIndex: number): PulseNeuron {    return sensorIndex === 0 ? this.locationTensor
          : sensorIndex === 1 ? this.energyTensor
          : sensorIndex === 2 ? this.flightTensor
          : this.controlsTensor;
@@ -981,14 +1011,22 @@ export class ServoPolicy {
   }
 
   /**
-   * Credit recent decisions with decaying eligibility — the servo
-   * tensor's cells only: the skill memory is what flight outcomes
-   * teach. Each entry's key is the observation prefix
-   * [goal, element, the four sensor codes, the coherence bin]; the
-   * credited cell is whichever lever and stop the decision took (or
-   * the hold-all slot).
+   * THE MIXED LEARNING'S HEBBIAN HALF — credit recent decisions with
+   *  decaying eligibility across ALL EIGHT TENSORS. A positive
+   *  reward strengthens every cell that fired on the way (the
+   *  Hebbian promote: what was co-active when the flight did well
+   *  hangs together more); a negative reward weakens them (the
+   *  anti-Hebbian cancel: the same rule backwards, the noise the
+   *  flight's bad outcomes carried dies). The error wave — the
+   *  backpropagation half — teaches the CORRECT cells separately;
+   *  this rule only promotes or cancels what actually fired.
+   *
+   *  Each trace's keys are what its decision window had active (the
+   *  sensors' classes, the goal's held intention, the panels' wire
+   *  companies, the servo's moved levers); the reward decays by
+   *  ELIGIBILITY_DECAY per decision back in time.
    */
-  reinforce(recent: ReadonlyArray<[readonly number[], Int32Array]>,
+  reinforce(recent: ReadonlyArray<FiredTrace>,
             reward: number, epoch: number): void {
     if (reward === 0.0 || recent.length === 0) {
       return;
@@ -996,9 +1034,31 @@ export class ServoPolicy {
     let amount = reward;
     const first = Math.max(0, recent.length - ELIGIBILITY_DECISIONS);
     for (let i = recent.length - 1; i >= first; i--) {
-      const [key, actions] = recent[i];
-      for (const [channel, level] of ServoPolicy.changedChannels(actions)) {
-        this.servoTensor.fire([...key, channel, level], amount, epoch);
+      const trace = recent[i];
+      // The sensors' classifications: this is what each believed.
+      for (let s = 0; s < 4; s++) {
+        const key = trace.sensorKeys[s];
+        if (key.length > 0) {
+          this.sensorTensorOf(s).fire(key, amount, epoch);
+        }
+      }
+      // The goal's held intention under the situation's bus.
+      this.goalTensor.fire(trace.goalKey, amount, epoch);
+      // The two panels' wire companies (the perception and the
+      // execution judgments of this company of signals).
+      for (const key of trace.leftWireKeys) {
+        this.leftSkillTensor.fire(key, amount, epoch);
+      }
+      for (const key of trace.rightWireKeys) {
+        this.rightSkillTensor.fire(key, amount, epoch);
+      }
+      // The servo's moved levers under its observation key.
+      if (trace.servoActions !== null && trace.servoKey.length > 0) {
+        for (const [channel, level] of
+             ServoPolicy.changedChannels(trace.servoActions)) {
+          this.servoTensor.fire([...trace.servoKey, channel, level],
+                                amount, epoch);
+        }
       }
       amount *= ELIGIBILITY_DECAY;
     }
@@ -1891,10 +1951,13 @@ export class TensorNetwork {
    * MESSAGE at the bottom of the chain. The wave then travels UPSTREAM
    * on the same clock as the forward flow — servo -> the skills ->
    * goal -> the source sensors — each tensor stunned by the SIZE of
-   * the error before its error law runs the local pump.
+   * the error before its error law runs the local pump. Returns the
+   * error's size (0..1): the negated difference the wave carries —
+   * the caller's Hebbian half reads it (matched the instructor:
+   * promote; deviated: cancel).
    */
   teach(instructorElementId: number, instructorActions: ArrayLike<number>,
-        epoch: number): void {
+        epoch: number): number {
     this.teachEpoch = Math.trunc(epoch);
     const panels = this.context.panels;
     // The instructor's worst acting channel against the student's
@@ -1933,7 +1996,7 @@ export class TensorNetwork {
     }
     classError /= 4.0;
     if (worstChannel < 0 && classError <= 0.0) {
-      return;   // the student matches the instructor: nothing to teach
+      return 0.0;   // the student matches the instructor: nothing to teach
     }
     const payload = [instructorElementId, worstChannel, worstLevel,
                      worstStudent,
@@ -1956,6 +2019,7 @@ export class TensorNetwork {
         "error", payload, weight, this.now), this.now);
     }
     this.pump(this.now + TensorNetwork.ERROR_SETTLE);
+    return size;
   }
 
   /**
@@ -1991,7 +2055,11 @@ export class TensorNetwork {
     }
     return [TENSOR_NODE.leftSkill, TENSOR_NODE.rightSkill]
       .map((recipient) => new TensorMessage(TENSOR_NODE.servo, recipient,
-        "error", payload, -Math.min(1.0, error), this.now));
+        "error", payload,
+        // THE WEIGHTED NEGATED DIFFERENCE: the wave's hop attenuates
+        // by the LOCAL error (the local gradient) — never grows
+        // upstream, exactly like backpropagation's chain rule.
+        staged.weight * Math.min(1.0, error), this.now));
   }
 
   /**
@@ -2032,11 +2100,15 @@ export class TensorNetwork {
     }
     // Route the wave: the goal and the side's sensors each get their
     // turn (the goal then mirrors the wave to all four sensors — the
-    // same double delivery the single panel's wave had).
-    const weight = -Math.min(1.0, Math.abs(staged.weight) + error);
+    // same double delivery the single panel's wave had). THE WEIGHTED
+    // NEGATED DIFFERENCE: the hop attenuates multiplicatively by the
+    // LOCAL error (the local gradient); a panel with no error of its
+    // own passes the wave through unchanged — the chain rule, never
+    // the old additive growth.
+    const localFactor = wrong ? Math.min(1.0, error) : 1.0;
     const messages = [TENSOR_NODE.goal, ...side.sensors]
       .map((recipient) => new TensorMessage(side.id, recipient as TensorNodeId,
-        "error", payload, weight, this.now));
+        "error", payload, staged.weight * localFactor, this.now));
     return wrong || payload[1] >= 0 ? messages : null;
   }
 
@@ -2216,6 +2288,41 @@ export class TensorNetwork {
       situation: this.busOf(this.context.signals),
       key: this.firedKey,
       acted: this.firedActions !== null,
+      trace: this.firedTrace(),
+    };
+  }
+
+  /**
+   * WHAT FIRED, THIS WINDOW — the reinforcement's observation,
+   *  materialized at decide time (the context moves on; the trace
+   *  must not): the sensors' classified cells, the goal's held
+   *  self-loop, the two panels' wire companies with their bridge,
+   *  and the servo's fired command. The same companies the
+   *  demonstration's imprint stamps — the Hebbian half of the mixed
+   *  learning reinforces exactly what the forward pass had active.
+   */
+  private firedTrace(): FiredTrace {
+    const context = this.context;
+    const sensorKeys = [0, 1, 2, 3].map((s) =>
+      [...this.lastSensorKeys[s], context.signalOf(s)]);
+    const bus = this.busOf(context.signals);
+    const goalKey = [this.goalId, this.elementId, bus, this.goalId,
+                     this.elementId];
+    const wireKeys = (wires: ReadonlyArray<readonly [PatchSignal,
+                                                  PatchSignal]>) =>
+      wires.map(([a, b]) => [panelWireIndexOf(wires, a, b),
+                             context.slotOf(a), context.slotOf(b)]);
+    return {
+      goalKey,
+      servoKey: [...this.firedKey],
+      servoActions: this.firedActions,
+      sensorKeys,
+      leftWireKeys: [...wireKeys(LEFT_WIRES),
+        [BRIDGE_WIRE, context.leftCoherenceBin,
+         context.rightCoherenceBin]],
+      rightWireKeys: [...wireKeys(RIGHT_WIRES),
+        [BRIDGE_WIRE, context.rightCoherenceBin,
+         context.leftCoherenceBin]],
     };
   }
 

@@ -35,7 +35,8 @@
  * on rock or water.
  */
 
-import { AIRFIELD } from "../core/world.js";
+import { AIRFIELD, RUNWAY } from "../core/world.js";
+export { RUNWAY } from "../core/world.js";
 
 /** The landscape's biomes: the base palettes the checker paints in. */
 export enum Biome {
@@ -65,12 +66,6 @@ export const FIELD = { cx: AIRFIELD.cx, rx: AIRFIELD.rx, ry: AIRFIELD.ry, rim: 4
  *  aircraft's 100 ft takeoff datum is this plus 5 ft of landing gear,
  *  so standing on the runway the instruments read 100 ft. */
 export const FIELD_ELEV = AIRFIELD.elev;
-/** The runway, in world metres: the FINITE 1.7 km lane along +X the
- *  school flies. Lived here so the flora can keep the airfield clear
- *  and the ground texture can paint it. */
-export const RUNWAY = { near: -250.0, far: 1450.0, half: 15.0, patch: 110.0,
-                        threshold: 24.0, bar: 3.5, barGap: 2.0,
-                        dashFrom: 40.0, dash: 30.0, dashGap: 20.0 };
 
 /** A tree, in world metres. */
 export interface TreeSpot {
