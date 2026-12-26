@@ -55,6 +55,7 @@
         </label>
         <button id="next" title="N — next maneuver">&#9654; next maneuver</button>
         <button id="restart" title="R — restart">&#8635; restart</button>
+        <button id="train" title="open the pre-training screen">train</button>
         <button id="downloadCorrections" title="download Second Seat Player correction recording and Student models as JSON" disabled>download corrections</button>
         <span id="badge"></span>
       </div>
@@ -173,6 +174,7 @@
         <select id="fullscreenScenario"></select>
       </label>
       <button id="fullscreenRestart" title="R — restart">&#8635; restart</button>
+      <button id="fullscreenTrain" title="open the pre-training screen">train</button>
       <button id="fullscreenDownloadCorrections" title="download correction recording and Student models as JSON" disabled>download corrections</button>
     </div>
 
@@ -190,7 +192,7 @@
     <div id="bottomGrip" class="grip" title="drag to resize the log panel — under 10% it hides"></div>
   </div>
 
-  <div id="boot">
+  <div id="boot" class="hidden">
     <div class="boot-page">
       <div class="boot-head">
         <h1>SKYNERD FLIGHT SCHOOL</h1>

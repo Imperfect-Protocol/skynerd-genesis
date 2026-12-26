@@ -1794,6 +1794,14 @@ section("eye-polar lens flares and curved side panes (T15/T16)");
     && mainSource.includes("HEADING_INDICATION_BOTTOM")
     && cockpitSource.includes("cy = cam.cy")
     && gpuSource.includes("frame.viewCenter"));
+  check("initial boot skips pre-training and Train button opens it on demand",
+    html.includes('id="train"')
+    && html.includes('id="fullscreenTrain"')
+    && html.includes('<div id="boot" class="hidden">')
+    && mainSource.includes("openTrainingScreen")
+    && mainSource.includes("els.train?.addEventListener")
+    && mainSource.includes("els.boot.classList.remove(\"hidden\")")
+    && mainSource.includes("// Straight to the in-flight screen: pre-training is on demand via Train."));
   check("GPU per-pixel flare stays disabled; 2D whole-panel flare active",
     mainSource.includes("GPU_FLARE_MODE = 0")
     && !mainSource.includes("setEyeFlare(")

@@ -144,6 +144,9 @@ const els = {
   secondSeat: document.getElementById("secondSeat") as HTMLSelectElement,
   next: document.getElementById("next") as HTMLButtonElement,
   restart: document.getElementById("restart") as HTMLButtonElement,
+  train: document.getElementById("train") as HTMLButtonElement | null,
+  fullscreenTrain:
+    document.getElementById("fullscreenTrain") as HTMLButtonElement | null,
   downloadCorrections:
     document.getElementById("downloadCorrections") as HTMLButtonElement | null,
   fullscreenDownloadCorrections:
@@ -2374,6 +2377,35 @@ async function bootTraining(): Promise<void> {
   }
 }
 
+let trainingRunning = false;
+
+/** Open the pre-training screen on demand (the Train button); on DONE the
+ *  trained students replace the live flight school. */
+async function openTrainingScreen(): Promise<void> {
+  if (trainingRunning) {
+    return;
+  }
+  trainingRunning = true;
+  if (flightLoadingVisible) {
+    hideFlightLoading();
+  }
+  els.boot.classList.remove("hidden");
+  try {
+    await bootTraining();
+  } catch (error) {
+    els.status.textContent = `training failed: ${error}`;
+  } finally {
+    trainingRunning = false;
+  }
+}
+
+els.train?.addEventListener("click", () => {
+  void openTrainingScreen();
+});
+els.fullscreenTrain?.addEventListener("click", () => {
+  void openTrainingScreen();
+});
+
 /** The ?no_ai=1 UI: only the human pilot, and no tensor panels. */
 function configureNoAiUi(): void {
   els.pic.value = "player";
@@ -2407,11 +2439,8 @@ async function boot(): Promise<void> {
   // The waves' master dice: the reference seed stream (seed 42).
   const seed42 = rngRef.seeds.find((s: { seed: number }) => s.seed === 42);
   state.seed = seed42 ?? rngRef.seeds[0];
-  if (BOOT_SKIP) {
-    startUntrainedWorld();
-    return;
-  }
-  await bootTraining();
+  // Straight to the in-flight screen: pre-training is on demand via Train.
+  startUntrainedWorld();
 }
 
 boot().catch((error) => {

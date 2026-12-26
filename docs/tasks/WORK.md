@@ -514,3 +514,13 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/star-streak-fade-and-sun-dim.md](star-streak-fade-and-sun-dim.md)
 - **Summary:** Reduced small star streak additive alpha further and dimmed sunrise/sunset sun brightness an extra 2 dB (now -8 dB). Updated pipeline test and docs.
+
+
+## skip-pretrain-and-train-button
+
+- **Who:** Nexus Medium
+- **Started:** 2026-12-26
+- **Status:** Done
+- **Completed:** 2026-12-26
+- **Details:** [docs/tasks/skip-pretrain-and-train-button.md](skip-pretrain-and-train-button.md)
+- **Summary:** Skipped the initial pre-training screen so normal boot goes straight to the in-flight world; added Train buttons in the toolbar and fullscreen controls that open bootTraining on demand and replace the school with trained students on DONE. Added test/bookkeeping.
