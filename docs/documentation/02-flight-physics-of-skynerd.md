@@ -23,7 +23,7 @@ The fixed simulation clock and the rendered frame rate are independent:
 | System | Rate | Source / cadence |
 | --- | --- | --- |
 | Physics and flight simulation | **100 Hz** (`0.01 s`) | `SCHOOL_DT` in `src/learning/school.ts`; `DT` in `src/app/main.ts` |
-| Rendered frames | Display refresh, or capped by the FPS control (`Off`, `10`–`120`) | `src/app/frame-pacing.ts`; capped frames skip full physics/render/UI work until `1000 / cap` ms has elapsed |
+| Rendered frames | Display refresh, or capped by the FPS control (`Off`, `10`–`120`; default `30`) | `src/app/frame-pacing.ts`; capped frames skip full physics/render/UI work until `1000 / cap` ms has elapsed |
 | Servo tensor network / `AiPilot` decisions | **5 Hz** (`0.2 s`) | `DECISION_EVERY = 20` physics ticks |
 | Sensor pulse / demonstration stamps | **2.5 Hz** (`0.4 s`) | `PULSE_EVERY = 2` decisions |
 | Whole-model `UnifiedManoeuvreBrain` prediction | **100 Hz** | Called every physics tick for the active pattern/student brain |

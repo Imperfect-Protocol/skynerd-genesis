@@ -17,7 +17,7 @@ section("FPS pacing helpers");
 {
   check("FPS options are exactly Off/10/15/20/25/30/40/50/60/100/120",
     FPS_OPTIONS.join(",") === "0,10,15,20,25,30,40,50,60,100,120"
-    && RENDER_STATE.fpsCap === 0
+    && RENDER_STATE.fpsCap === 30
     && parseFpsCap("0") === 0
     && parseFpsCap("60") === 60
     && parseFpsCap("7") === 0
@@ -77,13 +77,13 @@ section("FPS control DOM and main-loop wiring");
   const optionPairs = [...capSelect.matchAll(
     /<option value="(\d+)"([^>]*)>([^<]+)<\/option>/g)]
     .map((m) => [m[1], m[3]] as const);
-  check("toolbar FPS control has exactly the required options, default Off",
+  check("toolbar FPS control has exactly the required options, default 30",
     optionPairs.length === 11
     && optionPairs.map((p) => p[0]).join(",") === "0,10,15,20,25,30,40,50,60,100,120"
     && optionPairs.map((p) => p[1]).join(",") ===
       "Off,10,15,20,25,30,40,50,60,100,120"
     && optionPairs[0]![1] === "Off"
-    && /<option value="0" selected>Off<\/option>/.test(capSelect));
+    && /<option value="30" selected>30<\/option>/.test(capSelect));
   check("FPS control is labelled/accessible and mirrored in fullscreen",
     /<label[^>]*aria-label="FPS cap"[^>]*>FPS/.test(html)
     && html.includes('id="fpsCap" aria-label="FPS cap"')

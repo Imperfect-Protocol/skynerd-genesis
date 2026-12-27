@@ -1036,3 +1036,14 @@
 - **Completed:** 2026-12-28
 - **Details:** [docs/tasks/document-simulation-tensor-timing.md](document-simulation-tensor-timing.md)
 - **Summary:** Documented the 100 Hz physics clock, FPS-cap render pacing and tensor/recorder cadences (5 Hz decisions/learning/AstraMonitor updates, 2.5 Hz sensor pulses, 100 Hz prediction/sampling/recording, async GPU tensor queue) in docs/documentation/02-flight-physics-of-skynerd.md. Docs-check green.
+
+
+
+## default-fps-cap-30
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/default-fps-cap-30.md](default-fps-cap-30.md)
+- **Summary:** Defaulted the FPS cap control and render state to 30 FPS (index.html selected option, RENDER_STATE.fpsCap, tests/docs). 673 checks green.

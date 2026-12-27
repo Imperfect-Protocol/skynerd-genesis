@@ -41,7 +41,7 @@ export const RENDER_STATE = {
    *  high-detail terrain, texture-detail and haze distances. */
   renderRange: 2.4,
   /** Main-loop FPS cap: 0 = Off (uncapped), otherwise frames/second. */
-  fpsCap: 0 as FpsCap,
+  fpsCap: 30 as FpsCap,
   /** HDR brightness multiplier (toolbar slider, default -3 dB). */
   brightness: 10 ** (-3 / 20),
 };
