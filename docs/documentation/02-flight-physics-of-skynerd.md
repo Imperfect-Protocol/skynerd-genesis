@@ -16,6 +16,25 @@ This chapter defines the simulated aircraft, coordinate frames, clock, world geo
 
 The simulator advances at `100 Hz` (`dt = 0.01 s`). Randomness uses `NumpyPcg64` (`src/core/rng.ts`) with explicit seeds; lessons, gusts, exploration and pre-training streams are deterministic. Same seed and inputs produce the same outputs. The frozen physics reference lives under `reference/` and is regenerated only through project tools.
 
+## Physics, render and tensor timing
+
+The fixed simulation clock and the rendered frame rate are independent:
+
+| System | Rate | Source / cadence |
+| --- | --- | --- |
+| Physics and flight simulation | **100 Hz** (`0.01 s`) | `SCHOOL_DT` in `src/learning/school.ts`; `DT` in `src/app/main.ts` |
+| Rendered frames | Display refresh, or capped by the FPS control (`Off`, `10`–`120`) | `src/app/frame-pacing.ts`; capped frames skip full physics/render/UI work until `1000 / cap` ms has elapsed |
+| Servo tensor network / `AiPilot` decisions | **5 Hz** (`0.2 s`) | `DECISION_EVERY = 20` physics ticks |
+| Sensor pulse / demonstration stamps | **2.5 Hz** (`0.4 s`) | `PULSE_EVERY = 2` decisions |
+| Whole-model `UnifiedManoeuvreBrain` prediction | **100 Hz** | Called every physics tick for the active pattern/student brain |
+| Whole-model `learnFromInstructor` updates | **5 Hz** | Runs on decision ticks (`DECISION_EVERY`) |
+| `AstraMonitor` UI snapshot | **5 Hz** | Updates at least `20` physics ticks apart |
+| `AstraMonitor.sampleSeries` chart sampling | **100 Hz** | Sampled every physics tick when AI monitoring is enabled |
+| `ControlTrace`, `PlayRecorder`, `CorrectionRecorder` | **100 Hz** | Sample every physics tick |
+| GPU tensor engine | Asynchronous queue | Jobs are submitted by callers and completed through read-back; no fixed wall-clock rate |
+
+When the FPS cap is active, the main loop still accumulates real elapsed wall time and runs the required number of fixed `0.01 s` physics steps per rendered frame (for example, `10 FPS` runs `10` physics steps per frame) with catch-up caps and timing resets on visibility changes, blur and cap changes. The FPS control therefore reduces render/GPU work without changing the 100 Hz physics clock or the tensor cadences above.
+
 ## Frames of reference
 
 - **World frame:** right-handed axes with `x` along the runway direction, `y` lateral and `z` up; gravity is `(0, 0, -9.81)` m/s² in `src/physics/aero.ts`.

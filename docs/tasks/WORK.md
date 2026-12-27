@@ -1025,3 +1025,14 @@
 - **Completed:** 2026-12-28
 - **Details:** [docs/tasks/fps-cap-frame-pacing.md](fps-cap-frame-pacing.md)
 - **Summary:** Added toolbar + fullscreen FPS cap control with exactly Off/10/15/20/25/30/40/50/60/100/120 (default Off), pure frame-pacing helper (due gate, real wall time with catch-up cap, fixed-step accumulator), paced main frame loop keeping the existing fixed 100 Hz physics real-time at low FPS, and timing resets on visibility/blur/cap change. Added frame-pacing tests + DOM/wiring checks; 673 checks green.
+
+
+
+## document-simulation-tensor-timing
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/document-simulation-tensor-timing.md](document-simulation-tensor-timing.md)
+- **Summary:** Documented the 100 Hz physics clock, FPS-cap render pacing and tensor/recorder cadences (5 Hz decisions/learning/AstraMonitor updates, 2.5 Hz sensor pulses, 100 Hz prediction/sampling/recording, async GPU tensor queue) in docs/documentation/02-flight-physics-of-skynerd.md. Docs-check green.
