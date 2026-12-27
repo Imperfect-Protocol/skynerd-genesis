@@ -35,13 +35,14 @@ function rampPair(dark: RGB, bright: RGB): readonly PaletteStop[] {
 /** Biome palettes: sampled from the reference textures where one exists
  *  (grass, gravel/rock, forest, bog); dry mud and water keep their pairs. */
 export const TEXTURE_PALETTES: Readonly<Record<Biome, readonly PaletteStop[]>> = {
-  // grass.jpg — 5 dominant colours, 9.9/21.3/46.2/17.8/4.8%
+  // grass.jpg — 5 dominant colours, 9.9/21.3/46.2/17.8/4.8%,
+  // chroma boosted +3 dB around luma
   [Biome.Grass]: [
-    { colour: [49, 50, 3], frequency: 0.099 },
-    { colour: [74, 64, 12], frequency: 0.213 },
-    { colour: [100, 86, 22], frequency: 0.462 },
-    { colour: [137, 111, 56], frequency: 0.178 },
-    { colour: [167, 149, 108], frequency: 0.048 },
+    { colour: [50, 51, 0], frequency: 0.099 },
+    { colour: [79, 65, 0], frequency: 0.213 },
+    { colour: [106, 87, 0], frequency: 0.462 },
+    { colour: [147, 110, 33], frequency: 0.178 },
+    { colour: [174, 149, 91], frequency: 0.048 },
   ],
   [Biome.Dry]: rampPair([38, 35, 9], [110, 78, 25]),
   // gravel.jpg — 5 dominant colours, 5.9/15.9/46.1/29.7/2.4%
@@ -53,22 +54,22 @@ export const TEXTURE_PALETTES: Readonly<Record<Biome, readonly PaletteStop[]>> =
     { colour: [138, 127, 100], frequency: 0.024 },
   ],
   // forest.jpg — 5 dominant colours, 21.7/35.8/32.1/2.7/7.7%,
-  // darkened -10 dB (linear gain 0.31623)
+  // net -7 dB (darkened -10 dB, then +3 dB brighter)
   [Biome.Forest]: [
-    { colour: [13, 9, 3], frequency: 0.217 },
-    { colour: [27, 16, 5], frequency: 0.358 },
-    { colour: [33, 24, 6], frequency: 0.321 },
-    { colour: [36, 29, 20], frequency: 0.027 },
-    { colour: [44, 30, 13], frequency: 0.077 },
+    { colour: [18, 13, 4], frequency: 0.217 },
+    { colour: [38, 23, 7], frequency: 0.358 },
+    { colour: [47, 34, 8], frequency: 0.321 },
+    { colour: [51, 41, 28], frequency: 0.027 },
+    { colour: [62, 42, 18], frequency: 0.077 },
   ],
   [Biome.Water]: rampPair([30, 62, 92], [42, 84, 122]),
-  // bog.jpg — 5 dominant colours, 55.0/31.5/9.2/3.5/0.8%
+  // bog.jpg — 5 dominant colours, 55.0/31.5/9.2/3.5/0.8%, darkened -6 dB
   [Biome.Bog]: [
-    { colour: [35, 24, 12], frequency: 0.550 },
-    { colour: [73, 53, 31], frequency: 0.315 },
-    { colour: [88, 75, 38], frequency: 0.092 },
-    { colour: [101, 85, 60], frequency: 0.035 },
-    { colour: [142, 111, 84], frequency: 0.008 },
+    { colour: [18, 12, 6], frequency: 0.550 },
+    { colour: [37, 27, 16], frequency: 0.315 },
+    { colour: [44, 38, 19], frequency: 0.092 },
+    { colour: [51, 43, 30], frequency: 0.035 },
+    { colour: [71, 56, 42], frequency: 0.008 },
   ],
 };
 

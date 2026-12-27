@@ -51,12 +51,12 @@ import {
 /** The base checker pair per biome — the sampled palette's dark/bright
  *  extremes (grass/rock/forest/bog from the reference textures). */
 const PAIRS: Readonly<Record<Biome, readonly [RGB, RGB]>> = {
-  [Biome.Grass]: [[49, 50, 3], [167, 149, 108]],
+  [Biome.Grass]: [[50, 51, 0], [174, 149, 91]],
   [Biome.Dry]: [[38, 35, 9], [110, 78, 25]],
   [Biome.Rocky]: [[40, 34, 17], [138, 127, 100]],
-  [Biome.Forest]: [[13, 9, 3], [44, 30, 13]],
+  [Biome.Forest]: [[18, 13, 4], [62, 42, 18]],
   [Biome.Water]: [[30, 62, 92], [42, 84, 122]],
-  [Biome.Bog]: [[35, 24, 12], [142, 111, 84]],
+  [Biome.Bog]: [[18, 12, 6], [71, 56, 42]],
 };
 
 /** The manual mip pyramid: 6 levels, each a copy of the base map,
@@ -79,7 +79,7 @@ const MOTTLE_AMOUNT = 0.45;
 const MOTTLE_FADE_NEAR = 8.0;      // footprint, m — full detail below
 const MOTTLE_FADE_FAR = 58.0;      // footprint, m — fully faded beyond
 const MOTTLE_DARK: Readonly<Partial<Record<Biome, RGB>>> = {
-  [Biome.Forest]: [10, 7, 2],
+  [Biome.Forest]: [14, 10, 3],
   [Biome.Rocky]: [40, 34, 17],
 };
 

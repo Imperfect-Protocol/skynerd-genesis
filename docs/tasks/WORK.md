@@ -834,3 +834,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/denser-forest-3x.md](denser-forest-3x.md)
 - **Summary:** Forest cells now plant 3 deterministic tree candidates per 20 m cell (3 strips) instead of 1, raising average forest tree density from ~0.85 to ~2.5 per cell (3x), in both CPU Flora and GPU flora kernel.
+
+
+## palette-forest-bog-grass-tune
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/palette-forest-bog-grass-tune.md](palette-forest-bog-grass-tune.md)
+- **Summary:** Forest palette +3 dB brighter (net -7 dB), bog palette -6 dB darker, grass palette +3 dB chroma saturation around luma; CPU/GPU palettes, checker extremes and tests updated.
