@@ -864,3 +864,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/saturate-gravel-bog-forest-3db.md](saturate-gravel-bog-forest-3db.md)
 - **Summary:** Boosted gravel/rock, bog and forest palette saturation by +3 dB around Rec.709 luma in CPU/GPU palettes, checker extremes and tests.
+
+
+## distant-forest-canopy-blend
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/distant-forest-canopy-blend.md](distant-forest-canopy-blend.md)
+- **Summary:** Forest terrain always mixes forest ground texture with tree canopy palette via the exact flora planting lattice (20 m cells, 3 tries, 0.85 density, same hashes/offsets/radii); CPU/GPU mirrored.

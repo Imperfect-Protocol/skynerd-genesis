@@ -45,7 +45,8 @@
 import { Biome, FIELD, FIELD_ELEV, LandUse, MAXMIP_LEVELS, RUNWAY, SUN_DIR, TERRAIN_MAX, hash01 } from "./land.js";
 import { groundRender } from "./ground-render.js";
 import {
-  TARMAC_PALETTE, TEXTURE_PALETTES, samplePalette, type RGB,
+  TARMAC_PALETTE, TEXTURE_PALETTES, TREE_PALETTE, samplePalette,
+  type RGB,
 } from "./texture-palettes.js";
 
 /** The base checker pair per biome — the sampled palette's dark/bright
@@ -113,11 +114,6 @@ const ANISO_MAX = 16;
 const SHADE_AMBIENT = 0.78;
 const SHADE_SUN = 0.22;
 const SHADE_FLAT = SHADE_AMBIENT + SHADE_SUN * SUN_DIR[2];
-
-function smoothstep(a: number, b: number, x: number): number {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-}
 
 /** One mip level's palette: the same checker, at its own scale and
  *  brightness. */
@@ -426,6 +422,43 @@ export class Ground {
     ];
   }
 
+  /** Distant forest canopy: replay the exact GPU flora planting lattice
+   *  (20 m cells, 3 tries/cell at 0.85 density, same salts/offsets/radii)
+   *  and return the nearest tree's palette colour inside its canopy. */
+  private static forestCanopyColour(x: number, y: number): RGB | null {
+    const cell = 20.0;
+    const maxR = 6.1;
+    const ix0 = Math.floor((x - maxR) / cell);
+    const ix1 = Math.floor((x + maxR) / cell);
+    const iy0 = Math.floor((y - maxR) / cell);
+    const iy1 = Math.floor((y + maxR) / cell);
+    let bestD2 = Infinity;
+    let best: RGB | null = null;
+    for (let ix = ix0; ix <= ix1; ix++) {
+      for (let iy = iy0; iy <= iy1; iy++) {
+        for (let k = 0; k < 3; k++) {
+          const ks = k * 16;
+          if (hash01(ix, iy, 1 + ks) >= 0.85) continue;
+          const fx = 0.15 + 0.7 * hash01(ix, iy, 2 + ks);
+          const fy = 0.15 + 0.7 * hash01(ix, iy, 3 + ks);
+          const tx = (ix + (k + fx) / 3.0) * cell;
+          const ty = (iy + fy) * cell;
+          const r = 3.0 + 1.5 * hash01(ix, iy, 5 + ks);
+          const conifer = hash01(ix, iy, 6 + ks) < 0.45;
+          const sr = conifer ? r * 1.35 : r * 0.85;
+          const dx = x - tx;
+          const dy = y - ty;
+          const d2 = dx * dx + dy * dy;
+          if (d2 <= sr * sr && d2 < bestD2) {
+            bestD2 = d2;
+            best = samplePalette(TREE_PALETTE, hash01(ix, iy, 7 + ks));
+          }
+        }
+      }
+    }
+    return best;
+  }
+
   /** Noise-picked terrain colour within the biome's weighted palette. */
   private static biomeColour(u: number, v: number, biome: Biome,
                              dist: number): RGB {
@@ -440,7 +473,14 @@ export class Ground {
     const noiseT = Math.max(0, Math.min(1, (m - 0.2) / 0.6));
     const strength = Math.max(0, Math.min(1, (2000 - dist) / 1800));
     const t = 1 + (noiseT - 1) * strength;
-    return samplePalette(TEXTURE_PALETTES[biome], t);
+    const base = samplePalette(TEXTURE_PALETTES[biome], t);
+    if (biome === Biome.Forest) {
+      const canopy = Ground.forestCanopyColour(u, v);
+      if (canopy !== null) {
+        return canopy;
+      }
+    }
+    return base;
   }
 
   /** One smooth-colour tap: blend the biome palettes by the continuous

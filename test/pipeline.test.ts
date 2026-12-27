@@ -339,12 +339,22 @@ section("pipeline: the world renderer's laws, headless");
     && samplePalette(TEXTURE_PALETTES[Biome.Bog], 0)[0] === 20);
   const floraSource = readFileSync(
     new URL("../../src/app/flora.ts", import.meta.url).pathname, "utf8");
+  const groundSource = readFileSync(
+    new URL("../../src/app/ground.ts", import.meta.url).pathname, "utf8");
   const floraWgsl = readFileSync(
     new URL("../../imperfect-graphics/src/kernels/flora-instances.ts",
       import.meta.url).pathname, "utf8");
   check("forest planting is 3x denser (three tries per forest cell)",
     floraSource.includes("const tries = forest ? 3 : 1;")
     && floraWgsl.includes("let tries = select(1u, 3u, forest);"));
+  check("forest texture always mixes tree canopy at the planting frequency",
+    common.includes("fn forestCanopyColour(p: vec2f) -> vec4f")
+    && common.includes("waterHash(ix, iy, 1u + ks) >= 0.85")
+    && common.includes("col = mix(col, canopy.xyz, canopy.w)")
+    && common.includes("weightedPalette(6, waterHash(ix, iy, 7u + ks))")
+    && groundSource.includes("private static forestCanopyColour")
+    && groundSource.includes("hash01(ix, iy, 1 + ks) >= 0.85")
+    && groundSource.includes("samplePalette(TREE_PALETTE, hash01(ix, iy, 7 + ks))"));
   check("land biome smooth transitions span multiple texels",
     readFileSync(
       new URL("../../src/app/land.ts", import.meta.url).pathname,
