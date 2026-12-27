@@ -674,3 +674,23 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/terrain-shore-bog-and-smooth-biomes.md](terrain-shore-bog-and-smooth-biomes.md)
 - **Summary:** Gated water shading to the flat water plane so shoreline walls render as terrain, widened and S-curve-smoothed land biome transitions to remove contour-like texture steps, and added a dark green/blue wet-bog palette around low shorelines and shallow water across the CPU and GPU renderers; 642 checks green.
+
+
+## bog-smooth-shore-elevation
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/bog-smooth-shore-elevation.md](bog-smooth-shore-elevation.md)
+- **Summary:** Fixed blocky bog patches by driving bog elevation/color from the smooth height channel (not the flat-water shelf mesh Z) and fading water weight smoothly before the shelf edge; added regression checks (643 green).
+
+
+## bog-mud-bottom-underlay
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/bog-mud-bottom-underlay.md](bog-mud-bottom-underlay.md)
+- **Summary:** Removed the floating bog top layer over water; bog and mud now form the shallow-water bottom underlay, with water transparent at the shore and progressively opaque with depth.

@@ -544,14 +544,10 @@ export class LandUse {
     return this.smoothWeightsAt(x, y)[0];
   }
 
-  /** The terrain's height at a world point, metres above level 0 —
-   *  hermite-interpolated off the height channel (smooth normals, no
-   *  grid faceting), seamlessly tileable with the map. Water is a
-   *  flat plane at level 0. */
-  heightAt(x: number, y: number): number {
-    if (this.waterWeightAt(x, y) > 0.02) {
-      return 0.0;
-    }
+  /** The smooth elevation channel at a world point (WGSL
+   *  heightChannelAt twin), without the flat-water cutoff — used for
+   *  continuous bog bands around shorelines. */
+  rawHeightAt(x: number, y: number): number {
     const gx = x / TEXEL - 0.5;
     const gy = y / TEXEL - 0.5;
     const ix = Math.floor(gx);
@@ -571,6 +567,17 @@ export class LandUse {
     const a = h00 + (h10 - h00) * fx;
     const b = h01 + (h11 - h01) * fx;
     return a + (b - a) * fy;
+  }
+
+  /** The terrain's height at a world point, metres above level 0 —
+   *  hermite-interpolated off the height channel (smooth normals, no
+   *  grid faceting), seamlessly tileable with the map. Water is a
+   *  flat plane at level 0. */
+  heightAt(x: number, y: number): number {
+    if (this.waterWeightAt(x, y) > 0.02) {
+      return 0.0;
+    }
+    return this.rawHeightAt(x, y);
   }
 
   /** The terrain's surface normal at a world point (unit length) —

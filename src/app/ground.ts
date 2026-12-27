@@ -509,7 +509,8 @@ export class Ground {
                     surfaceZ: number): RGB {
     const waterGate = 1 - smoothstep(0.015, 0.06, surfaceZ);
     const weights = this.land.smoothWeightsAt(u, v);
-    const wWater = weights[0] * waterGate;
+    const materialGate = smoothstep(0.08, 0.35, weights[0]);
+    const wWater = weights[0] * waterGate * materialGate;
     const wDry = weights[1];
     const wRocky = weights[2];
     const wForest = weights[3];
@@ -531,12 +532,13 @@ export class Ground {
     const landWeight = wGrass + wDry + wRocky + wForest;
     const depthNorm = this.land.waterDepthAt(u, v);
     const depthM = depthNorm * 10.0;
+    const elevation = this.land.rawHeightAt(u, v);
     const bogWet = Math.max(0, Math.min(1,
-      Math.max(1 - surfaceZ / 8.0, 1 - depthM / 2.0)));
+      Math.max(1 - elevation / 8.0, 1 - depthM / 2.0)));
     const bog = Ground.bogColour(u, v, bogWet, distance);
     const patch = Ground.bogPatch(u, v);
     const bogLand = Math.max(0, Math.min(1,
-      (1 - smoothstep(1.0, 8.0, surfaceZ))
+      (1 - smoothstep(1.0, 8.0, elevation))
       * (0.55 + 0.45 * patch)));
     r = r * (1 - bogLand) + bog[0] * landWeight * bogLand;
     g = g * (1 - bogLand) + bog[1] * landWeight * bogLand;
@@ -551,20 +553,26 @@ export class Ground {
       const tap = Ground.waterColour(u, v, timeSeconds,
         depthM, distance, footprint);
       const opacity = Math.max(0.0, Math.min(1.0, depthM / 5.0));
-      const under = [
-        (bog[0] / 255.0) * tap[0],
-        (bog[1] / 255.0) * tap[1],
-        (bog[2] / 255.0) * tap[2],
+      const mudBase = Ground.biomeColour(u, v, Biome.Dry, distance);
+      const shallow = 1 - smoothstep(0.04, 0.22, depthNorm);
+      const bottomMix = Math.max(0, Math.min(1,
+        (0.35 + 0.45 * patch) * (0.40 + 0.60 * shallow)));
+      const bottom: RGB = [
+        mudBase[0] + (bog[0] - mudBase[0]) * bottomMix,
+        mudBase[1] + (bog[1] - mudBase[1]) * bottomMix,
+        mudBase[2] + (bog[2] - mudBase[2]) * bottomMix,
       ];
-      const bogWater = Math.max(0, Math.min(1,
-        (1 - smoothstep(0.04, 0.22, depthNorm))
-        * (0.55 + 0.45 * patch)));
+      const under = [
+        (bottom[0] / 255.0) * tap[0],
+        (bottom[1] / 255.0) * tap[1],
+        (bottom[2] / 255.0) * tap[2],
+      ];
       const waterR = under[0]! + (tap[0] - under[0]!) * opacity;
       const waterG = under[1]! + (tap[1] - under[1]!) * opacity;
       const waterB = under[2]! + (tap[2] - under[2]!) * opacity;
-      r += (waterR + (bog[0] - waterR) * bogWater) * wWater;
-      g += (waterG + (bog[1] - waterG) * bogWater) * wWater;
-      b += (waterB + (bog[2] - waterB) * bogWater) * wWater;
+      r += waterR * wWater;
+      g += waterG * wWater;
+      b += waterB * wWater;
     }
     return [r, g, b];
   }
@@ -968,8 +976,9 @@ export class Ground {
     }
     // WATER: procedural wavy normal shading + sun specular + sky sheen
     const waterGate = 1 - smoothstep(0.015, 0.06, hitZ);
+    const rawWater = this.land.smoothWeightsAt(u, v)[0];
     const waterMix = Math.max(0, Math.min(1,
-      this.land.smoothWeightsAt(u, v)[0] * waterGate));
+      rawWater * waterGate * smoothstep(0.08, 0.35, rawWater)));
     const waterDetail = waterMix
       * Math.max(0, Math.min(1, (1400.0 - distance) / 140.0));
     if (waterMix > 0.001) {

@@ -255,18 +255,32 @@ section("pipeline: the world renderer's laws, headless");
     && common.includes("vec3f(23.0, 53.0, 89.0) / 255.0"));
   check("water shading is gated to the flat water plane, not shore walls",
     common.includes("fn surfaceWaterGate(surfaceZ: f32) -> f32")
+    && common.includes("fn waterMaterialGate(waterWeight: f32) -> f32")
     && common.includes("smoothGroundColour(p : vec3f")
     && common.includes("let wWater = sw.x * waterGate")
     && terrainSource.includes(
-      "smoothWeightsAt(p.xy).x * surfaceWaterGate(p.z)")
+      "rawWater * surfaceWaterGate(p.z) * waterMaterialGate(rawWater)")
     && terrainSource.includes(
       "smoothGroundColour(p, wU, wV, t, frame.camPos.w"));
+  check("bog elevation uses the smooth height channel, not the water shelf",
+    common.includes("fn heightChannelAt(p: vec2f) -> f32")
+    && common.includes("let elevation = heightChannelAt(p.xy)")
+    && common.includes("bogLandWeight(p.xy, elevation)")
+    && readFileSync(
+      new URL("../../src/app/land.ts", import.meta.url).pathname,
+      "utf8").includes("rawHeightAt(x: number, y: number)")
+    && readFileSync(
+      new URL("../../src/app/ground.ts", import.meta.url).pathname,
+      "utf8").includes("const elevation = this.land.rawHeightAt(u, v)"));
   check("wet bog palette and shoreline weights are shared by CPU and GPU",
     common.includes("BOG_DARK") && common.includes("BOG_MOSS")
     && common.includes("BOG_TEAL") && common.includes("BOG_BLUE")
     && common.includes("fn bogColour")
     && common.includes("fn bogLandWeight")
-    && common.includes("fn bogWaterWeight")
+    && common.includes("let mudBase = biomeColour(p.xy, 1, distance)")
+    && common.includes("let bottomCol = mix(mudBase, bogCol, bottomMix)")
+    && common.includes("mix(bottomCol * waterCol, waterCol, waterOpacity)")
+    && !common.includes("waterFinal = mix(waterFinal, bogCol")
     && readFileSync(
       new URL("../../src/app/ground.ts", import.meta.url).pathname,
       "utf8").includes("private static bogColour"));
@@ -287,36 +301,54 @@ section("water is flat at level 0 and not a checkerboard");
 {
   const land = new LandUse();
   const biomes = land.biomesOf();
+  const worldOf = (index: number): [number, number] => {
+    const tx = index % 512;
+    const ty = Math.floor(index / 512);
+    const wxRaw = (tx + 0.5) * 16;
+    const wyRaw = (ty + 0.5) * 16;
+    return [wxRaw > 4096 ? wxRaw - 8192 : wxRaw,
+      wyRaw > 4096 ? wyRaw - 8192 : wyRaw];
+  };
   let waterIndex = -1;
+  let deepIndex = -1;
+  let lowLand: [number, number] | null = null;
+  let highLand: [number, number] | null = null;
   for (let index = 0; index < biomes.length; index++) {
+    const [x, y] = worldOf(index);
     if (biomes[index] === Biome.Water) {
-      waterIndex = index;
-      break;
+      if (waterIndex < 0) waterIndex = index;
+      if (deepIndex < 0 && land.waterDepthAt(x, y) > 0.6) deepIndex = index;
+    } else {
+      const raw = land.rawHeightAt(x, y);
+      if (lowLand === null && raw > 0.5 && raw < 4) lowLand = [x, y];
+      if (highLand === null && raw > 40) highLand = [x, y];
     }
   }
-  const tx = waterIndex % 512;
-  const ty = Math.floor(waterIndex / 512);
-  const wxRaw = (tx + 0.5) * 16;
-  const wx = wxRaw > 4096 ? wxRaw - 8192 : wxRaw;
-  const wyRaw = (ty + 0.5) * 16;
-  const wy = wyRaw > 4096 ? wyRaw - 8192 : wyRaw;
+  const [wx, wy] = worldOf(waterIndex);
   check("water texels and points sit at level 0",
     waterIndex >= 0 && land.heightAt(wx, wy) === 0
     && land.waterWeightAt(wx, wy) > 0.02);
   const ground = new Ground();
-  const waterPixel = ground.sample(wx, wy, 1, 0, 0, 1, 100, 50,
-    [wx, wy, 50], 0, 0);
-  const wallPixel = ground.sample(wx, wy, 1, 0, 0, 1, 100, 50,
-    [wx, wy, 50], 0, 50);
+  const [dx, dy] = worldOf(deepIndex);
+  const waterPixel = ground.sample(dx, dy, 1, 0, 0, 1, 100, 50,
+    [dx, dy, 50], 0, 0);
+  const wallPixel = ground.sample(dx, dy, 1, 0, 0, 1, 100, 50,
+    [dx, dy, 50], 0, 50);
   check("a surface above the water plane renders as land, not water",
     Math.abs(wallPixel[2] - waterPixel[2]) > 10
     && Math.hypot(wallPixel[0] - waterPixel[0],
       wallPixel[1] - waterPixel[1], wallPixel[2] - waterPixel[2]) > 20);
-  const bogPixel = ground.sample(wx, wy, 1, 0, 0, 1, 100, 50,
-    [wx, wy, 50], 0, 0.5);
+  const bogPixel = lowLand === null ? [0, 0, 0] :
+    ground.sample(lowLand[0], lowLand[1], 1, 0, 0, 1, 100, 50,
+      [lowLand[0], lowLand[1], 50], 0,
+      land.rawHeightAt(lowLand[0], lowLand[1]));
+  const highPixel = highLand === null ? [0, 0, 0] :
+    ground.sample(highLand[0], highLand[1], 1, 0, 0, 1, 100, 50,
+      [highLand[0], highLand[1], 50], 0,
+      land.rawHeightAt(highLand[0], highLand[1]));
   check("low shoreline pixels carry the wet bog palette",
-    Math.abs(bogPixel[0] - wallPixel[0]) > 2
-    && Math.abs(bogPixel[2] - wallPixel[2]) > 2);
+    lowLand !== null && highLand !== null
+    && Math.abs(bogPixel[2] - highPixel[2]) > 10);
   const depths = land.waterDepthsOf();
   let minDepth = 255, maxDepth = 0;
   for (const depth of depths) {
