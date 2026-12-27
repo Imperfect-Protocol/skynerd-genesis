@@ -336,6 +336,17 @@ section("water is flat at level 0 and not a checkerboard");
   check("water texels and points sit at level 0",
     waterIndex >= 0 && land.heightAt(wx, wy) === 0
     && land.waterWeightAt(wx, wy) > 0.02);
+  const bogWeights = land.bogsOf();
+  let waterWithBog = 0;
+  for (let index = 0; index < biomes.length; index++) {
+    if (biomes[index] === Biome.Water && bogWeights[index] !== 0) {
+      waterWithBog += 1;
+    }
+  }
+  const waterWeights = land.smoothWeightsAt(wx, wy);
+  check("water texels stay pure water with no bog/mud terrain weights",
+    waterWithBog === 0 && waterWeights[0] > 0.99
+    && waterWeights[4] === 0);
   const ground = new Ground();
   const [dx, dy] = worldOf(deepIndex);
   const waterPixel = ground.sample(dx, dy, 1, 0, 0, 1, 100, 50,

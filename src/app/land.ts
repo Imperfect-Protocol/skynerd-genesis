@@ -331,7 +331,8 @@ const BOG: Uint8Array = new Uint8Array(TEX * TEX);
       const riverBand = 1.0 - smoothstep(0.90, 1.05, riverMargin);
       const riverGate = 1.0 - smoothstep(RIVER_MAX_H - 0.015,
                                          RIVER_MAX_H + 0.015, h);
-      const wWater = Math.min(1.0, Math.max(0.0,
+      const waterTexel = biome === Biome.Water;
+      const wWater = waterTexel ? 1.0 : Math.min(1.0, Math.max(0.0,
         Math.max(waterH, riverBand * riverGate)));
       const land = 1.0 - wWater;
       let wRock = smoothstep(ROCK_LEVEL - ROCK_BLEND,

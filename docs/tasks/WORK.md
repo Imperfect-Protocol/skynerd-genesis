@@ -714,3 +714,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/bog-swallows-aircraft.md](bog-swallows-aircraft.md)
 - **Summary:** Added bog weight to the collision world and a dense-mud bog contact solver: wheels/hull lose ground support on bog, the airframe sinks under viscous drag and mud buoyancy, and sinking in bog marks the aircraft SUNK; 646 checks green.
+
+
+## water-texels-stay-water
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/water-texels-stay-water.md](water-texels-stay-water.md)
+- **Summary:** Fixed water rendering broken by bog terrain weights leaking into river/shore water texels: Biome.Water texels now force water weight 1 and zero land/bog/mud weights, so bog only blends at actual land texels; added regression check.
