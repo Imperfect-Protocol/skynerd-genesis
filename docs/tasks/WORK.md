@@ -874,3 +874,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/distant-forest-canopy-blend.md](distant-forest-canopy-blend.md)
 - **Summary:** Forest terrain texture is a direct weighted palette mix of forest ground and tree canopy colours (0.35 tree coverage mix), no circle pattern; CPU/GPU mirrored.
+
+
+## stitch-terrain-lod-seams
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/stitch-terrain-lod-seams.md](stitch-terrain-lod-seams.md)
+- **Summary:** Aligned far-field 160 m grid to the near-field boundary (far origin = near origin - NEAR_HALF), updated farMeshHeightAt to the same anchor, removed the near-field 2 cm lip so near/far edge vertices/edges meet exactly. 659 checks green.
