@@ -399,6 +399,16 @@ section("pipeline: the world renderer's laws, headless");
     && readFileSync(
       new URL("../../src/app/cockpit.ts", import.meta.url).pathname,
       "utf8").includes("SKY_GROUND_COLOUR[0] * gradeR"));
+  check("haze applies to water and to the below-horizon backdrop",
+    terrainSource.includes("let hazeTarget = frame.fog.xyz / 255.0;")
+    && !terrainSource.includes("let waterFog")
+    && readFileSync(
+      new URL("../../imperfect-graphics/src/scene/sky-clump.ts",
+        import.meta.url).pathname, "utf8").includes(
+      "earth = mix(earth, frame.fog.xyz / 255.0, haze);")
+    && readFileSync(
+      new URL("../../src/app/cockpit.ts", import.meta.url).pathname,
+      "utf8").includes("(dist - hazeFrom) / hazeSpan"));
   check("land biome smooth transitions span multiple texels",
     readFileSync(
       new URL("../../src/app/land.ts", import.meta.url).pathname,

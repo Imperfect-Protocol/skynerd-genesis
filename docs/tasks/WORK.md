@@ -916,3 +916,14 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/safari-fullscreen-hang.md](safari-fullscreen-hang.md)
 - **Summary:** Added shared-device WebGPU frame backpressure (all panes submit at most one frame, gated by queue.onSubmittedWorkDone) so Safari cannot accumulate queued GPU work and lose the device/freeze, and capped the CPU fallback world ray march at 400 px longest side so fullscreen device-loss fallback cannot hang the main thread. 661 checks green.
+
+
+
+## fix-water-haze-and-backdrop-depth
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/fix-water-haze-and-backdrop-depth.md](fix-water-haze-and-backdrop-depth.md)
+- **Summary:** Terrain haze now uses the mood fog over water as well as land (removed deep-blue waterFog override), and the below-horizon earth backdrop applies the same distance-based haze law as terrain so grazing directions melt into fog and the earth colour sits below the haze band; CPU mirror updated. 662 checks green.

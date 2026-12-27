@@ -535,9 +535,17 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
           if (dz < 0.0) {
             const below = Math.min(1.0, Math.max(0.0, -dz / 0.06));
             const s = below * below * (3.0 - 2.0 * below);
-            const er = SKY_GROUND_COLOUR[0] * gradeR;
-            const eg = SKY_GROUND_COLOUR[1] * gradeG;
-            const eb = SKY_GROUND_COLOUR[2] * gradeB;
+            // Same haze law as the CPU terrain: distant grazing backdrop
+            // melts into fog, so earth sits below the haze band.
+            const dist = Math.max(0.0, cam.pz) / Math.max(-dz, 0.001);
+            const haze = Math.min(1.0, Math.max(0.0,
+              (dist - hazeFrom) / hazeSpan));
+            const er = SKY_GROUND_COLOUR[0] * gradeR
+              + (fog[0] - SKY_GROUND_COLOUR[0] * gradeR) * haze;
+            const eg = SKY_GROUND_COLOUR[1] * gradeG
+              + (fog[1] - SKY_GROUND_COLOUR[1] * gradeG) * haze;
+            const eb = SKY_GROUND_COLOUR[2] * gradeB
+              + (fog[2] - SKY_GROUND_COLOUR[2] * gradeB) * haze;
             r = r + (er - r) * s;
             g = g + (eg - g) * s;
             bl = bl + (eb - bl) * s;
