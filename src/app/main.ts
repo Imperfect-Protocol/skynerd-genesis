@@ -221,7 +221,7 @@ const els = {
 };
 
 /** The opening classroom scenario: Lesson 1 — Takeoff. */
-const DEFAULT_SCENARIO = "takeoff";
+const DEFAULT_SCENARIO = FREE_FLIGHT_1500_SCENARIO;
 
 // --- the world renderer: the GPU pipeline when the browser grants one
 // (the cockpit falls back to its CPU path per frame otherwise) --------
@@ -379,8 +379,8 @@ for (const [id, key] of FEATURE_CHECKS) {
 // the render-range slider: one scale for high-detail terrain, texture
 // detail distances and haze across all panes (GPU uniform extras.x + CPU)
 function applyRenderRange(): void {
-  const raw = els.renderRange !== null ? Number(els.renderRange.value) : 1.0;
-  const scale = Math.max(0.1, Math.min(4.0, Number.isFinite(raw) ? raw : 1.0));
+  const raw = els.renderRange !== null ? Number(els.renderRange.value) : 2.4;
+  const scale = Math.max(0.1, Math.min(4.0, Number.isFinite(raw) ? raw : 2.4));
   RENDER_STATE.renderRange = scale;
   groundRender.renderRange = scale;
   if (els.renderRangeOut !== null) {

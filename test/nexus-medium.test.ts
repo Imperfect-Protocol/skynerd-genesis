@@ -593,7 +593,7 @@ section("scenario dropdown order and default PIC in the page");
     && SCENARIO_TIME_OF_DAY.comprehensive === "noon"
     && SCENARIO_TIME_OF_DAY[WAVES_SCENARIO] === "dusk"
     && SCENARIO_TIME_OF_DAY[FREE_FLIGHT_SCENARIO] === "dawn"
-    && SCENARIO_TIME_OF_DAY[FREE_FLIGHT_1500_SCENARIO] === "dawn"
+    && SCENARIO_TIME_OF_DAY[FREE_FLIGHT_1500_SCENARIO] === "noon"
     && MOOD_DEFAULT_FLARE.sunset === "michaelbay"
     && MOOD_DEFAULT_FLARE.sunrise === "michaelbay"
     && MOOD_DEFAULT_FLARE.dusk === "panavision"
@@ -606,7 +606,9 @@ section("scenario dropdown order and default PIC in the page");
     && scenarioDefaultsFor(FREE_FLIGHT_SCENARIO).pic === "player"
     && scenarioDefaultsFor(FREE_FLIGHT_SCENARIO).secondSeat === "none"
     && scenarioDefaultsFor(FREE_FLIGHT_1500_SCENARIO).pic === "player"
-    && scenarioDefaultsFor(FREE_FLIGHT_1500_SCENARIO).secondSeat === "none");
+    && scenarioDefaultsFor(FREE_FLIGHT_1500_SCENARIO).secondSeat === "none"
+    && scenarioDefaultsFor(FREE_FLIGHT_1500_SCENARIO).tod === "noon"
+    && scenarioDefaultsFor(FREE_FLIGHT_1500_SCENARIO).flare === "michaelbay");
   check("climb and descend lessons use 1000->1500 and 1500->1000 altitudes",
     options.length >= 2
     && scenarioOptions(["climb_to_5000", "descend_to_1000"])[0]!.label
@@ -620,8 +622,8 @@ section("scenario dropdown order and default PIC in the page");
     && /<option value="instructor" selected>Instructor<\/option>/.test(html));
   const mainSource = readFileSync(
     new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
-  check("the page opens on Lesson 1: Takeoff",
-    mainSource.includes('const DEFAULT_SCENARIO = "takeoff";'));
+  check("the page opens on Free Flight: 1500ft",
+    mainSource.includes('const DEFAULT_SCENARIO = FREE_FLIGHT_1500_SCENARIO;'));
   const freeDefaults = scenarioDefaultsFor(FREE_FLIGHT_SCENARIO);
   const lessonDefaults = scenarioDefaultsFor("takeoff");
   const untouched = resolveSeatingDefaults(freeDefaults,

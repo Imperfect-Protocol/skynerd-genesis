@@ -30,7 +30,7 @@ export const RENDER_STATE = {
   fov: 120,
   /** Render-range scale (the GPU uniform's extras.x): scales the
    *  high-detail terrain, texture-detail and haze distances. */
-  renderRange: 1.0,
+  renderRange: 2.4,
   /** HDR brightness multiplier (toolbar slider, default -3 dB). */
   brightness: 10 ** (-3 / 20),
 };

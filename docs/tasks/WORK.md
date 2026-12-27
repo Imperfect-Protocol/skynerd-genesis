@@ -982,3 +982,14 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/haze-reference-x2-4.md](haze-reference-x2-4.md)
 - **Summary:** Haze distance now equals the original x1 haze at slider 2.40 and scales proportionally with the slider (closer at x1, farther at x4) across terrain, flora, boulders, sky backdrop and CPU haze; the far grid also grows when needed (fixed 192 m cells) so x4 haze still melts before the far edge. 663 checks green.
+
+
+
+## defaults-1500-noon-range-2-4
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/defaults-1500-noon-range-2-4.md](defaults-1500-noon-range-2-4.md)
+- **Summary:** Set default render range to 2.40 (slider, render state, ground render, GPU renderer), default scenario to Free Flight: 1500ft, and Free Flight: 1500ft defaults to Noon + MichaelNerd flare (via per-scenario flare override); updated tests. 663 checks green.
