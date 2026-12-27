@@ -215,6 +215,7 @@ export class GearContact {
     noseSteerRad: number = 0.0,
     terrainHeight?: (x: number, y: number) => number,
     waterWeightAt?: (x: number, y: number) => number,
+    bogWeightAt?: (x: number, y: number) => number,
   ): GearContactResult {
     if (terrainHeight === undefined && !Number.isFinite(agl)) {
       return { pointForces: [], wheels: [] };
@@ -248,6 +249,9 @@ export class GearContact {
         const y = wheelCenterWorld.y;
         if (waterWeightAt !== undefined && waterWeightAt(x, y) > 0.5) {
           continue;                     // water: buoyancy/drag, no wheel ground
+        }
+        if (bogWeightAt !== undefined && bogWeightAt(x, y) > 0.5) {
+          continue;                     // bog swallows the wheels
         }
         groundHeight = terrainHeight(x, y);
         const eps = 0.25;

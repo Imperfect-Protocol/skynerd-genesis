@@ -56,6 +56,7 @@ const PAIRS: Readonly<Record<Biome, readonly [RGB, RGB]>> = {
   [Biome.Rocky]: [[80, 73, 35], [158, 136, 100]],
   [Biome.Forest]: [[4, 5, 0], [16, 23, 3]],
   [Biome.Water]: [[30, 62, 92], [42, 84, 122]],
+  [Biome.Bog]: [[15, 29, 20], [36, 68, 72]],
 };
 
 const GRASS_STOPS: readonly RGB[] = [
@@ -120,13 +121,6 @@ const SHADE_AMBIENT = 0.78;
 const SHADE_SUN = 0.22;
 const SHADE_FLAT = SHADE_AMBIENT + SHADE_SUN * SUN_DIR[2];
 
-/** Wet bog palette (WGSL BOG_* twin): dark mossy greens into murky
- *  blue-green/blue pools around low shorelines and shallow water. */
-const BOG_DARK: RGB = [15, 29, 20];
-const BOG_MOSS: RGB = [34, 58, 36];
-const BOG_TEAL: RGB = [20, 47, 49];
-const BOG_BLUE: RGB = [27, 57, 67];
-
 function smoothstep(a: number, b: number, x: number): number {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -166,6 +160,7 @@ const PYRAMIDS: Readonly<Record<Biome, readonly MipLevel[]>> = {
   [Biome.Rocky]: pyramidFor(PAIRS[Biome.Rocky][0], PAIRS[Biome.Rocky][1]),
   [Biome.Forest]: pyramidFor(PAIRS[Biome.Forest][0], PAIRS[Biome.Forest][1]),
   [Biome.Water]: pyramidFor(PAIRS[Biome.Water][0], PAIRS[Biome.Water][1]),
+  [Biome.Bog]: pyramidFor(PAIRS[Biome.Bog][0], PAIRS[Biome.Bog][1]),
 };
 
 /** The world's ground surface: the land-use map's height field, walked
@@ -438,35 +433,6 @@ export class Ground {
     ];
   }
 
-  /** Bog patch noise (WGSL bogPatch twin). */
-  private static bogPatch(u: number, v: number): number {
-    const qx = u / 31.0;
-    const qy = v / 31.0;
-    const o = Ground.waterPrimeRot(qx, qy, 7);
-    return Ground.waterValue(o[0] * 7, o[1] * 7, 941);
-  }
-
-  /** Wet bog colour, dark green to murky blue (WGSL bogColour twin). */
-  private static bogColour(u: number, v: number, wetness: number,
-                           dist: number): RGB {
-    const n1 = Ground.bogPatch(u, v);
-    const o2 = Ground.waterPrimeRot(u / 19.0, v / 19.0, 11);
-    const n2 = Ground.waterValue(o2[0] * 11, o2[1] * 11, 947);
-    const pick = Math.max(0, Math.min(1, 0.55 * n1 + 0.45 * n2));
-    const strength = Math.max(0, Math.min(1, (2000 - dist) / 1800));
-    const t = 0.5 + (pick - 0.5) * strength;
-    const mixRGB = (a: RGB, b: RGB, k: number): RGB => [
-      a[0] + (b[0] - a[0]) * k,
-      a[1] + (b[1] - a[1]) * k,
-      a[2] + (b[2] - a[2]) * k,
-    ];
-    const green = mixRGB(BOG_DARK, BOG_MOSS, t);
-    const blue = mixRGB(BOG_TEAL, BOG_BLUE, t);
-    const blueMix = Math.max(0, Math.min(1,
-      0.20 + 0.55 * wetness + (t - 0.5) * 0.5));
-    return mixRGB(green, blue, blueMix);
-  }
-
   /** Noise-picked terrain colour within the biome's range. */
   private static biomeColour(u: number, v: number, biome: Biome,
                              dist: number): RGB {
@@ -514,10 +480,13 @@ export class Ground {
     const wDry = weights[1];
     const wRocky = weights[2];
     const wForest = weights[3];
-    const wGrass = Math.max(0, 1 - wWater - wDry - wRocky - wForest);
+    const wBog = weights[4];
+    const wGrass = Math.max(0,
+      1 - wWater - wDry - wRocky - wForest - wBog);
     const list: readonly (readonly [Biome, number])[] = [
       [Biome.Grass, wGrass], [Biome.Dry, wDry],
       [Biome.Rocky, wRocky], [Biome.Forest, wForest],
+      [Biome.Bog, wBog],
     ];
     let r = 0.0, g = 0.0, b = 0.0;
     for (const [biome, weight] of list) {
@@ -529,20 +498,9 @@ export class Ground {
       g += tap[1] * weight;
       b += tap[2] * weight;
     }
-    const landWeight = wGrass + wDry + wRocky + wForest;
+    const landWeight = wGrass + wDry + wRocky + wForest + wBog;
     const depthNorm = this.land.waterDepthAt(u, v);
     const depthM = depthNorm * 10.0;
-    const elevation = this.land.rawHeightAt(u, v);
-    const bogWet = Math.max(0, Math.min(1,
-      Math.max(1 - elevation / 8.0, 1 - depthM / 2.0)));
-    const bog = Ground.bogColour(u, v, bogWet, distance);
-    const patch = Ground.bogPatch(u, v);
-    const bogLand = Math.max(0, Math.min(1,
-      (1 - smoothstep(1.0, 8.0, elevation))
-      * (0.55 + 0.45 * patch)));
-    r = r * (1 - bogLand) + bog[0] * landWeight * bogLand;
-    g = g * (1 - bogLand) + bog[1] * landWeight * bogLand;
-    b = b * (1 - bogLand) + bog[2] * landWeight * bogLand;
     // Terrain colour bands up to 1 km; beyond 4 km a single colour
     // (the blend of all biome colours); interpolate between.
     const farBlend = Math.max(0, Math.min(1, (1000 - distance) / 3000));
@@ -554,13 +512,12 @@ export class Ground {
         depthM, distance, footprint);
       const opacity = Math.max(0.0, Math.min(1.0, depthM / 5.0));
       const mudBase = Ground.biomeColour(u, v, Biome.Dry, distance);
-      const shallow = 1 - smoothstep(0.04, 0.22, depthNorm);
-      const bottomMix = Math.max(0, Math.min(1,
-        (0.35 + 0.45 * patch) * (0.40 + 0.60 * shallow)));
+      const bogBottom = Ground.biomeColour(u, v, Biome.Bog, distance);
+      const bottomMix = 1 - smoothstep(0.04, 0.22, depthNorm);
       const bottom: RGB = [
-        mudBase[0] + (bog[0] - mudBase[0]) * bottomMix,
-        mudBase[1] + (bog[1] - mudBase[1]) * bottomMix,
-        mudBase[2] + (bog[2] - mudBase[2]) * bottomMix,
+        mudBase[0] + (bogBottom[0] - mudBase[0]) * bottomMix,
+        mudBase[1] + (bogBottom[1] - mudBase[1]) * bottomMix,
+        mudBase[2] + (bogBottom[2] - mudBase[2]) * bottomMix,
       ];
       const under = [
         (bottom[0] / 255.0) * tap[0],

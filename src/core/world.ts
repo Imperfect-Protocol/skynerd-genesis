@@ -130,6 +130,12 @@ export class World {
       : this.collision.waterDepthAt(x, y);
   }
 
+  /** Bog weight 0..1 at (x, y) (0 on dry ground / legacy world). */
+  bogWeightAt(x: number, y: number): number {
+    return this.collision === null ? 0.0
+      : this.collision.bogWeightAt?.(x, y) ?? 0.0;
+  }
+
   collidersNear(x0: number, y0: number, x1: number, y1: number,
                 out: ObstacleCollider[]): void {
     if (this.collision !== null) {

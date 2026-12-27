@@ -30,6 +30,7 @@ import type { AuxiliaryControls } from "./auxiliary-controls.js";
 import { ContactSolver, type HullContactDiag } from "./contact.js";
 import { DamageModel, type CrashCause } from "./damage.js";
 import { WaterContact } from "./water.js";
+import { BogContact } from "./bog.js";
 import type { CollisionWorld } from "./collision.js";
 
 export class RigidBody {
@@ -54,7 +55,11 @@ export class RigidBody {
   waterContact = false;
   waterImmersion = 0.0;
   waterSubmergedFraction = 0.0;
+  bogContact = false;
+  bogImmersion = 0.0;
+  bogSubmergedFraction = 0.0;
   sunk = false;
+  sunkByBog = false;
   onGround = false;
   simulationTime = 0.0;
   /** Last body height above ground, used for the wind/turbulence profile. */
@@ -64,6 +69,7 @@ export class RigidBody {
   readonly gearContact: GearContact;
   private readonly contactSolver: ContactSolver;
   private readonly waterSolver = new WaterContact();
+  private readonly bogSolver = new BogContact();
 
   constructor(
     position: Vec3,
@@ -167,10 +173,19 @@ export class RigidBody {
         tables.mass, this.contactSolver.hullPoints,
         (x, y) => collision.waterWeightAt(x, y),
         (x, y) => collision.waterDepthAt(x, y));
+    const bogWeightAt = collision === null ? undefined : collision.bogWeightAt;
+    const bog = collision === null || bogWeightAt === undefined
+      ? { pointForces: [], inBog: false, immersion: 0.0,
+          submergedDepth: 0.0, submergedFraction: 0.0, buoyancyForce: 0.0 }
+      : this.bogSolver.evaluate(
+        this.position, this.velocity, forward, left, up, rates,
+        this.contactSolver.hullPoints,
+        (x, y) => bogWeightAt.call(collision, x, y),
+        terrainHeight ?? ((x, y) => collision.heightAt(x, y)));
     const aero = evaluateAero(
       this.velocity, forward, left, up, aeroServos, tables, rho, agl,
       rates, this.gusts, this.position, this.simulationTime, true,
-      this.engineOn && !water.inWater,
+      this.engineOn && !water.inWater && !bog.inBog,
     );
     this.lastDiag = aero.diag;
 
@@ -183,6 +198,8 @@ export class RigidBody {
       noseSteerRad, terrainHeight,
       collision === null ? undefined
         : (x, y) => collision.waterWeightAt(x, y),
+      collision === null ? undefined
+        : (x, y) => collision.bogWeightAt?.(x, y) ?? 0.0,
     );
     this.lastGearDiag = gear.wheels;
     const hull = this.contactSolver.evaluate(
@@ -191,7 +208,7 @@ export class RigidBody {
     this.lastContactDiag = hull.contacts;
     const pointForces = [
       ...aero.pointForces, ...gear.pointForces,
-      ...hull.pointForces, ...water.pointForces,
+      ...hull.pointForces, ...water.pointForces, ...bog.pointForces,
     ];
 
     // Physics integrators operate in body coordinates. The full inertia tensor
@@ -255,6 +272,15 @@ export class RigidBody {
     // is substantially submerged the airframe settles under its own weight.
     if (this.waterContact && water.submergedFraction >= 0.65) {
       this.sunk = true;
+    }
+    this.bogImmersion = bog.immersion;
+    this.bogSubmergedFraction = bog.submergedFraction;
+    this.bogContact = bog.inBog || bog.immersion > 0.0;
+    // A bog swallows the airframe: once enough of the hull has sunk into
+    // the mud it is marked sunk (and the mission ends as SUNK).
+    if (this.bogContact && bog.submergedFraction >= 0.35) {
+      this.sunk = true;
+      this.sunkByBog = true;
     }
     this.onGround = gear.wheels.length > 0 || hull.terrainContact;
     return aero.diag;

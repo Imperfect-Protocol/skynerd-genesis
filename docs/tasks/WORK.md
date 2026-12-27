@@ -694,3 +694,23 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/bog-mud-bottom-underlay.md](bog-mud-bottom-underlay.md)
 - **Summary:** Removed the floating bog top layer over water; bog and mud now form the shallow-water bottom underlay, with water transparent at the shore and progressively opaque with depth.
+
+
+## bog-terrain-texture-and-curved-side-terrain
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/bog-terrain-texture-and-curved-side-terrain.md](bog-terrain-texture-and-curved-side-terrain.md)
+- **Summary:** Made bog/mud real terrain biome textures (Biome.Bog, bog weight texture, <2 m shore bog-or-mud, inland bog patches, bog/mud bottom underlay) and fixed curved side viewports by exact ray-triangle terrain intersection; 643 checks green.
+
+
+## bog-swallows-aircraft
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/bog-swallows-aircraft.md](bog-swallows-aircraft.md)
+- **Summary:** Added bog weight to the collision world and a dense-mud bog contact solver: wheels/hull lose ground support on bog, the airframe sinks under viscous drag and mud buoyancy, and sinking in bog marks the aircraft SUNK; 646 checks green.

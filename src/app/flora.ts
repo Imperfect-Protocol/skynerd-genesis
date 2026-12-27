@@ -20,6 +20,7 @@ export class Flora {
       case Biome.Forest: return 0.85;
       case Biome.Grass: return 0.02;
       case Biome.Dry: return 0.008;
+      case Biome.Bog: return 0.015;
       default: return 0.0;
     }
   }

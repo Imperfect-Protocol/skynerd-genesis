@@ -240,6 +240,7 @@ let sideWorldsUnavailable = false;
     heights: world.heightsOf(),
     biomes: world.biomesOf(),
     smooth: world.smoothWeightsOf(),
+    bogs: world.bogsOf(),
     depths: world.waterDepthsOf(),
   };
   void GpuWorldRenderer.create(gpuCanvas(els.worldCanvas), textures)
@@ -944,7 +945,7 @@ function drawPanel(): void {
       `${mphOf(view.speed).toFixed(0)} mph \u00b7 ` +
       `${rpmOf(view.throttle, view.engineOn).toFixed(0)} rpm`
     : view.sunk
-      ? "sunk \u2014 the aircraft is under water"
+      ? "sunk \u2014 the aircraft is swallowed by bog or water"
       : "crashed \u2014 the flight ended on the ground";
   // THE CURVED WINDSHIELD: the view is three seamless panes — left,
   // centre, right — one eye, one shared focal (the whole view spans

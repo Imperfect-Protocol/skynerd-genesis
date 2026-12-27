@@ -63,6 +63,8 @@ export interface CollisionWorld {
   waterWeightAt(x: number, y: number): number;
   /** Water depth in metres (0 = dry). */
   waterDepthAt(x: number, y: number): number;
+  /** Bog weight 0..1 (optional: worlds without bog are dry land). */
+  bogWeightAt?(x: number, y: number): number;
   /** Append broadphase candidates whose bounds overlap the query box. */
   collidersNear(x0: number, y0: number, x1: number, y1: number,
                 out: ObstacleCollider[]): void;

@@ -264,6 +264,48 @@ section("T17 water buoyancy, sinking and sunk outcome");
     new URL("../../src/app/cockpit.ts", import.meta.url).pathname, "utf8");
   const style = readFileSync(
     new URL("../../web/style.css", import.meta.url).pathname, "utf8");
+  // Bog swallows the aircraft: bog terrain has no wheel/hull support,
+  // dense mud drag + buoyancy let the airframe sink and mark it sunk.
+  let bogSpot: { x: number; y: number; z: number } | null = null;
+  for (let x = -3000; x <= 3000 && bogSpot === null; x += 64) {
+    for (let y = -3000; y <= 3000; y += 64) {
+      const z = landscape.heightAt(x, y);
+      if (landscape.bogWeightAt(x, y) > 0.8 && z > 0.1 && z < 20) {
+        bogSpot = { x, y, z };
+        break;
+      }
+    }
+  }
+  check("shared landscape exposes bog terrain for physics",
+    bogSpot !== null);
+  if (bogSpot !== null) {
+    const bogBody = new RigidBody(
+      new Vec3(bogSpot.x, bogSpot.y, bogSpot.z + GEAR_DATUM_HEIGHT_M + 0.5),
+      new Vec3(0, 0, -2));
+    stepBody(bogBody, landscape, 200);
+    check("landing in bog swallows the aircraft and marks it sunk",
+      bogBody.bogContact && bogBody.sunk && bogBody.sunkByBog
+      && !bogBody.crashed
+      && classifyOutcome(bogBody,
+        new World({ collision: landscapeWorldFor(landscape) }), 0) ===
+        EpisodeOutcome.SUNK);
+
+    const showBog = FlightSchoolShow.withFreshPolicy();
+    showBog.enterFreeFlight();
+    const bogFlight = (showBog as unknown as {
+      flight: { aircraft: { body: RigidBody }; freeFlightFailureReason: string | null };
+    }).flight;
+    bogFlight.aircraft.body.position =
+      new Vec3(bogSpot.x, bogSpot.y, bogSpot.z + 10);
+    bogFlight.aircraft.body.velocity = new Vec3(0, 0, -4);
+    for (let i = 0; i < 200 && !showBog.moment.finished; i++) showBog.step();
+    check("Free Flight reports bog swallowing as sunk",
+      showBog.moment.finished
+      && bogFlight.freeFlightFailureReason === "sunk"
+      && showBog.moment.sunk
+      && showBog.aircraftEntry.sunk === true);
+  }
+
   check("sunk uses blue text distinct from red crashed text",
     mainSource.includes("#4aa8ff") && cockpitSource.includes("SUNK")
     && cockpitSource.includes("#4aa8ff")
@@ -286,6 +328,7 @@ function landscapeWorldFor(landscape: LandscapeCollision): CollisionWorld {
     normalAt: (x, y) => landscape.normalAt(x, y),
     waterWeightAt: (x, y) => landscape.waterWeightAt(x, y),
     waterDepthAt: (x, y) => landscape.waterDepthAt(x, y),
+    bogWeightAt: (x, y) => landscape.bogWeightAt(x, y),
     collidersNear: (x0, y0, x1, y1, out) =>
       landscape.collidersNear(x0, y0, x1, y1, out),
   };

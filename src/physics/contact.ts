@@ -74,6 +74,7 @@ interface SurfaceSampler {
   heightAt(x: number, y: number): number;
   normalAt(x: number, y: number): Vec3;
   waterWeightAt(x: number, y: number): number;
+  bogWeightAt?(x: number, y: number): number;
   collidersNear(x0: number, y0: number, x1: number, y1: number,
                 out: ObstacleCollider[]): void;
 }
@@ -101,6 +102,7 @@ function samplerOf(world: CollisionWorld | null,
     heightAt,
     normalAt: (x, y) => normalFromHeight(heightAt, x, y),
     waterWeightAt: () => 0.0,
+    bogWeightAt: () => 0.0,
     collidersNear: () => {},
   };
 }
@@ -202,8 +204,9 @@ export class ContactSolver {
         .add(up.scale(point.positionBody.z));
       const worldPoint = position.add(offset);
       const water = sampler.waterWeightAt(worldPoint.x, worldPoint.y);
-      if (water > 0.5) {
-        continue;                       // water handled by buoyancy/drag
+      const bog = sampler.bogWeightAt?.(worldPoint.x, worldPoint.y) ?? 0.0;
+      if (water > 0.5 || bog > 0.5) {
+        continue;                       // water/bog handled by fluid contact
       }
       const groundZ = sampler.heightAt(worldPoint.x, worldPoint.y);
       const normal = sampler.normalAt(worldPoint.x, worldPoint.y);
@@ -294,9 +297,10 @@ export class ContactSolver {
     }
 
     const bodyWater = sampler.waterWeightAt(position.x, position.y);
+    const bodyBog = sampler.bogWeightAt?.(position.x, position.y) ?? 0.0;
     const bodyNormal = sampler.normalAt(position.x, position.y);
     if ((terrainContact || wheelContacts.length > 0) && bodyWater <= 0.5
-        && bodyNormal.z < 0.97) {
+        && bodyBog <= 0.5 && bodyNormal.z < 0.97) {
       addDamage((0.97 - bodyNormal.z) * 1.5, "terrain", 0.0);
     }
     if ((terrainContact || obstacleContact) && up.z < 0.35) {

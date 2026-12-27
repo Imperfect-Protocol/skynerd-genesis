@@ -45,6 +45,7 @@ export enum Biome {
   Rocky = 2,
   Forest = 3,
   Water = 4,
+  Bog = 5,
 }
 
 /** The world's light direction — the one sun the whole landscape obeys
@@ -165,10 +166,13 @@ const RIVER_VALLEY_W = 0.090;  // the river's valley, 3x the band: wide
                                // the land's roll down to it)
 /** The LAND's floor: land starts just above the waterline (0.1 m). */
 const LAND_MIN = 0.1;
-/** Coastline mud band by HEIGHTMAP elevation: 0.1 m to 2 m. On the
- *  coastal ramp that height range spans roughly 5 m horizontally. */
-const MUD_LOW = 0.1;
-const MUD_HIGH = 2.0;
+/** Wet bog/mud terrain bands by HEIGHTMAP elevation: below 2 m the
+ *  shoreline is high-probability bog or mud; inland bog patches can
+ *  also appear in low/mid elevations. */
+const BOG_SHORE_LOW = 0.5;
+const BOG_SHORE_HIGH = 2.0;
+const BOG_INLAND_LOW = 140.0;
+const BOG_INLAND_HIGH = 240.0;
 
 /** Smoothstep helper for the continuous render weights. */
 function smoothstep(a: number, b: number, x: number): number {
@@ -203,6 +207,8 @@ const WATER_DEPTH: Uint8Array = new Uint8Array(TEX * TEX);
  *  biome palettes continuously from these instead of snapping at hard
  *  texel borders (SyndiNERD's smooth terrain colours). */
 const SMOOTH: Uint8Array = new Uint8Array(TEX * TEX * 4);
+/** Smooth bog terrain weight per texel (0..1). */
+const BOG: Uint8Array = new Uint8Array(TEX * TEX);
 {
   for (let ty = 0; ty < TEX; ty++) {
     const v = (ty + 0.5) / TEX;
@@ -295,13 +301,28 @@ const SMOOTH: Uint8Array = new Uint8Array(TEX * TEX * 4);
         }
         biome = Biome.Grass;             // the airfield's clearing + apron
       }
-      // Coastline mud band for the biome map (flora/houses); the rendered
-      // wet bog is derived continuously from elevation/depth in the shaders
-      // so it curves smoothly around the shore instead of snapping at a texel.
-      const mud = smoothstep(MUD_LOW - 0.05, MUD_LOW + 0.05, elev)
-        * (1.0 - smoothstep(MUD_HIGH - 0.05, MUD_HIGH + 0.05, elev));
-      if (mud > 0.5 && biome !== Biome.Water) {
-        biome = Biome.Dry;
+      // Wet bog/mud are terrain textures, not shader overlays:
+      // below 2 m the shore is high-probability bog or mud; inland,
+      // noise patches can also raise bog in low/mid elevations.
+      const bogNoise = 0.65 * vnoise(u, v, 7, 41)
+        + 0.35 * vnoise(u, v, 19, 42);
+      const shoreBand = 1.0 - smoothstep(BOG_SHORE_LOW, BOG_SHORE_HIGH,
+                                         elev);
+      const bogProb = smoothstep(0.30, 0.48, bogNoise);
+      const shoreBog = shoreBand * bogProb;
+      const shoreMud = shoreBand * (1.0 - bogProb);
+      const inlandBand = (1.0 - smoothstep(BOG_INLAND_LOW,
+                                           BOG_INLAND_HIGH, elev))
+        * (1.0 - shoreBand);
+      const inlandBog = inlandBand * smoothstep(0.55, 0.72, bogNoise);
+      const bogFraction = Math.max(shoreBog, inlandBog);
+      const mudFraction = Math.min(shoreMud, 1.0 - bogFraction);
+      if (w >= 1.0 && biome !== Biome.Water) {
+        if (bogFraction > 0.5) {
+          biome = Biome.Bog;
+        } else if (mudFraction > 0.5) {
+          biome = Biome.Dry;             // mud
+        }
       }
       // Smooth render weights: continuous thresholds on the same
       // noise fields (SyndiNERD's smoothstep colour transitions).
@@ -316,14 +337,17 @@ const SMOOTH: Uint8Array = new Uint8Array(TEX * TEX * 4);
       let wRock = smoothstep(ROCK_LEVEL - ROCK_BLEND,
                              ROCK_LEVEL + ROCK_BLEND, h) * land;
       const rem = land * (1.0 - wRock);
+      const wBog = rem * bogFraction;
+      const wMud = rem * mudFraction;
+      const rem3 = Math.max(0.0, rem - wBog - wMud);
       const dryUp = (1.0 - smoothstep(DRY_M - DRY_MOIST_BLEND,
                                       DRY_M + DRY_MOIST_BLEND, m))
         * smoothstep(DRY_H - DRY_HEIGHT_BLEND,
                      DRY_H + DRY_HEIGHT_BLEND, h);
-      let wDry = dryUp * rem;
+      let wDry = dryUp * rem3 + wMud;
       let wForest = smoothstep(FOREST_M - FOREST_BLEND,
                                FOREST_M + FOREST_BLEND, m)
-        * rem * (1.0 - dryUp);
+        * rem3 * (1.0 - dryUp);
       // the airfield clearing: its smooth plateau apron is grass
       const fieldMask = 1.0 - smoothstep(1.0, FIELD.rim, w);
       const keep = 1.0 - fieldMask;
@@ -347,11 +371,13 @@ const SMOOTH: Uint8Array = new Uint8Array(TEX * TEX * 4);
       const wRockOut = wRock * keep;
       const wDryOut = wDry * keep;
       const wForestOut = wForest * keep;
+      const wBogOut = wBog * keep;
       const si = (ty * TEX + tx) * 4;
       SMOOTH[si] = Math.round(Math.min(1, Math.max(0, wWaterOut)) * 255);
       SMOOTH[si + 1] = Math.round(Math.min(1, Math.max(0, wDryOut)) * 255);
       SMOOTH[si + 2] = Math.round(Math.min(1, Math.max(0, wRockOut)) * 255);
       SMOOTH[si + 3] = Math.round(Math.min(1, Math.max(0, wForestOut)) * 255);
+      BOG[ty * TEX + tx] = Math.round(Math.min(1, Math.max(0, wBogOut)) * 255);
       MAP[ty * TEX + tx] = biome;
       HEIGHT[ty * TEX + tx] = elev;
     }
@@ -380,6 +406,7 @@ for (let ty = 0; ty < TEX; ty++) {
       SMOOTH[si + 1] = half;             // mud half
       SMOOTH[si + 2] = half;             // rock half
       SMOOTH[si + 3] = 0;                // forest off
+      BOG[ty * TEX + tx] = 0;            // bog off on steep cliffs
       MAP[ty * TEX + tx] = Biome.Rocky;
     }
   }
@@ -470,6 +497,11 @@ export class LandUse {
     return SMOOTH;
   }
 
+  /** The smooth bog terrain-weight map, raw (GPU's bog texture). */
+  bogsOf(): Uint8Array {
+    return BOG;
+  }
+
   /** Normalized water-depth map, raw (0 shallow, 1 deep). */
   waterDepthsOf(): Uint8Array {
     return WATER_DEPTH;
@@ -495,9 +527,10 @@ export class LandUse {
   }
 
   /** Bilinear smooth render weights at a world point (CPU twin of the
-   *  GPU's linear smoothTex sample). */
+   *  GPU's linear smoothTex + bogTex sample): water, dry, rocky, forest,
+   *  bog; grass is the remainder. */
   smoothWeightsAt(x: number, y: number):
-      [number, number, number, number] {
+      [number, number, number, number, number] {
     const gx = x / TEXEL - 0.5;
     const gy = y / TEXEL - 0.5;
     const ix = Math.floor(gx);
@@ -510,23 +543,29 @@ export class LandUse {
     const y1 = (y0 + 1) & TEX_MASK;
     const sample = (xx: number, yy: number, c: number): number =>
       SMOOTH[(yy * TEX + xx) * 4 + c]! / 255;
-    const out: [number, number, number, number] = [0, 0, 0, 0];
+    const sampleBog = (xx: number, yy: number): number =>
+      BOG[yy * TEX + xx]! / 255;
+    const out: [number, number, number, number, number] = [0, 0, 0, 0, 0];
     for (let c = 0; c < 4; c++) {
       const a = sample(x0, y0, c) + (sample(x1, y0, c) - sample(x0, y0, c)) * sx;
       const b = sample(x0, y1, c) + (sample(x1, y1, c) - sample(x0, y1, c)) * sx;
       out[c] = a + (b - a) * sy;
     }
+    const ba = sampleBog(x0, y0) + (sampleBog(x1, y0) - sampleBog(x0, y0)) * sx;
+    const bb = sampleBog(x0, y1) + (sampleBog(x1, y1) - sampleBog(x0, y1)) * sx;
+    out[4] = ba + (bb - ba) * sy;
     // Smooth each biome weight with an S-curve and renormalize, so
     // borders curve gently across texels instead of snapping or banding.
-    const grass = Math.max(0, 1 - out[0] - out[1] - out[2] - out[3]);
+    const grass = Math.max(0, 1 - out[0] - out[1] - out[2] - out[3] - out[4]);
     const curve = (v: number): number => v * v * (3 - 2 * v);
     const p0 = curve(out[0]);
     const p1 = curve(out[1]);
     const p2 = curve(out[2]);
     const p3 = curve(out[3]);
+    const p4 = curve(out[4]);
     const pg = curve(grass);
-    const total = Math.max(p0 + p1 + p2 + p3 + pg, 1e-6);
-    return [p0 / total, p1 / total, p2 / total, p3 / total];
+    const total = Math.max(p0 + p1 + p2 + p3 + p4 + pg, 1e-6);
+    return [p0 / total, p1 / total, p2 / total, p3 / total, p4 / total];
   }
 
   /** The tallest terrain within the 2^lvl-texel block containing
@@ -544,10 +583,19 @@ export class LandUse {
     return this.smoothWeightsAt(x, y)[0];
   }
 
-  /** The smooth elevation channel at a world point (WGSL
-   *  heightChannelAt twin), without the flat-water cutoff — used for
-   *  continuous bog bands around shorelines. */
-  rawHeightAt(x: number, y: number): number {
+  /** Bog terrain weight 0..1 at a world point (the fifth smooth weight). */
+  bogWeightAt(x: number, y: number): number {
+    return this.smoothWeightsAt(x, y)[4];
+  }
+
+  /** The terrain's height at a world point, metres above level 0 —
+   *  hermite-interpolated off the height channel (smooth normals, no
+   *  grid faceting), seamlessly tileable with the map. Water is a
+   *  flat plane at level 0. */
+  heightAt(x: number, y: number): number {
+    if (this.waterWeightAt(x, y) > 0.02) {
+      return 0.0;
+    }
     const gx = x / TEXEL - 0.5;
     const gy = y / TEXEL - 0.5;
     const ix = Math.floor(gx);
@@ -567,17 +615,6 @@ export class LandUse {
     const a = h00 + (h10 - h00) * fx;
     const b = h01 + (h11 - h01) * fx;
     return a + (b - a) * fy;
-  }
-
-  /** The terrain's height at a world point, metres above level 0 —
-   *  hermite-interpolated off the height channel (smooth normals, no
-   *  grid faceting), seamlessly tileable with the map. Water is a
-   *  flat plane at level 0. */
-  heightAt(x: number, y: number): number {
-    if (this.waterWeightAt(x, y) > 0.02) {
-      return 0.0;
-    }
-    return this.rawHeightAt(x, y);
   }
 
   /** The terrain's surface normal at a world point (unit length) —

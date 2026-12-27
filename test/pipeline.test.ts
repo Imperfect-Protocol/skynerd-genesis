@@ -236,10 +236,13 @@ section("pipeline: the world renderer's laws, headless");
   const terrainSource = readFileSync(
     new URL("../../imperfect-graphics/src/kernels/terrain-quads.ts",
       import.meta.url).pathname, "utf8");
-  check("curved panes reconstruct ground from the pane ray and forward depth",
+  check("curved panes intersect the exact terrain triangles",
     terrainSource.includes("abs(frame.pane.x) > 0.5")
     && terrainSource.includes("paneRay(v.pos.xy)")
-    && terrainSource.includes("let along = dot(ray, frame.fwd.xyz)")
+    && terrainSource.includes("fn rayTriangle")
+    && terrainSource.includes("fn terrainVertexWorld")
+    && terrainSource.includes("rayTriangle(origin, ray, v.q0, v.q1, v.q2)")
+    && terrainSource.includes("rayTriangle(origin, ray, v.q0, v.q2, v.q3)")
     && terrainSource.includes("v.depth / along")
     && terrainSource.includes("quads[index] = Quad(0.0, 0.0, 0.0, 0.0)")
     && readFileSync(
@@ -257,33 +260,34 @@ section("pipeline: the world renderer's laws, headless");
     common.includes("fn surfaceWaterGate(surfaceZ: f32) -> f32")
     && common.includes("fn waterMaterialGate(waterWeight: f32) -> f32")
     && common.includes("smoothGroundColour(p : vec3f")
-    && common.includes("let wWater = sw.x * waterGate")
+    && common.includes("let wWater = sw.water * waterGate")
     && terrainSource.includes(
       "rawWater * surfaceWaterGate(p.z) * waterMaterialGate(rawWater)")
     && terrainSource.includes(
       "smoothGroundColour(p, wU, wV, t, frame.camPos.w"));
-  check("bog elevation uses the smooth height channel, not the water shelf",
-    common.includes("fn heightChannelAt(p: vec2f) -> f32")
-    && common.includes("let elevation = heightChannelAt(p.xy)")
-    && common.includes("bogLandWeight(p.xy, elevation)")
+  check("bog is a terrain biome texture, not a shader overlay",
+    common.includes("Bog (wet moss/blue)")
+    && common.includes("struct SmoothWeights")
+    && common.includes("sw.bog")
+    && common.includes("biomeColour(p.xy, 5, distance) * wBog")
+    && common.includes("let bogBottom = biomeColour(p.xy, 5, distance)")
+    && common.includes("let bottomCol = mix(mudBase, bogBottom, bottomMix)")
+    && common.includes("mix(bottomCol * waterCol, waterCol, waterOpacity)")
+    && !common.includes("fn bogColour")
+    && !common.includes("fn bogLandWeight")
+    && !common.includes("waterFinal = mix(waterFinal")
     && readFileSync(
       new URL("../../src/app/land.ts", import.meta.url).pathname,
-      "utf8").includes("rawHeightAt(x: number, y: number)")
+      "utf8").includes("Bog = 5")
+    && readFileSync(
+      new URL("../../src/app/land.ts", import.meta.url).pathname,
+      "utf8").includes("const BOG_SHORE_HIGH = 2.0")
+    && readFileSync(
+      new URL("../../src/app/land.ts", import.meta.url).pathname,
+      "utf8").includes("const inlandBog")
     && readFileSync(
       new URL("../../src/app/ground.ts", import.meta.url).pathname,
-      "utf8").includes("const elevation = this.land.rawHeightAt(u, v)"));
-  check("wet bog palette and shoreline weights are shared by CPU and GPU",
-    common.includes("BOG_DARK") && common.includes("BOG_MOSS")
-    && common.includes("BOG_TEAL") && common.includes("BOG_BLUE")
-    && common.includes("fn bogColour")
-    && common.includes("fn bogLandWeight")
-    && common.includes("let mudBase = biomeColour(p.xy, 1, distance)")
-    && common.includes("let bottomCol = mix(mudBase, bogCol, bottomMix)")
-    && common.includes("mix(bottomCol * waterCol, waterCol, waterOpacity)")
-    && !common.includes("waterFinal = mix(waterFinal, bogCol")
-    && readFileSync(
-      new URL("../../src/app/ground.ts", import.meta.url).pathname,
-      "utf8").includes("private static bogColour"));
+      "utf8").includes("[Biome.Bog]"));
   check("land biome smooth transitions span multiple texels",
     readFileSync(
       new URL("../../src/app/land.ts", import.meta.url).pathname,
@@ -311,17 +315,21 @@ section("water is flat at level 0 and not a checkerboard");
   };
   let waterIndex = -1;
   let deepIndex = -1;
-  let lowLand: [number, number] | null = null;
+  let bogIndex = -1;
+  let inlandBog = false;
+  let bogCount = 0;
   let highLand: [number, number] | null = null;
   for (let index = 0; index < biomes.length; index++) {
     const [x, y] = worldOf(index);
     if (biomes[index] === Biome.Water) {
       if (waterIndex < 0) waterIndex = index;
       if (deepIndex < 0 && land.waterDepthAt(x, y) > 0.6) deepIndex = index;
-    } else {
-      const raw = land.rawHeightAt(x, y);
-      if (lowLand === null && raw > 0.5 && raw < 4) lowLand = [x, y];
-      if (highLand === null && raw > 40) highLand = [x, y];
+    } else if (biomes[index] === Biome.Bog) {
+      bogCount += 1;
+      if (bogIndex < 0) bogIndex = index;
+      if (!inlandBog && land.heightAt(x, y) > 2.5) inlandBog = true;
+    } else if (highLand === null && land.heightAt(x, y) > 40) {
+      highLand = [x, y];
     }
   }
   const [wx, wy] = worldOf(waterIndex);
@@ -338,17 +346,22 @@ section("water is flat at level 0 and not a checkerboard");
     Math.abs(wallPixel[2] - waterPixel[2]) > 10
     && Math.hypot(wallPixel[0] - waterPixel[0],
       wallPixel[1] - waterPixel[1], wallPixel[2] - waterPixel[2]) > 20);
-  const bogPixel = lowLand === null ? [0, 0, 0] :
-    ground.sample(lowLand[0], lowLand[1], 1, 0, 0, 1, 100, 50,
-      [lowLand[0], lowLand[1], 50], 0,
-      land.rawHeightAt(lowLand[0], lowLand[1]));
+  const bogWorld = bogIndex >= 0 ? worldOf(bogIndex) : [0, 0];
+  const bogPixel = bogIndex < 0 ? [0, 0, 0] :
+    ground.sample(bogWorld[0], bogWorld[1], 1, 0, 0, 1, 100, 50,
+      [bogWorld[0], bogWorld[1], 50], 0,
+      land.heightAt(bogWorld[0], bogWorld[1]));
   const highPixel = highLand === null ? [0, 0, 0] :
     ground.sample(highLand[0], highLand[1], 1, 0, 0, 1, 100, 50,
       [highLand[0], highLand[1], 50], 0,
-      land.rawHeightAt(highLand[0], highLand[1]));
-  check("low shoreline pixels carry the wet bog palette",
-    lowLand !== null && highLand !== null
-    && Math.abs(bogPixel[2] - highPixel[2]) > 10);
+      land.heightAt(highLand[0], highLand[1]));
+  check("bog terrain is common on shore and occurs inland too",
+    bogCount > 512 && inlandBog
+    && bogIndex >= 0 && land.smoothWeightsAt(bogWorld[0], bogWorld[1])[4] > 0.2);
+  check("bog terrain texture differs from dry uplands",
+    bogIndex >= 0 && highLand !== null
+    && Math.hypot(bogPixel[0] - highPixel[0],
+      bogPixel[1] - highPixel[1], bogPixel[2] - highPixel[2]) > 10);
   const depths = land.waterDepthsOf();
   let minDepth = 255, maxDepth = 0;
   for (const depth of depths) {

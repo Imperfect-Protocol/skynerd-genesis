@@ -44,6 +44,10 @@ export class LandscapeCollision implements CollisionWorld {
     return this.land.waterDepthAt(x, y) * 10.0;
   }
 
+  bogWeightAt(x: number, y: number): number {
+    return this.land.bogWeightAt(x, y);
+  }
+
   collidersNear(x0: number, y0: number, x1: number, y1: number,
                 out: ObstacleCollider[]): void {
     const trees = [] as Parameters<Flora["treesNear"]>[4];
