@@ -960,3 +960,14 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/scale-detail-distances-not-tiles.md](scale-detail-distances-not-tiles.md)
 - **Summary:** Reverted tile/cell geometry scaling so near/far grids and cells stay at fixed world metres; the range slider now scales only the continuous detail-distance attenuation thresholds (terrain high-frequency palette noise and far-colour blend, water detail/ripple bands, land mottle, road/runway paint fades and tree palette variation). Haze remains fixed at x1; slider stays up to x4. 662 checks green.
+
+
+
+## grid-resolution-follows-range
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/grid-resolution-follows-range.md](grid-resolution-follows-range.md)
+- **Summary:** Kept near 12 m and far 192 m tile cell sizes fixed; the near grid now grows/shrinks its active resolution/coverage with the range slider (quantized to 192 m far-cell steps for a seam-free LOD, up to 642x642 slots at x4) while texture-detail distances continue to scale and haze stays fixed at x1. 662 checks green.

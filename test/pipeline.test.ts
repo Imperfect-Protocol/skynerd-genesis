@@ -398,6 +398,14 @@ section("pipeline: the world renderer's laws, headless");
         import.meta.url).pathname, "utf8").includes(
       "let cell = consts.cell * scale;")
     && readFileSync(
+      new URL("../../imperfect-graphics/src/kernels/terrain-quads.ts",
+        import.meta.url).pathname, "utf8").includes(
+      "setRenderRange(scale: number): void")
+    && readFileSync(
+      new URL("../../imperfect-graphics/src/kernels/terrain-quads.ts",
+        import.meta.url).pathname, "utf8").includes(
+      "const NEAR_MAX_N = (NEAR_N - 2) * NEAR_MAX_SCALE + 2;")
+    && readFileSync(
       new URL("../../imperfect-graphics/src/renderer/gpu-world-renderer.ts",
         import.meta.url).pathname, "utf8").includes(
       "setExtras(this.renderRange,")
