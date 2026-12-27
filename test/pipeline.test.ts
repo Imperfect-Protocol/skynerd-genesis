@@ -403,7 +403,9 @@ section("pipeline: the world renderer's laws, headless");
       "setExtras(this.renderRange,")
     && readFileSync(
       new URL("../../index.html", import.meta.url).pathname,
-      "utf8").includes("id=\"renderRange\"")
+      "utf8").includes("id=\"renderRange\" min=\"0.5\" max=\"4\"")
+    && terrainSource.includes(
+      "let mixF = clamp((t - ${FAR_HALF.toFixed(1)} * 0.55)")
     && !readFileSync(
       new URL("../../index.html", import.meta.url).pathname,
       "utf8").includes("cbChecker")

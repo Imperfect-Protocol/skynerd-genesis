@@ -412,8 +412,9 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
   const data = buf.img.data;
   const range = Math.max(0.05, groundRender.renderRange);
   const K = ground.drawDistance * range;
-  const hazeFrom = K * 0.45;
-  const hazeSpan = K * 0.5;
+  // Haze stays at the x1 distance; the slider scales detail/range only.
+  const hazeFrom = ground.drawDistance * 0.45;
+  const hazeSpan = ground.drawDistance * 0.5;
   const nowSeconds = (globalThis.performance?.now?.() ?? Date.now())
     / 1000.0;
   const { hitU, hitV, hitZ, hitT } = buf;

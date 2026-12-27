@@ -938,3 +938,14 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/remove-checker-add-render-range.md](remove-checker-add-render-range.md)
 - **Summary:** Removed the biome checkerboard completely (UI checkbox, RenderFeatures/RENDER_STATE/groundRender flags, CPU checker/mip-pyramid code, WGSL checker law and groundColour), and added a render-range slider (0.5x-1.5x) that scales terrain near/far cell sizes and extents, texture-detail/biome/water/road/runway fade distances, haze distance and tree/boulder detail distances through a shared frame uniform (extras.x) with CPU ground mirror. 662 checks green.
+
+
+
+## fixed-haze-x4-range
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/fixed-haze-x4-range.md](fixed-haze-x4-range.md)
+- **Summary:** Haze distance now stays at the x1 distance regardless of the render-range slider (terrain, flora, boulders, sky backdrop and CPU haze), while terrain/texture detail distances still scale; raised slider maximum to x4. 662 checks green.
