@@ -13,9 +13,28 @@ Extend the near/far terrain tiles so they overlap slightly — calculated as
 - Far grid stays anchored to the near-field boundary; far cells outside
   adjacent start at the boundary and the near skirt overlaps them by ~2 px.
 - Near-field edge weld samples `farMeshHeightAt` at the shifted skirt
-  vertex, and the +0.02 m depth bias keeps near winning in the overlap.
+  vertex; a tiny NDC depth bias (`clip.z -= 1e-6 * clip.w`) keeps near
+  winning in the overlap without raising geometry (no visible lip).
 
 ## Outcome
 
 Completed 2026-12-27. Near/far terrain overlap is calculated as 2 pixels in
 screen space instead of a 160 m ring.
+
+## Vertex alignment follow-up
+
+- Far grid now uses 192 m cells on the same near-centred lattice as the
+  12 m near grid (`192 = 16 × 12`, `NEAR_HALF = 5 × 192`), so every far
+  vertex lands on a near-grid vertex and the far/near seam has no
+  mismatched vertices.
+- `farMeshHeightAt` samples the same near-centred 192 m lattice.
+
+## Edge snapping
+
+- Removed the outward skirt shift so the near tile's outer edge stays on
+  the far tile's boundary.
+- Near boundary vertices are explicitly snapped onto the far tile's edge
+  segment: height is linearly interpolated between the two bounding far
+  vertices along that edge (the extra near vertices between far vertices
+  are placed on the segment). The interior weld band still blends toward
+  the far surface.

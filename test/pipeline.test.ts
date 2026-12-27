@@ -253,14 +253,19 @@ section("pipeline: the world renderer's laws, headless");
     && floraInstanceSource.includes(
       "import { TREE_MAX, type TileIndexMap } from \"./tile-index\"")
     && tileSource.includes("export const TILE_CAP = 128;"));
-  check("near field adds a calculated 2 px skirt over the aligned far grid",
-    terrainSource.includes(
-      "let ox = select(nx, nx - consts.nearHalf, consts.nearHalf > 0.0);")
-    && terrainSource.includes("let fx0 = nx - nearHalf;")
-    && terrainSource.includes("let fy0 = ny - nearHalf;")
+  check("near tile edge vertices snap onto far tile edge segments",
+    terrainSource.includes("export const FAR_CELL = 192.0;")
+    && terrainSource.includes("let ox = nx;")
+    && terrainSource.includes("let oy = ny;")
     && terrainSource.includes(
-      "let overlap = 2.0 * nearHalf / max(frame.right.w, 1.0);")
-    && terrainSource.includes("h += 0.02;"));
+      "let x0 = nx + floor((p.x - nx) / cell) * cell;")
+    && terrainSource.includes(
+      "let y0 = ny + floor((p.y - ny) / cell) * cell;")
+    && terrainSource.includes("let edgeX = select(right, left,")
+    && terrainSource.includes("h = mix(heightAt(vec2f(edgeX, y0)),")
+    && terrainSource.includes("let edgeY = select(top, bottom,")
+    && !terrainSource.includes("let overlap =")
+    && !terrainSource.includes("h += 0.02;"));
   check("curved panes reconstruct ground from the pane ray and forward depth",
     terrainSource.includes("abs(frame.pane.x) > 0.5")
     && terrainSource.includes("paneRay(v.pos.xy)")
