@@ -22,3 +22,11 @@ level, not by snapping terrain height to 0 based on a water weight cutoff.
 
 Completed 2026-12-27. Shoreline cliffs from the hard height snap are gone;
 full suite 649 checks green.
+
+## Follow-up
+
+The river valley also had a cliff at `RIVER_MAX_H`: the valley carve stopped
+at the river cutoff while the land ramp was already ~100 m. The valley now
+stays carved at the cutoff and fades out smoothly above it, cutting the
+maximum adjacent shoreline height step from ~114 m to ~10 m. Added a
+regression check that shoreline terrain has no cliff step at the waterline.

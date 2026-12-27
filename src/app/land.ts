@@ -253,12 +253,15 @@ const BOG: Uint8Array = new Uint8Array(TEX * TEX);
         // nothing before the RIVER_MAX_H cutoff so a river's source
         // never cliffs
         const valleyMargin = riverMargin * RIVER_W / RIVER_VALLEY_W;
-        if (valleyMargin < 1.0 && h < RIVER_MAX_H) {
+        const valleyEnd = RIVER_MAX_H + 0.12;
+        if (valleyMargin < 1.0 && h < valleyEnd) {
           const inner = RIVER_W / RIVER_VALLEY_W;
           const wall = Math.max(0.0, (valleyMargin - inner)
             / (1.0 - inner)) ** 1.5;
-          const headFade = Math.min(1.0,
-            Math.max(0.0, (RIVER_MAX_H - h) / 0.08));
+          // Keep the valley carved at the river's source cutoff and fade
+          // it out gradually above it; otherwise the ramp jumps from the
+          // valley floor to a highland cliff where the river ends.
+          const headFade = 1.0 - smoothstep(RIVER_MAX_H, valleyEnd, h);
           const dip = 1.0 - (1.0 - wall) * headFade;
           elev = LAND_MIN + (ramp - LAND_MIN) * dip;
         }

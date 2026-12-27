@@ -763,4 +763,4 @@
 - **Status:** Done
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/continuous-terrain-waterline.md](continuous-terrain-waterline.md)
-- **Summary:** Removed the hard water-weight height snap from CPU/GPU heightAt so terrain height is continuous through the waterline (SyndiNERD model): water is a surface/material where the terrain field is below sea level, not a forced height cut; eliminates the vertical shoreline cliff. 649 checks green.
+- **Summary:** Removed the hard water-weight height snap from CPU/GPU heightAt and extended the river valley carve smoothly past the river cutoff, so terrain height is continuous through the waterline (max adjacent shore step ~10 m vs ~114 m); eliminates the vertical shoreline cliff. 650 checks green.

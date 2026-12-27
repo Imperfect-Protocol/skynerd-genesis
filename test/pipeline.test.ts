@@ -366,6 +366,26 @@ section("water is flat at level 0 and not a checkerboard");
     && waterWeights[4] === 0
     && land.bogTextureAt(wx, wy) > 0.2
     && land.bogTextureAt(wx, wy) < 0.95);
+  let maxShoreStep = 0;
+  for (let index = 0; index < biomes.length; index++) {
+    if (biomes[index] !== Biome.Water) continue;
+    const tx = index % 512;
+    const ty = Math.floor(index / 512);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = (tx + dx + 512) % 512;
+      const ny = (ty + dy + 512) % 512;
+      if (biomes[ny * 512 + nx] === Biome.Water) continue;
+      const [ax, ay] = worldOf(index);
+      const bxRaw = (nx + 0.5) * 16;
+      const byRaw = (ny + 0.5) * 16;
+      const bx = bxRaw > 4096 ? bxRaw - 8192 : bxRaw;
+      const by = byRaw > 4096 ? byRaw - 8192 : byRaw;
+      maxShoreStep = Math.max(maxShoreStep,
+        Math.abs(land.heightAt(bx, by) - land.heightAt(ax, ay)));
+    }
+  }
+  check("shoreline terrain has no cliff step at the waterline",
+    maxShoreStep < 15);
   const ground = new Ground();
   const [dx, dy] = worldOf(deepIndex);
   const waterPixel = ground.sample(dx, dy, 1, 0, 0, 1, 100, 50,
