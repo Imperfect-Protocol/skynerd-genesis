@@ -154,18 +154,20 @@ const WATER_LEVEL = 0.32;      // h below: lakes and seas
  *  fully deep (capped, not normalized to the deepest point). Water
  *  close to the coastline stays shallow; away from the coast is deep. */
 const WATER_DEEP_MARGIN = 1.0 / 31.0;
-const RIVER_DEEP_MARGIN = 1.0 / 31.0;
 const ROCK_LEVEL = 0.71;       // h above: rocky highlands
 const FOREST_M = 0.63;         // moist midlands grow forest
 const DRY_M = 0.40;            // dry uplands turn yellow
 const DRY_H = 0.52;
 const RIVER_W = 0.030;         // the river band, in the r field
-const RIVER_MAX_H = 0.60;      // rivers only through the lowlands
-const RIVER_VALLEY_W = 0.090;  // the river's valley, 3x the band: wide
-                               // gentle banks (the water's own width +
-                               // the land's roll down to it)
-/** The LAND's floor: land starts just above the waterline (0.1 m). */
-const LAND_MIN = 0.1;
+/** Maximum river carve depth (metres) subtracted from the terrain height
+ *  at the river centre, plus a wider shallow shoulder. Rivers are purely
+ *  heightmap modification: height = terrain - river carve; water fills
+ *  wherever the resulting height is below the sea plane. */
+const RIVER_DEPTH_M = 6.0;
+const RIVER_SHOULDER_M = 2.0;
+const WATER_MAX_DEPTH_M = 10.0;
+/** The LAND's floor: land starts at the waterline (0 m). */
+const LAND_MIN = 0.0;
 /** Wet bog/mud terrain bands by HEIGHTMAP elevation: below 2 m the
  *  shoreline is high-probability bog or mud; inland bog patches can
  *  also appear in low/mid elevations. */
@@ -219,14 +221,29 @@ const BOG: Uint8Array = new Uint8Array(TEX * TEX);
       // the land's height: broad swells + medium relief + fine detail
       const h = landHeight(u, v);
       // the river field: its midline crossings are the river's course;
-      // the margin (0 at the midline, 1 at the band's edge) shapes the
-      // valley — the water's width and its banks' gentle roll
+      // the margin (0 at the midline, 1 at the band's edge) defines the
+      // river carve subtracted from the terrain height.
       const riverMargin = Math.abs(vnoise(u, v, 5, 26) - 0.5) / RIVER_W;
-      const river = riverMargin < 1.0;
       const m = 0.70 * vnoise(u, v, 9, 24)
               + 0.30 * vnoise(u, v, 21, 25);
+      const wxRaw = (tx + 0.5) * TEXEL;
+      const wx = wxRaw > PERIOD / 2 ? wxRaw - PERIOD : wxRaw;
+      const t = Math.min(1.0, Math.max(0.0, (h - WATER_LEVEL) / 0.55));
+      const ramp = LAND_MIN + (TERRAIN_MAX - LAND_MIN) * t ** 1.6;
+      const below = Math.max(0.0, Math.min(1.0,
+        (WATER_LEVEL - h) / WATER_DEEP_MARGIN));
+      const baseElev = h < WATER_LEVEL
+        ? -below * WATER_MAX_DEPTH_M : ramp;
+      // HEIGHT = TERRAIN - RIVERS: the river carve is a pure heightmap
+      // modification (channel + wide shallow shoulder); water fills
+      // wherever the resulting height is below the sea plane.
+      const riverBand = 1.0 - smoothstep(0.65, 1.25, riverMargin);
+      const riverShoulder = 1.0 - smoothstep(0.9, 3.0, riverMargin);
+      const riverCarve = RIVER_DEPTH_M * riverBand
+        + RIVER_SHOULDER_M * riverShoulder;
+      let elev = baseElev - riverCarve;
       let biome: Biome;
-      if (h < WATER_LEVEL || (river && h < RIVER_MAX_H)) {
+      if (elev <= 0.0) {
         biome = Biome.Water;
       } else if (h > ROCK_LEVEL) {
         biome = Biome.Rocky;
@@ -235,42 +252,11 @@ const BOG: Uint8Array = new Uint8Array(TEX * TEX);
           : m < DRY_M && h > DRY_H ? Biome.Dry
           : Biome.Grass;
       }
-      const wxRaw = (tx + 0.5) * TEXEL;
-      const wx = wxRaw > PERIOD / 2 ? wxRaw - PERIOD : wxRaw;
-      // THE HEIGHT CHANNEL: WATER FLAT AT LEVEL 0 — lakes and rivers
-      // alike, the whole water plane; the LAND ramping from its floor
-      // (LAND_MIN, just above the waterline)
-      // through the low ground (t^1.6) to the rocky highlands at the
-      // cap
-      const t = Math.min(1.0, Math.max(0.0, (h - WATER_LEVEL) / 0.55));
-      const ramp = LAND_MIN + (TERRAIN_MAX - LAND_MIN) * t ** 1.6;
-      let elev = 0.0;
-      if (biome !== Biome.Water) {
-        elev = ramp;
-        // THE RIVER'S VALLEY: the land rolls gently down around the
-        // river's water — from the plain to the floor across a valley
-        // 3x the band's width (wide banks, no shimmer), shallowing to
-        // nothing before the RIVER_MAX_H cutoff so a river's source
-        // never cliffs
-        const valleyMargin = riverMargin * RIVER_W / RIVER_VALLEY_W;
-        const valleyEnd = RIVER_MAX_H + 0.12;
-        if (valleyMargin < 1.0 && h < valleyEnd) {
-          const inner = RIVER_W / RIVER_VALLEY_W;
-          const wall = Math.max(0.0, (valleyMargin - inner)
-            / (1.0 - inner)) ** 1.5;
-          // Keep the valley carved at the river's source cutoff and fade
-          // it out gradually above it; otherwise the ramp jumps from the
-          // valley floor to a highland cliff where the river ends.
-          const headFade = 1.0 - smoothstep(RIVER_MAX_H, valleyEnd, h);
-          const dip = 1.0 - (1.0 - wall) * headFade;
-          elev = LAND_MIN + (ramp - LAND_MIN) * dip;
-        }
-      }
       // ROCKY PEAKS: ridged procedural detail + random extra height and
       // per-texel jaggedness so the mountains read as sharp, craggy,
       // unsmooth rock rather than smooth hills.
       const rockMask = smoothstep(ROCK_LEVEL - 0.03, ROCK_LEVEL + 0.07, h);
-      if (rockMask > 0.0) {
+      if (rockMask > 0.0 && elev > 0.0) {
         const r1 = 1.0 - Math.abs(2.0 * vnoise(u, v, 47, 31) - 1.0);
         const r2 = 1.0 - Math.abs(2.0 * vnoise(u, v, 89, 32) - 1.0);
         const r3 = 1.0 - Math.abs(2.0 * vnoise(u, v, 151, 33) - 1.0);
@@ -293,16 +279,14 @@ const BOG: Uint8Array = new Uint8Array(TEX * TEX);
       if (w < FIELD.rim) {
         if (w < 1.0) {
           elev = FIELD_ELEV;
+          biome = Biome.Grass;
         } else {
           const r = (w - 1.0) / (FIELD.rim - 1.0);
           const s = r * r * (3.0 - 2.0 * r);
-          // the rim rolls toward the natural terrain but never below
-          // the land's floor — where the rim reaches water, the apron
-          // banks at LAND_MIN like every other waterline
           const target = Math.max(elev, LAND_MIN);
           elev = FIELD_ELEV + (target - FIELD_ELEV) * s;
+          biome = elev <= 0.0 ? Biome.Water : Biome.Grass;
         }
-        biome = Biome.Grass;             // the airfield's clearing + apron
       }
       // Wet bog/mud are terrain textures, not shader overlays:
       // below 2 m the shore is high-probability bog or mud; inland,
@@ -310,17 +294,17 @@ const BOG: Uint8Array = new Uint8Array(TEX * TEX);
       const bogNoise = 0.65 * vnoise(u, v, 7, 41)
         + 0.35 * vnoise(u, v, 19, 42);
       const shoreBand = 1.0 - smoothstep(BOG_SHORE_LOW, BOG_SHORE_HIGH,
-                                         elev);
+                                         Math.max(0.0, elev));
       const bogProb = smoothstep(0.30, 0.48, bogNoise);
       const shoreBog = shoreBand * bogProb;
       const shoreMud = shoreBand * (1.0 - bogProb);
       const inlandBand = (1.0 - smoothstep(BOG_INLAND_LOW,
-                                           BOG_INLAND_HIGH, elev))
+                                           BOG_INLAND_HIGH, Math.max(0.0, elev)))
         * (1.0 - shoreBand);
       const inlandBog = inlandBand * smoothstep(0.55, 0.72, bogNoise);
       const bogFraction = Math.max(shoreBog, inlandBog);
       const mudFraction = Math.min(shoreMud, 1.0 - bogFraction);
-      if (w >= 1.0 && biome !== Biome.Water) {
+      if (w >= 1.0 && elev > 0.0 && biome !== Biome.Water) {
         if (bogFraction > 0.5) {
           biome = Biome.Bog;
         } else if (mudFraction > 0.5) {
@@ -329,14 +313,9 @@ const BOG: Uint8Array = new Uint8Array(TEX * TEX);
       }
       // Smooth render weights: continuous thresholds on the same
       // noise fields (SyndiNERD's smoothstep colour transitions).
-      const waterH = 1.0 - smoothstep(WATER_LEVEL - 0.006,
-                                      WATER_LEVEL + 0.006, h);
-      const riverBand = 1.0 - smoothstep(0.90, 1.05, riverMargin);
-      const riverGate = 1.0 - smoothstep(RIVER_MAX_H - 0.015,
-                                         RIVER_MAX_H + 0.015, h);
-      const waterTexel = biome === Biome.Water;
-      const wWater = waterTexel ? 1.0 : Math.min(1.0, Math.max(0.0,
-        Math.max(waterH, riverBand * riverGate)));
+      const waterTexel = elev <= 0.0;
+      const waterH = 1.0 - smoothstep(0.0, 0.2, elev);
+      const wWater = waterTexel ? 1.0 : waterH;
       const land = 1.0 - wWater;
       let wRock = smoothstep(ROCK_LEVEL - ROCK_BLEND,
                              ROCK_LEVEL + ROCK_BLEND, h) * land;
@@ -356,22 +335,9 @@ const BOG: Uint8Array = new Uint8Array(TEX * TEX);
       const fieldMask = 1.0 - smoothstep(1.0, FIELD.rim, w);
       const keep = 1.0 - fieldMask;
       const wWaterOut = wWater * keep;
-      // Water is a flat plane at level 0 — every water-weighted texel
-      // sits exactly at z = 0 so the rendered water never climbs banks.
-      let waterDepth = 0.0;
-      if (wWaterOut > 0.0) {
-        elev = 0.0;
-        // Deep = anything below the fixed deep margin (capped), not
-        // the deepest point; shallow stays close to the coastline.
-        const lakeDepth = Math.max(0.0, Math.min(1.0,
-          (WATER_LEVEL - h) / WATER_DEEP_MARGIN));
-        const riverDepth = river && h < RIVER_MAX_H
-          ? Math.max(0.0, Math.min(1.0,
-            (1.0 - riverMargin) * (RIVER_MAX_H - h) / RIVER_DEEP_MARGIN))
-          : 0.0;
-        waterDepth = Math.max(lakeDepth, riverDepth);
-      }
-      WATER_DEPTH[ty * TEX + tx] = Math.round(waterDepth * 255);
+      const waterDepth = Math.max(0.0, -elev);
+      WATER_DEPTH[ty * TEX + tx] = Math.round(Math.min(1.0,
+        waterDepth / WATER_MAX_DEPTH_M) * 255);
       const wRockOut = wRock * keep;
       const wDryOut = wDry * keep;
       const wForestOut = wForest * keep;
@@ -390,7 +356,9 @@ const BOG: Uint8Array = new Uint8Array(TEX * TEX);
       SMOOTH[si + 3] = Math.round(Math.min(1, Math.max(0, wForestOut)) * 255);
       BOG[ty * TEX + tx] = Math.round(Math.min(1, Math.max(0, bogOut)) * 255);
       MAP[ty * TEX + tx] = biome;
-      HEIGHT[ty * TEX + tx] = elev;
+      // The rendered terrain mesh is clamped at the sea plane (water
+      // texels are flat at 0); land rises continuously from the waterline.
+      HEIGHT[ty * TEX + tx] = Math.max(0.0, elev);
     }
   }
 }

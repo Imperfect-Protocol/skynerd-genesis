@@ -764,3 +764,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/continuous-terrain-waterline.md](continuous-terrain-waterline.md)
 - **Summary:** Removed the hard water-weight height snap from CPU/GPU heightAt and extended the river valley carve smoothly past the river cutoff, so terrain height is continuous through the waterline (max adjacent shore step ~10 m vs ~114 m); eliminates the vertical shoreline cliff. 650 checks green.
+
+
+## rivers-as-heightmap-subtraction
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/rivers-as-heightmap-subtraction.md](rivers-as-heightmap-subtraction.md)
+- **Summary:** Unified water around signed terrain height: base terrain is continuous above/below sea level and rivers are a pure heightmap subtraction (channel + shoulder). Water exists wherever height <= 0, water depth/opacity comes from -height, and no separate river/water hacks force water; terrain mesh clamps at sea level. 651 checks green.

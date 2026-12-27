@@ -410,12 +410,17 @@ section("water is flat at level 0 and not a checkerboard");
       bogPixel[1] - highPixel[1], bogPixel[2] - highPixel[2]) > 10);
   const depths = land.waterDepthsOf();
   let minDepth = 255, maxDepth = 0;
-  for (const depth of depths) {
+  let landWithDepth = 0;
+  for (let index = 0; index < depths.length; index++) {
+    const depth = depths[index]!;
     minDepth = Math.min(minDepth, depth);
     maxDepth = Math.max(maxDepth, depth);
+    if (biomes[index] !== Biome.Water && depth > 0) landWithDepth += 1;
   }
   check("water depth spans shallow to deep terrain",
     depths.length === 512 * 512 && minDepth < 40 && maxDepth > 120);
+  check("water depth exists only where terrain height is below sea level",
+    landWithDepth === 0 && biomes.filter((b) => b === Biome.Water).length > 10000);
   check("the water shader uses prime frequencies and animated phases",
     WGSL_COMMON.includes("fn waterHash")
     && WGSL_COMMON.includes("fn waterPrimeRot")
