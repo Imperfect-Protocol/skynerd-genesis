@@ -510,11 +510,19 @@ export class Ground {
       const tap = Ground.waterColour(u, v, timeSeconds,
         depthM, distance, footprint);
       const opacity = Math.max(0.0, Math.min(1.0, depthM / 5.0));
-      const mud = Ground.biomeColour(u, v, Biome.Dry, distance);
+      const mudBase = Ground.biomeColour(u, v, Biome.Dry, distance);
+      const bogBase = Ground.biomeColour(u, v, Biome.Bog, distance);
+      const bottomMix = Math.max(0, Math.min(1,
+        this.land.bogTextureAt(u, v)));
+      const bottom: RGB = [
+        mudBase[0] + (bogBase[0] - mudBase[0]) * bottomMix,
+        mudBase[1] + (bogBase[1] - mudBase[1]) * bottomMix,
+        mudBase[2] + (bogBase[2] - mudBase[2]) * bottomMix,
+      ];
       const under = [
-        (mud[0] / 255.0) * tap[0],
-        (mud[1] / 255.0) * tap[1],
-        (mud[2] / 255.0) * tap[2],
+        (bottom[0] / 255.0) * tap[0],
+        (bottom[1] / 255.0) * tap[1],
+        (bottom[2] / 255.0) * tap[2],
       ];
       const waterR = under[0]! + (tap[0] - under[0]!) * opacity;
       const waterG = under[1]! + (tap[1] - under[1]!) * opacity;

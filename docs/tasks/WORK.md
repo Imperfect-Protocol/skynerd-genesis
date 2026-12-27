@@ -734,3 +734,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/restore-water-depth-opacity.md](restore-water-depth-opacity.md)
 - **Summary:** Restored the original water law: mud-only bottom underlay and depth opacity (opaque at >5 m bed depth, gradually transparent near shore), removed bog from the water bottom and removed the extra water material gate; bog remains a land terrain texture only. 648 checks green.
+
+
+## bog-underwater-terrain-texture
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/bog-underwater-terrain-texture.md](bog-underwater-terrain-texture.md)
+- **Summary:** Water bottom underlay is now a procedural mix of the mud and bog terrain textures through the depth opacity law; water remains opaque at >5 m bed depth and gradually transparent near shore.

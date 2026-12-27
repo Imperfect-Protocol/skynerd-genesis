@@ -373,12 +373,19 @@ const BOG: Uint8Array = new Uint8Array(TEX * TEX);
       const wDryOut = wDry * keep;
       const wForestOut = wForest * keep;
       const wBogOut = wBog * keep;
+      // Water texels carry the procedural underwater mud/bog mix in the
+      // bog texture channel (masked out of land weights by the shaders).
+      const underwaterBog = 0.25 + 0.65 * (
+        0.50 * vnoise(u, v, 7, 41)
+        + 0.30 * vnoise(u, v, 19, 42)
+        + 0.20 * vnoise(u, v, 47, 43));
+      const bogOut = waterTexel ? underwaterBog * keep : wBogOut;
       const si = (ty * TEX + tx) * 4;
       SMOOTH[si] = Math.round(Math.min(1, Math.max(0, wWaterOut)) * 255);
       SMOOTH[si + 1] = Math.round(Math.min(1, Math.max(0, wDryOut)) * 255);
       SMOOTH[si + 2] = Math.round(Math.min(1, Math.max(0, wRockOut)) * 255);
       SMOOTH[si + 3] = Math.round(Math.min(1, Math.max(0, wForestOut)) * 255);
-      BOG[ty * TEX + tx] = Math.round(Math.min(1, Math.max(0, wBogOut)) * 255);
+      BOG[ty * TEX + tx] = Math.round(Math.min(1, Math.max(0, bogOut)) * 255);
       MAP[ty * TEX + tx] = biome;
       HEIGHT[ty * TEX + tx] = elev;
     }
@@ -554,7 +561,7 @@ export class LandUse {
     }
     const ba = sampleBog(x0, y0) + (sampleBog(x1, y0) - sampleBog(x0, y0)) * sx;
     const bb = sampleBog(x0, y1) + (sampleBog(x1, y1) - sampleBog(x0, y1)) * sx;
-    out[4] = ba + (bb - ba) * sy;
+    out[4] = (ba + (bb - ba) * sy) * (1 - out[0]);
     // Smooth each biome weight with an S-curve and renormalize, so
     // borders curve gently across texels instead of snapping or banding.
     const grass = Math.max(0, 1 - out[0] - out[1] - out[2] - out[3] - out[4]);
@@ -587,6 +594,26 @@ export class LandUse {
   /** Bog terrain weight 0..1 at a world point (the fifth smooth weight). */
   bogWeightAt(x: number, y: number): number {
     return this.smoothWeightsAt(x, y)[4];
+  }
+
+  /** Bilinear bog texture channel: underwater mud/bog mix on water texels
+   *  and bog terrain weight on land texels. */
+  bogTextureAt(x: number, y: number): number {
+    const gx = x / TEXEL - 0.5;
+    const gy = y / TEXEL - 0.5;
+    const ix = Math.floor(gx);
+    const iy = Math.floor(gy);
+    const sx = gx - ix;
+    const sy = gy - iy;
+    const x0 = ix & TEX_MASK;
+    const y0 = iy & TEX_MASK;
+    const x1 = (x0 + 1) & TEX_MASK;
+    const y1 = (y0 + 1) & TEX_MASK;
+    const sample = (xx: number, yy: number): number =>
+      BOG[yy * TEX + xx]! / 255;
+    const a = sample(x0, y0) + (sample(x1, y0) - sample(x0, y0)) * sx;
+    const b = sample(x0, y1) + (sample(x1, y1) - sample(x0, y1)) * sx;
+    return a + (b - a) * sy;
   }
 
   /** The terrain's height at a world point, metres above level 0 —

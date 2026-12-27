@@ -266,13 +266,25 @@ section("pipeline: the world renderer's laws, headless");
     && !terrainSource.includes("waterMaterialGate")
     && terrainSource.includes(
       "smoothGroundColour(p, wU, wV, t, frame.camPos.w"));
-  check("water opacity follows bed depth over a mud-only bottom",
-    common.includes("let mudCol = biomeColour(p.xy, 1, distance)")
+  check("water opacity follows bed depth over a procedural mud/bog bottom",
+    !common.includes("fn bottomBogMix")
+    && common.includes("let bog = clamp(bogRaw, 0.0, 1.0) * (1.0 - w.x)")
+    && common.includes("let mudBase = biomeColour(p.xy, 1, distance)")
+    && common.includes("let bogBase = biomeColour(p.xy, 5, distance)")
+    && common.includes(
+      "textureSampleLevel(bogTex, noiseSamp, p.xy / PERIOD, 0.0).r")
+    && common.includes("let bottomCol = mix(mudBase, bogBase, bottomMix)")
     && common.includes("let waterOpacity = clamp(waterDepth / 5.0, 0.0, 1.0)")
-    && common.includes("let waterFinal = mix(mudCol * waterCol, waterCol, waterOpacity)")
-    && !common.includes("bogBottom")
-    && !common.includes("bottomCol")
-    && !common.includes("bottomMix"));
+    && common.includes("let waterFinal = mix(bottomCol * waterCol, waterCol, waterOpacity)")
+    && readFileSync(
+      new URL("../../src/app/land.ts", import.meta.url).pathname,
+      "utf8").includes("const underwaterBog")
+    && readFileSync(
+      new URL("../../src/app/land.ts", import.meta.url).pathname,
+      "utf8").includes("const bogOut = waterTexel ? underwaterBog * keep : wBogOut")
+    && readFileSync(
+      new URL("../../src/app/ground.ts", import.meta.url).pathname,
+      "utf8").includes("this.land.bogTextureAt(u, v)"));
   check("bog is a terrain biome texture, not a shader overlay",
     common.includes("Bog (wet moss/blue)")
     && common.includes("struct SmoothWeights")
@@ -342,16 +354,18 @@ section("water is flat at level 0 and not a checkerboard");
     waterIndex >= 0 && land.heightAt(wx, wy) === 0
     && land.waterWeightAt(wx, wy) > 0.02);
   const bogWeights = land.bogsOf();
-  let waterWithBog = 0;
+  let waterUnderwaterBog = 0;
   for (let index = 0; index < biomes.length; index++) {
-    if (biomes[index] === Biome.Water && bogWeights[index] !== 0) {
-      waterWithBog += 1;
+    if (biomes[index] === Biome.Water && bogWeights[index]! > 0) {
+      waterUnderwaterBog += 1;
     }
   }
   const waterWeights = land.smoothWeightsAt(wx, wy);
-  check("water texels stay pure water with no bog/mud terrain weights",
-    waterWithBog === 0 && waterWeights[0] > 0.99
-    && waterWeights[4] === 0);
+  check("water texels stay pure water; bog texture holds underwater mud/bog mix",
+    waterUnderwaterBog > 1000 && waterWeights[0] > 0.99
+    && waterWeights[4] === 0
+    && land.bogTextureAt(wx, wy) > 0.2
+    && land.bogTextureAt(wx, wy) < 0.95);
   const ground = new Ground();
   const [dx, dy] = worldOf(deepIndex);
   const waterPixel = ground.sample(dx, dy, 1, 0, 0, 1, 100, 50,
