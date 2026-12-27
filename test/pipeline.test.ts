@@ -318,7 +318,9 @@ section("pipeline: the world renderer's laws, headless");
     && common.includes("forest.jpg 21.7/35.8/32.1/2.7/7.7%")
     && common.includes("tree.jpg 43.6/17.1/17.1/18.5/3.7%")
     && samplePalette(TREE_PALETTE, 0)[0] === 41
-    && samplePalette(TREE_PALETTE, 1)[0] === 121);
+    && samplePalette(TREE_PALETTE, 1)[0] === 121
+    && samplePalette(TEXTURE_PALETTES[Biome.Forest], 0)[0] === 13
+    && samplePalette(TEXTURE_PALETTES[Biome.Forest], 1)[0] === 44);
   check("land biome smooth transitions span multiple texels",
     readFileSync(
       new URL("../../src/app/land.ts", import.meta.url).pathname,

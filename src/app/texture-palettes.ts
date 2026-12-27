@@ -52,13 +52,14 @@ export const TEXTURE_PALETTES: Readonly<Record<Biome, readonly PaletteStop[]>> =
     { colour: [110, 99, 73], frequency: 0.297 },
     { colour: [138, 127, 100], frequency: 0.024 },
   ],
-  // forest.jpg — 5 dominant colours, 21.7/35.8/32.1/2.7/7.7%
+  // forest.jpg — 5 dominant colours, 21.7/35.8/32.1/2.7/7.7%,
+  // darkened -10 dB (linear gain 0.31623)
   [Biome.Forest]: [
-    { colour: [42, 27, 8], frequency: 0.217 },
-    { colour: [85, 52, 15], frequency: 0.358 },
-    { colour: [103, 77, 19], frequency: 0.321 },
-    { colour: [114, 92, 63], frequency: 0.027 },
-    { colour: [140, 94, 41], frequency: 0.077 },
+    { colour: [13, 9, 3], frequency: 0.217 },
+    { colour: [27, 16, 5], frequency: 0.358 },
+    { colour: [33, 24, 6], frequency: 0.321 },
+    { colour: [36, 29, 20], frequency: 0.027 },
+    { colour: [44, 30, 13], frequency: 0.077 },
   ],
   [Biome.Water]: rampPair([30, 62, 92], [42, 84, 122]),
   // bog.jpg — 5 dominant colours, 55.0/31.5/9.2/3.5/0.8%

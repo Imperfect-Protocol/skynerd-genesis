@@ -814,3 +814,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/reference-texture-palettes.md](reference-texture-palettes.md)
 - **Summary:** Sampled reference/textures/*.jpg dominant colours and frequencies into weighted 4-5 stop palettes (grass, gravel/rock, forest, bog, tarmac roads/runway, tree canopy) shared by CPU and GPU rendering. 655 checks green.
+
+
+## darken-forest-10db
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/darken-forest-10db.md](darken-forest-10db.md)
+- **Summary:** Darkened the sampled forest.jpg terrain palette by -10 dB (linear gain 0.31623) in CPU and GPU palettes, including checker extremes and forest mottle dark.

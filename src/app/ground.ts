@@ -54,7 +54,7 @@ const PAIRS: Readonly<Record<Biome, readonly [RGB, RGB]>> = {
   [Biome.Grass]: [[49, 50, 3], [167, 149, 108]],
   [Biome.Dry]: [[38, 35, 9], [110, 78, 25]],
   [Biome.Rocky]: [[40, 34, 17], [138, 127, 100]],
-  [Biome.Forest]: [[42, 27, 8], [140, 94, 41]],
+  [Biome.Forest]: [[13, 9, 3], [44, 30, 13]],
   [Biome.Water]: [[30, 62, 92], [42, 84, 122]],
   [Biome.Bog]: [[35, 24, 12], [142, 111, 84]],
 };
@@ -79,7 +79,7 @@ const MOTTLE_AMOUNT = 0.45;
 const MOTTLE_FADE_NEAR = 8.0;      // footprint, m — full detail below
 const MOTTLE_FADE_FAR = 58.0;      // footprint, m — fully faded beyond
 const MOTTLE_DARK: Readonly<Partial<Record<Biome, RGB>>> = {
-  [Biome.Forest]: [42, 27, 8],
+  [Biome.Forest]: [10, 7, 2],
   [Biome.Rocky]: [40, 34, 17],
 };
 
