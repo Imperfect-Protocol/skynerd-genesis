@@ -2,7 +2,7 @@
  * The landscape's land-use plan — a PROCEDURAL, TILEABLE high-level
  * texture over the world.
  *
- * The LOW-level texture is the checkerboard (src/app/ground.ts); this
+ * The LOW-level texture is the terrain palette texture (src/app/ground.ts); this
  * module is the HIGH-level texture — a multidimensional ground
  * MATERIAL: every texel carries not just its colour class but its
  * HEIGHT. The 512x512 map of 16 m texels (repeating every 8192 m,
@@ -38,7 +38,7 @@
 import { AIRFIELD, RUNWAY } from "../core/world.js";
 export { RUNWAY } from "../core/world.js";
 
-/** The landscape's biomes: the base palettes the checker paints in. */
+/** The landscape's biomes: the base palettes the terrain texture paints in. */
 export enum Biome {
   Grass = 0,
   Dry = 1,

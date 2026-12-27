@@ -172,6 +172,8 @@ const els = {
   timeOfDay: document.getElementById("timeOfDay") as HTMLSelectElement | null,
   lensFlare: document.getElementById("lensFlare") as HTMLSelectElement | null,
   brightness: document.getElementById("brightness") as HTMLInputElement | null,
+  renderRange: document.getElementById("renderRange") as HTMLInputElement | null,
+  renderRangeOut: document.getElementById("renderRangeOut") as HTMLElement | null,
   badge: document.getElementById("badge")!,
   tabWiki: document.getElementById("tabWiki")!,
   tabAi: document.getElementById("tabAi")!,
@@ -262,6 +264,7 @@ let sideWorldsUnavailable = false;
       gpuWorld.setFeatures(renderFeatures);
       gpuWorld.setTimeOfDay(RENDER_STATE.tod);
       gpuWorld.setBrightness(RENDER_STATE.brightness);
+      gpuWorld.setRenderRange(RENDER_STATE.renderRange);
       gpuWorld.setFlare(GPU_FLARE_MODE);
       // the side panes: the same world on the same device, one
       // renderer per strip canvas
@@ -276,6 +279,7 @@ let sideWorldsUnavailable = false;
           side.setFeatures(renderFeatures);
           side.setTimeOfDay(RENDER_STATE.tod);
           side.setBrightness(RENDER_STATE.brightness);
+          side.setRenderRange(RENDER_STATE.renderRange);
           side.setFlare(GPU_FLARE_MODE);
           sideWorlds.push(side);
         }
@@ -372,22 +376,23 @@ for (const [id, key] of FEATURE_CHECKS) {
   });
 }
 
-// the checkerboard ground (plan §5): a feature toggle like the rest —
-// both the uniform (extras.x) and the CPU ground read it
-{
-  const el = document.getElementById("cbChecker") as HTMLInputElement | null;
-  if (el !== null) {
-    renderFeatures.checker = el.checked;
-    RENDER_STATE.checker = el.checked;
-    groundRender.checker = el.checked;
-    el.addEventListener("change", () => {
-      renderFeatures.checker = el.checked;
-      RENDER_STATE.checker = el.checked;
-      groundRender.checker = el.checked;
-      applyFeatures();
-    });
+// the render-range slider: one scale for high-detail terrain, texture
+// detail distances and haze across all panes (GPU uniform extras.x + CPU)
+function applyRenderRange(): void {
+  const raw = els.renderRange !== null ? Number(els.renderRange.value) : 1.0;
+  const scale = Math.max(0.1, Math.min(4.0, Number.isFinite(raw) ? raw : 1.0));
+  RENDER_STATE.renderRange = scale;
+  groundRender.renderRange = scale;
+  if (els.renderRangeOut !== null) {
+    els.renderRangeOut.textContent = `${scale.toFixed(2)}\u00d7`;
+  }
+  gpuWorld?.setRenderRange(scale);
+  for (const side of sideWorlds) {
+    side.setRenderRange(scale);
   }
 }
+els.renderRange?.addEventListener("input", applyRenderRange);
+applyRenderRange();
 
 // the sky's moods (plan §5): the uniform carries them on GPU, the
 // CPU path reads the same table — one source, both renderers

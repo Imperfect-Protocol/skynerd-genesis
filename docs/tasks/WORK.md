@@ -927,3 +927,14 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/fix-water-haze-and-backdrop-depth.md](fix-water-haze-and-backdrop-depth.md)
 - **Summary:** Terrain haze now uses the mood fog over water as well as land (removed deep-blue waterFog override), and the below-horizon earth backdrop applies the same distance-based haze law as terrain so grazing directions melt into fog and the earth colour sits below the haze band; CPU mirror updated. 662 checks green.
+
+
+
+## remove-checker-add-render-range
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/remove-checker-add-render-range.md](remove-checker-add-render-range.md)
+- **Summary:** Removed the biome checkerboard completely (UI checkbox, RenderFeatures/RENDER_STATE/groundRender flags, CPU checker/mip-pyramid code, WGSL checker law and groundColour), and added a render-range slider (0.5x-1.5x) that scales terrain near/far cell sizes and extents, texture-detail/biome/water/road/runway fade distances, haze distance and tree/boulder detail distances through a shared frame uniform (extras.x) with CPU ground mirror. 662 checks green.

@@ -25,8 +25,9 @@ export const RENDER_STATE = {
   projection: "partly-curved" as ProjectionMode,
   /** Whole-view horizontal field of view in degrees. */
   fov: 120,
-  /** The biome checkerboard (the GPU uniform's extras.x). */
-  checker: false,
+  /** Render-range scale (the GPU uniform's extras.x): scales the
+   *  high-detail terrain, texture-detail and haze distances. */
+  renderRange: 1.0,
   /** HDR brightness multiplier (toolbar slider, default -3 dB). */
   brightness: 10 ** (-3 / 20),
 };

@@ -11,7 +11,7 @@ import {
   DEFAULT_FEATURES, GpuWorldRenderer, GROUND_GRADE, SKY_MOODS,
   CRASH_FLOOR_EYE_M, IsoCamera, BoxGeometry,
 } from "imperfect-graphics";
-import { hash01v, WGSL_CHECKER, WGSL_COMMON } from "imperfect-graphics/core/wgsl";
+import { hash01v, WGSL_GROUND, WGSL_COMMON } from "imperfect-graphics/core/wgsl";
 import { Biome, Flora, LandUse, hash01 } from "../src/app/land.js";
 import { Ground } from "../src/app/ground.js";
 import {
@@ -213,7 +213,7 @@ section("pipeline: the world renderer's laws, headless");
 
 // --- the WGSL common: the laws are present and intact --------------------
 {
-  const common = WGSL_COMMON + WGSL_CHECKER;
+  const common = WGSL_COMMON + WGSL_GROUND;
   for (const needle of [
     "struct Frame",
     "fn hash01v",
@@ -223,9 +223,8 @@ section("pipeline: the world renderer's laws, headless");
     "fn waterColour",
     "fn waterWeightAt",
     "fn waterDepthAt",
-    "fn checkerMip",
-    "fn checkerColour",
-    "fn groundColour",
+    "fn rangeDist",
+    "fn renderRangeScale",
     "fn runwayShade",
     "fn roadDistances",
   ]) {
@@ -288,7 +287,7 @@ section("pipeline: the world renderer's laws, headless");
   check("water is flat at level 0 and has a depth-dependent colour law",
     common.includes("waterColour(p, time, waterDepth, distance, fp)")
     && common.includes("fn landMottle(p: vec2f, dist: f32) -> f32")
-    && common.includes("clamp((100.0 - dist) / 10.0, 0.0, 1.0)")
+    && common.includes("clamp((100.0 - ds) / 10.0, 0.0, 1.0)")
     && common.includes("19.0 * h1 * w1")
     && common.includes("clamp(1.0 - footprint * 2.0 / 0.5, 0.0, 1.0)")
     && common.includes("vec3f(23.0, 53.0, 89.0) / 255.0"));
@@ -299,7 +298,7 @@ section("pipeline: the world renderer's laws, headless");
     && common.includes("let wWater = sw.water")
     && terrainSource.includes("smoothWeightsAt(p.xy).water")
     && terrainSource.includes(
-      "smoothGroundColour(p.xy, wU, wV, t, frame.camPos.w"));
+      "smoothGroundColour(p.xy, wU, wV, t, frame.glare.w"));
   check("water opacity follows bed depth over a procedural mud/bog bottom",
     !common.includes("fn bottomBogMix")
     && common.includes("let bog = clamp(bogRaw, 0.0, 1.0) * (1.0 - w.x)")
@@ -337,7 +336,7 @@ section("pipeline: the world renderer's laws, headless");
       new URL("../../src/app/land.ts", import.meta.url).pathname,
       "utf8").includes("const inlandBog")
     && readFileSync(
-      new URL("../../src/app/ground.ts", import.meta.url).pathname,
+      new URL("../../src/app/texture-palettes.ts", import.meta.url).pathname,
       "utf8").includes("[Biome.Bog]"));
   check("reference texture palettes carry 3-7 weighted sampled colours",
     [...Object.values(TEXTURE_PALETTES), TARMAC_PALETTE, TREE_PALETTE]
@@ -387,6 +386,30 @@ section("pipeline: the world renderer's laws, headless");
     && readFileSync(
       new URL("../../src/app/cockpit.ts", import.meta.url).pathname,
       "utf8").includes("Math.ceil(Math.max(cam.W, cam.H) / 400)"));
+  check("render range slider scales terrain, texture and haze distances",
+    readFileSync(
+      new URL("../../imperfect-graphics/src/core/wgsl.ts",
+        import.meta.url).pathname, "utf8").includes(
+      "fn renderRangeScale() -> f32")
+    && common.includes("let ds = rangeDist(dist)")
+    && common.includes("clamp((2000.0 - rangeDist(dist)) / 1800.0")
+    && readFileSync(
+      new URL("../../imperfect-graphics/src/kernels/terrain-quads.ts",
+        import.meta.url).pathname, "utf8").includes(
+      "let cell = consts.cell * scale;")
+    && readFileSync(
+      new URL("../../imperfect-graphics/src/renderer/gpu-world-renderer.ts",
+        import.meta.url).pathname, "utf8").includes(
+      "setExtras(this.renderRange,")
+    && readFileSync(
+      new URL("../../index.html", import.meta.url).pathname,
+      "utf8").includes("id=\"renderRange\"")
+    && !readFileSync(
+      new URL("../../index.html", import.meta.url).pathname,
+      "utf8").includes("cbChecker")
+    && !readFileSync(
+      new URL("../../imperfect-graphics/src/renderer/features.ts",
+        import.meta.url).pathname, "utf8").includes("checker"));
   check("below-horizon sky backdrop blends mud, forest and grass",
     SKY_GROUND_COLOUR.length === 3
     && Math.abs(SKY_GROUND_COLOUR[0] - 75.3935) < 0.01
@@ -422,7 +445,7 @@ section("pipeline: the world renderer's laws, headless");
     && common.includes("w * w * (vec4f(3.0) - 2.0 * w)"));
 }
 
-section("water is flat at level 0 and not a checkerboard");
+section("water is flat at level 0");
 {
   const land = new LandUse();
   const biomes = land.biomesOf();
@@ -531,7 +554,7 @@ section("water is flat at level 0 and not a checkerboard");
     && WGSL_COMMON.includes("waterRot(p, 0.0 * DEG) / 0.5")
     && WGSL_COMMON.includes("waterRot(p, 23.0 * DEG) / 1.1")
     && WGSL_COMMON.includes("waterRot(p, 61.0 * DEG) / 7.0")
-    && WGSL_COMMON.includes("clamp((1400.0 - dist) / 140.0, 0.0, 1.0)")
+    && WGSL_COMMON.includes("clamp((1400.0 - ds) / 140.0, 0.0, 1.0)")
     && WGSL_COMMON.includes("waterWave(p, k1, 2.0, t, 3.0)"));
 }
 

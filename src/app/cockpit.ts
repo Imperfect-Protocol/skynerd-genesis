@@ -18,12 +18,10 @@
  * canvas) stays FIXED; every world point, direction and object is
  * transformed INTO it by the same perspective projection. The ground is a
  * per-pixel TEXTURE, not polygons: one ray per pixel intersects the
- * z = 0 plane and samples an infinite world-fixed checkerboard, full
+ * z = 0 plane and samples the infinite world-fixed terrain texture, full
  * resolution, through a MANUALLY DEFINED mip pyramid (4 levels, each
- * level the same checker at twice the cell size and brighter — the
- * fractal effect: the higher the aircraft, the brighter and bigger the
- * squares read), trilinear + anisotropically filtered, faded to
- * atmospheric haze. The ground itself is the Ground class
+ * level the same pattern at twice the cell size and brighter),
+ * trilinearly + anisotropically filtered, faded to atmospheric haze. The ground itself is the Ground class
  * (src/app/ground.ts) — flat today, a height field with mountains and
  * valleys tomorrow.
  */
@@ -396,8 +394,8 @@ function worldBuffer(w: number, h: number): {
  * Render the world — sky above, the ground's textured squares below —
  * through the camera, one ray per pixel, in two passes: the ground HITS
  * first, then the filtered texture — each pixel samples the Ground with
- * its footprint (the neighbour-stepped parallelogram), so the checker is
- * mipmapped, trilinearly filtered and anisotropically tapped: exact by
+ * its footprint (the neighbour-stepped parallelogram), so the texture is
+ * filtered and anisotropically tapped: exact by
  * construction, no polygon shearing anywhere, at any attitude — the
  * spin's nose-down view included. Cells render only within the ground's
  * K distance; beyond, haze fades the far earth into the sky.
@@ -412,7 +410,8 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
   const h = Math.max(2, Math.ceil(cam.H / step));
   const buf = worldBuffer(w, h);
   const data = buf.img.data;
-  const K = ground.drawDistance;
+  const range = Math.max(0.05, groundRender.renderRange);
+  const K = ground.drawDistance * range;
   const hazeFrom = K * 0.45;
   const hazeSpan = K * 0.5;
   const nowSeconds = (globalThis.performance?.now?.() ?? Date.now())
@@ -466,7 +465,7 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
 
   // PASS 2 — the filtered texture: each pixel's ground footprint is the
   // parallelogram spanned by its right and down neighbour steps, and the
-  // Ground sample mips/trilinear-filters/aniso-taps the checker over it.
+  // Ground sample filters and aniso-taps the terrain texture over it.
   for (let py = 0; py < h; py++) {
     const row = py * w;
     const b = (cam.cy - (py + 0.5) * step) / cam.f;   // the ray's up component
@@ -501,7 +500,7 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
           stepYV = 1e6;
         }
         const c = ground.sample(hitU[i], hitV[i], stepXU, stepXV,
-                                stepYU, stepYV, hitT[i],
+                                stepYU, stepYV, hitT[i] / range,
                                 cam.pz - ground.heightAt(cam.px, cam.py),
                                 [cam.px, cam.py, cam.pz], nowSeconds,
                                 hitZ[i]);

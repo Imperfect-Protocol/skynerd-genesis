@@ -82,7 +82,10 @@
         <label class="cb" title="the horizon's fog dissolve"><input type="checkbox" id="cbHaze" checked>haze</label>
         <label class="cb" title="hill shadows (the corner-ray field)"><input type="checkbox" id="cbSunShadows" checked>shadows</label>
         <label class="brightness-wrap" title="HDR brightness gain (dB, -12 to +6 dB)"><input type="range" id="brightness" min="-12" max="6" step="0.5" value="-3"><span id="brightnessOut" class="brightness-balloon" role="tooltip">-3.0 dB</span></label>
-        <label class="cb" title="the biome checkerboard ground"><input type="checkbox" id="cbChecker">checker</label>
+        <label class="range-wrap" title="render range scale (high-detail terrain, texture detail and haze)">range
+          <input type="range" id="renderRange" min="0.5" max="1.5" step="0.05" value="1">
+          <span id="renderRangeOut">1.00×</span>
+        </label>
         <label>time
           <select id="timeOfDay">
             <option value="dawn">Dawn</option>
