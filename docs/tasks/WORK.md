@@ -774,3 +774,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/rivers-as-heightmap-subtraction.md](rivers-as-heightmap-subtraction.md)
 - **Summary:** Unified water around signed terrain height: base terrain is continuous above/below sea level and rivers are a pure heightmap subtraction (channel + shoulder). Water exists wherever height <= 0, water depth/opacity comes from -height, and no separate river/water hacks force water; terrain mesh clamps at sea level. 651 checks green.
+
+
+## firefox-fullscreen
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/firefox-fullscreen.md](firefox-fullscreen.md)
+- **Summary:** Fixed Firefox fullscreen: request native fullscreen before toggling CSS fullscreen (which hides the clicked button), added mozRequestFullScreen/mozFullScreenElement/mozCancelFullScreen and mozfullscreenchange fallbacks, and simplified native exit.

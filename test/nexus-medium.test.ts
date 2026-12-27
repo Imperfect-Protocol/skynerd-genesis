@@ -881,8 +881,11 @@ section("panel splitter collapse law + full-screen plots transparency");
     mainSource.includes("nativeFullscreenActive")
     && mainSource.includes("requestNativeFullscreen")
     && mainSource.includes("webkitRequestFullscreen")
+    && mainSource.includes("mozRequestFullScreen")
+    && mainSource.includes("mozfullscreenchange")
     && mainSource.includes("syncNativeFullscreen")
-    && mainSource.includes("document.addEventListener(\"webkitfullscreenchange\""));
+    && mainSource.includes("document.addEventListener(\"webkitfullscreenchange\"")
+    && mainSource.indexOf("requestNativeFullscreen();\n  setFullscreenMode(true);") > 0);
 }
 
 section("scenario dropdown follows auto-advanced lesson");

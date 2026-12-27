@@ -2236,22 +2236,27 @@ gripDrag(els.leftGrip, "x",
 type FullscreenDocument = Document & {
   webkitFullscreenElement?: Element | null;
   webkitExitFullscreen?: () => Promise<void> | void;
+  mozFullScreenElement?: Element | null;
+  mozCancelFullScreen?: () => Promise<void> | void;
 };
 type FullscreenElement = HTMLElement & {
   webkitRequestFullscreen?: () => Promise<void> | void;
+  mozRequestFullScreen?: () => Promise<void> | void;
 };
 let nativeFullscreenActive = false;
 
 function nativeFullscreenElement(): Element | null {
   const doc = document as FullscreenDocument;
-  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+  return doc.fullscreenElement ?? doc.webkitFullscreenElement
+    ?? doc.mozFullScreenElement ?? null;
 }
 
 function requestNativeFullscreen(): void {
   const root = document.documentElement as FullscreenElement;
   try {
     const request = root.requestFullscreen
-      ?? root.webkitRequestFullscreen;
+      ?? root.webkitRequestFullscreen
+      ?? root.mozRequestFullScreen;
     if (request !== undefined) {
       const result = request.call(root);
       if (result !== undefined && typeof result.catch === "function") {
@@ -2265,13 +2270,13 @@ function requestNativeFullscreen(): void {
 
 function exitNativeFullscreen(): void {
   const doc = document as FullscreenDocument;
+  if (nativeFullscreenElement() === null) {
+    return;
+  }
   try {
-    const exit = doc.fullscreenElement !== null
-      ? doc.exitFullscreen
-      : doc.webkitFullscreenElement !== null
-        && doc.webkitFullscreenElement !== undefined
-        ? doc.webkitExitFullscreen
-        : undefined;
+    const exit = doc.exitFullscreen
+      ?? doc.webkitExitFullscreen
+      ?? doc.mozCancelFullScreen;
     if (exit !== undefined) {
       const result = exit.call(doc);
       if (result !== undefined && typeof result.catch === "function") {
@@ -2292,8 +2297,11 @@ function setFullscreenMode(on: boolean): void {
 function enterFullscreen(): void {
   els.app.classList.remove("plots-closed");
   nativeFullscreenActive = false;
-  setFullscreenMode(true);
+  // Ask for native full screen BEFORE the CSS mode hides the clicked
+  // button; Firefox rejects requests whose triggering element has just
+  // been hidden from the layout.
   requestNativeFullscreen();
+  setFullscreenMode(true);
 }
 
 function exitFullscreen(): void {
@@ -2329,6 +2337,7 @@ document.getElementById("plotsClose")?.addEventListener("click", () => {
 });
 document.addEventListener("fullscreenchange", syncNativeFullscreen);
 document.addEventListener("webkitfullscreenchange", syncNativeFullscreen);
+document.addEventListener("mozfullscreenchange", syncNativeFullscreen);
 
 layoutBottom();   // the initial 30%
 els.zoomReset.addEventListener("click", () => {
