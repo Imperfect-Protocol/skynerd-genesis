@@ -37,7 +37,7 @@ import { levelOf } from "../learning/instruments.js";
 import { SURFACE_LIMITS } from "../physics/surfaces.js";
 import type { WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
-import { RENDER_STATE } from "./render-state.js";
+import { HAZE_REFERENCE_RANGE, RENDER_STATE } from "./render-state.js";
 import {
   ExposureEma, FLARE_VERTICAL_SQUASH, FlareVisibilityEma,
   flareRayExposureGain, flareRayStrength, flareTintFor, lensFlareGeometry,
@@ -412,8 +412,11 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
   const data = buf.img.data;
   const range = Math.max(0.05, groundRender.renderRange);
   const K = ground.drawDistance;
-  const hazeFrom = K * 0.45;
-  const hazeSpan = K * 0.5;
+  // Haze matches the GPU law: at range 2.4 it is the original distance;
+  // below/above it scales proportionally.
+  const hazeScale = range / HAZE_REFERENCE_RANGE;
+  const hazeFrom = K * 0.45 * hazeScale;
+  const hazeSpan = K * 0.5 * hazeScale;
   const nowSeconds = (globalThis.performance?.now?.() ?? Date.now())
     / 1000.0;
   const { hitU, hitV, hitZ, hitT } = buf;

@@ -413,13 +413,25 @@ section("pipeline: the world renderer's laws, headless");
       new URL("../../index.html", import.meta.url).pathname,
       "utf8").includes("id=\"renderRange\" min=\"0.5\" max=\"4\"")
     && terrainSource.includes(
-      "let mixF = clamp((t - ${FAR_HALF.toFixed(1)} * 0.55)")
+      "let mixF = clamp((hazeDist(t) - ${FAR_HALF.toFixed(1)} * 0.55)")
     && !readFileSync(
       new URL("../../index.html", import.meta.url).pathname,
       "utf8").includes("cbChecker")
     && !readFileSync(
       new URL("../../imperfect-graphics/src/renderer/features.ts",
         import.meta.url).pathname, "utf8").includes("checker"));
+  check("haze reference is range 2.4 and scales from there",
+    readFileSync(
+      new URL("../../imperfect-graphics/src/core/wgsl.ts",
+        import.meta.url).pathname, "utf8").includes(
+      "const HAZE_REFERENCE_RANGE : f32 = 2.4;")
+    && readFileSync(
+      new URL("../../src/app/render-state.ts", import.meta.url).pathname,
+      "utf8").includes("export const HAZE_REFERENCE_RANGE = 2.4;")
+    && readFileSync(
+      new URL("../../imperfect-graphics/src/scene/sky-clump.ts",
+        import.meta.url).pathname, "utf8").includes(
+      "hazeDist(groundDist)"));
   check("below-horizon sky backdrop blends mud, forest and grass",
     SKY_GROUND_COLOUR.length === 3
     && Math.abs(SKY_GROUND_COLOUR[0] - 75.3935) < 0.01

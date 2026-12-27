@@ -971,3 +971,14 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/grid-resolution-follows-range.md](grid-resolution-follows-range.md)
 - **Summary:** Kept near 12 m and far 192 m tile cell sizes fixed; the near grid now grows/shrinks its active resolution/coverage with the range slider (quantized to 192 m far-cell steps for a seam-free LOD, up to 642x642 slots at x4) while texture-detail distances continue to scale and haze stays fixed at x1. 662 checks green.
+
+
+
+## haze-reference-x2-4
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/haze-reference-x2-4.md](haze-reference-x2-4.md)
+- **Summary:** Haze distance now equals the original x1 haze at slider 2.40 and scales proportionally with the slider (closer at x1, farther at x4) across terrain, flora, boulders, sky backdrop and CPU haze; the far grid also grows when needed (fixed 192 m cells) so x4 haze still melts before the far edge. 663 checks green.

@@ -13,6 +13,9 @@ export type LensFlare = "none" | "panavision" | "michaelbay";
 /** The cockpit projection modes (the Projection dropdown). */
 export type ProjectionMode = "flat" | "three-view" | "partly-curved";
 
+/** The render-range value at which haze equals the original x1 haze. */
+export const HAZE_REFERENCE_RANGE = 2.4;
+
 export const RENDER_STATE = {
   /** The sky mood the world wears (uniform on GPU, constants on CPU). */
   tod: DEFAULT_TIME_OF_DAY as TimeOfDay,
