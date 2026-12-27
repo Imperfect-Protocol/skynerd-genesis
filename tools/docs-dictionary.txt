@@ -68,6 +68,8 @@ roadmap
 rtc
 runtime
 sgd
+shoreline
+shorelines
 skynerd
 spellcheck
 spinleft
@@ -80,6 +82,7 @@ synchronisation
 takeoff
 takeoff-tracking
 teleport
+texels
 turn-coordinator
 turncoordinator
 url

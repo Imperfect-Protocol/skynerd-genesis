@@ -120,6 +120,18 @@ const SHADE_AMBIENT = 0.78;
 const SHADE_SUN = 0.22;
 const SHADE_FLAT = SHADE_AMBIENT + SHADE_SUN * SUN_DIR[2];
 
+/** Wet bog palette (WGSL BOG_* twin): dark mossy greens into murky
+ *  blue-green/blue pools around low shorelines and shallow water. */
+const BOG_DARK: RGB = [15, 29, 20];
+const BOG_MOSS: RGB = [34, 58, 36];
+const BOG_TEAL: RGB = [20, 47, 49];
+const BOG_BLUE: RGB = [27, 57, 67];
+
+function smoothstep(a: number, b: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
 /** One mip level's palette: the same checker, at its own scale and
  *  brightness. */
 interface MipLevel {
@@ -426,6 +438,35 @@ export class Ground {
     ];
   }
 
+  /** Bog patch noise (WGSL bogPatch twin). */
+  private static bogPatch(u: number, v: number): number {
+    const qx = u / 31.0;
+    const qy = v / 31.0;
+    const o = Ground.waterPrimeRot(qx, qy, 7);
+    return Ground.waterValue(o[0] * 7, o[1] * 7, 941);
+  }
+
+  /** Wet bog colour, dark green to murky blue (WGSL bogColour twin). */
+  private static bogColour(u: number, v: number, wetness: number,
+                           dist: number): RGB {
+    const n1 = Ground.bogPatch(u, v);
+    const o2 = Ground.waterPrimeRot(u / 19.0, v / 19.0, 11);
+    const n2 = Ground.waterValue(o2[0] * 11, o2[1] * 11, 947);
+    const pick = Math.max(0, Math.min(1, 0.55 * n1 + 0.45 * n2));
+    const strength = Math.max(0, Math.min(1, (2000 - dist) / 1800));
+    const t = 0.5 + (pick - 0.5) * strength;
+    const mixRGB = (a: RGB, b: RGB, k: number): RGB => [
+      a[0] + (b[0] - a[0]) * k,
+      a[1] + (b[1] - a[1]) * k,
+      a[2] + (b[2] - a[2]) * k,
+    ];
+    const green = mixRGB(BOG_DARK, BOG_MOSS, t);
+    const blue = mixRGB(BOG_TEAL, BOG_BLUE, t);
+    const blueMix = Math.max(0, Math.min(1,
+      0.20 + 0.55 * wetness + (t - 0.5) * 0.5));
+    return mixRGB(green, blue, blueMix);
+  }
+
   /** Noise-picked terrain colour within the biome's range. */
   private static biomeColour(u: number, v: number, biome: Biome,
                              dist: number): RGB {
@@ -464,9 +505,11 @@ export class Ground {
    *  render weights (the GPU smoothTex law). */
   private smoothTap(u: number, v: number, w: number,
                     level: number, timeSeconds: number,
-                    distance: number, footprint: number): RGB {
+                    distance: number, footprint: number,
+                    surfaceZ: number): RGB {
+    const waterGate = 1 - smoothstep(0.015, 0.06, surfaceZ);
     const weights = this.land.smoothWeightsAt(u, v);
-    const wWater = weights[0];
+    const wWater = weights[0] * waterGate;
     const wDry = weights[1];
     const wRocky = weights[2];
     const wForest = weights[3];
@@ -485,30 +528,43 @@ export class Ground {
       g += tap[1] * weight;
       b += tap[2] * weight;
     }
+    const landWeight = wGrass + wDry + wRocky + wForest;
+    const depthNorm = this.land.waterDepthAt(u, v);
+    const depthM = depthNorm * 10.0;
+    const bogWet = Math.max(0, Math.min(1,
+      Math.max(1 - surfaceZ / 8.0, 1 - depthM / 2.0)));
+    const bog = Ground.bogColour(u, v, bogWet, distance);
+    const patch = Ground.bogPatch(u, v);
+    const bogLand = Math.max(0, Math.min(1,
+      (1 - smoothstep(1.0, 8.0, surfaceZ))
+      * (0.55 + 0.45 * patch)));
+    r = r * (1 - bogLand) + bog[0] * landWeight * bogLand;
+    g = g * (1 - bogLand) + bog[1] * landWeight * bogLand;
+    b = b * (1 - bogLand) + bog[2] * landWeight * bogLand;
     // Terrain colour bands up to 1 km; beyond 4 km a single colour
     // (the blend of all biome colours); interpolate between.
-    const landWeight = 1 - wWater;
     const farBlend = Math.max(0, Math.min(1, (1000 - distance) / 3000));
     r += (70.125 * landWeight - r) * farBlend;
     g += (63.25 * landWeight - g) * farBlend;
     b += (21.5 * landWeight - b) * farBlend;
     if (wWater > 0.0001) {
-      const depthM = this.land.waterDepthAt(u, v) * 10.0;
       const tap = Ground.waterColour(u, v, timeSeconds,
         depthM, distance, footprint);
       const opacity = Math.max(0.0, Math.min(1.0, depthM / 5.0));
-      const mud = Ground.biomeColour(u, v, Biome.Dry, distance);
       const under = [
-        (mud[0] / 255.0) * tap[0],
-        (mud[1] / 255.0) * tap[1],
-        (mud[2] / 255.0) * tap[2],
+        (bog[0] / 255.0) * tap[0],
+        (bog[1] / 255.0) * tap[1],
+        (bog[2] / 255.0) * tap[2],
       ];
-      const wr = under[0]! + (tap[0] - under[0]!) * opacity;
-      const wg = under[1]! + (tap[1] - under[1]!) * opacity;
-      const wb = under[2]! + (tap[2] - under[2]!) * opacity;
-      r += wr * wWater;
-      g += wg * wWater;
-      b += wb * wWater;
+      const bogWater = Math.max(0, Math.min(1,
+        (1 - smoothstep(0.04, 0.22, depthNorm))
+        * (0.55 + 0.45 * patch)));
+      const waterR = under[0]! + (tap[0] - under[0]!) * opacity;
+      const waterG = under[1]! + (tap[1] - under[1]!) * opacity;
+      const waterB = under[2]! + (tap[2] - under[2]!) * opacity;
+      r += (waterR + (bog[0] - waterR) * bogWater) * wWater;
+      g += (waterG + (bog[1] - waterG) * bogWater) * wWater;
+      b += (waterB + (bog[2] - waterB) * bogWater) * wWater;
     }
     return [r, g, b];
   }
@@ -521,13 +577,13 @@ export class Ground {
   private fieldTaps(u: number, v: number, stepXU: number, stepXV: number,
                     stepYU: number, stepYV: number,
                     level: number, timeSeconds: number,
-                    distance: number): RGB {
+                    distance: number, surfaceZ: number): RGB {
     const ex = Math.hypot(stepXU, stepXV);
     const ey = Math.hypot(stepYU, stepYV);
     if (!Number.isFinite(ex) || !Number.isFinite(ey) || ex < 1e-9 || ey < 1e-9) {
       // the horizon rim: no footprint — the current map, crisp
       return this.smoothTap(u, v, CELL * 2 ** (MIP_LEVELS - 1), level,
-        timeSeconds, distance, Math.max(ex, ey));
+        timeSeconds, distance, Math.max(ex, ey), surfaceZ);
     }
     let dirU: number;
     let dirV: number;
@@ -549,7 +605,7 @@ export class Ground {
       const tu = u + dirU * off;
       const tv = v + dirV * off;
       const tap = this.smoothTap(tu, tv, minor, level, timeSeconds,
-        distance, Math.max(ex, ey));
+        distance, Math.max(ex, ey), surfaceZ);
       r += tap[0];
       g += tap[1];
       b += tap[2];
@@ -878,10 +934,11 @@ export class Ground {
   sample(u: number, v: number, stepXU: number, stepXV: number,
          stepYU: number, stepYV: number, distance: number,
          eyeHeight: number, camPos?: readonly [number, number, number],
-         timeSeconds?: number): RGB {
+         timeSeconds?: number, surfaceZ?: number): RGB {
     const level = Ground.levelOf(eyeHeight);
+    const hitZ = surfaceZ ?? this.land.heightAt(u, v);
     let colour = this.fieldTaps(u, v, stepXU, stepXV, stepYU, stepYV, level,
-      timeSeconds ?? 0.0, distance);
+      timeSeconds ?? 0.0, distance, hitZ);
     colour = this.roadOverlay(u, v, Math.hypot(stepXU, stepXV),
                               Math.hypot(stepYU, stepYV), colour, distance);
     // THE RELIEF: the surface normal against the sun, normalised so the
@@ -910,8 +967,9 @@ export class Ground {
       colour = [colour[0] * sf, colour[1] * sf, colour[2] * sf];
     }
     // WATER: procedural wavy normal shading + sun specular + sky sheen
+    const waterGate = 1 - smoothstep(0.015, 0.06, hitZ);
     const waterMix = Math.max(0, Math.min(1,
-      this.land.smoothWeightsAt(u, v)[0]));
+      this.land.smoothWeightsAt(u, v)[0] * waterGate));
     const waterDetail = waterMix
       * Math.max(0, Math.min(1, (1400.0 - distance) / 140.0));
     if (waterMix > 0.001) {

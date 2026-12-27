@@ -176,6 +176,15 @@ function smoothstep(a: number, b: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/** Land-biome blend half-widths in noise units. The raw noise gradient is
+ *  ~0.002/m, so these give ~35-45 m curved transitions across several 16 m
+ *  texels instead of contour-like bands narrower than one texel. The water
+ *  edge stays crisp because the height field uses the water weight directly. */
+const ROCK_BLEND = 0.045;
+const DRY_MOIST_BLEND = 0.045;
+const DRY_HEIGHT_BLEND = 0.035;
+const FOREST_BLEND = 0.045;
+
 /** The land height noise field at normalized (u, v). */
 function landHeight(u: number, v: number): number {
   return 0.55 * vnoise(u, v, 6, 21)
@@ -286,8 +295,9 @@ const SMOOTH: Uint8Array = new Uint8Array(TEX * TEX * 4);
         }
         biome = Biome.Grass;             // the airfield's clearing + apron
       }
-      // Coastline mud band, selected from the HEIGHTMAP elevation: the
-      // 0.1-2 m above-floor range is roughly 5 m wide on the coast ramp.
+      // Coastline mud band for the biome map (flora/houses); the rendered
+      // wet bog is derived continuously from elevation/depth in the shaders
+      // so it curves smoothly around the shore instead of snapping at a texel.
       const mud = smoothstep(MUD_LOW - 0.05, MUD_LOW + 0.05, elev)
         * (1.0 - smoothstep(MUD_HIGH - 0.05, MUD_HIGH + 0.05, elev));
       if (mud > 0.5 && biome !== Biome.Water) {
@@ -303,20 +313,17 @@ const SMOOTH: Uint8Array = new Uint8Array(TEX * TEX * 4);
       const wWater = Math.min(1.0, Math.max(0.0,
         Math.max(waterH, riverBand * riverGate)));
       const land = 1.0 - wWater;
-      let wRock = smoothstep(ROCK_LEVEL - 0.010,
-                             ROCK_LEVEL + 0.010, h) * land;
+      let wRock = smoothstep(ROCK_LEVEL - ROCK_BLEND,
+                             ROCK_LEVEL + ROCK_BLEND, h) * land;
       const rem = land * (1.0 - wRock);
-      const dryUp = (1.0 - smoothstep(DRY_M - 0.012, DRY_M + 0.012, m))
-        * smoothstep(DRY_H - 0.010, DRY_H + 0.010, h);
+      const dryUp = (1.0 - smoothstep(DRY_M - DRY_MOIST_BLEND,
+                                      DRY_M + DRY_MOIST_BLEND, m))
+        * smoothstep(DRY_H - DRY_HEIGHT_BLEND,
+                     DRY_H + DRY_HEIGHT_BLEND, h);
       let wDry = dryUp * rem;
-      let wForest = smoothstep(FOREST_M - 0.012, FOREST_M + 0.012, m)
+      let wForest = smoothstep(FOREST_M - FOREST_BLEND,
+                               FOREST_M + FOREST_BLEND, m)
         * rem * (1.0 - dryUp);
-      const mudTexel = mud > 0.5 && biome !== Biome.Water;
-      if (mudTexel) {
-        wDry = land;
-        wRock = 0.0;
-        wForest = 0.0;
-      }
       // the airfield clearing: its smooth plateau apron is grass
       const fieldMask = 1.0 - smoothstep(1.0, FIELD.rim, w);
       const keep = 1.0 - fieldMask;
@@ -509,15 +516,15 @@ export class LandUse {
       const b = sample(x0, y1, c) + (sample(x1, y1, c) - sample(x0, y1, c)) * sx;
       out[c] = a + (b - a) * sy;
     }
-    // Sharpen biome borders: cube each weight (grass is the remainder)
-    // and renormalize, preserving the partition of unity while making
-    // the transition between textures crisp instead of blurry.
+    // Smooth each biome weight with an S-curve and renormalize, so
+    // borders curve gently across texels instead of snapping or banding.
     const grass = Math.max(0, 1 - out[0] - out[1] - out[2] - out[3]);
-    const p0 = out[0] * out[0] * out[0];
-    const p1 = out[1] * out[1] * out[1];
-    const p2 = out[2] * out[2] * out[2];
-    const p3 = out[3] * out[3] * out[3];
-    const pg = grass * grass * grass;
+    const curve = (v: number): number => v * v * (3 - 2 * v);
+    const p0 = curve(out[0]);
+    const p1 = curve(out[1]);
+    const p2 = curve(out[2]);
+    const p3 = curve(out[3]);
+    const pg = curve(grass);
     const total = Math.max(p0 + p1 + p2 + p3 + pg, 1e-6);
     return [p0 / total, p1 / total, p2 / total, p3 / total];
   }

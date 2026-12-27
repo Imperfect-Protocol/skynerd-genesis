@@ -33,6 +33,7 @@ The default synthetic battle-C172 model is defined in `src/brain/config/profile.
 - `AIRFIELD`: flat plateau at 95 ft elevation with an ellipse around `x = 600 m`.
 - `RUNWAY`: 1.7 km lane from `x = -250 m` to `1450 m`, half-width `15 m`; `isOnRunway` checks lane membership.
 - `World`: gravity, reference sea-level density, optional Gaussian hills and bounds. `World.isInsideBounds` checks `|x|`, `|y|` and `z >= -10 m` against `halfExtent`. Flight aerodynamics uses ISA density from geometric altitude (`src/physics/atmosphere.ts`) and an altitude-profiled logarithmic wind/turbulence field (`src/physics/gusts.ts`).
+- Terrain rendering (`src/app/land.ts`, `src/app/ground.ts`, `imperfect-graphics/src/core/wgsl.ts`) gates water shading to the flat water plane so shoreline walls stay terrain, blends land biomes across multiple 16 m texels for smooth curved transitions, and paints low shorelines and shallow water with a dark green/blue wet-bog palette.
 - Lesson flights default to `halfExtent = 800 m`; Free Flight and Drone Attack use a dedicated `9000 m` mission area (`MISSION_AREA_M = 9000.0` in `src/learning/mission.ts`, `src/app/school-show.ts`).
 
 ## Free Flight mission state machine

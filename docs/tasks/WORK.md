@@ -664,3 +664,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/altitude-atmosphere-and-air-texture.md](altitude-atmosphere-and-air-texture.md)
 - **Summary:** Added ISA standard-atmosphere pressure/density with altitude-dependent lift/drag and thrust lapse, altitude-aware instructor trim/level helpers, and logarithmic surface-layer wind/turbulence altitude profiles in the procedural air texture; updated C172 wind envelope to 20 kt, regenerated instructor ticks, added regression tests (637 green) and docs.
+
+
+## terrain-shore-bog-and-smooth-biomes
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/terrain-shore-bog-and-smooth-biomes.md](terrain-shore-bog-and-smooth-biomes.md)
+- **Summary:** Gated water shading to the flat water plane so shoreline walls render as terrain, widened and S-curve-smoothed land biome transitions to remove contour-like texture steps, and added a dark green/blue wet-bog palette around low shorelines and shallow water across the CPU and GPU renderers; 642 checks green.

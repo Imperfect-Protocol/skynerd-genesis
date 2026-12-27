@@ -13,6 +13,7 @@ import {
 } from "imperfect-graphics";
 import { hash01v, WGSL_CHECKER, WGSL_COMMON } from "imperfect-graphics/core/wgsl";
 import { Biome, LandUse, hash01 } from "../src/app/land.js";
+import { Ground } from "../src/app/ground.js";
 import { Camera } from "imperfect-graphics/scene/camera";
 import { Clump } from "imperfect-graphics/scene/clump";
 import { ConeGeometry } from "imperfect-graphics/geometries/cone";
@@ -246,12 +247,40 @@ section("pipeline: the world renderer's laws, headless");
         import.meta.url).pathname, "utf8").includes("if (q.size <= 0.0)"));
   check("water is flat at level 0 and has a depth-dependent colour law",
     common.includes("if (waterWeightAt(p) > 0.02)")
-    && common.includes("waterColour(p, time, waterDepth, distance, fp)")
+    && common.includes("waterColour(p.xy, time, waterDepth, distance, fp)")
     && common.includes("fn landMottle(p: vec2f, dist: f32) -> f32")
     && common.includes("clamp((100.0 - dist) / 10.0, 0.0, 1.0)")
     && common.includes("19.0 * h1 * w1")
     && common.includes("clamp(1.0 - footprint * 2.0 / 0.5, 0.0, 1.0)")
     && common.includes("vec3f(23.0, 53.0, 89.0) / 255.0"));
+  check("water shading is gated to the flat water plane, not shore walls",
+    common.includes("fn surfaceWaterGate(surfaceZ: f32) -> f32")
+    && common.includes("smoothGroundColour(p : vec3f")
+    && common.includes("let wWater = sw.x * waterGate")
+    && terrainSource.includes(
+      "smoothWeightsAt(p.xy).x * surfaceWaterGate(p.z)")
+    && terrainSource.includes(
+      "smoothGroundColour(p, wU, wV, t, frame.camPos.w"));
+  check("wet bog palette and shoreline weights are shared by CPU and GPU",
+    common.includes("BOG_DARK") && common.includes("BOG_MOSS")
+    && common.includes("BOG_TEAL") && common.includes("BOG_BLUE")
+    && common.includes("fn bogColour")
+    && common.includes("fn bogLandWeight")
+    && common.includes("fn bogWaterWeight")
+    && readFileSync(
+      new URL("../../src/app/ground.ts", import.meta.url).pathname,
+      "utf8").includes("private static bogColour"));
+  check("land biome smooth transitions span multiple texels",
+    readFileSync(
+      new URL("../../src/app/land.ts", import.meta.url).pathname,
+      "utf8").includes("const ROCK_BLEND = 0.045")
+    && readFileSync(
+      new URL("../../src/app/land.ts", import.meta.url).pathname,
+      "utf8").includes("const FOREST_BLEND = 0.045")
+    && readFileSync(
+      new URL("../../src/app/land.ts", import.meta.url).pathname,
+      "utf8").includes("v * v * (3 - 2 * v)")
+    && common.includes("w * w * (vec4f(3.0) - 2.0 * w)"));
 }
 
 section("water is flat at level 0 and not a checkerboard");
@@ -274,6 +303,20 @@ section("water is flat at level 0 and not a checkerboard");
   check("water texels and points sit at level 0",
     waterIndex >= 0 && land.heightAt(wx, wy) === 0
     && land.waterWeightAt(wx, wy) > 0.02);
+  const ground = new Ground();
+  const waterPixel = ground.sample(wx, wy, 1, 0, 0, 1, 100, 50,
+    [wx, wy, 50], 0, 0);
+  const wallPixel = ground.sample(wx, wy, 1, 0, 0, 1, 100, 50,
+    [wx, wy, 50], 0, 50);
+  check("a surface above the water plane renders as land, not water",
+    Math.abs(wallPixel[2] - waterPixel[2]) > 10
+    && Math.hypot(wallPixel[0] - waterPixel[0],
+      wallPixel[1] - waterPixel[1], wallPixel[2] - waterPixel[2]) > 20);
+  const bogPixel = ground.sample(wx, wy, 1, 0, 0, 1, 100, 50,
+    [wx, wy, 50], 0, 0.5);
+  check("low shoreline pixels carry the wet bog palette",
+    Math.abs(bogPixel[0] - wallPixel[0]) > 2
+    && Math.abs(bogPixel[2] - wallPixel[2]) > 2);
   const depths = land.waterDepthsOf();
   let minDepth = 255, maxDepth = 0;
   for (const depth of depths) {

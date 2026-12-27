@@ -359,13 +359,15 @@ let worldBuf: {
   h: number;
   hitU: Float32Array;    // per-pixel ground hits, u (world x)
   hitV: Float32Array;    // per-pixel ground hits, v (world y)
+  hitZ: Float32Array;    // per-pixel ground hits, z (world height)
   hitT: Float32Array;    // per-pixel ground distances; -1 = sky
 } | null = null;
 
 function worldBuffer(w: number, h: number): {
   canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D;
   img: ImageData; w: number; h: number;
-  hitU: Float32Array; hitV: Float32Array; hitT: Float32Array;
+  hitU: Float32Array; hitV: Float32Array; hitZ: Float32Array;
+  hitT: Float32Array;
 } {
   if (worldBuf !== null && worldBuf.w === w && worldBuf.h === h) {
     return worldBuf;
@@ -381,6 +383,7 @@ function worldBuffer(w: number, h: number): {
     canvas, ctx: bufCtx, img: bufCtx.createImageData(w, h), w, h,
     hitU: new Float32Array(w * h),
     hitV: new Float32Array(w * h),
+    hitZ: new Float32Array(w * h),
     hitT: new Float32Array(w * h),
   };
   return worldBuf;
@@ -407,7 +410,7 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
   const step = WORLD_SCALE;
   const nowSeconds = (globalThis.performance?.now?.() ?? Date.now())
     / 1000.0;
-  const { hitU, hitV, hitT } = buf;
+  const { hitU, hitV, hitZ, hitT } = buf;
   // the mood's colours (the GPU uniform's twin): the classic look IS
   // the noon row, so the default renders exactly as before
   const mood = RENDER_STATE.mood;
@@ -446,6 +449,7 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
       if (t !== null && t <= K) {
         hitU[i] = cam.px + dx * t;
         hitV[i] = cam.py + dy * t;
+        hitZ[i] = cam.pz + dz * t;
         hitT[i] = t;
       } else {
         hitT[i] = -1.0;                      // sky
@@ -492,7 +496,8 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
         const c = ground.sample(hitU[i], hitV[i], stepXU, stepXV,
                                 stepYU, stepYV, hitT[i],
                                 cam.pz - ground.heightAt(cam.px, cam.py),
-                                [cam.px, cam.py, cam.pz], nowSeconds);
+                                [cam.px, cam.py, cam.pz], nowSeconds,
+                                hitZ[i]);
         const mix = Math.min(1.0, Math.max(0.0, (hitT[i] - hazeFrom) / hazeSpan));
         r = (c[0] * gradeR + (fog[0] - c[0] * gradeR) * mix);
         g = (c[1] * gradeG + (fog[1] - c[1] * gradeG) * mix);
