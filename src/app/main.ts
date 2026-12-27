@@ -83,7 +83,8 @@ import {
   seatingFromMode, secondSeatOptions,
 } from "./seating.js";
 import {
-  FREE_FLIGHT_SCENARIO, WAVES_SCENARIO, scenarioOptions,
+  FREE_FLIGHT_1500_SCENARIO, FREE_FLIGHT_SCENARIO, WAVES_SCENARIO,
+  isFreeFlightScenario, scenarioOptions,
 } from "./scenario-options.js";
 import { PANEL_HIDE_PX, dragPanelWidth } from "./panel-layout.js";
 import { syncLessonScenario } from "./scenario-sync.js";
@@ -1043,8 +1044,9 @@ function renderNarration(): void {
   const byText = moment.scoreByInstructor ? " (the instructor's hands)" : "";
   const whoText = `PIC: ${moment.picLabel} at the controls`
     + ` \u00b7 Second Seat: ${moment.secondSeatLabel}`;
-  const maneuverText = moment.lessonName === "free_flight"
-    ? "free flight"
+  const maneuverText = moment.lessonName.startsWith("free_flight")
+    ? moment.lessonName === "free_flight_1500"
+      ? "free flight: 1500ft" : "free flight: runway"
     : `maneuver ${moment.lessonIndex}/${moment.lessonCount} \u00b7 ${moment.lessonName}`;
   els.status.textContent =
     `${maneuverText}${attempt}${scoreText}${byText}${intent}${finishedText} \u00b7 t ${moment.seconds.toFixed(1)}s \u00b7 ` +
@@ -1440,7 +1442,7 @@ function renderTabs(): void {
 function updateBadge(): void {
   const school = state.school;
   if (school === null || state.scenario === WAVES_SCENARIO
-      || state.scenario === FREE_FLIGHT_SCENARIO) {
+      || isFreeFlightScenario(state.scenario)) {
     els.badge.textContent = "";
     els.badge.className = "";
     return;
@@ -1694,11 +1696,13 @@ function setScenario(id: string): void {
       state.waves = makeWavesShow();
     }
   } else if (id === FREE_FLIGHT_SCENARIO) {
-    state.school?.enterFreeFlight();
+    state.school?.enterFreeFlight("runway");
+  } else if (id === FREE_FLIGHT_1500_SCENARIO) {
+    state.school?.enterFreeFlight("1500");
   } else {
     state.school?.switchToManeuver(id);     // the SAME student, into the chosen lesson
   }
-  els.next.disabled = id === WAVES_SCENARIO || id === FREE_FLIGHT_SCENARIO;
+  els.next.disabled = id === WAVES_SCENARIO || isFreeFlightScenario(id);
   state.acc = 0.0;
   state.playing = true;
   els.play.textContent = "\u23f8 pause";
@@ -1814,7 +1818,7 @@ function restart(): void {
     }
     return;
   }
-  if (state.scenario === FREE_FLIGHT_SCENARIO) {
+  if (isFreeFlightScenario(state.scenario)) {
     state.school?.restartFreeFlight();
     return;
   }
@@ -1929,7 +1933,7 @@ els.fullscreenRestart?.addEventListener("click", restart);
 }
 els.next.addEventListener("click", () => {
   if (state.scenario !== WAVES_SCENARIO
-      && state.scenario !== FREE_FLIGHT_SCENARIO
+      && !isFreeFlightScenario(state.scenario)
       && state.school !== null) {
     state.school.skipToNextManeuver();
     refreshScenarioDropdown();
@@ -1940,7 +1944,7 @@ els.next.addEventListener("click", () => {
  *  and state (never fires a change event or calls setScenario). */
 function refreshScenarioDropdown(): void {
   if (state.scenario === WAVES_SCENARIO
-      || state.scenario === FREE_FLIGHT_SCENARIO) {
+      || isFreeFlightScenario(state.scenario)) {
     return;
   }
   const school = state.school;

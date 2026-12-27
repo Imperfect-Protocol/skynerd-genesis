@@ -3,6 +3,11 @@
  *  the menu without a DOM. */
 export const WAVES_SCENARIO = "drone-attack-waves";
 export const FREE_FLIGHT_SCENARIO = "free-flight";
+export const FREE_FLIGHT_1500_SCENARIO = "free-flight-1500";
+
+export function isFreeFlightScenario(id: string): boolean {
+  return id === FREE_FLIGHT_SCENARIO || id === FREE_FLIGHT_1500_SCENARIO;
+}
 
 export interface ScenarioOption {
   readonly value: string;
@@ -34,7 +39,11 @@ export function scenarioOptions(lessons: readonly string[]):
     value: WAVES_SCENARIO, label: "Scenario 1: Drone Attack",
   });
   options.push({
-    value: FREE_FLIGHT_SCENARIO, label: "Scenario 2: Free Flight",
+    value: FREE_FLIGHT_SCENARIO, label: "Scenario 2: Free Flight: Runway",
+  });
+  options.push({
+    value: FREE_FLIGHT_1500_SCENARIO,
+    label: "Scenario 3: Free Flight: 1500ft",
   });
   return options;
 }

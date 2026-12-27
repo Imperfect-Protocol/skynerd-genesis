@@ -12,7 +12,8 @@ import {
   seatingFromLegacy, seatingFromMode,
 } from "../src/app/seating.js";
 import {
-  FREE_FLIGHT_SCENARIO, WAVES_SCENARIO, scenarioOptions,
+  FREE_FLIGHT_1500_SCENARIO, FREE_FLIGHT_SCENARIO, WAVES_SCENARIO,
+  scenarioOptions,
 } from "../src/app/scenario-options.js";
 import { FlightSchoolShow } from "../src/app/school-show.js";
 import { WavesShow, droneSeatFor } from "../src/app/waves-show.js";
@@ -562,13 +563,15 @@ section("early-Done equivalence: PIC AI vs PIC Student 1 trajectories");
 section("scenario dropdown order and default PIC in the page");
 {
   const options = scenarioOptions(["takeoff", "level_cruise"]);
-  check("scenario order is lessons → Drone Attack → Free Flight",
+  check("scenario order is lessons → Drone Attack → Free Flight missions",
     options[0]!.value === "takeoff"
     && options[1]!.value === "level_cruise"
     && options[2]!.value === WAVES_SCENARIO
     && options[2]!.label === "Scenario 1: Drone Attack"
     && options[3]!.value === FREE_FLIGHT_SCENARIO
-    && options[3]!.label === "Scenario 2: Free Flight");
+    && options[3]!.label === "Scenario 2: Free Flight: Runway"
+    && options[4]!.value === FREE_FLIGHT_1500_SCENARIO
+    && options[4]!.label === "Scenario 3: Free Flight: 1500ft");
   const html = readFileSync(new URL("../../index.html", import.meta.url).pathname, "utf8");
   check("scenario defaults map every scenario to its mood and flare",
     SCENARIO_TIME_OF_DAY.takeoff === "dawn"
@@ -590,6 +593,7 @@ section("scenario dropdown order and default PIC in the page");
     && SCENARIO_TIME_OF_DAY.comprehensive === "noon"
     && SCENARIO_TIME_OF_DAY[WAVES_SCENARIO] === "dusk"
     && SCENARIO_TIME_OF_DAY[FREE_FLIGHT_SCENARIO] === "dawn"
+    && SCENARIO_TIME_OF_DAY[FREE_FLIGHT_1500_SCENARIO] === "dawn"
     && MOOD_DEFAULT_FLARE.sunset === "michaelbay"
     && MOOD_DEFAULT_FLARE.sunrise === "michaelbay"
     && MOOD_DEFAULT_FLARE.dusk === "panavision"
@@ -600,7 +604,9 @@ section("scenario dropdown order and default PIC in the page");
     && scenarioDefaultsFor("takeoff").pic === DEFAULT_PIC
     && scenarioDefaultsFor("takeoff").secondSeat === DEFAULT_SECOND_SEAT
     && scenarioDefaultsFor(FREE_FLIGHT_SCENARIO).pic === "player"
-    && scenarioDefaultsFor(FREE_FLIGHT_SCENARIO).secondSeat === "none");
+    && scenarioDefaultsFor(FREE_FLIGHT_SCENARIO).secondSeat === "none"
+    && scenarioDefaultsFor(FREE_FLIGHT_1500_SCENARIO).pic === "player"
+    && scenarioDefaultsFor(FREE_FLIGHT_1500_SCENARIO).secondSeat === "none");
   check("climb and descend lessons use 1000->1500 and 1500->1000 altitudes",
     options.length >= 2
     && scenarioOptions(["climb_to_5000", "descend_to_1000"])[0]!.label
@@ -853,6 +859,48 @@ section("Free Flight: state machine, bounds, ground tolerance");
     && show.aircraftEntry.dead === true);
 }
 
+
+section("Free Flight: 1500ft mission");
+{
+  const show = FlightSchoolShow.withFreshPolicy();
+  show.enterFreeFlight("1500");
+  const flightOf = (): SoloFlight =>
+    (show as unknown as { flight: SoloFlight }).flight;
+  let flight = flightOf();
+  let body = flight.aircraft.body;
+  check("Free Flight: 1500ft starts airborne at 1500 ft in cruise trim",
+    show.moment.lessonName === "free_flight_1500"
+    && show.moment.narration.includes("1500ft")
+    && flight.freeFlightState === "air-time"
+    && flight.freeFlightCheckpointReached === true
+    && Math.abs(body.position.z - SYLLABUS.climb1500M) < 1e-6
+    && Math.abs(body.velocity.x - SYLLABUS.cruiseSpeedMps) < 1e-6);
+  const clearBody = (x: number, y: number, z: number,
+                     vx: number, vy: number): void => {
+    body.position = new Vec3(x, y, z);
+    body.velocity = new Vec3(vx, vy, 0);
+  };
+  clearBody(100, 0, SYLLABUS.runwayM, 0, 0);
+  let landed = false;
+  for (let tick = 0; tick < 80; tick++) {
+    clearBody(100, 0, SYLLABUS.runwayM, 0, 0);
+    show.step();
+    if (show.moment.finished) {
+      landed = true;
+      break;
+    }
+  }
+  check("Free Flight: 1500ft lands to a full stop and restarts airborne",
+    landed && flight.freeFlightLanded === true
+    && flight.freeFlightFailed === false);
+  show.restartFreeFlight();
+  flight = flightOf();
+  body = flight.aircraft.body;
+  check("restart keeps the 1500ft mission kind",
+    flight.freeFlightState === "air-time"
+    && flight.freeFlightCheckpointReached === true
+    && Math.abs(body.position.z - SYLLABUS.climb1500M) < 1e-6);
+}
 
 section("panel splitter collapse law + full-screen plots transparency");
 {

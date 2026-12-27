@@ -2120,12 +2120,26 @@ export class FreeFlightElement extends FlightElement {
   }
 }
 
-/** The synthetic Free Flight lesson (not part of the curriculum map):
- *  starts on the runway at rest with a pinned, never-finishing phase. */
+/** The synthetic Free Flight: Runway lesson (not part of the curriculum
+ *  map): starts on the runway at rest with a pinned, never-finishing phase. */
 export function makeFreeFlightLesson(gustSeed = 0): Lesson {
   return new Lesson("free_flight", DESIRE_LEVEL, [0.0, 0.0, 0.0],
     [new FreeFlightElement()],
     { startKind: "runway", goalId: GOAL_FREE_FLIGHT, gustSeed });
+}
+
+/** The synthetic Free Flight: 1500ft lesson: starts airborne at 1500 ft
+ *  in trimmed cruise flight, then flies freely and lands to a stop. */
+export function makeFreeFlight1500Lesson(gustSeed = 0): Lesson {
+  return new Lesson("free_flight_1500", DESIRE_LEVEL, [0.0, 0.0, 0.0],
+    [new FreeFlightElement()],
+    {
+      startKind: "cruise3000",
+      startAltitudeM: SYLLABUS.climb1500M,
+      startSpeedMps: SYLLABUS.cruiseSpeedMps,
+      goalId: GOAL_FREE_FLIGHT,
+      gustSeed,
+    });
 }
 
 /**
@@ -2511,6 +2525,10 @@ export class SoloFlight extends ExamFlight {
             : examCapSeconds ?? school.demoSeconds(lesson) * 2.2 + 5.0,
           learnEnabled);
     this.freeFlight = freeFlight;
+    if (freeFlight && lesson.startKind !== "runway") {
+      this.freeFlightStateValue = "air-time";
+      this.freeFlightCheckpoint = true;
+    }
     this.timeEpoch = timeEpoch;
     this.mode = mode;
     this.twin = twin ?? new InstructorTwin(lesson);

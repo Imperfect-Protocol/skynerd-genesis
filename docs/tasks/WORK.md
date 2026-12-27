@@ -794,3 +794,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/safari-fullscreen.md](safari-fullscreen.md)
 - **Summary:** Restored Safari fullscreen alongside Firefox: prefer WebKit-prefixed request/exit methods, recognise webkitCurrentFullScreenElement, remove the early exit guard so exit always calls an available exit method, keep request-before-CSS ordering for Firefox.
+
+
+## free-flight-1500ft
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/free-flight-1500ft.md](free-flight-1500ft.md)
+- **Summary:** Renamed Scenario 2 to Free Flight: Runway and added Scenario 3 Free Flight: 1500ft (airborne 1500 ft trimmed cruise start, same free-flight landing/failure state machine, restart preserves mission kind); scenario defaults/options/tests updated. 654 checks green.

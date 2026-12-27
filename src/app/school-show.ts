@@ -10,7 +10,7 @@
  */
 import {
   FlightSchool, SoloFlight, InstructorTwin, gradeName, DECISION_EVERY,
-  SCHOOL_DT, makeFreeFlightLesson,
+  SCHOOL_DT, makeFreeFlightLesson, makeFreeFlight1500Lesson,
   type Lesson, type GoalReportRow, RNG0_STATE, RNG0_INC,
 } from "../learning/school.js";
 import { FlightInstruments } from "../learning/instruments.js";
@@ -291,7 +291,9 @@ export class FlightSchoolShow {
   private freeFlightLanded = false;
   private freeFlightFailed = false;
   private freeFlightFailureReason: string | null = null;
+  private freeFlightKind: "runway" | "1500" = "runway";
   private readonly freeFlightLesson: Lesson;
+  private readonly freeFlight1500Lesson: Lesson;
 
   /** CANONICAL 5 WHOLE-MODEL INSTANCES: instance 0 = AI (pristine
    *  loaded CSV model), instances 1..N = Student 1..N (persistent
@@ -330,6 +332,8 @@ export class FlightSchoolShow {
     });
     this.freeFlightSchool.world.setCollision(collision);
     this.freeFlightLesson = makeFreeFlightLesson(this.freeFlightSchool.gustSeed);
+    this.freeFlight1500Lesson =
+      makeFreeFlight1500Lesson(this.freeFlightSchool.gustSeed);
     this.student = new AiPilot({ seedRng: this.rng,
       decisionEvery: DECISION_EVERY, spring: springStickTowardNeutral });
     this.entry = this.scene.add({
@@ -481,11 +485,13 @@ export class FlightSchoolShow {
     this.startFlight();
   }
 
-  enterFreeFlight(): void {
+  enterFreeFlight(kind: "runway" | "1500" = "runway"): void {
     this.flight?.release();
     this.flight = null;
     this.hold = 0;
-    this.lesson = this.freeFlightLesson;
+    this.freeFlightKind = kind;
+    this.lesson = kind === "1500"
+      ? this.freeFlight1500Lesson : this.freeFlightLesson;
     this.freeFlightActive = true;
     this.freeFlightLanded = false;
     this.freeFlightFailed = false;
@@ -496,7 +502,7 @@ export class FlightSchoolShow {
   }
 
   restartFreeFlight(): void {
-    this.enterFreeFlight();
+    this.enterFreeFlight(this.freeFlightKind);
   }
 
   /** The next-maneuver button: fly the next maneuver from its
@@ -702,12 +708,15 @@ export class FlightSchoolShow {
     elements: readonly string[]; goals: readonly string[];
   } {
     if (this.freeFlightActive) {
+      const start1500 = this.freeFlightKind === "1500";
       return {
-        title: "free flight",
-        goal: "take off from the runway, fly freely, and land to a full stop",
+        title: start1500 ? "free flight: 1500ft" : "free flight: runway",
+        goal: start1500
+          ? "start at 1500 ft, fly freely, and land to a full stop"
+          : "take off from the runway, fly freely, and land to a full stop",
         elements: ["free flight"],
-        goals: ["take off from the runway", "fly freely",
-                "land and stop on the ground"],
+        goals: [start1500 ? "start at 1500 ft" : "take off from the runway",
+                "fly freely", "land and stop on the ground"],
       };
     }
     const goals = this.aiEnabled
@@ -750,19 +759,21 @@ export class FlightSchoolShow {
             : "the AI has the controls";
     let narration: string;
     if (this.freeFlightActive) {
+      const label = this.freeFlightKind === "1500"
+        ? "Free Flight: 1500ft" : "Free Flight: Runway";
       if (this.freeFlightLanded) {
-        narration = "Free Flight \u2014 landed and stopped";
+        narration = `${label} \u2014 landed and stopped`;
       } else if (this.freeFlightFailed) {
         narration = this.freeFlightFailureReason === "time-cap"
-          ? "Free Flight \u2014 30 min time cap"
+          ? `${label} \u2014 30 min time cap`
           : this.freeFlightFailureReason === "out-of-bounds"
-            ? "Free Flight \u2014 left mission area"
+            ? `${label} \u2014 left mission area`
             : this.freeFlightFailureReason === "sunk"
-              ? "Free Flight \u2014 sunk"
-              : "Free Flight \u2014 crashed";
+              ? `${label} \u2014 sunk`
+              : `${label} \u2014 crashed`;
       } else {
-        narration = flying ? `free flight \u00b7 ${whoText}`
-          : "free flight \u2014 ready";
+        narration = flying ? `${label} \u00b7 ${whoText}`
+          : `${label} \u2014 ready`;
       }
     } else if (finished) {
       const by = this.lastScoreByInstructor ? " (the instructor's hands)" : "";
@@ -778,7 +789,7 @@ export class FlightSchoolShow {
     return {
       stage: finished ? "hold" : "flight",
       narration,
-      lessonName: this.freeFlightActive ? "free_flight" : this.lesson.name,
+      lessonName: this.lesson.name,
       lessonIndex: this.freeFlightActive
         ? this.lessonNames.length + 1 : Math.max(1, lessonIndex),
       lessonCount: this.lessonNames.length,
@@ -786,7 +797,9 @@ export class FlightSchoolShow {
         : (this.attempts.get(this.lesson.name) ?? 0) + 1,
       seconds: this.flight?.seconds ?? 0.0,
       goalName: this.freeFlightActive
-        ? "take off, fly freely, and land to a full stop"
+        ? (this.freeFlightKind === "1500"
+          ? "start at 1500 ft, fly freely, and land to a full stop"
+          : "take off, fly freely, and land to a full stop")
         : GOAL_PHRASES[this.lesson.name] ?? this.lesson.name,
       elementName: this.freeFlightActive ? "free flight" : element,
       finished,
@@ -834,7 +847,7 @@ export class FlightSchoolShow {
             || active.metadata.picChoice !== this.picChoice) {
           this.correctionRecorder.beginRun({
             lesson: this.lesson.name,
-            scenario: this.freeFlightActive ? "free_flight" : this.lesson.name,
+            scenario: this.lesson.name,
             picChoice: this.picChoice,
             secondSeatChoice: this.secondSeatChoice,
             attemptId: this.currentAttemptId,
@@ -844,7 +857,7 @@ export class FlightSchoolShow {
         }
         this.correctionRecorder.record(correctionSample(
           flight, this.lesson.name,
-          this.freeFlightActive ? "free_flight" : this.lesson.name,
+          this.lesson.name,
           this.picChoice, this.secondSeatChoice, this.currentAttemptId,
           surfaceAoA));
         if (!alive) {
