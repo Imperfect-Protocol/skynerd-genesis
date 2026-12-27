@@ -19,7 +19,7 @@ Eliminate the browser hang after clicking **DONE** in normal (AI) mode by moving
 
 ## Expected Result
 
-1. `tools/create-instructor.mjs` (plus `npm run create:instructor`) runs `DemoFlight` across all curriculum lessons, stops 10 s after the instructor's last lever movement (`INSTRUCTOR_IDLE_LIMIT_S = 10.0`, with `DEMO_MAX_TICKS = 100_000` as an outer safety cap), prints an `OK` / `STOP [idle-10s|max-ticks]` summary, and writes `weights/instructor-phase-ticks.json` (or a custom CLI output path).
+1. `tools/create-instructor.mjs` (plus `npm run create:instructor`) runs `DemoFlight` across all curriculum lessons, stops 15 s after the instructor's last lever movement (`INSTRUCTOR_IDLE_LIMIT_S = 15.0`, with `DEMO_MAX_TICKS = 100_000` as an outer safety cap), prints an `OK` / `STOP [idle-15s|max-ticks]` summary, and writes `weights/instructor-phase-ticks.json` (or a custom CLI output path).
 2. `src/learning/instructor-data.ts` provides the shared format types, parser/validator, Node file loader (by filepath), browser `fetch` preload helper, and `hasInstructorMoved()`.
 3. `FlightSchool` accepts `{ instructorData, instructorPath }` options, seeds its `prepared` map immediately when loaded (so `prepareLesson()` never runs `DemoFlight` when data is present), and stops 10 s after last instructor activity (plus `DEMO_MAX_TICKS`) in the fallback path.
 4. Both the browser (`src/app/main.ts`, `src/app/unified-boot-pretrainer.ts`, `src/app/school-show.ts`) and weight training (`tools/unified-network-record.mjs`) load the file via the shared `FlightSchool` / `instructor-data` code.

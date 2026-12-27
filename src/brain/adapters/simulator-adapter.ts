@@ -15,6 +15,7 @@ import { rngFromSeed } from "../core/seeded-rng.js";
 import { RigidBody } from "../../physics/rigid-body.js";
 import { Aircraft } from "../../physics/aircraft.js";
 import { AeroDiag, evaluateAero } from "../../physics/aero.js";
+import { densityRatioAt } from "../../physics/atmosphere.js";
 import { GustField } from "../../physics/gusts.js";
 import { type EpisodeId, type FrameId, frameId, episodeId } from "../core/ids.js";
 import { type SimTick } from "../core/sim-time.js";
@@ -141,8 +142,9 @@ export function observeAircraft(aircraft: Aircraft, world: World,
   const speed = body.velocity.length();
   const agl = body.position.z
     - world.terrainHeight(body.position.x, body.position.y);
+  const rho = world.rho * densityRatioAt(body.position.z);
   const evaluated = evaluateAero(body.velocity, forward, left, up,
-    { positions: aircraft.surfacePositions }, body.tables, world.rho, agl,
+    { positions: aircraft.surfacePositions }, body.tables, rho, agl,
     [body.rateP, body.rateQ, body.rateR], body.gusts, body.position,
     body.simulationTime);
   const diag: AeroDiag = evaluated.diag;

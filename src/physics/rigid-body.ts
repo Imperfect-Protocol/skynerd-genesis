@@ -10,7 +10,9 @@ import {
   AeroDiag, AeroTables, GRAVITY, RHO_SEA_LEVEL, evaluateAero,
 } from "./aero.js";
 import { SurfacesState } from "./surfaces.js";
-import { GustField, STILL_AIR, type GustSample } from "./gusts.js";
+import {
+  GustField, STILL_AIR, WIND_REFERENCE_HEIGHT_M, type GustSample,
+} from "./gusts.js";
 import {
   DEFAULT_DISTRIBUTED_POINTS_CONFIG,
   integratePhysicsModel,
@@ -55,6 +57,8 @@ export class RigidBody {
   sunk = false;
   onGround = false;
   simulationTime = 0.0;
+  /** Last body height above ground, used for the wind/turbulence profile. */
+  lastAgl = WIND_REFERENCE_HEIGHT_M;
   physicsModel: PhysicsModelId = "rigid-sum";
   distributedPointsConfig: DistributedPointsConfig = DEFAULT_DISTRIBUTED_POINTS_CONFIG;
   readonly gearContact: GearContact;
@@ -116,7 +120,9 @@ export class RigidBody {
   }
 
   gustSample(): GustSample {
-    return this.gusts === null ? STILL_AIR : this.gusts.sample(this.simulationTime);
+    return this.gusts === null
+      ? STILL_AIR
+      : this.gusts.sample(this.simulationTime, this.lastAgl);
   }
 
   airVelocity(): Vec3 {
@@ -149,6 +155,8 @@ export class RigidBody {
     const tables = this.tables;
     const [forward, left, up] = this.bodyAxes;
     const rates: [number, number, number] = [this.rateP, this.rateQ, this.rateR];
+    this.lastAgl = Number.isFinite(agl)
+      ? Math.max(0.0, agl) : WIND_REFERENCE_HEIGHT_M;
     const aeroServos = auxiliary === undefined ? servos
       : { positions: servos.positions, flapRad: auxiliary.flapRad };
     const water = collision === null

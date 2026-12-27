@@ -32,7 +32,7 @@ The default synthetic battle-C172 model is defined in `src/brain/config/profile.
 
 - `AIRFIELD`: flat plateau at 95 ft elevation with an ellipse around `x = 600 m`.
 - `RUNWAY`: 1.7 km lane from `x = -250 m` to `1450 m`, half-width `15 m`; `isOnRunway` checks lane membership.
-- `World`: gravity, sea-level density, optional Gaussian hills and bounds. `World.isInsideBounds` checks `|x|`, `|y|` and `z >= -10 m` against `halfExtent`.
+- `World`: gravity, reference sea-level density, optional Gaussian hills and bounds. `World.isInsideBounds` checks `|x|`, `|y|` and `z >= -10 m` against `halfExtent`. Flight aerodynamics uses ISA density from geometric altitude (`src/physics/atmosphere.ts`) and an altitude-profiled logarithmic wind/turbulence field (`src/physics/gusts.ts`).
 - Lesson flights default to `halfExtent = 800 m`; Free Flight and Drone Attack use a dedicated `9000 m` mission area (`MISSION_AREA_M = 9000.0` in `src/learning/mission.ts`, `src/app/school-show.ts`).
 
 ## Free Flight mission state machine
@@ -41,8 +41,8 @@ The default synthetic battle-C172 model is defined in `src/brain/config/profile.
 
 `runway-roll → rotate → climb-to-1000 → air-time → land-on-runway → stopped`, plus `failed` with reasons `time-cap`, `out-of-bounds` or `crashed`.
 
-- Ground contact uses `terrain + 2.0 m` or grounded state; the old extra runway tolerance was removed so low flight near 100 ft is airborne.
-- Landing completion requires the 1000 ft checkpoint, runway touchdown and full stop below `0.5 m/s` for `50` ticks, which zeroes velocity.
+- Ground contact uses the physics gear/hull contact state (`body.onGround`), not a height threshold.
+- Landing completion requires the 1000 ft checkpoint, touchdown and full stop below `0.5 m/s` for `50` ticks; the stopped state latches on actual ground contact without zeroing momentum.
 - The mission is capped at `30 minutes` (`1800 s`); out-of-bounds ends the mission without marking the aircraft dead.
 
 ## Implementation mapping

@@ -654,3 +654,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/document-model-parameter-count.md](document-model-parameter-count.md)
 - **Summary:** Documented the canonical unified-network checkpoint's 214,932 trainable parameters (214,538 weights + 394 biases) with a full bank breakdown in the ML README and summaries in the overview/AI chapters; corrected skills phase-row dimensions to 88 active rows.
+
+
+## altitude-atmosphere-and-air-texture
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/altitude-atmosphere-and-air-texture.md](altitude-atmosphere-and-air-texture.md)
+- **Summary:** Added ISA standard-atmosphere pressure/density with altitude-dependent lift/drag and thrust lapse, altitude-aware instructor trim/level helpers, and logarithmic surface-layer wind/turbulence altitude profiles in the procedural air texture; updated C172 wind envelope to 20 kt, regenerated instructor ticks, added regression tests (637 green) and docs.

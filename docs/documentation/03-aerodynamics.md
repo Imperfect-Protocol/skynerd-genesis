@@ -27,6 +27,12 @@ where `q` is dynamic pressure in Pa, `rho` is air density in kg/m³, `V_local` i
 
 The wing model includes a first-order finite-span wake with a ground-image pair near the runway (`wingWakeVelocity`). This is a compact lifting-line approximation, not a CFD solver.
 
+### Atmosphere and altitude
+
+`src/physics/atmosphere.ts` implements the 1976 ISA standard atmosphere from geometric altitude (world Z): troposphere lapse rate `6.5 K/km` to 11 km, isothermal lower stratosphere to 20 km. `Aircraft.step()` passes local `densityAt(body.position.z)` into `RigidBody.step()`/`evaluateAero()`, so lift and drag scale with density and propeller thrust lapses by `rho / rho_sea`. At 3000 ft the standard density is ~1.121 kg/m³ (about 8.5% below sea level) and at 5000 ft ~1.056 kg/m³.
+
+`src/physics/gusts.ts` applies a neutral logarithmic surface-layer profile over open grass (`z0 = 0.03 m`, reference height 10 m): mean wind scales as `ln(z/z0) / ln(z_ref/z0)` and gust/AoA turbulence intensity scales as `ln(z_ref/z0) / ln(z/z0)`, using each surface's height above ground. Density and turbulence are independent: density comes from ISA altitude, while wind/turbulence comes from the local surface-layer profile.
+
 ## Surfaces and actuators
 
 `src/physics/surfaces.ts` defines four command channels and mechanical limits:

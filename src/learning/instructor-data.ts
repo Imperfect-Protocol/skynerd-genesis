@@ -13,7 +13,7 @@ export const DEFAULT_INSTRUCTOR_DATA_URL = `/weights/${INSTRUCTOR_DATA_FILE}`;
 /** Safety cap for dry-run DemoFlight loops (1000 s at 100 Hz). */
 export const DEMO_MAX_TICKS = 100_000;
 /** Stop a dry-run DemoFlight this many seconds after the instructor's last lever movement. */
-export const INSTRUCTOR_IDLE_LIMIT_S = 10.0;
+export const INSTRUCTOR_IDLE_LIMIT_S = 15.0;
 /** Minimum lever command delta that counts as instructor activity. */
 export const INSTRUCTOR_ACTIVITY_EPS = 1e-4;
 

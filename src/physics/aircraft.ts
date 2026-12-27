@@ -29,7 +29,8 @@ import { RigidBody } from "./rigid-body.js";
 import {
   SurfacesState, AILERON, ELEVATOR, RUDDER, THROTTLE,
 } from "./surfaces.js";
-import { GRAVITY, RHO_SEA_LEVEL } from "./aero.js";
+import { GRAVITY } from "./aero.js";
+import { densityAt } from "./atmosphere.js";
 import { FlapActuator } from "./flaps.js";
 import { WheelBrakeActuator } from "./wheel-brakes.js";
 import {
@@ -124,7 +125,8 @@ export class Aircraft {
       brakeLeft: this.wheelBrakeActuator.left,
       brakeRight: this.wheelBrakeActuator.right,
     };
-    this.body.step(this.actuators, dt, GRAVITY, RHO_SEA_LEVEL, agl,
+    const rho = densityAt(this.body.position.z);
+    this.body.step(this.actuators, dt, GRAVITY, rho, agl,
       auxiliary, terrainHeight, collision);
   }
 

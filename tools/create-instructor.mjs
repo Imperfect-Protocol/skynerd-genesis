@@ -74,7 +74,7 @@ function measureLesson(school, lesson, maxTicks) {
     }
     if (idleTicks >= idleLimitTicks) {
       completed = false;
-      stopReason = "idle-10s";
+      stopReason = `idle-${INSTRUCTOR_IDLE_LIMIT_S}s`;
       break;
     }
     if (totalTicks >= maxTicks) {

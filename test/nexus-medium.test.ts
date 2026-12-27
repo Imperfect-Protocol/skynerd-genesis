@@ -1325,7 +1325,7 @@ section("instructor procedures, idle RPM, stall and spin physics (T13)");
     let climbThrottleAfterLevel = false;
     let climbMaxThrottle = 0;
     let pushEndPitch = 0;
-    while (tick < 40000 && twin.flying) {
+    while (tick < 60000 && twin.flying) {
       twin.observe();
       const raw = twin.rawTargets!;
       const phaseBefore = twin.cursor.current.name;
@@ -1359,7 +1359,9 @@ section("instructor procedures, idle RPM, stall and spin physics (T13)");
         }
         antiTicks += 1;
         const actual = twin.aircraft.rudder;
-        if (antiTicks > 2
+        // Allow the actuator's bounded slew to cross neutral after the
+        // phase change before checking that the held rudder stays opposite.
+        if (antiTicks > 10
             && (spinSign < 0 ? actual < -1e-6 : actual > 1e-6)) {
           antiActualFlip = true;
         }

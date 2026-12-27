@@ -155,7 +155,8 @@ import type { CollisionWorld } from "../physics/collision.js";
 import { NumpyPcg64 } from "../core/rng.js";
 import { RigidBody } from "../physics/rigid-body.js";
 import { SurfacesState, SURFACE_LIMITS } from "../physics/surfaces.js";
-import { AeroTables, RHO_SEA_LEVEL } from "../physics/aero.js";
+import { AeroTables } from "../physics/aero.js";
+import { densityAt } from "../physics/atmosphere.js";
 import { Aircraft } from "../physics/aircraft.js";
 import {
   CALM_WIND_SCENARIO, GustField, deriveGustSeed, type WindScenario,
@@ -305,7 +306,7 @@ export const SYLLABUS = {
                                    // (bigger bank turns longer to level)
   cruiseSpeedMps: LEVEL_FLIGHT_SPEED_MPS, // 80 mph — restored level speed
   steepSpeedMps: 48.0,             // 107 mph — the 2 g steep-turn equilibrium
-  steepClimbSpeedMps: 46.0,        // ~103 mph — C172 2 g steep-climb speed
+  steepClimbSpeedMps: 48.0,        // ~107 mph — C172 2 g steep-climb speed
   steepClimbVsMps: 2.8,            // positive climb target in the 60 deg turn
   steepClimbPitchRad: 20.0 * Math.PI / 180.0, // sustained 60 deg climb attitude
   climbSpeedMps: 36.0,             // ~80 mph — what the 15° climb holds at full power
@@ -343,9 +344,11 @@ export function pitchOf(body: RigidBody): number {
  */
 /** The level-flight trim angle of attack at a speed (default: the cruise
  *  the trim commands hold). */
-export function cruiseTrimAlpha(speed: number = TRIM_SPEED): number {
+export function cruiseTrimAlpha(speed: number = TRIM_SPEED,
+                                altitudeM: number = 0.0): number {
   const t = new AeroTables();
-  const cl = (2.0 * t.mass * 9.81) / (1.225 * speed * speed * t.wingArea);
+  const rho = densityAt(altitudeM);
+  const cl = (2.0 * t.mass * 9.81) / (rho * speed * speed * t.wingArea);
   return (cl - t.cl0) / t.clAlpha;
 }
 /** The airframe every school helper computes against. */
@@ -357,12 +360,14 @@ const SCHOOL_TABLES = new AeroTables();
  * "nose slightly above the horizon" the instructor holds to keep VSI at
  * 0 — the attitude rises as the turn loads the wing and as speed bleeds.
  */
-export function levelAttitudeRad(airspeed: number, bank: number): number {
+export function levelAttitudeRad(airspeed: number, bank: number,
+                                 altitudeM: number = 0.0): number {
   const t = SCHOOL_TABLES;
   const cosBank = Math.max(0.2, Math.cos(bank));
   const speed = Math.max(airspeed, 1.0);
+  const rho = densityAt(altitudeM);
   const cl = (2.0 * t.mass * 9.81)
-    / (RHO_SEA_LEVEL * speed * speed * t.wingArea * cosBank);
+    / (rho * speed * speed * t.wingArea * cosBank);
   const alpha = (cl - t.cl0) / t.clAlpha;
   return Math.max(0.0, Math.min(t.criticalAoa(speed), alpha));
 }
@@ -638,7 +643,7 @@ export abstract class FlightElement {
   /** Attitude/energy part of restored level flight: steady trim pitch,
    *  BANK 0, ASI 80 mph, VSI 0, TURN 0. */
   attitudeLevel(r: PhaseReadings): boolean {
-    const levelPitch = levelAttitudeRad(r.airspeed, r.bank);
+    const levelPitch = levelAttitudeRad(r.airspeed, r.bank, r.altitudeM);
     return Math.abs(r.pitch - levelPitch) <= LEVEL_FLIGHT_TOLERANCES.pitchRad
       && Math.abs(r.rateQ) <= LEVEL_FLIGHT_TOLERANCES.pitchRateRadS
       && Math.abs(r.bank) <= LEVEL_FLIGHT_TOLERANCES.bankRad
@@ -667,7 +672,7 @@ export abstract class FlightElement {
    *  plus vertical-speed/altitude feedback. */
   protected levelPitchTarget(r: PhaseReadings,
                              cursor: PhaseCursor): number {
-    const base = levelAttitudeRad(r.airspeed, r.bank);
+    const base = levelAttitudeRad(r.airspeed, r.bank, r.altitudeM);
     const altitudeTarget = this.law.altitudeTarget
       ?? (this.law.levelHold === true ? cursor.phaseStartAltitudeM : undefined);
     const steepBank = Math.abs(r.bank) > 0.75;
@@ -755,7 +760,7 @@ export abstract class FlightElement {
       if (r.airspeed < 20.0 || Math.abs(r.alpha) > 0.25) {
         aileron = bankGain * (bankTarget - r.bank) - rateGain * r.rateP;
       } else {
-        const qDyn = 0.5 * RHO_SEA_LEVEL * r.airspeed * r.airspeed;
+        const qDyn = 0.5 * densityAt(r.altitudeM) * r.airspeed * r.airspeed;
         // Clp is negative in the DATCOM reference (roll-rate damping); the
         // feedforward needs its magnitude, so negate here, not in the table.
         const clpDamping = -SCHOOL_TABLES.clP;
@@ -785,7 +790,7 @@ export abstract class FlightElement {
     if (this.law.elevatorOverride !== undefined) {
       elevator = this.law.elevatorOverride;
     } else {
-      const levelPitch = levelAttitudeRad(r.airspeed, r.bank);
+      const levelPitch = levelAttitudeRad(r.airspeed, r.bank, r.altitudeM);
       const excess = r.pitch - levelPitch;
       const capture = this.law.pitchCapture === true && !cursor.captureDone;
       if (capture && Math.abs(excess) <= CAPTURE_DONE
@@ -1139,7 +1144,8 @@ export class Lesson {
     // maneuvers whose entry speed is higher (e.g. 60 deg steep turns must
     // enter above the 2 g stall speed ~87 mph).
     const speed = this.startSpeedMps ?? SYLLABUS.exerciseStartMps;
-    const trim = cruiseTrimAlpha(speed);
+    const altitude = this.startAltitudeM ?? SYLLABUS.stallAltM;
+    const trim = cruiseTrimAlpha(speed, altitude);
     const gusts = new GustField(this.gustSeed, this.windScenario);
     switch (this.startKind) {
       case "runway":
@@ -1147,8 +1153,7 @@ export class Lesson {
                               new Vec3(0.0, 0.0, 0.0),
                               0.0, 0.0, 0.0, null, gusts);
       default:
-        return new RigidBody(new Vec3(0.0, 0.0,
-                              this.startAltitudeM ?? SYLLABUS.stallAltM),
+        return new RigidBody(new Vec3(0.0, 0.0, altitude),
                               new Vec3(speed, 0.0, 0.0),
                               0.0, -trim, 0.0, null, gusts);
     }

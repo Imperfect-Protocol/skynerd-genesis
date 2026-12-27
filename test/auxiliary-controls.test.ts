@@ -7,6 +7,7 @@
 import { check, finish, section } from "./harness.js";
 import { Vec3 } from "../src/core/vec.js";
 import { AeroTables, evaluateAero } from "../src/physics/aero.js";
+import { densityAt } from "../src/physics/atmosphere.js";
 import { Aircraft } from "../src/physics/aircraft.js";
 import {
   GEAR_DATUM_HEIGHT_M, GearContact,
@@ -392,13 +393,13 @@ section("aircraft-level taxi, takeoff, flight and landing");
   const cruiseSpeed = 80.0 / 2.23694;
   const cruiseTables = new AeroTables();
   const cruiseAlpha = (2.0 * cruiseTables.mass * 9.81)
-    / (1.225 * cruiseSpeed * cruiseSpeed * cruiseTables.wingArea);
+    / (densityAt(1000) * cruiseSpeed * cruiseSpeed * cruiseTables.wingArea);
   const trimmedFlapRun = (selector: number): Aircraft => {
     const body = new RigidBody(
       new Vec3(0, 0, 1000), new Vec3(cruiseSpeed, 0, 0),
       0, -(cruiseAlpha - cruiseTables.cl0) / cruiseTables.clAlpha, 0);
     const aircraft = new Aircraft(body);
-    const commands = Float64Array.of(0, 0.02485, 0, 0.8);
+    const commands = Float64Array.of(0, 0.05, 0, 0.8);
     for (let tick = 0; tick < 300; tick++) {
       aircraft.command(commands, dt, {
         flapSelector: selector, brakeLeft: 0, brakeRight: 0,
@@ -453,7 +454,8 @@ section("aircraft-level taxi, takeoff, flight and landing");
     neutralAux.command(commands, 0.02);
     neutralAux.step(0.02, Number.POSITIVE_INFINITY);
     servos.command(commands, 0.02);
-    directBody.step(servos, 0.02);
+    directBody.step(servos, 0.02, undefined,
+      densityAt(directBody.position.z));
   }
   check("neutral auxiliary controls match the legacy direct body step",
     neutralAux.body.position.x === directBody.position.x

@@ -15,7 +15,13 @@ import { Vec3 } from "../src/core/vec.js";
 import { RigidBody } from "../src/physics/rigid-body.js";
 import { SurfacesState } from "../src/physics/surfaces.js";
 import { AeroTables, evaluateAero } from "../src/physics/aero.js";
-import { GustField } from "../src/physics/gusts.js";
+import {
+  densityAt, pressureAt, RHO_SEA_LEVEL, temperatureAt,
+} from "../src/physics/atmosphere.js";
+import {
+  GustField, makeWindScenario, turbulenceProfileFactor,
+  windProfileFactor,
+} from "../src/physics/gusts.js";
 import {
   allTrainingScenarios, scenarioGustSeed, verificationSeedFor,
   windScenarioForCondition,
@@ -263,6 +269,39 @@ section("lifting-surface stall and deterministic procedural gusts");
       || leftAir.wind.y !== rightAir.wind.y
       || leftAir.wind.z !== rightAir.wind.z)
     && Object.values(sampleA.surfaceAlpha).some((value) => value !== 0));
+  check("ISA atmosphere pressure and density fall with altitude",
+    Math.abs(RHO_SEA_LEVEL - 1.225) < 1e-12
+    && Math.abs(temperatureAt(0) - 288.15) < 1e-9
+    && Math.abs(pressureAt(0) - 101325) < 1e-6
+    && Math.abs(densityAt(0) - 1.225) < 1e-6
+    && Math.abs(pressureAt(3048) - 69681.64) < 0.1
+    && Math.abs(densityAt(1524) - 1.05555) < 1e-4
+    && densityAt(1524) < densityAt(914.4)
+    && densityAt(914.4) < densityAt(0));
+  const steadyWind = new GustField(5,
+    makeWindScenario("steady-altitude", [-10, 0, 0], 0, 0));
+  const lowWind = steadyWind.sample(0, 10).wind.length();
+  const highWind = steadyWind.sample(0, 914.4).wind.length();
+  const alphaSum = (sample: ReturnType<GustField["sample"]>): number =>
+    Object.values(sample.surfaceAlpha)
+      .reduce((sum, value) => sum + Math.abs(value), 0);
+  const calmLow = gustA.sample(0.4, 10);
+  const calmHigh = gustA.sample(0.4, 914.4);
+  check("air texture wind rises and turbulence falls with altitude",
+    Math.abs(windProfileFactor(10) - 1) < 1e-12
+    && Math.abs(turbulenceProfileFactor(10) - 1) < 1e-12
+    && windProfileFactor(914.4) > 1.5
+    && turbulenceProfileFactor(914.4) < 0.7
+    && highWind > lowWind * 1.5
+    && alphaSum(calmLow) > alphaSum(calmHigh) * 1.5);
+  const altAero = evaluateAero(
+    new Vec3(30, 0, 0), forward, leftAxis, up,
+    { positions: [0, 0.05, 0, 0.5] }, tables, densityAt(1524), 1000,
+    [0, 0, 0], null, new Vec3(0, 0, 1524), 0);
+  check("aero diagnostics carry local altitude density and pressure",
+    Math.abs(altAero.diag.airDensity - densityAt(1524)) < 1e-12
+    && Math.abs(altAero.diag.staticPressurePa - pressureAt(1524)) < 1e-9
+    && altAero.diag.airDensity < RHO_SEA_LEVEL);
   const heldOut = verificationSeedFor(8);
   check("held-out verification seed is deterministic and differs from training",
     heldOut === verificationSeedFor(8) && heldOut !== 8

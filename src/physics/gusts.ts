@@ -27,10 +27,33 @@ export type GustSurface = typeof GUST_SURFACES[number];
 
 /** C172 wind envelope used by every deterministic training condition. */
 export const KNOTS_TO_MPS = 0.514444;
-export const C172_MAX_WIND_KTS = 10;
+export const C172_MAX_WIND_KTS = 20;
 export const C172_MAX_GUST_KTS = 9;
 export const C172_MAX_WIND_MPS = C172_MAX_WIND_KTS * KNOTS_TO_MPS;
 export const C172_MAX_GUST_MPS = C172_MAX_GUST_KTS * KNOTS_TO_MPS;
+
+/** Neutral logarithmic surface-layer wind/turbulence profile over the open
+ *  grass airfield: roughness length z0 = 0.03 m, meteorological reference
+ *  height 10 m. Mean wind rises as ln(z/z0)/ln(z_ref/z0); relative turbulence
+ *  intensity falls as ln(z_ref/z0)/ln(z/z0). Below 0.5 m the log law is
+ *  clamped to keep the near-ground singularity bounded. */
+export const WIND_REFERENCE_HEIGHT_M = 10.0;
+export const SURFACE_ROUGHNESS_M = 0.03;
+export const MIN_WIND_PROFILE_HEIGHT_M = 0.5;
+
+export function windProfileFactor(heightAglM: number): number {
+  const h = Math.max(MIN_WIND_PROFILE_HEIGHT_M,
+    Number.isFinite(heightAglM) ? heightAglM : WIND_REFERENCE_HEIGHT_M);
+  return Math.log(h / SURFACE_ROUGHNESS_M)
+    / Math.log(WIND_REFERENCE_HEIGHT_M / SURFACE_ROUGHNESS_M);
+}
+
+export function turbulenceProfileFactor(heightAglM: number): number {
+  const h = Math.max(MIN_WIND_PROFILE_HEIGHT_M,
+    Number.isFinite(heightAglM) ? heightAglM : WIND_REFERENCE_HEIGHT_M);
+  return Math.log(WIND_REFERENCE_HEIGHT_M / SURFACE_ROUGHNESS_M)
+    / Math.log(h / SURFACE_ROUGHNESS_M);
+}
 
 export interface WindScenario {
   readonly name: string;
@@ -228,18 +251,24 @@ export class GustField {
     this.slotSeconds = 0.85;
   }
 
-  /** Global air sample at time `time`: mean wind + selected-surface AoA
-   *  pulses (used for diagnostics and the body-level reference). */
-  sample(time: number): GustSample {
+  /** Global air sample at time `time` and height above ground: altitude-
+   *  profiled mean wind + turbulence-scaled AoA pulses (used for diagnostics
+   *  and the body-level reference). */
+  sample(time: number,
+         heightAglM: number = WIND_REFERENCE_HEIGHT_M): GustSample {
     const seed = this.seed;
     const t = Math.max(0, time);
+    const windScale = windProfileFactor(heightAglM);
+    const turbulenceScale = turbulenceProfileFactor(heightAglM);
     const center = this.texture.sample(0.5, 0.5, t * 0.08);
+    const gustMps = this.gustMps * turbulenceScale;
     const gust = clampMagnitude(new Vec3(
-      center.wind.x * this.gustMps,
-      center.wind.y * this.gustMps,
-      center.wind.z * this.gustMps * 0.55,
+      center.wind.x * gustMps,
+      center.wind.y * gustMps,
+      center.wind.z * gustMps * 0.55,
     ), this.maxGustMps);
-    const wind = clampMagnitude(this.baseWind.add(gust), this.maxWindMps);
+    const baseWind = this.baseWind.scale(windScale);
+    const wind = clampMagnitude(baseWind.add(gust), this.maxWindMps);
     const surfaceAlpha: Record<GustSurface, number> = {
       left_wing: 0, left_aileron: 0, right_wing: 0, right_aileron: 0,
       elevator: 0, stabilizer: 0, vertical_stabilizer: 0,
@@ -255,16 +284,20 @@ export class GustField {
       const surface = GUST_SURFACES[Math.min(GUST_SURFACES.length - 1,
         Math.floor(pick * GUST_SURFACES.length))]!;
       const magnitude = (hash01(seed, 102, index) * 2 - 1)
-        * this.alphaStrengthRad;
+        * this.alphaStrengthRad * turbulenceScale;
       surfaceAlpha[surface] += magnitude * envelope;
     }
     return { wind, surfaceAlpha };
   }
 
-  /** Local air at a surface's world position: the procedural texture's
-   *  wind vector + AoA bias, plus the slot pulse for that surface. */
-  localAir(position: Vec3, time: number, surface: GustSurface): LocalAirSample {
+  /** Local air at a surface's world position and height above ground: the
+   *  procedural texture's wind vector + AoA bias, plus the slot pulse for
+   *  that surface, both scaled by the altitude wind/turbulence profiles. */
+  localAir(position: Vec3, time: number, surface: GustSurface,
+           heightAglM: number = WIND_REFERENCE_HEIGHT_M): LocalAirSample {
     const t = Math.max(0, time);
+    const windScale = windProfileFactor(heightAglM);
+    const turbulenceScale = turbulenceProfileFactor(heightAglM);
     // Texture cell scale ~6 m so wing/tail surfaces see distinct air.
     const scale = 1 / 6.0;
     const sample = this.texture.sample(
@@ -272,16 +305,18 @@ export class GustField {
       position.y * scale - t * 0.07,
       position.z * scale + t * 0.09,
     );
+    const gustMps = this.gustMps * turbulenceScale;
     const gust = clampMagnitude(new Vec3(
-      sample.wind.x * this.gustMps,
-      sample.wind.y * this.gustMps,
-      sample.wind.z * this.gustMps * 0.55,
+      sample.wind.x * gustMps,
+      sample.wind.y * gustMps,
+      sample.wind.z * gustMps * 0.55,
     ), this.maxGustMps);
-    const wind = clampMagnitude(this.baseWind.add(gust), this.maxWindMps);
-    const global = this.sample(t);
+    const baseWind = this.baseWind.scale(windScale);
+    const wind = clampMagnitude(baseWind.add(gust), this.maxWindMps);
+    const global = this.sample(t, heightAglM);
     return {
       wind,
-      alphaBias: sample.alpha * this.alphaStrengthRad * 0.65
+      alphaBias: sample.alpha * this.alphaStrengthRad * turbulenceScale * 0.65
         + (global.surfaceAlpha[surface] ?? 0),
     };
   }
