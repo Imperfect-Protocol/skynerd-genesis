@@ -1047,3 +1047,14 @@
 - **Completed:** 2026-12-28
 - **Details:** [docs/tasks/default-fps-cap-30.md](default-fps-cap-30.md)
 - **Summary:** Defaulted the FPS cap control and render state to 30 FPS (index.html selected option, RENDER_STATE.fpsCap, tests/docs). 673 checks green.
+
+
+
+## toolbar-control-order
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/toolbar-control-order.md](toolbar-control-order.md)
+- **Summary:** Reordered toolbar controls into the requested three rows (scenario/aircraft/PIC/Second Seat/Time/Brightness/Fullscreen; map controls/FPS/Projection/FOV/Speed/Pause/Next/Restart/Train/Download; Flare/Glare/Range/Haze/Relief/Shadows) and fixed the duplicated Noon time option. 673 checks green.
