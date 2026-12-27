@@ -258,21 +258,26 @@ section("pipeline: the world renderer's laws, headless");
     && common.includes("vec3f(23.0, 53.0, 89.0) / 255.0"));
   check("water shading is gated to the flat water plane, not shore walls",
     common.includes("fn surfaceWaterGate(surfaceZ: f32) -> f32")
-    && common.includes("fn waterMaterialGate(waterWeight: f32) -> f32")
+    && common.includes("smoothstep(0.04, 0.10, surfaceZ)")
+    && !common.includes("fn waterMaterialGate")
     && common.includes("smoothGroundColour(p : vec3f")
     && common.includes("let wWater = sw.water * waterGate")
-    && terrainSource.includes(
-      "rawWater * surfaceWaterGate(p.z) * waterMaterialGate(rawWater)")
+    && terrainSource.includes("rawWater * surfaceWaterGate(p.z)")
+    && !terrainSource.includes("waterMaterialGate")
     && terrainSource.includes(
       "smoothGroundColour(p, wU, wV, t, frame.camPos.w"));
+  check("water opacity follows bed depth over a mud-only bottom",
+    common.includes("let mudCol = biomeColour(p.xy, 1, distance)")
+    && common.includes("let waterOpacity = clamp(waterDepth / 5.0, 0.0, 1.0)")
+    && common.includes("let waterFinal = mix(mudCol * waterCol, waterCol, waterOpacity)")
+    && !common.includes("bogBottom")
+    && !common.includes("bottomCol")
+    && !common.includes("bottomMix"));
   check("bog is a terrain biome texture, not a shader overlay",
     common.includes("Bog (wet moss/blue)")
     && common.includes("struct SmoothWeights")
     && common.includes("sw.bog")
     && common.includes("biomeColour(p.xy, 5, distance) * wBog")
-    && common.includes("let bogBottom = biomeColour(p.xy, 5, distance)")
-    && common.includes("let bottomCol = mix(mudBase, bogBottom, bottomMix)")
-    && common.includes("mix(bottomCol * waterCol, waterCol, waterOpacity)")
     && !common.includes("fn bogColour")
     && !common.includes("fn bogLandWeight")
     && !common.includes("waterFinal = mix(waterFinal")

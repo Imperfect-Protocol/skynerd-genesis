@@ -473,10 +473,9 @@ export class Ground {
                     level: number, timeSeconds: number,
                     distance: number, footprint: number,
                     surfaceZ: number): RGB {
-    const waterGate = 1 - smoothstep(0.015, 0.06, surfaceZ);
+    const waterGate = 1 - smoothstep(0.04, 0.10, surfaceZ);
     const weights = this.land.smoothWeightsAt(u, v);
-    const materialGate = smoothstep(0.08, 0.35, weights[0]);
-    const wWater = weights[0] * waterGate * materialGate;
+    const wWater = weights[0] * waterGate;
     const wDry = weights[1];
     const wRocky = weights[2];
     const wForest = weights[3];
@@ -511,18 +510,11 @@ export class Ground {
       const tap = Ground.waterColour(u, v, timeSeconds,
         depthM, distance, footprint);
       const opacity = Math.max(0.0, Math.min(1.0, depthM / 5.0));
-      const mudBase = Ground.biomeColour(u, v, Biome.Dry, distance);
-      const bogBottom = Ground.biomeColour(u, v, Biome.Bog, distance);
-      const bottomMix = 1 - smoothstep(0.04, 0.22, depthNorm);
-      const bottom: RGB = [
-        mudBase[0] + (bogBottom[0] - mudBase[0]) * bottomMix,
-        mudBase[1] + (bogBottom[1] - mudBase[1]) * bottomMix,
-        mudBase[2] + (bogBottom[2] - mudBase[2]) * bottomMix,
-      ];
+      const mud = Ground.biomeColour(u, v, Biome.Dry, distance);
       const under = [
-        (bottom[0] / 255.0) * tap[0],
-        (bottom[1] / 255.0) * tap[1],
-        (bottom[2] / 255.0) * tap[2],
+        (mud[0] / 255.0) * tap[0],
+        (mud[1] / 255.0) * tap[1],
+        (mud[2] / 255.0) * tap[2],
       ];
       const waterR = under[0]! + (tap[0] - under[0]!) * opacity;
       const waterG = under[1]! + (tap[1] - under[1]!) * opacity;
@@ -932,10 +924,9 @@ export class Ground {
       colour = [colour[0] * sf, colour[1] * sf, colour[2] * sf];
     }
     // WATER: procedural wavy normal shading + sun specular + sky sheen
-    const waterGate = 1 - smoothstep(0.015, 0.06, hitZ);
+    const waterGate = 1 - smoothstep(0.04, 0.10, hitZ);
     const rawWater = this.land.smoothWeightsAt(u, v)[0];
-    const waterMix = Math.max(0, Math.min(1,
-      rawWater * waterGate * smoothstep(0.08, 0.35, rawWater)));
+    const waterMix = Math.max(0, Math.min(1, rawWater * waterGate));
     const waterDetail = waterMix
       * Math.max(0, Math.min(1, (1400.0 - distance) / 140.0));
     if (waterMix > 0.001) {

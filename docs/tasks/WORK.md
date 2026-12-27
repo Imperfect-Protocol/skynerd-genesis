@@ -724,3 +724,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/water-texels-stay-water.md](water-texels-stay-water.md)
 - **Summary:** Fixed water rendering broken by bog terrain weights leaking into river/shore water texels: Biome.Water texels now force water weight 1 and zero land/bog/mud weights, so bog only blends at actual land texels; added regression check.
+
+
+## restore-water-depth-opacity
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/restore-water-depth-opacity.md](restore-water-depth-opacity.md)
+- **Summary:** Restored the original water law: mud-only bottom underlay and depth opacity (opaque at >5 m bed depth, gradually transparent near shore), removed bog from the water bottom and removed the extra water material gate; bog remains a land terrain texture only. 648 checks green.
