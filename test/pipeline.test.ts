@@ -393,7 +393,7 @@ section("pipeline: the world renderer's laws, headless");
       "fn renderRangeScale() -> f32")
     && common.includes("let ds = rangeDist(dist)")
     && common.includes("clamp((2000.0 - rangeDist(dist)) / 1800.0")
-    && readFileSync(
+    && !readFileSync(
       new URL("../../imperfect-graphics/src/kernels/terrain-quads.ts",
         import.meta.url).pathname, "utf8").includes(
       "let cell = consts.cell * scale;")

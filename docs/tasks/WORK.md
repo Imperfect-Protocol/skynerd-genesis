@@ -949,3 +949,14 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/fixed-haze-x4-range.md](fixed-haze-x4-range.md)
 - **Summary:** Haze distance now stays at the x1 distance regardless of the render-range slider (terrain, flora, boulders, sky backdrop and CPU haze), while terrain/texture detail distances still scale; raised slider maximum to x4. 662 checks green.
+
+
+
+## scale-detail-distances-not-tiles
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/scale-detail-distances-not-tiles.md](scale-detail-distances-not-tiles.md)
+- **Summary:** Reverted tile/cell geometry scaling so near/far grids and cells stay at fixed world metres; the range slider now scales only the continuous detail-distance attenuation thresholds (terrain high-frequency palette noise and far-colour blend, water detail/ripple bands, land mottle, road/runway paint fades and tree palette variation). Haze remains fixed at x1; slider stays up to x4. 662 checks green.
