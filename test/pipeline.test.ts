@@ -253,12 +253,14 @@ section("pipeline: the world renderer's laws, headless");
     && floraInstanceSource.includes(
       "import { TREE_MAX, type TileIndexMap } from \"./tile-index\"")
     && tileSource.includes("export const TILE_CAP = 128;"));
-  check("far terrain grid is anchored to the near boundary for a seam-free LOD",
+  check("near field adds a calculated 2 px skirt over the aligned far grid",
     terrainSource.includes(
       "let ox = select(nx, nx - consts.nearHalf, consts.nearHalf > 0.0);")
     && terrainSource.includes("let fx0 = nx - nearHalf;")
     && terrainSource.includes("let fy0 = ny - nearHalf;")
-    && !terrainSource.includes("h += 0.02;"));
+    && terrainSource.includes(
+      "let overlap = 2.0 * nearHalf / max(frame.right.w, 1.0);")
+    && terrainSource.includes("h += 0.02;"));
   check("curved panes reconstruct ground from the pane ray and forward depth",
     terrainSource.includes("abs(frame.pane.x) > 0.5")
     && terrainSource.includes("paneRay(v.pos.xy)")

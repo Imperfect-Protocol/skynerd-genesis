@@ -884,3 +884,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/stitch-terrain-lod-seams.md](stitch-terrain-lod-seams.md)
 - **Summary:** Aligned far-field 160 m grid to the near-field boundary (far origin = near origin - NEAR_HALF), updated farMeshHeightAt to the same anchor, removed the near-field 2 cm lip so near/far edge vertices/edges meet exactly. 659 checks green.
+
+
+## overlap-terrain-lod-tiles
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/overlap-terrain-lod-tiles.md](overlap-terrain-lod-tiles.md)
+- **Summary:** Near-field edge vertices now form a calculated 2-pixel screen-space skirt over the aligned far grid (overlap = 2 * NEAR_HALF / focalPx); near wins the overlap with the 2 cm bias. 659 checks green.
