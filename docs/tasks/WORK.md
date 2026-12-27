@@ -905,3 +905,14 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/sky-below-horizon-earth-backdrop.md](sky-below-horizon-earth-backdrop.md)
 - **Summary:** Below the horizon, the sky backdrop now blends to an earth colour mixed equally from the mud, forest (with tree mix) and grass palette midpoints, graded/ambient-tinted like terrain and blended from fog over 3.4 degrees; CPU cockpit path mirrors it, so any residual terrain LOD crack shows earth instead of sky. 660 checks green.
+
+
+
+## safari-fullscreen-hang
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/safari-fullscreen-hang.md](safari-fullscreen-hang.md)
+- **Summary:** Added shared-device WebGPU frame backpressure (all panes submit at most one frame, gated by queue.onSubmittedWorkDone) so Safari cannot accumulate queued GPU work and lose the device/freeze, and capped the CPU fallback world ray march at 400 px longest side so fullscreen device-loss fallback cannot hang the main thread. 661 checks green.

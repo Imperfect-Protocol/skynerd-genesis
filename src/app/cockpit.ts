@@ -403,14 +403,18 @@ function worldBuffer(w: number, h: number): {
  * K distance; beyond, haze fades the far earth into the sky.
  */
 function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
-  const w = Math.max(2, Math.ceil(cam.W / WORLD_SCALE));
-  const h = Math.max(2, Math.ceil(cam.H / WORLD_SCALE));
+  // CPU fallback is capped at 400 px on its longest side so a fullscreen
+  // Safari window (or a lost GPU device) can never freeze the main thread
+  // in the per-pixel ray march; the result is scaled to the canvas.
+  const step = Math.max(WORLD_SCALE,
+    Math.ceil(Math.max(cam.W, cam.H) / 400));
+  const w = Math.max(2, Math.ceil(cam.W / step));
+  const h = Math.max(2, Math.ceil(cam.H / step));
   const buf = worldBuffer(w, h);
   const data = buf.img.data;
   const K = ground.drawDistance;
   const hazeFrom = K * 0.45;
   const hazeSpan = K * 0.5;
-  const step = WORLD_SCALE;
   const nowSeconds = (globalThis.performance?.now?.() ?? Date.now())
     / 1000.0;
   const { hitU, hitV, hitZ, hitT } = buf;

@@ -967,6 +967,11 @@ function drawPanel(): void {
   const stripH = els.controlsCanvas.clientHeight;
   const centerY = stripH > 0 && stripH < viewH
     ? ((viewH - stripH) + HEADING_INDICATION_BOTTOM) * 0.5 : viewH * 0.5;
+  // Shared-device frame gate: all three panes submit at most one frame
+  // before waiting for the GPU, preventing Safari's WebGPU queue from
+  // building up unbounded work while flying in fullscreen.
+  const gpuDevice = gpuWorld?.gpuDevice ?? null;
+  gpuDevice?.beginFrame();
   drawCockpitView(els.cockpitCanvas, title, view, [], foot,
                   els.cockpitTitle, els.cockpitFoot, gpuWorld,
                   els.lightCanvas, focal, els.glareCanvas,
@@ -989,6 +994,7 @@ function drawPanel(): void {
                    sideWorlds[1] ?? null, 1, focal, centreW,
                    els.glareCanvasR, els.objectsCanvasR, sideProjection,
                    centerY);
+  gpuDevice?.endFrame();
   const threePane = RENDER_STATE.projection !== "flat"
     && gpuWorld !== null && gpuWorld.ready
     && sideWorlds.length === 2 && sideWorlds.every((w) => w.ready);

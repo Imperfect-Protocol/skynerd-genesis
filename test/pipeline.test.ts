@@ -372,6 +372,21 @@ section("pipeline: the world renderer's laws, headless");
     && !groundSource.includes("forestCanopyColour")
     && groundSource.includes("FOREST_TREE_MIX")
     && groundSource.includes("samplePalette(TREE_PALETTE, t)"));
+  check("GPU frames are paced by onSubmittedWorkDone and CPU fallback is capped",
+    readFileSync(
+      new URL("../../imperfect-graphics/src/core/gpu-device.ts",
+        import.meta.url).pathname, "utf8").includes(
+      "onSubmittedWorkDone().then(")
+    && readFileSync(
+      new URL("../../imperfect-graphics/src/renderer/gpu-world-renderer.ts",
+        import.meta.url).pathname, "utf8").includes(
+      "if (!this.gpu.claimFrame())")
+    && readFileSync(
+      new URL("../../src/app/main.ts", import.meta.url).pathname,
+      "utf8").includes("gpuDevice?.beginFrame()")
+    && readFileSync(
+      new URL("../../src/app/cockpit.ts", import.meta.url).pathname,
+      "utf8").includes("Math.ceil(Math.max(cam.W, cam.H) / 400)"));
   check("below-horizon sky backdrop blends mud, forest and grass",
     SKY_GROUND_COLOUR.length === 3
     && Math.abs(SKY_GROUND_COLOUR[0] - 75.3935) < 0.01
