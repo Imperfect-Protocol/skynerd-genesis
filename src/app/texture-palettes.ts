@@ -84,6 +84,10 @@ export const TARMAC_PALETTE: readonly PaletteStop[] = [
   { colour: [131, 120, 108], frequency: 0.001 },
 ];
 
+/** Tree-canopy coverage fraction of the 3x forest planting (~2.55 trees
+ *  per 20 m cell × ~54.5 m² mean canopy / 400 m² cell ≈ 0.35). */
+export const FOREST_TREE_MIX = 0.35;
+
 /** tree.jpg — 5 dominant canopy colours, 43.6/17.1/17.1/18.5/3.7%. */
 export const TREE_PALETTE: readonly PaletteStop[] = [
   { colour: [41, 37, 15], frequency: 0.436 },

@@ -15,7 +15,8 @@ import { hash01v, WGSL_CHECKER, WGSL_COMMON } from "imperfect-graphics/core/wgsl
 import { Biome, Flora, LandUse, hash01 } from "../src/app/land.js";
 import { Ground } from "../src/app/ground.js";
 import {
-  TARMAC_PALETTE, TEXTURE_PALETTES, TREE_PALETTE, samplePalette,
+  FOREST_TREE_MIX, TARMAC_PALETTE, TEXTURE_PALETTES, TREE_PALETTE,
+  samplePalette,
 } from "../src/app/texture-palettes.js";
 import { Camera } from "imperfect-graphics/scene/camera";
 import { Clump } from "imperfect-graphics/scene/clump";
@@ -347,14 +348,13 @@ section("pipeline: the world renderer's laws, headless");
   check("forest planting is 3x denser (three tries per forest cell)",
     floraSource.includes("const tries = forest ? 3 : 1;")
     && floraWgsl.includes("let tries = select(1u, 3u, forest);"));
-  check("forest texture always mixes tree canopy at the planting frequency",
-    common.includes("fn forestCanopyColour(p: vec2f) -> vec4f")
-    && common.includes("waterHash(ix, iy, 1u + ks) >= 0.85")
-    && common.includes("col = mix(col, canopy.xyz, canopy.w)")
-    && common.includes("weightedPalette(6, waterHash(ix, iy, 7u + ks))")
-    && groundSource.includes("private static forestCanopyColour")
-    && groundSource.includes("hash01(ix, iy, 1 + ks) >= 0.85")
-    && groundSource.includes("samplePalette(TREE_PALETTE, hash01(ix, iy, 7 + ks))"));
+  check("forest texture is a palette mix of forest and tree colours",
+    FOREST_TREE_MIX === 0.35
+    && !common.includes("forestCanopyColour")
+    && common.includes("return mix(col, weightedPalette(6, t), 0.35)")
+    && !groundSource.includes("forestCanopyColour")
+    && groundSource.includes("FOREST_TREE_MIX")
+    && groundSource.includes("samplePalette(TREE_PALETTE, t)"));
   check("land biome smooth transitions span multiple texels",
     readFileSync(
       new URL("../../src/app/land.ts", import.meta.url).pathname,

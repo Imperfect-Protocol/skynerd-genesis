@@ -873,4 +873,4 @@
 - **Status:** Done
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/distant-forest-canopy-blend.md](distant-forest-canopy-blend.md)
-- **Summary:** Forest terrain always mixes forest ground texture with tree canopy palette via the exact flora planting lattice (20 m cells, 3 tries, 0.85 density, same hashes/offsets/radii); CPU/GPU mirrored.
+- **Summary:** Forest terrain texture is a direct weighted palette mix of forest ground and tree canopy colours (0.35 tree coverage mix), no circle pattern; CPU/GPU mirrored.

@@ -2,22 +2,20 @@
 
 ## Goal
 
-Make the distant forest texture a blend of forest ground and tree canopy
-texture colours because trees stop rendering at distance, with tree-colour
-frequency matching the actual tree planting.
+Make forest terrain texture use a simple mix of the forest and tree palette
+colours (no canopy circles).
 
 ## Changes
 
-- Added `forestCanopyColour()` in WGSL and CPU `Ground`: replays the exact
-  GPU flora lattice (20 m cells, 3 tries/cell at 0.85 density, same hash
-  salts, offsets, conifer/round canopy radii and shade hashes) and returns
-  the nearest tree's `TREE_PALETTE` colour when a point lies in its canopy.
-- `biomeColour()` for Forest always blends that canopy colour over the
-  forest ground palette (no distance fade), so the forest texture mixes
-  forest and tree colours at exactly the frequency/placement of the trees.
-- WGSL skips forest colour evaluation when `wForest` is negligible.
+- Removed the procedural tree-canopy circle pattern (`forestCanopyColour`)
+  from CPU and GPU terrain colouring.
+- Forest `biomeColour` now mixes the forest ground palette with the tree
+  canopy palette at the same weighted noise sample, using
+  `FOREST_TREE_MIX = 0.35` (the tree coverage fraction of the 3x forest
+  planting).
+- WGSL and CPU use the same weighted palette mix.
 
 ## Outcome
 
-Completed 2026-12-27. Forest texture always mixes forest and tree colours at the real tree
-frequency in CPU and GPU rendering.
+Completed 2026-12-27. Forest terrain is a smooth palette mix of forest and
+tree colours, with no circle pattern.
