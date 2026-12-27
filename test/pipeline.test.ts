@@ -254,7 +254,10 @@ section("pipeline: the world renderer's laws, headless");
       "import { TREE_MAX, type TileIndexMap } from \"./tile-index\"")
     && tileSource.includes("export const TILE_CAP = 128;"));
   check("near tile edge vertices snap onto far tile edge segments",
-    terrainSource.includes("export const FAR_CELL = 192.0;")
+    terrainSource.includes("export const NEAR_N = 162;")
+    && terrainSource.includes(
+      "export const NEAR_HALF = ((NEAR_N - 2) * NEAR_CELL) / 2.0;")
+    && terrainSource.includes("export const FAR_CELL = 192.0;")
     && terrainSource.includes("let ox = nx;")
     && terrainSource.includes("let oy = ny;")
     && terrainSource.includes(
@@ -264,6 +267,7 @@ section("pipeline: the world renderer's laws, headless");
     && terrainSource.includes("let edgeX = select(right, left,")
     && terrainSource.includes("h = mix(heightAt(vec2f(edgeX, y0)),")
     && terrainSource.includes("let edgeY = select(top, bottom,")
+    && terrainSource.includes("clip.z -= 1e-6 * clip.w;")
     && !terrainSource.includes("let overlap =")
     && !terrainSource.includes("h += 0.02;"));
   check("curved panes reconstruct ground from the pane ray and forward depth",

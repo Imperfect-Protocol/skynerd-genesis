@@ -38,3 +38,14 @@ screen space instead of a 160 m ring.
   vertices along that edge (the extra near vertices between far vertices
   are placed on the segment). The interior weld band still blends toward
   the far surface.
+
+## Curved-pane seam ring
+
+- The near grid now has 162 slots per side: the original 160-cell core
+  plus a one-cell (12 m) outer seam ring. The far interior skip still
+  uses the 960 m core half-extent, so the ring overlaps the first far
+  cell all around the boundary.
+- Ring vertices sample `farMeshHeightAt`, so the ring sits on the far
+  surface and covers the screen-space chord mismatch between the 12 m
+  near edge polyline and 192 m far edge segments under curved side-pane
+  projection.

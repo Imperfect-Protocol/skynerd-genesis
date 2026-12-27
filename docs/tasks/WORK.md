@@ -893,4 +893,4 @@
 - **Status:** Done
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/overlap-terrain-lod-tiles.md](overlap-terrain-lod-tiles.md)
-- **Summary:** Near/far grids share a near-centred lattice with 192 m far cells (16x near 12 m, 5 per NEAR_HALF); near boundary vertices are snapped onto the far edge segment by linear interpolation between bounding far vertices, so the extra near edge vertices lie exactly on the far tile edge. 659 checks green.
+- **Summary:** Near/far grids share a near-centred lattice with 192 m far cells (16x near 12 m, 5 per NEAR_HALF); near boundary vertices snap onto far edge segments, and a one-cell 12 m near seam ring overlaps the far field to hide curved side-pane projection chord mismatch. 659 checks green.
