@@ -754,3 +754,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/restore-old-water.md](restore-old-water.md)
 - **Summary:** Reverted water rendering to the original path: removed z-gate/material gate and exact curved-pane ray-triangle water reconstruction, restored smoothGroundColour(vec2f) and projective/curved depth reconstruction; kept procedural underwater mud/bog bottom mix and depth opacity law. 648 checks green.
+
+
+## continuous-terrain-waterline
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/continuous-terrain-waterline.md](continuous-terrain-waterline.md)
+- **Summary:** Removed the hard water-weight height snap from CPU/GPU heightAt so terrain height is continuous through the waterline (SyndiNERD model): water is a surface/material where the terrain field is below sea level, not a forced height cut; eliminates the vertical shoreline cliff. 649 checks green.

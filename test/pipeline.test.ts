@@ -246,9 +246,13 @@ section("pipeline: the world renderer's laws, headless");
     && readFileSync(
       new URL("../../imperfect-graphics/src/kernels/tile-index.ts",
         import.meta.url).pathname, "utf8").includes("if (q.size <= 0.0)"));
+  check("terrain height stays continuous through the waterline",
+    !common.includes("if (waterWeightAt(p) > 0.02)")
+    && !readFileSync(
+      new URL("../../src/app/land.ts", import.meta.url).pathname,
+      "utf8").includes("if (this.waterWeightAt(x, y) > 0.02)"));
   check("water is flat at level 0 and has a depth-dependent colour law",
-    common.includes("if (waterWeightAt(p) > 0.02)")
-    && common.includes("waterColour(p, time, waterDepth, distance, fp)")
+    common.includes("waterColour(p, time, waterDepth, distance, fp)")
     && common.includes("fn landMottle(p: vec2f, dist: f32) -> f32")
     && common.includes("clamp((100.0 - dist) / 10.0, 0.0, 1.0)")
     && common.includes("19.0 * h1 * w1")

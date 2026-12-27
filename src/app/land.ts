@@ -618,12 +618,10 @@ export class LandUse {
 
   /** The terrain's height at a world point, metres above level 0 —
    *  hermite-interpolated off the height channel (smooth normals, no
-   *  grid faceting), seamlessly tileable with the map. Water is a
-   *  flat plane at level 0. */
+   *  grid faceting), seamlessly tileable with the map. Terrain stays
+   *  continuous through the waterline; water is rendered on top where
+   *  the terrain is at/below the sea plane, never by snapping height. */
   heightAt(x: number, y: number): number {
-    if (this.waterWeightAt(x, y) > 0.02) {
-      return 0.0;
-    }
     const gx = x / TEXEL - 0.5;
     const gy = y / TEXEL - 0.5;
     const ix = Math.floor(gx);
