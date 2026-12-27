@@ -236,43 +236,39 @@ section("pipeline: the world renderer's laws, headless");
   const terrainSource = readFileSync(
     new URL("../../imperfect-graphics/src/kernels/terrain-quads.ts",
       import.meta.url).pathname, "utf8");
-  check("curved panes intersect the exact terrain triangles",
+  check("curved panes reconstruct ground from the pane ray and forward depth",
     terrainSource.includes("abs(frame.pane.x) > 0.5")
     && terrainSource.includes("paneRay(v.pos.xy)")
-    && terrainSource.includes("fn rayTriangle")
-    && terrainSource.includes("fn terrainVertexWorld")
-    && terrainSource.includes("rayTriangle(origin, ray, v.q0, v.q1, v.q2)")
-    && terrainSource.includes("rayTriangle(origin, ray, v.q0, v.q2, v.q3)")
+    && terrainSource.includes("let along = dot(ray, frame.fwd.xyz)")
     && terrainSource.includes("v.depth / along")
+    && !terrainSource.includes("fn rayTriangle")
     && terrainSource.includes("quads[index] = Quad(0.0, 0.0, 0.0, 0.0)")
     && readFileSync(
       new URL("../../imperfect-graphics/src/kernels/tile-index.ts",
         import.meta.url).pathname, "utf8").includes("if (q.size <= 0.0)"));
   check("water is flat at level 0 and has a depth-dependent colour law",
     common.includes("if (waterWeightAt(p) > 0.02)")
-    && common.includes("waterColour(p.xy, time, waterDepth, distance, fp)")
+    && common.includes("waterColour(p, time, waterDepth, distance, fp)")
     && common.includes("fn landMottle(p: vec2f, dist: f32) -> f32")
     && common.includes("clamp((100.0 - dist) / 10.0, 0.0, 1.0)")
     && common.includes("19.0 * h1 * w1")
     && common.includes("clamp(1.0 - footprint * 2.0 / 0.5, 0.0, 1.0)")
     && common.includes("vec3f(23.0, 53.0, 89.0) / 255.0"));
-  check("water shading is gated to the flat water plane, not shore walls",
-    common.includes("fn surfaceWaterGate(surfaceZ: f32) -> f32")
-    && common.includes("smoothstep(0.04, 0.10, surfaceZ)")
-    && !common.includes("fn waterMaterialGate")
-    && common.includes("smoothGroundColour(p : vec3f")
-    && common.includes("let wWater = sw.water * waterGate")
-    && terrainSource.includes("rawWater * surfaceWaterGate(p.z)")
-    && !terrainSource.includes("waterMaterialGate")
+  check("water uses the old projective path with no extra z-gate",
+    !common.includes("surfaceWaterGate")
+    && !common.includes("waterMaterialGate")
+    && common.includes("smoothGroundColour(p : vec2f")
+    && common.includes("let wWater = sw.water")
+    && terrainSource.includes("smoothWeightsAt(p.xy).water")
     && terrainSource.includes(
-      "smoothGroundColour(p, wU, wV, t, frame.camPos.w"));
+      "smoothGroundColour(p.xy, wU, wV, t, frame.camPos.w"));
   check("water opacity follows bed depth over a procedural mud/bog bottom",
     !common.includes("fn bottomBogMix")
     && common.includes("let bog = clamp(bogRaw, 0.0, 1.0) * (1.0 - w.x)")
-    && common.includes("let mudBase = biomeColour(p.xy, 1, distance)")
-    && common.includes("let bogBase = biomeColour(p.xy, 5, distance)")
+    && common.includes("let mudBase = biomeColour(p, 1, distance)")
+    && common.includes("let bogBase = biomeColour(p, 5, distance)")
     && common.includes(
-      "textureSampleLevel(bogTex, noiseSamp, p.xy / PERIOD, 0.0).r")
+      "textureSampleLevel(bogTex, noiseSamp, p / PERIOD, 0.0).r")
     && common.includes("let bottomCol = mix(mudBase, bogBase, bottomMix)")
     && common.includes("let waterOpacity = clamp(waterDepth / 5.0, 0.0, 1.0)")
     && common.includes("let waterFinal = mix(bottomCol * waterCol, waterCol, waterOpacity)")
@@ -289,7 +285,7 @@ section("pipeline: the world renderer's laws, headless");
     common.includes("Bog (wet moss/blue)")
     && common.includes("struct SmoothWeights")
     && common.includes("sw.bog")
-    && common.includes("biomeColour(p.xy, 5, distance) * wBog")
+    && common.includes("biomeColour(p, 5, distance) * wBog")
     && !common.includes("fn bogColour")
     && !common.includes("fn bogLandWeight")
     && !common.includes("waterFinal = mix(waterFinal")
@@ -370,12 +366,8 @@ section("water is flat at level 0 and not a checkerboard");
   const [dx, dy] = worldOf(deepIndex);
   const waterPixel = ground.sample(dx, dy, 1, 0, 0, 1, 100, 50,
     [dx, dy, 50], 0, 0);
-  const wallPixel = ground.sample(dx, dy, 1, 0, 0, 1, 100, 50,
-    [dx, dy, 50], 0, 50);
-  check("a surface above the water plane renders as land, not water",
-    Math.abs(wallPixel[2] - waterPixel[2]) > 10
-    && Math.hypot(wallPixel[0] - waterPixel[0],
-      wallPixel[1] - waterPixel[1], wallPixel[2] - waterPixel[2]) > 20);
+  check("deep water renders opaque over the procedural bottom",
+    waterPixel[2] < 100);
   const bogWorld = bogIndex >= 0 ? worldOf(bogIndex) : [0, 0];
   const bogPixel = bogIndex < 0 ? [0, 0, 0] :
     ground.sample(bogWorld[0], bogWorld[1], 1, 0, 0, 1, 100, 50,

@@ -744,3 +744,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/bog-underwater-terrain-texture.md](bog-underwater-terrain-texture.md)
 - **Summary:** Water bottom underlay is now a procedural mix of the mud and bog terrain textures through the depth opacity law; water remains opaque at >5 m bed depth and gradually transparent near shore.
+
+
+## restore-old-water
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/restore-old-water.md](restore-old-water.md)
+- **Summary:** Reverted water rendering to the original path: removed z-gate/material gate and exact curved-pane ray-triangle water reconstruction, restored smoothGroundColour(vec2f) and projective/curved depth reconstruction; kept procedural underwater mud/bog bottom mix and depth opacity law. 648 checks green.

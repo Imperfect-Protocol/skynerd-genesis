@@ -473,9 +473,8 @@ export class Ground {
                     level: number, timeSeconds: number,
                     distance: number, footprint: number,
                     surfaceZ: number): RGB {
-    const waterGate = 1 - smoothstep(0.04, 0.10, surfaceZ);
     const weights = this.land.smoothWeightsAt(u, v);
-    const wWater = weights[0] * waterGate;
+    const wWater = weights[0];
     const wDry = weights[1];
     const wRocky = weights[2];
     const wForest = weights[3];
@@ -932,9 +931,8 @@ export class Ground {
       colour = [colour[0] * sf, colour[1] * sf, colour[2] * sf];
     }
     // WATER: procedural wavy normal shading + sun specular + sky sheen
-    const waterGate = 1 - smoothstep(0.04, 0.10, hitZ);
-    const rawWater = this.land.smoothWeightsAt(u, v)[0];
-    const waterMix = Math.max(0, Math.min(1, rawWater * waterGate));
+    const waterMix = Math.max(0, Math.min(1,
+      this.land.smoothWeightsAt(u, v)[0]));
     const waterDetail = waterMix
       * Math.max(0, Math.min(1, (1400.0 - distance) / 140.0));
     if (waterMix > 0.001) {
