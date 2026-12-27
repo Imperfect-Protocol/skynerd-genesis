@@ -2235,7 +2235,9 @@ gripDrag(els.leftGrip, "x",
  *  when available, with a CSS-only fallback; Esc always exits. */
 type FullscreenDocument = Document & {
   webkitFullscreenElement?: Element | null;
+  webkitCurrentFullScreenElement?: Element | null;
   webkitExitFullscreen?: () => Promise<void> | void;
+  webkitCancelFullScreen?: () => Promise<void> | void;
   mozFullScreenElement?: Element | null;
   mozCancelFullScreen?: () => Promise<void> | void;
 };
@@ -2248,14 +2250,17 @@ let nativeFullscreenActive = false;
 function nativeFullscreenElement(): Element | null {
   const doc = document as FullscreenDocument;
   return doc.fullscreenElement ?? doc.webkitFullscreenElement
+    ?? doc.webkitCurrentFullScreenElement
     ?? doc.mozFullScreenElement ?? null;
 }
 
 function requestNativeFullscreen(): void {
   const root = document.documentElement as FullscreenElement;
   try {
-    const request = root.requestFullscreen
-      ?? root.webkitRequestFullscreen
+    // Prefer the WebKit-prefixed method when present (Safari's reliable
+    // path); Firefox uses standard requestFullscreen or mozRequestFullScreen.
+    const request = root.webkitRequestFullscreen
+      ?? root.requestFullscreen
       ?? root.mozRequestFullScreen;
     if (request !== undefined) {
       const result = request.call(root);
@@ -2270,12 +2275,10 @@ function requestNativeFullscreen(): void {
 
 function exitNativeFullscreen(): void {
   const doc = document as FullscreenDocument;
-  if (nativeFullscreenElement() === null) {
-    return;
-  }
   try {
-    const exit = doc.exitFullscreen
-      ?? doc.webkitExitFullscreen
+    const exit = doc.webkitExitFullscreen
+      ?? doc.webkitCancelFullScreen
+      ?? doc.exitFullscreen
       ?? doc.mozCancelFullScreen;
     if (exit !== undefined) {
       const result = exit.call(doc);

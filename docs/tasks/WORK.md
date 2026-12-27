@@ -784,3 +784,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/firefox-fullscreen.md](firefox-fullscreen.md)
 - **Summary:** Fixed Firefox fullscreen: request native fullscreen before toggling CSS fullscreen (which hides the clicked button), added mozRequestFullScreen/mozFullScreenElement/mozCancelFullScreen and mozfullscreenchange fallbacks, and simplified native exit.
+
+
+## safari-fullscreen
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/safari-fullscreen.md](safari-fullscreen.md)
+- **Summary:** Restored Safari fullscreen alongside Firefox: prefer WebKit-prefixed request/exit methods, recognise webkitCurrentFullScreenElement, remove the early exit guard so exit always calls an available exit method, keep request-before-CSS ordering for Firefox.
