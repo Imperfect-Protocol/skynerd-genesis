@@ -894,3 +894,14 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/overlap-terrain-lod-tiles.md](overlap-terrain-lod-tiles.md)
 - **Summary:** Near/far grids share a near-centred lattice with 192 m far cells (16x near 12 m, 5 per NEAR_HALF); near boundary vertices snap onto far edge segments, and a one-cell 12 m near seam ring overlaps the far field to hide curved side-pane projection chord mismatch. 659 checks green.
+
+
+
+## sky-below-horizon-earth-backdrop
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/sky-below-horizon-earth-backdrop.md](sky-below-horizon-earth-backdrop.md)
+- **Summary:** Below the horizon, the sky backdrop now blends to an earth colour mixed equally from the mud, forest (with tree mix) and grass palette midpoints, graded/ambient-tinted like terrain and blended from fog over 3.4 degrees; CPU cockpit path mirrors it, so any residual terrain LOD crack shows earth instead of sky. 660 checks green.

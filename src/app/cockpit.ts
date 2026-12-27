@@ -51,7 +51,9 @@ import {
   type EyeAxes, type PanelProjectionLayout,
 } from "./windshield-projection.js";
 import { groundRender } from "./ground-render.js";
-import { TREE_PALETTE, samplePalette } from "./texture-palettes.js";
+import {
+  SKY_GROUND_COLOUR, TREE_PALETTE, samplePalette,
+} from "./texture-palettes.js";
 
 /** One aircraft's instantaneous reading, for the cockpit and controls. */
 export interface DroneView {
@@ -524,6 +526,18 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
           r = fog[0] + (zenith[0] - fog[0]) * t;
           g = fog[1] + (zenith[1] - fog[1]) * t;
           bl = fog[2] + (zenith[2] - fog[2]) * t;
+          // below the horizon: blended mud/forest/grass earth backdrop
+          // (the GPU skyFs twin), so terrain LOD gaps never show sky
+          if (dz < 0.0) {
+            const below = Math.min(1.0, Math.max(0.0, -dz / 0.06));
+            const s = below * below * (3.0 - 2.0 * below);
+            const er = SKY_GROUND_COLOUR[0] * gradeR;
+            const eg = SKY_GROUND_COLOUR[1] * gradeG;
+            const eb = SKY_GROUND_COLOUR[2] * gradeB;
+            r = r + (er - r) * s;
+            g = g + (eg - g) * s;
+            bl = bl + (eb - bl) * s;
+          }
         }
       }
       const o = i * 4;

@@ -97,6 +97,22 @@ export const TREE_PALETTE: readonly PaletteStop[] = [
   { colour: [121, 135, 29], frequency: 0.037 },
 ];
 
+/** Below-horizon sky backdrop: equal blend of mud, grass and forest (with
+ *  the tree-canopy mix) palette midpoints. Any tiny terrain LOD gap shows
+ *  this earth tone instead of sky. */
+export const SKY_GROUND_COLOUR: RGB = (() => {
+  const mud = samplePalette(TEXTURE_PALETTES[Biome.Dry], 0.5);
+  const grass = samplePalette(TEXTURE_PALETTES[Biome.Grass], 0.5);
+  const forestBase = samplePalette(TEXTURE_PALETTES[Biome.Forest], 0.5);
+  const tree = samplePalette(TREE_PALETTE, 0.5);
+  const forest = mixRGB(forestBase, tree, FOREST_TREE_MIX);
+  return [
+    (mud[0] + grass[0] + forest[0]) / 3,
+    (mud[1] + grass[1] + forest[1]) / 3,
+    (mud[2] + grass[2] + forest[2]) / 3,
+  ];
+})();
+
 function mixRGB(a: RGB, b: RGB, t: number): RGB {
   return [
     a[0] + (b[0] - a[0]) * t,

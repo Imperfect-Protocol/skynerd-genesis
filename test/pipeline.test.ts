@@ -15,8 +15,8 @@ import { hash01v, WGSL_CHECKER, WGSL_COMMON } from "imperfect-graphics/core/wgsl
 import { Biome, Flora, LandUse, hash01 } from "../src/app/land.js";
 import { Ground } from "../src/app/ground.js";
 import {
-  FOREST_TREE_MIX, TARMAC_PALETTE, TEXTURE_PALETTES, TREE_PALETTE,
-  samplePalette,
+  FOREST_TREE_MIX, SKY_GROUND_COLOUR, TARMAC_PALETTE, TEXTURE_PALETTES,
+  TREE_PALETTE, samplePalette,
 } from "../src/app/texture-palettes.js";
 import { Camera } from "imperfect-graphics/scene/camera";
 import { Clump } from "imperfect-graphics/scene/clump";
@@ -372,6 +372,18 @@ section("pipeline: the world renderer's laws, headless");
     && !groundSource.includes("forestCanopyColour")
     && groundSource.includes("FOREST_TREE_MIX")
     && groundSource.includes("samplePalette(TREE_PALETTE, t)"));
+  check("below-horizon sky backdrop blends mud, forest and grass",
+    SKY_GROUND_COLOUR.length === 3
+    && Math.abs(SKY_GROUND_COLOUR[0] - 75.3935) < 0.01
+    && Math.abs(SKY_GROUND_COLOUR[1] - 60.7395) < 0.01
+    && Math.abs(SKY_GROUND_COLOUR[2] - 7.5251) < 0.01
+    && readFileSync(
+      new URL("../../imperfect-graphics/src/scene/sky-clump.ts",
+        import.meta.url).pathname, "utf8").includes(
+      "var earth = SKY_GROUND_COLOUR * frame.sunTint.w;")
+    && readFileSync(
+      new URL("../../src/app/cockpit.ts", import.meta.url).pathname,
+      "utf8").includes("SKY_GROUND_COLOUR[0] * gradeR"));
   check("land biome smooth transitions span multiple texels",
     readFileSync(
       new URL("../../src/app/land.ts", import.meta.url).pathname,
