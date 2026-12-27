@@ -44,27 +44,20 @@
  */
 import { Biome, FIELD, FIELD_ELEV, LandUse, MAXMIP_LEVELS, RUNWAY, SUN_DIR, TERRAIN_MAX, hash01 } from "./land.js";
 import { groundRender } from "./ground-render.js";
+import {
+  TARMAC_PALETTE, TEXTURE_PALETTES, samplePalette, type RGB,
+} from "./texture-palettes.js";
 
-type RGB = readonly [number, number, number];
-
-/** The base checker pair per biome — SUBTLE contrasts around each biome's
- *  mean: the grassy green default, the dry yellow-brown, the grey rock,
- *  the deep forest, the lake water. */
+/** The base checker pair per biome — the sampled palette's dark/bright
+ *  extremes (grass/rock/forest/bog from the reference textures). */
 const PAIRS: Readonly<Record<Biome, readonly [RGB, RGB]>> = {
-  [Biome.Grass]: [[32, 43, 0], [135, 145, 0]],
+  [Biome.Grass]: [[49, 50, 3], [167, 149, 108]],
   [Biome.Dry]: [[38, 35, 9], [110, 78, 25]],
-  [Biome.Rocky]: [[80, 73, 35], [158, 136, 100]],
-  [Biome.Forest]: [[4, 5, 0], [16, 23, 3]],
+  [Biome.Rocky]: [[40, 34, 17], [138, 127, 100]],
+  [Biome.Forest]: [[42, 27, 8], [140, 94, 41]],
   [Biome.Water]: [[30, 62, 92], [42, 84, 122]],
-  [Biome.Bog]: [[15, 29, 20], [36, 68, 72]],
+  [Biome.Bog]: [[35, 24, 12], [142, 111, 84]],
 };
-
-const GRASS_STOPS: readonly RGB[] = [
-  [32, 43, 0],    // #202b00
-  [64, 83, 0],    // #405300
-  [91, 73, 0],    // #5b4900
-  [135, 145, 0],  // #879100
-];
 
 /** The manual mip pyramid: 6 levels, each a copy of the base map,
  *  brightened a bit per level (x1.12) — gentle steps. */
@@ -86,14 +79,14 @@ const MOTTLE_AMOUNT = 0.45;
 const MOTTLE_FADE_NEAR = 8.0;      // footprint, m — full detail below
 const MOTTLE_FADE_FAR = 58.0;      // footprint, m — fully faded beyond
 const MOTTLE_DARK: Readonly<Partial<Record<Biome, RGB>>> = {
-  [Biome.Forest]: [3, 5, 2],
-  [Biome.Rocky]: [78, 78, 74],
+  [Biome.Forest]: [42, 27, 8],
+  [Biome.Rocky]: [40, 34, 17],
 };
 
-/** The roads: asphalt strips along the land-use grid lines, with faint
- *  length patches and a white centre dash that fades with distance. */
-const ROAD_COLOUR: RGB = [74, 78, 84];
-const ROAD_PATCH: RGB = [78, 82, 88];
+/** The roads: tarmac.jpg sampled colours along the land-use grid lines,
+ *  with faint length patches and a white centre dash that fades out. */
+const ROAD_COLOUR: RGB = TARMAC_PALETTE[1]!.colour;
+const ROAD_PATCH: RGB = TARMAC_PALETTE[2]!.colour;
 const ROAD_DASH: RGB = [200, 205, 214];
 const ROAD_DASH_HALF = 0.35;       // centre dash halfwidth, m
 const ROAD_DASH_LEN = 3.0;         // dash, m
@@ -433,10 +426,9 @@ export class Ground {
     ];
   }
 
-  /** Noise-picked terrain colour within the biome's range. */
+  /** Noise-picked terrain colour within the biome's weighted palette. */
   private static biomeColour(u: number, v: number, biome: Biome,
                              dist: number): RGB {
-    const pair = PAIRS[biome];
     const qx = u / 19.0 + biome * 3;
     const qy = v / 19.0 + biome * 5;
     const mul = biome === Biome.Forest ? 1 : 10;
@@ -448,23 +440,7 @@ export class Ground {
     const noiseT = Math.max(0, Math.min(1, (m - 0.2) / 0.6));
     const strength = Math.max(0, Math.min(1, (2000 - dist) / 1800));
     const t = 1 + (noiseT - 1) * strength;
-    if (biome === Biome.Grass) {
-      const x = Math.max(0, Math.min(1, t)) * 3;
-      const i = Math.min(Math.floor(x), 2);
-      const f = x - i;
-      const lo = GRASS_STOPS[i]!;
-      const hi = GRASS_STOPS[i + 1]!;
-      return [
-        lo[0] + (hi[0] - lo[0]) * f,
-        lo[1] + (hi[1] - lo[1]) * f,
-        lo[2] + (hi[2] - lo[2]) * f,
-      ];
-    }
-    return [
-      pair[0][0] + (pair[1][0] - pair[0][0]) * t,
-      pair[0][1] + (pair[1][1] - pair[0][1]) * t,
-      pair[0][2] + (pair[1][2] - pair[0][2]) * t,
-    ];
+    return samplePalette(TEXTURE_PALETTES[biome], t);
   }
 
   /** One smooth-colour tap: blend the biome palettes by the continuous
@@ -1040,9 +1016,10 @@ export class Ground {
     const paint = distance <= MARK_FADE_NEAR ? 1.0
       : distance >= MARK_FADE_FAR ? 0.0
         : (MARK_FADE_FAR - distance) / (MARK_FADE_FAR - MARK_FADE_NEAR);
-    // asphalt with alternating repair patches (110 m patches never alias)
+    // tarmac with alternating repair patches (110 m patches never alias)
     const patch = Math.floor(along / RUNWAY.patch) & 1;
-    const base: RGB = patch === 0 ? [77, 85, 95] : [96, 104, 114];
+    const base: RGB = patch === 0
+      ? TARMAC_PALETTE[3]!.colour : TARMAC_PALETTE[1]!.colour;
     let colour: RGB = base;
     // threshold stripes: 8 bars across the first 24 m, centre gap kept clear
     if (along <= RUNWAY.threshold) {

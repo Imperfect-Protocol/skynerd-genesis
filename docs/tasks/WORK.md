@@ -804,3 +804,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/free-flight-1500ft.md](free-flight-1500ft.md)
 - **Summary:** Renamed Scenario 2 to Free Flight: Runway and added Scenario 3 Free Flight: 1500ft (airborne 1500 ft trimmed cruise start, same free-flight landing/failure state machine, restart preserves mission kind); scenario defaults/options/tests updated. 654 checks green.
+
+
+## reference-texture-palettes
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/reference-texture-palettes.md](reference-texture-palettes.md)
+- **Summary:** Sampled reference/textures/*.jpg dominant colours and frequencies into weighted 4-5 stop palettes (grass, gravel/rock, forest, bog, tarmac roads/runway, tree canopy) shared by CPU and GPU rendering. 655 checks green.

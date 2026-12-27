@@ -14,6 +14,9 @@ import {
 import { hash01v, WGSL_CHECKER, WGSL_COMMON } from "imperfect-graphics/core/wgsl";
 import { Biome, LandUse, hash01 } from "../src/app/land.js";
 import { Ground } from "../src/app/ground.js";
+import {
+  TARMAC_PALETTE, TEXTURE_PALETTES, TREE_PALETTE, samplePalette,
+} from "../src/app/texture-palettes.js";
 import { Camera } from "imperfect-graphics/scene/camera";
 import { Clump } from "imperfect-graphics/scene/clump";
 import { ConeGeometry } from "imperfect-graphics/geometries/cone";
@@ -286,7 +289,7 @@ section("pipeline: the world renderer's laws, headless");
       new URL("../../src/app/ground.ts", import.meta.url).pathname,
       "utf8").includes("this.land.bogTextureAt(u, v)"));
   check("bog is a terrain biome texture, not a shader overlay",
-    common.includes("Bog (wet moss/blue)")
+    common.includes("bog.jpg 55.0")
     && common.includes("struct SmoothWeights")
     && common.includes("sw.bog")
     && common.includes("biomeColour(p, 5, distance) * wBog")
@@ -305,6 +308,17 @@ section("pipeline: the world renderer's laws, headless");
     && readFileSync(
       new URL("../../src/app/ground.ts", import.meta.url).pathname,
       "utf8").includes("[Biome.Bog]"));
+  check("reference texture palettes carry 3-7 weighted sampled colours",
+    [...Object.values(TEXTURE_PALETTES), TARMAC_PALETTE, TREE_PALETTE]
+      .every((palette) => palette.length >= 3 && palette.length <= 7
+        && Math.abs(palette.reduce((sum, stop) => sum + stop.frequency, 0)
+          - 1) < 0.002)
+    && common.includes("grass.jpg 9.9/21.3/46.2/17.8/4.8%")
+    && common.includes("gravel.jpg 5.9/15.9/46.1/29.7/2.4%")
+    && common.includes("forest.jpg 21.7/35.8/32.1/2.7/7.7%")
+    && common.includes("tree.jpg 43.6/17.1/17.1/18.5/3.7%")
+    && samplePalette(TREE_PALETTE, 0)[0] === 41
+    && samplePalette(TREE_PALETTE, 1)[0] === 121);
   check("land biome smooth transitions span multiple texels",
     readFileSync(
       new URL("../../src/app/land.ts", import.meta.url).pathname,

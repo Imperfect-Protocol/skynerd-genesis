@@ -51,6 +51,7 @@ import {
   type EyeAxes, type PanelProjectionLayout,
 } from "./windshield-projection.js";
 import { groundRender } from "./ground-render.js";
+import { TREE_PALETTE, samplePalette } from "./texture-palettes.js";
 
 /** One aircraft's instantaneous reading, for the cockpit and controls. */
 export interface DroneView {
@@ -852,10 +853,9 @@ function pushTree(objects: WorldObject[], cam: Camera, t: TreeSpot): void {
   const baseY = pB[1] + (pT[1] - pB[1]) * 0.3;
   const treeStrength = Math.max(0, Math.min(1, (2000 - depth) / 1800));
   const treeShade = 1 + (t.shade - 1) * treeStrength;
-  const treeR = Math.round(4 + (16 - 4) * treeShade);
-  const treeG = Math.round(5 + (23 - 5) * treeShade);
-  const treeB = Math.round(0 + (3 - 0) * treeShade);
-  const green = `rgb(${treeR},${treeG},${treeB})`;
+  const treeColour = samplePalette(TREE_PALETTE, treeShade);
+  const green = `rgb(${Math.round(treeColour[0])},` +
+    `${Math.round(treeColour[1])},${Math.round(treeColour[2])})`;
   objects.push({
     depth,
     shadow: (ctx, cam2) => {
