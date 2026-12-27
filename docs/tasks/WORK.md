@@ -1004,3 +1004,14 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/scenario-switch-rendering-overlay.md](scenario-switch-rendering-overlay.md)
 - **Summary:** Scenario switches (and manual time-of-day changes) now show the Rendering overlay before applying the switch, painting it over the synchronous switch and the next frame's GPU shadow-field regeneration, then releasing it after the first rendered frame. 663 checks green.
+
+
+
+## delayed-rendering-overlay
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/delayed-rendering-overlay.md](delayed-rendering-overlay.md)
+- **Summary:** Scenario/time switches now reveal the Rendering overlay only after a 150 ms delay; if the next frame renders sooner the timer is cancelled and the overlay never flashes. 663 checks green.

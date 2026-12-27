@@ -117,8 +117,8 @@ import {
 import { groundRender } from "./ground-render.js";
 import {
   FLIGHT_LOADING_MIN_VISIBLE_MS, FLIGHT_LOADING_PREPARING_TITLE,
-  FLIGHT_LOADING_RENDERING_TITLE, FLIGHT_LOADING_SUBTITLE,
-  FLIGHT_LOADING_TIMEOUT_MS, flightReadiness,
+  FLIGHT_LOADING_RENDERING_TITLE, FLIGHT_LOADING_SHOW_DELAY_MS,
+  FLIGHT_LOADING_SUBTITLE, FLIGHT_LOADING_TIMEOUT_MS, flightReadiness,
 } from "./readiness.js";
 
 interface GoldenLesson {
@@ -438,11 +438,8 @@ function applyScenarioDefaults(id: string): void {
         applyTimeOfDaySelection(tod);
         return;
       }
-      showFlightLoading();
-      void nextPaint().then(() => {
-        applyTimeOfDaySelection(tod);
-        completeFlightEntry();
-      });
+      scheduleDelayedFlightLoading();
+      applyTimeOfDaySelection(tod);
     });
   }
 }
@@ -1609,6 +1606,41 @@ function hideFlightLoading(): void {
   }, 320);
 }
 
+/** Delayed reveal for scenario/time switches: wait the delay before
+ *  showing the overlay; cancel it if the next frame renders in time. */
+let delayedLoadingPending = false;
+let delayedLoadingTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleDelayedFlightLoading(): void {
+  if (flightLoadingVisible) {
+    return;
+  }
+  delayedLoadingPending = true;
+  if (delayedLoadingTimer !== null) {
+    clearTimeout(delayedLoadingTimer);
+  }
+  delayedLoadingTimer = setTimeout(() => {
+    delayedLoadingTimer = null;
+    if (delayedLoadingPending) {
+      showFlightLoading();
+    }
+  }, FLIGHT_LOADING_SHOW_DELAY_MS);
+}
+
+function finishDelayedFlightLoading(): void {
+  if (!delayedLoadingPending) {
+    return;
+  }
+  delayedLoadingPending = false;
+  if (delayedLoadingTimer !== null) {
+    clearTimeout(delayedLoadingTimer);
+    delayedLoadingTimer = null;
+  }
+  if (flightLoadingVisible) {
+    completeFlightEntry();
+  }
+}
+
 function refreshFlightLoading(nowMs: number): void {
   if (!flightLoadingVisible) {
     return;
@@ -1673,6 +1705,7 @@ function frame(ts: number): void {
   layoutBottom();
   drawSky();
   drawPanel();
+  finishDelayedFlightLoading();
   renderNarration();
   renderTabs();
   refreshAircraftDropdown();
@@ -1728,22 +1761,17 @@ function applyScenario(id: string): void {
   els.play.textContent = "\u23f8 pause";
 }
 
-/** Switch scenario with the Rendering overlay painted first: the switch
- *  can rebuild brains/flight state and, when the mood changes, trigger the
- *  GPU shadow-field regeneration on the next frame — keep the overlay up
- *  until that first frame has rendered. */
-let scenarioSwitchToken = 0;
-async function setScenario(id: string): Promise<void> {
-  const token = ++scenarioSwitchToken;
-  if (!flightLoadingVisible) {
-    showFlightLoading();
-    await nextPaint();
-    if (token !== scenarioSwitchToken) {
-      return;
-    }
+/** Switch scenario with a delayed Rendering overlay: quick switches finish
+ *  before the delay and never flash it; slower switches (including the next
+ *  frame's GPU shadow-field regeneration) reveal it until that frame renders. */
+function setScenario(id: string): void {
+  if (flightLoadingVisible) {
+    applyScenario(id);
+    completeFlightEntry();
+    return;
   }
+  scheduleDelayedFlightLoading();
   applyScenario(id);
-  completeFlightEntry();
 }
 
 /** The developer's fast path: ?boot=skip — no offline pre-learning,
@@ -1831,7 +1859,7 @@ async function startUntrainedWorld(): Promise<void> {
   populateScenarioDropdown([...curriculum.lessons.keys()]);
   populateSeatingDropdowns(students.length);
   els.boot.classList.add("hidden");
-  await setScenario(els.scenario.value || DEFAULT_SCENARIO);
+  setScenario(els.scenario.value || DEFAULT_SCENARIO);
   if (!frameRunning) {
     frameRunning = true;
     requestAnimationFrame((ts) => {
@@ -1997,9 +2025,9 @@ function refreshScenarioDropdown(): void {
     applyScenarioDefaults(school.currentScenario());
   }
 }
-els.scenario.addEventListener("change", () => { void setScenario(els.scenario.value); });
+els.scenario.addEventListener("change", () => setScenario(els.scenario.value));
 els.fullscreenScenario?.addEventListener("change", () => {
-  void setScenario(els.fullscreenScenario!.value);
+  setScenario(els.fullscreenScenario!.value);
 });
 els.aircraft.addEventListener("change", () => {
   // The panel follows the chosen aircraft from here on (pin).
@@ -2604,7 +2632,7 @@ async function bootTraining(): Promise<void> {
   populateScenarioDropdown([...school.lessons.keys()]);
   populateSeatingDropdowns(survivors.length);
   els.boot.classList.add("hidden");
-  await setScenario(els.scenario.value || DEFAULT_SCENARIO);
+  setScenario(els.scenario.value || DEFAULT_SCENARIO);
   if (!frameRunning) {
     frameRunning = true;
     requestAnimationFrame((ts) => {

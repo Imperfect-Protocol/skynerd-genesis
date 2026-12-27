@@ -11,6 +11,9 @@ export const FLIGHT_LOADING_TIMEOUT_MS = 8000;
 /** Keep the overlay painted long enough to be perceived even when the
  *  world was already prepared behind the splash or a previous flight. */
 export const FLIGHT_LOADING_MIN_VISIBLE_MS = 450;
+/** Scenario/time switches: wait this long before revealing the overlay,
+ *  so quick switches never flash it. */
+export const FLIGHT_LOADING_SHOW_DELAY_MS = 150;
 
 export const FLIGHT_LOADING_PREPARING_TITLE = "Preparing flight school…";
 export const FLIGHT_LOADING_RENDERING_TITLE = "Rendering the world…";
