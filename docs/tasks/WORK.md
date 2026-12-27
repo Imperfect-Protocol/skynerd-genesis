@@ -854,3 +854,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/fix-tree-flicker-buffer-cap.md](fix-tree-flicker-buffer-cap.md)
 - **Summary:** Fixed dense-forest tree flickering: the index map had a hardcoded TREE_MAX=8192 while the flora generator used 32768, so only a random atomicAdd-ordered subset of 8192 trees got visibility flags each frame. Shared TREE_MAX=65536 in tile-index/flora, raised TILE_CAP to 128; 657 checks green.
+
+
+## saturate-gravel-bog-forest-3db
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/saturate-gravel-bog-forest-3db.md](saturate-gravel-bog-forest-3db.md)
+- **Summary:** Boosted gravel/rock, bog and forest palette saturation by +3 dB around Rec.709 luma in CPU/GPU palettes, checker extremes and tests.

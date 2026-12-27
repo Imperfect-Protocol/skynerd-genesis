@@ -332,10 +332,11 @@ section("pipeline: the world renderer's laws, headless");
     && common.includes("tree.jpg 43.6/17.1/17.1/18.5/3.7%")
     && samplePalette(TREE_PALETTE, 0)[0] === 41
     && samplePalette(TREE_PALETTE, 1)[0] === 121
-    && samplePalette(TEXTURE_PALETTES[Biome.Forest], 0)[0] === 18
-    && samplePalette(TEXTURE_PALETTES[Biome.Forest], 1)[0] === 62
+    && samplePalette(TEXTURE_PALETTES[Biome.Forest], 0)[0] === 20
+    && samplePalette(TEXTURE_PALETTES[Biome.Forest], 1)[0] === 69
     && samplePalette(TEXTURE_PALETTES[Biome.Grass], 1)[2] === 91
-    && samplePalette(TEXTURE_PALETTES[Biome.Bog], 0)[0] === 18);
+    && samplePalette(TEXTURE_PALETTES[Biome.Rocky], 0)[0] === 42
+    && samplePalette(TEXTURE_PALETTES[Biome.Bog], 0)[0] === 20);
   const floraSource = readFileSync(
     new URL("../../src/app/flora.ts", import.meta.url).pathname, "utf8");
   const floraWgsl = readFileSync(

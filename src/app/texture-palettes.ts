@@ -45,31 +45,33 @@ export const TEXTURE_PALETTES: Readonly<Record<Biome, readonly PaletteStop[]>> =
     { colour: [174, 149, 91], frequency: 0.048 },
   ],
   [Biome.Dry]: rampPair([38, 35, 9], [110, 78, 25]),
-  // gravel.jpg — 5 dominant colours, 5.9/15.9/46.1/29.7/2.4%
+  // gravel.jpg — 5 dominant colours, 5.9/15.9/46.1/29.7/2.4%,
+  // chroma boosted +3 dB around luma
   [Biome.Rocky]: [
-    { colour: [40, 34, 17], frequency: 0.059 },
-    { colour: [71, 58, 35], frequency: 0.159 },
-    { colour: [92, 79, 52], frequency: 0.461 },
-    { colour: [110, 99, 73], frequency: 0.297 },
-    { colour: [138, 127, 100], frequency: 0.024 },
+    { colour: [42, 34, 10], frequency: 0.059 },
+    { colour: [76, 58, 25], frequency: 0.159 },
+    { colour: [97, 79, 41], frequency: 0.461 },
+    { colour: [114, 99, 62], frequency: 0.297 },
+    { colour: [142, 127, 89], frequency: 0.024 },
   ],
   // forest.jpg — 5 dominant colours, 21.7/35.8/32.1/2.7/7.7%,
-  // net -7 dB (darkened -10 dB, then +3 dB brighter)
+  // net -7 dB (darkened -10 dB, then +3 dB brighter), +3 dB saturation
   [Biome.Forest]: [
-    { colour: [18, 13, 4], frequency: 0.217 },
-    { colour: [38, 23, 7], frequency: 0.358 },
-    { colour: [47, 34, 8], frequency: 0.321 },
-    { colour: [51, 41, 28], frequency: 0.027 },
-    { colour: [62, 42, 18], frequency: 0.077 },
+    { colour: [20, 13, 0], frequency: 0.217 },
+    { colour: [43, 22, 0], frequency: 0.358 },
+    { colour: [52, 34, 0], frequency: 0.321 },
+    { colour: [55, 41, 22], frequency: 0.027 },
+    { colour: [69, 41, 7], frequency: 0.077 },
   ],
   [Biome.Water]: rampPair([30, 62, 92], [42, 84, 122]),
-  // bog.jpg — 5 dominant colours, 55.0/31.5/9.2/3.5/0.8%, darkened -6 dB
+  // bog.jpg — 5 dominant colours, 55.0/31.5/9.2/3.5/0.8%, darkened -6 dB,
+  // chroma boosted +3 dB around luma
   [Biome.Bog]: [
-    { colour: [18, 12, 6], frequency: 0.550 },
-    { colour: [37, 27, 16], frequency: 0.315 },
-    { colour: [44, 38, 19], frequency: 0.092 },
-    { colour: [51, 43, 30], frequency: 0.035 },
-    { colour: [71, 56, 42], frequency: 0.008 },
+    { colour: [20, 12, 3], frequency: 0.550 },
+    { colour: [41, 26, 11], frequency: 0.315 },
+    { colour: [47, 38, 11], frequency: 0.092 },
+    { colour: [54, 43, 24], frequency: 0.035 },
+    { colour: [76, 55, 35], frequency: 0.008 },
   ],
 };
 

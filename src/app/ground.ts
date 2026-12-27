@@ -53,10 +53,10 @@ import {
 const PAIRS: Readonly<Record<Biome, readonly [RGB, RGB]>> = {
   [Biome.Grass]: [[50, 51, 0], [174, 149, 91]],
   [Biome.Dry]: [[38, 35, 9], [110, 78, 25]],
-  [Biome.Rocky]: [[40, 34, 17], [138, 127, 100]],
-  [Biome.Forest]: [[18, 13, 4], [62, 42, 18]],
+  [Biome.Rocky]: [[42, 34, 10], [142, 127, 89]],
+  [Biome.Forest]: [[20, 13, 0], [69, 41, 7]],
   [Biome.Water]: [[30, 62, 92], [42, 84, 122]],
-  [Biome.Bog]: [[18, 12, 6], [71, 56, 42]],
+  [Biome.Bog]: [[20, 12, 3], [76, 55, 35]],
 };
 
 /** The manual mip pyramid: 6 levels, each a copy of the base map,
