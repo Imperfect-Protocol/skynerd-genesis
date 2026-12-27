@@ -433,7 +433,16 @@ function applyScenarioDefaults(id: string): void {
   const el = els.timeOfDay;
   if (el !== null) {
     el.addEventListener("change", () => {
-      applyTimeOfDaySelection(el.value as TimeOfDay);
+      const tod = el.value as TimeOfDay;
+      if (flightLoadingVisible) {
+        applyTimeOfDaySelection(tod);
+        return;
+      }
+      showFlightLoading();
+      void nextPaint().then(() => {
+        applyTimeOfDaySelection(tod);
+        completeFlightEntry();
+      });
     });
   }
 }
@@ -1692,7 +1701,7 @@ function makeWavesShow(): WavesShow | null {
   return new WavesShow(state.seed, state.brain ?? null, state.students);
 }
 
-function setScenario(id: string): void {
+function applyScenario(id: string): void {
   state.scenario = id;
   els.scenario.value = id;
   if (els.fullscreenScenario !== null) {
@@ -1717,6 +1726,24 @@ function setScenario(id: string): void {
   state.acc = 0.0;
   state.playing = true;
   els.play.textContent = "\u23f8 pause";
+}
+
+/** Switch scenario with the Rendering overlay painted first: the switch
+ *  can rebuild brains/flight state and, when the mood changes, trigger the
+ *  GPU shadow-field regeneration on the next frame — keep the overlay up
+ *  until that first frame has rendered. */
+let scenarioSwitchToken = 0;
+async function setScenario(id: string): Promise<void> {
+  const token = ++scenarioSwitchToken;
+  if (!flightLoadingVisible) {
+    showFlightLoading();
+    await nextPaint();
+    if (token !== scenarioSwitchToken) {
+      return;
+    }
+  }
+  applyScenario(id);
+  completeFlightEntry();
 }
 
 /** The developer's fast path: ?boot=skip — no offline pre-learning,
@@ -1804,7 +1831,7 @@ async function startUntrainedWorld(): Promise<void> {
   populateScenarioDropdown([...curriculum.lessons.keys()]);
   populateSeatingDropdowns(students.length);
   els.boot.classList.add("hidden");
-  setScenario(els.scenario.value || DEFAULT_SCENARIO);
+  await setScenario(els.scenario.value || DEFAULT_SCENARIO);
   if (!frameRunning) {
     frameRunning = true;
     requestAnimationFrame((ts) => {
@@ -1970,9 +1997,9 @@ function refreshScenarioDropdown(): void {
     applyScenarioDefaults(school.currentScenario());
   }
 }
-els.scenario.addEventListener("change", () => setScenario(els.scenario.value));
+els.scenario.addEventListener("change", () => { void setScenario(els.scenario.value); });
 els.fullscreenScenario?.addEventListener("change", () => {
-  setScenario(els.fullscreenScenario!.value);
+  void setScenario(els.fullscreenScenario!.value);
 });
 els.aircraft.addEventListener("change", () => {
   // The panel follows the chosen aircraft from here on (pin).
@@ -2577,7 +2604,7 @@ async function bootTraining(): Promise<void> {
   populateScenarioDropdown([...school.lessons.keys()]);
   populateSeatingDropdowns(survivors.length);
   els.boot.classList.add("hidden");
-  setScenario(els.scenario.value || DEFAULT_SCENARIO);
+  await setScenario(els.scenario.value || DEFAULT_SCENARIO);
   if (!frameRunning) {
     frameRunning = true;
     requestAnimationFrame((ts) => {

@@ -993,3 +993,14 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/defaults-1500-noon-range-2-4.md](defaults-1500-noon-range-2-4.md)
 - **Summary:** Set default render range to 2.40 (slider, render state, ground render, GPU renderer), default scenario to Free Flight: 1500ft, and Free Flight: 1500ft defaults to Noon + MichaelNerd flare (via per-scenario flare override); updated tests. 663 checks green.
+
+
+
+## scenario-switch-rendering-overlay
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/scenario-switch-rendering-overlay.md](scenario-switch-rendering-overlay.md)
+- **Summary:** Scenario switches (and manual time-of-day changes) now show the Rendering overlay before applying the switch, painting it over the synchronous switch and the next frame's GPU shadow-field regeneration, then releasing it after the first rendered frame. 663 checks green.
