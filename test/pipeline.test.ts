@@ -239,6 +239,19 @@ section("pipeline: the world renderer's laws, headless");
   const terrainSource = readFileSync(
     new URL("../../imperfect-graphics/src/kernels/terrain-quads.ts",
       import.meta.url).pathname, "utf8");
+  const tileSource = readFileSync(
+    new URL("../../imperfect-graphics/src/kernels/tile-index.ts",
+      import.meta.url).pathname, "utf8");
+  const floraInstanceSource = readFileSync(
+    new URL("../../imperfect-graphics/src/kernels/flora-instances.ts",
+      import.meta.url).pathname, "utf8");
+  check("tree capacity is shared between flora generation and index map",
+    tileSource.includes("export const TREE_MAX = 65536;")
+    && tileSource.includes("const TREE_MAX : u32 = ${TREE_MAX}u;")
+    && !tileSource.includes("const TREE_MAX : u32 = 8192u;")
+    && floraInstanceSource.includes(
+      "import { TREE_MAX, type TileIndexMap } from \"./tile-index\"")
+    && tileSource.includes("export const TILE_CAP = 128;"));
   check("curved panes reconstruct ground from the pane ray and forward depth",
     terrainSource.includes("abs(frame.pane.x) > 0.5")
     && terrainSource.includes("paneRay(v.pos.xy)")

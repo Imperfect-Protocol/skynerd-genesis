@@ -844,3 +844,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/palette-forest-bog-grass-tune.md](palette-forest-bog-grass-tune.md)
 - **Summary:** Forest palette +3 dB brighter (net -7 dB), bog palette -6 dB darker, grass palette +3 dB chroma saturation around luma; CPU/GPU palettes, checker extremes and tests updated.
+
+
+## fix-tree-flicker-buffer-cap
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/fix-tree-flicker-buffer-cap.md](fix-tree-flicker-buffer-cap.md)
+- **Summary:** Fixed dense-forest tree flickering: the index map had a hardcoded TREE_MAX=8192 while the flora generator used 32768, so only a random atomicAdd-ordered subset of 8192 trees got visibility flags each frame. Shared TREE_MAX=65536 in tile-index/flora, raised TILE_CAP to 128; 657 checks green.
