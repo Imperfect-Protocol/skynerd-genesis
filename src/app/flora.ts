@@ -33,24 +33,30 @@ export class Flora {
     for (let iy = Math.floor(y0 / SP); iy <= Math.floor(y1 / SP); iy++) {
       for (let ix = Math.floor(x0 / SP); ix <= Math.floor(x1 / SP); ix++) {
         const biome = this.land.biomeAt((ix + 0.5) * SP, (iy + 0.5) * SP);
-        if (hash01(ix, iy, 1) >= Flora.densityOf(biome)) {
-          continue;
+        const forest = biome === Biome.Forest;
+        const tries = forest ? 3 : 1;
+        for (let k = 0; k < tries; k++) {
+          if (hash01(ix, iy, 1 + k * 16) >= Flora.densityOf(biome)) {
+            continue;
+          }
+          const fx = 0.15 + 0.7 * hash01(ix, iy, 2 + k * 16);
+          const fy = 0.15 + 0.7 * hash01(ix, iy, 3 + k * 16);
+          const x = (ix + (forest ? (k + fx) / 3.0 : fx)) * SP;
+          const y = (iy + fy) * SP;
+          if (x < x0 || x > x1 || y < y0 || y > y1 || this.excluded(x, y)) {
+            continue;
+          }
+          if (this.land.biomeAt(x, y) === Biome.Water) {
+            continue;                      // never a tree in the water
+          }
+          out.push({
+            x, y,
+            h: 7.0 + 4.0 * hash01(ix, iy, 4 + k * 16),
+            r: 3.0 + 1.5 * hash01(ix, iy, 5 + k * 16),
+            conifer: hash01(ix, iy, 6 + k * 16) < 0.45,
+            shade: hash01(ix, iy, 7 + k * 16),
+          });
         }
-        const x = (ix + 0.15 + 0.7 * hash01(ix, iy, 2)) * SP;
-        const y = (iy + 0.15 + 0.7 * hash01(ix, iy, 3)) * SP;
-        if (x < x0 || x > x1 || y < y0 || y > y1 || this.excluded(x, y)) {
-          continue;
-        }
-        if (this.land.biomeAt(x, y) === Biome.Water) {
-          continue;                        // never a tree in the water
-        }
-        out.push({
-          x, y,
-          h: 7.0 + 4.0 * hash01(ix, iy, 4),
-          r: 3.0 + 1.5 * hash01(ix, iy, 5),
-          conifer: hash01(ix, iy, 6) < 0.45,
-          shade: hash01(ix, iy, 7),
-        });
       }
     }
   }

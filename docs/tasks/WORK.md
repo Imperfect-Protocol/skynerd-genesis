@@ -824,3 +824,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/darken-forest-10db.md](darken-forest-10db.md)
 - **Summary:** Darkened the sampled forest.jpg terrain palette by -10 dB (linear gain 0.31623) in CPU and GPU palettes, including checker extremes and forest mottle dark.
+
+
+## denser-forest-3x
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/denser-forest-3x.md](denser-forest-3x.md)
+- **Summary:** Forest cells now plant 3 deterministic tree candidates per 20 m cell (3 strips) instead of 1, raising average forest tree density from ~0.85 to ~2.5 per cell (3x), in both CPU Flora and GPU flora kernel.

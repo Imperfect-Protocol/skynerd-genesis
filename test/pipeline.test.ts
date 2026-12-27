@@ -12,7 +12,7 @@ import {
   CRASH_FLOOR_EYE_M, IsoCamera, BoxGeometry,
 } from "imperfect-graphics";
 import { hash01v, WGSL_CHECKER, WGSL_COMMON } from "imperfect-graphics/core/wgsl";
-import { Biome, LandUse, hash01 } from "../src/app/land.js";
+import { Biome, Flora, LandUse, hash01 } from "../src/app/land.js";
 import { Ground } from "../src/app/ground.js";
 import {
   TARMAC_PALETTE, TEXTURE_PALETTES, TREE_PALETTE, samplePalette,
@@ -321,6 +321,14 @@ section("pipeline: the world renderer's laws, headless");
     && samplePalette(TREE_PALETTE, 1)[0] === 121
     && samplePalette(TEXTURE_PALETTES[Biome.Forest], 0)[0] === 13
     && samplePalette(TEXTURE_PALETTES[Biome.Forest], 1)[0] === 44);
+  const floraSource = readFileSync(
+    new URL("../../src/app/flora.ts", import.meta.url).pathname, "utf8");
+  const floraWgsl = readFileSync(
+    new URL("../../imperfect-graphics/src/kernels/flora-instances.ts",
+      import.meta.url).pathname, "utf8");
+  check("forest planting is 3x denser (three tries per forest cell)",
+    floraSource.includes("const tries = forest ? 3 : 1;")
+    && floraWgsl.includes("let tries = select(1u, 3u, forest);"));
   check("land biome smooth transitions span multiple texels",
     readFileSync(
       new URL("../../src/app/land.ts", import.meta.url).pathname,
