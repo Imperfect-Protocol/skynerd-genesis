@@ -73,6 +73,21 @@
             <option value="10">10x</option>
           </select>
         </label>
+        <label title="FPS cap (Off is uncapped)" aria-label="FPS cap">FPS
+          <select id="fpsCap" aria-label="FPS cap">
+            <option value="0" selected>Off</option>
+            <option value="10">10</option>
+            <option value="15">15</option>
+            <option value="20">20</option>
+            <option value="25">25</option>
+            <option value="30">30</option>
+            <option value="40">40</option>
+            <option value="50">50</option>
+            <option value="60">60</option>
+            <option value="100">100</option>
+            <option value="120">120</option>
+          </select>
+        </label>
         <button id="zoomIn" title="zoom in">+</button>
         <button id="zoomOut" title="zoom out">&minus;</button>
         <button id="zoomReset" title="reset view">reset</button>
@@ -164,6 +179,9 @@
     <div id="fullscreenControls">
       <label title="simulation speed">speed
         <select id="fullscreenSpeed"></select>
+      </label>
+      <label title="FPS cap (Off is uncapped)" aria-label="FPS cap">FPS
+        <select id="fullscreenFps" aria-label="FPS cap"></select>
       </label>
       <label title="cockpit projection">projection
         <select id="fullscreenProjection">

@@ -111,9 +111,12 @@ function gpuCanvas(canvas: HTMLCanvasElement | null):
   return canvas as unknown as WgpuCanvasElement | null;
 }
 import {
-  RENDER_STATE, setTimeOfDay,
-  type LensFlare, type ProjectionMode,
+  FPS_OPTIONS, RENDER_STATE, parseFpsCap, setTimeOfDay,
+  type FpsCap, type LensFlare, type ProjectionMode,
 } from "./render-state.js";
+import {
+  advancePhysics, nextFrameDue, simulationWallSeconds,
+} from "./frame-pacing.js";
 import { groundRender } from "./ground-render.js";
 import {
   FLIGHT_LOADING_MIN_VISIBLE_MS, FLIGHT_LOADING_PREPARING_TITLE,
@@ -141,6 +144,8 @@ const els = {
   narration: document.getElementById("narration")!,
   play: document.getElementById("play") as HTMLButtonElement,
   speed: document.getElementById("speed") as HTMLSelectElement,
+  fpsCap: document.getElementById("fpsCap") as HTMLSelectElement | null,
+  fullscreenFps: document.getElementById("fullscreenFps") as HTMLSelectElement | null,
   scenario: document.getElementById("scenario") as HTMLSelectElement,
   fullscreenScenario:
     document.getElementById("fullscreenScenario") as HTMLSelectElement | null,
@@ -393,6 +398,21 @@ function applyRenderRange(): void {
 }
 els.renderRange?.addEventListener("input", applyRenderRange);
 applyRenderRange();
+
+// the FPS cap control: 0 = Off (uncapped); any change resets the frame clock
+function applyFpsCap(value?: string | number): void {
+  const raw = value !== undefined ? value
+    : (els.fpsCap !== null ? els.fpsCap.value : "0");
+  const cap = parseFpsCap(raw) as FpsCap;
+  RENDER_STATE.fpsCap = cap;
+  if (els.fpsCap !== null) {
+    els.fpsCap.value = String(cap);
+  }
+  if (els.fullscreenFps !== null) {
+    els.fullscreenFps.value = String(cap);
+  }
+  resetFrameClock();
+}
 
 // the sky's moods (plan §5): the uniform carries them on GPU, the
 // CPU path reads the same table — one source, both renderers
@@ -1685,19 +1705,33 @@ function refreshFlightLoading(nowMs: number): void {
 // --- the clock -----------------------------------------------------------------------
 
 let lastTs = 0;
+let lastFrameTs: number | null = null;
+function resetFrameClock(): void {
+  lastTs = 0;
+  lastFrameTs = null;
+  state.acc = 0.0;
+}
 function frame(ts: number): void {
-  const wall = Math.min(0.05, (ts - lastTs) / 1000);
+  if (lastTs === 0) {
+    lastTs = ts;
+  }
+  if (!nextFrameDue(ts, lastFrameTs, RENDER_STATE.fpsCap)) {
+    requestAnimationFrame(frame);
+    return;
+  }
+  const wall = simulationWallSeconds(ts, lastTs);
   lastTs = ts;
+  lastFrameTs = ts;
   const speed = Number(els.speed.value);
   if (state.playing) {
-    state.acc += wall * speed;
-    while (state.acc >= DT) {
+    const advance = advancePhysics(wall, speed, state.acc, DT);
+    state.acc = advance.accumulator;
+    for (let i = 0; i < advance.steps; i++) {
       if (state.scenario === WAVES_SCENARIO) {
         state.waves?.step();
       } else {
         state.school?.step();
       }
-      state.acc -= DT;
     }
   }
   autoSelect();
@@ -1996,6 +2030,16 @@ els.fullscreenRestart?.addEventListener("click", restart);
       speed.value = els.speed.value;
     });
   }
+  const fps = els.fullscreenFps;
+  if (fps !== null && els.fpsCap !== null) {
+    fps.innerHTML = els.fpsCap.innerHTML;
+    fps.value = els.fpsCap.value;
+    fps.addEventListener("change", () => applyFpsCap(fps.value));
+  }
+  els.fpsCap?.addEventListener("change", () => {
+    applyFpsCap(els.fpsCap!.value);
+  });
+  applyFpsCap(els.fpsCap !== null ? els.fpsCap.value : "0");
 }
 els.next.addEventListener("click", () => {
   if (state.scenario !== WAVES_SCENARIO
@@ -2467,7 +2511,13 @@ window.addEventListener("keyup", (event) => {
     }
   }
 });
-window.addEventListener("blur", () => playerInput.clear());
+window.addEventListener("blur", () => {
+  playerInput.clear();
+  resetFrameClock();
+});
+document.addEventListener("visibilitychange", () => {
+  resetFrameClock();
+});
 
 // --- boot ------------------------------------------------------------------------------
 

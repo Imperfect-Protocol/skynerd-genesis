@@ -1015,3 +1015,13 @@
 - **Completed:** 2026-12-27
 - **Details:** [docs/tasks/delayed-rendering-overlay.md](delayed-rendering-overlay.md)
 - **Summary:** Scenario/time switches now reveal the Rendering overlay only after a 150 ms delay; if the next frame renders sooner the timer is cancelled and the overlay never flashes. 663 checks green.
+
+
+## fps-cap-frame-pacing
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/fps-cap-frame-pacing.md](fps-cap-frame-pacing.md)
+- **Summary:** Added toolbar + fullscreen FPS cap control with exactly Off/10/15/20/25/30/40/50/60/100/120 (default Off), pure frame-pacing helper (due gate, real wall time with catch-up cap, fixed-step accumulator), paced main frame loop keeping the existing fixed 100 Hz physics real-time at low FPS, and timing resets on visibility/blur/cap change. Added frame-pacing tests + DOM/wiring checks; 673 checks green.
