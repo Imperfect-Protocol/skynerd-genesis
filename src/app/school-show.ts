@@ -201,8 +201,7 @@ function playSample(flight: SoloFlight, lesson: string,
 
 /** One 100 Hz correction-recording row while Second Seat = Player is active. */
 function correctionSample(
-  flight: SoloFlight, lessonName: string, scenario: string,
-  picChoice: string, secondSeatChoice: string, attemptId: string,
+  flight: SoloFlight,
   surfaceAoA: Readonly<Record<string, number>>,
 ): CorrectionRowInput {
   const aircraft = flight.aircraft;
@@ -221,11 +220,6 @@ function correctionSample(
   return {
     tick: flight.tick,
     time: flight.seconds,
-    lesson: lessonName,
-    scenario,
-    picChoice,
-    secondSeatChoice,
-    attemptId,
     picControls: controls(flight.picControls),
     playerCorrection: controls(flight.playerCorrection),
     finalControls: controls(aircraft.handCommands),
@@ -840,11 +834,11 @@ export class FlightSchoolShow {
         flight.studentControls, outputs, surfaceAoA);
       this.recorder?.sample(playSample(flight, this.lesson.name, surfaceAoA));
       if (flight.secondSeatIsPlayer) {
-        const active = this.correctionRecorder.activeRun;
+        const active = this.correctionRecorder.activeRunMetadata;
         if (active === null
-            || active.metadata.attemptId !== this.currentAttemptId
-            || active.metadata.secondSeatChoice !== this.secondSeatChoice
-            || active.metadata.picChoice !== this.picChoice) {
+            || active.attemptId !== this.currentAttemptId
+            || active.secondSeatChoice !== this.secondSeatChoice
+            || active.picChoice !== this.picChoice) {
           this.correctionRecorder.beginRun({
             lesson: this.lesson.name,
             scenario: this.lesson.name,
@@ -855,11 +849,7 @@ export class FlightSchoolShow {
             sampleRateHz: 100,
           });
         }
-        this.correctionRecorder.record(correctionSample(
-          flight, this.lesson.name,
-          this.lesson.name,
-          this.picChoice, this.secondSeatChoice, this.currentAttemptId,
-          surfaceAoA));
+        this.correctionRecorder.record(correctionSample(flight, surfaceAoA));
         if (!alive) {
           this.correctionRecorder.endRun("flight-ended");
         }

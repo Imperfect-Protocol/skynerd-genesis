@@ -44,7 +44,7 @@ import { FlightSchoolShow } from "./school-show.js";
 import { drawControlCharts } from "./control-chart.js";
 import { PlayRecorder } from "./play-recorder.js";
 import {
-  buildCorrectionExport, correctionsJson, correctionFilename,
+  buildCorrectionExport, correctionFilename, correctionsCsv,
 } from "./correction-recorder.js";
 import { WavesShow } from "./waves-show.js";
 import {
@@ -1980,9 +1980,9 @@ function downloadCorrections(): void {
       students: state.students.length,
     },
   });
-  const filename = correctionFilename(exported.exportedAt, "json");
-  const blob = new Blob([correctionsJson(exported)], {
-    type: "application/json;charset=utf-8",
+  const filename = correctionFilename(exported.exportedAt);
+  const blob = new Blob([correctionsCsv(exported)], {
+    type: "text/csv;charset=utf-8",
   });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -2004,7 +2004,7 @@ function updateCorrectionDownloads(): void {
       button.disabled = disabled;
       button.title = disabled
         ? "no Second Seat Player corrections recorded"
-        : `download ${count} recorded correction rows as JSON`;
+        : `download ${count} recorded correction rows as CSV`;
     }
   }
 }

@@ -50,8 +50,9 @@ import {
   PlayerInput, PlayerOverlay, PlayerPilot, playerInput,
 } from "../src/learning/player-pilot.js";
 import {
-  buildCorrectionExport, correctionsJson, correctionFilename, snapshotHash,
+  buildCorrectionExport, correctionFilename, correctionsCsv, snapshotHash,
 } from "../src/app/correction-recorder.js";
+import { parseCsv } from "./csv-helper.js";
 import { RigidBody } from "../src/physics/rigid-body.js";
 import { SurfacesState } from "../src/physics/surfaces.js";
 import { GustField, CALM_WIND_SCENARIO } from "../src/physics/gusts.js";
@@ -442,26 +443,44 @@ section("Second Seat Player overlay + downloadable corrections (T14)");
     pretraining: { checkpoint: "weights/unified-tensor-network.csv" },
     exportedAt: "2026-12-26T10:00:00Z",
   });
-  const parsed = JSON.parse(correctionsJson(exported));
-  check("JSON export is corrections/2 with all runs, Students and pristine AI metadata",
-    parsed.schemaVersion === "corrections/2"
-    && parsed.exportedAt === "2026-12-26T10:00:00Z"
-    && parsed.runs.length === 2
-    && parsed.runs[0].rows.length === 30
-    && parsed.runs[1].rows.length === 5
-    && parsed.students.length === 4
-    && parsed.students.every((entry: { id: number; order: number;
+  const csv = correctionsCsv(exported);
+  const parsed = parseCsv(csv);
+  const header = parsed[0] ?? [];
+  const dataRows = parsed.slice(1);
+  const snapshots = JSON.parse(
+    dataRows[0]![header.indexOf("studentSnapshots")] ?? "null");
+  const aiSnapshot = JSON.parse(
+    dataRows[0]![header.indexOf("aiSnapshot")] ?? "null");
+  const pretraining = JSON.parse(
+    dataRows[0]![header.indexOf("pretraining")] ?? "null");
+  check("CSV export flattens all runs with Students and pristine AI metadata",
+    csv.endsWith("\n")
+    && header.includes("runId") && header.includes("attemptId")
+    && header.includes("lesson") && header.includes("scenario")
+    && header.includes("picChoice") && header.includes("secondSeatChoice")
+    && header.includes("gustSeed") && header.includes("sampleRateHz")
+    && header.includes("startedAt") && header.includes("endedAt")
+    && header.includes("endReason")
+    && dataRows.length === 35
+    && dataRows[0]![header.indexOf("runId")] !==
+      dataRows[30]![header.indexOf("runId")]
+    && dataRows[30]![header.indexOf("attemptId")] ===
+      exported.runs[1]!.metadata.attemptId
+    && snapshots.length === 4
+    && snapshots.every((entry: { id: number; order: number;
       hash: string; snapshot: unknown }, index: number) =>
       entry.id === index + 1 && entry.order === index + 1
       && typeof entry.hash === "string" && entry.snapshot !== null)
-    && parsed.students[0].hash === snapshotHash(show.studentModels[0]!)
-    && parsed.ai.id === 0 && parsed.ai.pristine === true
-    && parsed.ai.referenceHash === snapshotHash(show.aiModel)
-    && parsed.pretraining.checkpoint === "weights/unified-tensor-network.csv"
+    && snapshots[0].hash === snapshotHash(show.studentModels[0]!)
+    && aiSnapshot.id === 0 && aiSnapshot.pristine === true
+    && aiSnapshot.referenceHash === snapshotHash(show.aiModel)
+    && pretraining.checkpoint === "weights/unified-tensor-network.csv"
+    && dataRows[1]![header.indexOf("studentSnapshots")] === ""
+    && dataRows[1]![header.indexOf("aiSnapshot")] === ""
     && show.correctionRecorder.count === countBeforeExport);
-  check("JSON filename is safe and timestamped",
+  check("CSV filename is safe and timestamped",
     correctionFilename("2026-12-26T10:00:00Z")
-      === "skynerd-corrections-2026-12-26T10-00-00Z.json");
+      === "skynerd-corrections-2026-12-26T10-00-00Z.csv");
 
   // PIC AI + Second Seat Player: corrections apply, AI instance 0 stays pristine.
   show.setPic("ai");
@@ -513,7 +532,7 @@ section("Second Seat Player overlay + downloadable corrections (T14)");
 
   const html = readFileSync(new URL("../../index.html", import.meta.url).pathname, "utf8");
   const mainSource = readFileSync(new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
-  check("toolbar and fullscreen expose one JSON correction download button",
+  check("toolbar and fullscreen expose one CSV correction download button",
     html.includes('id="downloadCorrections"')
     && html.includes('id="fullscreenDownloadCorrections"')
     && !html.includes('id="downloadCsv"')
@@ -522,7 +541,9 @@ section("Second Seat Player overlay + downloadable corrections (T14)");
     && !html.includes("passenger")
     && mainSource.includes("downloadCorrections")
     && mainSource.includes("buildCorrectionExport")
-    && mainSource.includes("correctionsJson")
+    && mainSource.includes("correctionsCsv")
+    && mainSource.includes("text/csv")
+    && !mainSource.includes("correctionsJson")
     && mainSource.includes("state.students")
     && mainSource.includes("state.brain")
     && mainSource.includes("URL.createObjectURL")

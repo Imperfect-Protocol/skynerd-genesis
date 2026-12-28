@@ -68,7 +68,7 @@ The canonical `weights/unified-tensor-network.csv` checkpoint contains **214,932
 - **Second Seat** options are `None`, `Instructor`, `Player`, `AI` and `Student 1..4`.
   - `None`: no orange trace and no learning.
   - `Instructor`: deterministic instructor hand plotted as comparison.
-  - `Player`: bounded keyboard corrections overlaid on PIC's base levers (trim/flaps/brakes included); never learns and never double-applies when PIC is also Player. Corrections and all Student whole-model snapshots download together as one multi-run JSON (`corrections/2`).
+  - `Player`: bounded keyboard corrections overlaid on PIC's base levers (trim/flaps/brakes included); never learns and never double-applies when PIC is also Player. Corrections and all Student whole-model snapshots download together as one multi-run CSV (`skynerd-corrections-<timestamp>.csv`): run metadata and fixed row columns flattened across runs, with `studentSnapshots`, `aiSnapshot` and `pretraining` JSON columns on the first data row.
   - `AI`: pristine instance zero proposals for comparison only; never learns.
   - `Student i`: learns continuously from PIC's actual lever commands and persists in `students[i - 1]` without taking the levers.
 - **PIC = AI** always flies pristine instance zero. **PIC = Student i** flies student copy `i`.

@@ -1058,3 +1058,13 @@
 - **Completed:** 2026-12-28
 - **Details:** [docs/tasks/toolbar-control-order.md](toolbar-control-order.md)
 - **Summary:** Reordered toolbar controls into the requested three rows (scenario/aircraft/PIC/Second Seat/Time/Brightness/Fullscreen; map controls/FPS/Projection/FOV/Speed/Pause/Next/Restart/Train/Download; Flare/Glare/Range/Haze/Relief/Shadows) and fixed the duplicated Noon time option. 673 checks green.
+
+
+## corrections-csv-row-major-recorder
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/corrections-csv-row-major-recorder.md](corrections-csv-row-major-recorder.md)
+- **Summary:** Correction download is CSV-only (`skynerd-corrections-<timestamp>.csv`): all runs flattened with run metadata + fixed row columns and first-row `studentSnapshots`/`aiSnapshot`/`pretraining` JSON columns (RFC-4180 escaped, download does not clear). CorrectionRecorder now stores fixed-size 71-cell Float64Array rows in per-run rings with O(1) active metadata (`activeRunMetadata` used by the 100 Hz hot path) and materializes rows only on export/tests. 684 checks green.
