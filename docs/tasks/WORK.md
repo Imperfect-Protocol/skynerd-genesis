@@ -1079,3 +1079,13 @@
 - **Completed:** 2026-12-28
 - **Details:** [docs/tasks/taxiways-aprons-airport-lights.md](taxiways-aprons-airport-lights.md)
 - **Summary:** Added shared TAXIWAYS/APRONS geometry and isOnTaxiway/isOnApron/isOnPaved helpers, Flora/paved exclusions, CPU+GPU tarmac/markings (yellow centrelines/edges, hold-short bars, apron stand markings), deterministic airport lights (blue taxi edges, green centrelines, runway lights, apron floodlight poles/pools) visible night/dusk/dawn and off at noon, and aircraft H headlights with RigidBody/Aircraft/DroneView state, cockpit beam + LIGHTS ON indicator, main key handling and player help text. 695 checks green.
+
+
+## fix-taxiway-wgsl-reserved-keyword
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/fix-taxiway-wgsl-reserved-keyword.md](fix-taxiway-wgsl-reserved-keyword.md)
+- **Summary:** Renamed the WGSL local `patch` (reserved keyword) to `paving` in the taxiway/apron shaders, fixing the invalid terrain pipeline that blanked the WebGPU world while 2D HUD/clouds/lights remained visible. 695 checks green.
