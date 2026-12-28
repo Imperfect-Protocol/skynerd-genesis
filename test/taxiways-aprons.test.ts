@@ -149,7 +149,7 @@ section("T22 airport lights and aircraft headlights");
     && aircraftHeadlightLevel("night") > 0.8
     && aircraftHeadlightLevel("dusk") > 0.5
     && aircraftHeadlightLevel("dawn") > 0.5
-    && aircraftHeadlightLevel("noon") <= 0.05);
+    && aircraftHeadlightLevel("noon") > 0 && aircraftHeadlightLevel("noon") <= 0.25);
   const body = new RigidBody(new Vec3(0, 0, 0), new Vec3(0, 0, 0));
   const aircraft = new Aircraft(body);
   const before = body.position.z;

@@ -1975,9 +1975,9 @@ function drawAircraftHeadlight(ctx: CanvasRenderingContext2D, cam: Camera,
     const grad = ctx.createLinearGradient(nose[0], nose[1],
       far[0], far[1]);
     grad.addColorStop(0.0,
-      `rgba(255,244,210,${(0.20 * level).toFixed(3)})`);
+      `rgba(255,244,210,${(0.28 * level).toFixed(3)})`);
     grad.addColorStop(0.35,
-      `rgba(255,238,190,${(0.10 * level).toFixed(3)})`);
+      `rgba(255,238,190,${(0.14 * level).toFixed(3)})`);
     grad.addColorStop(1.0, "rgba(255,238,190,0)");
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -2000,7 +2000,7 @@ function drawAircraftHeadlight(ctx: CanvasRenderingContext2D, cam: Camera,
       const grad = ctx.createRadialGradient(
         pool[0], pool[1], 0.0, pool[0], pool[1], rpx);
       grad.addColorStop(0.0,
-        `rgba(255,238,190,${(0.22 * level).toFixed(3)})`);
+        `rgba(255,238,190,${(0.28 * level).toFixed(3)})`);
       grad.addColorStop(1.0, "rgba(255,238,190,0)");
       ctx.fillStyle = grad;
       ctx.fillRect(pool[0] - rpx, pool[1] - rpx, rpx * 2.0, rpx * 2.0);
@@ -2009,7 +2009,7 @@ function drawAircraftHeadlight(ctx: CanvasRenderingContext2D, cam: Camera,
   const lamp = ctx.createRadialGradient(
     nose[0], nose[1], 0.0, nose[0], nose[1], 18.0);
   lamp.addColorStop(0.0,
-    `rgba(255,248,220,${(0.65 * level).toFixed(3)})`);
+    `rgba(255,248,220,${(0.75 * level).toFixed(3)})`);
   lamp.addColorStop(1.0, "rgba(255,248,220,0)");
   ctx.fillStyle = lamp;
   ctx.fillRect(nose[0] - 18.0, nose[1] - 18.0, 36.0, 36.0);
@@ -2445,8 +2445,8 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   ctx.restore();                              // un-clip
   if (s.headlightsOn) {
     ctx.fillStyle = "#ffd98a";
-    ctx.font = "600 9px Rajdhani, 'SF Mono', monospace";
-    ctx.fillText("LIGHTS ON", 10, H - 10);
+    ctx.font = "600 10px Rajdhani, 'SF Mono', monospace";
+    ctx.fillText("LIGHTS ON", 10, 18);
   }
 
   // the fixed HUD: painted on the glass, not in the world

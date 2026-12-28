@@ -143,7 +143,8 @@ export function airportLightLevel(tod: TimeOfDay): number {
   }
 }
 
-/** Aircraft landing/taxi headlight beam visibility (same time-of-day law). */
+/** Aircraft landing/taxi headlight beam visibility: night/dusk/dawn
+ *  strong, daytime noon kept subtly visible so H gives clear feedback. */
 export function aircraftHeadlightLevel(tod: TimeOfDay): number {
-  return airportLightLevel(tod);
+  return tod === "noon" ? 0.2 : airportLightLevel(tod);
 }

@@ -2487,7 +2487,8 @@ function isEditableTarget(target: EventTarget | null): boolean {
 window.addEventListener("keydown", (event) => {
   if (!isEditableTarget(event.target) && event.code === "KeyH") {
     if (!event.repeat) {
-      scene()?.current?.aircraft.toggleHeadlights();
+      const target = scene()?.current ?? state.school?.flyingEntry ?? null;
+      target?.aircraft.toggleHeadlights();
     }
     event.preventDefault();
     return;

@@ -1089,3 +1089,14 @@
 - **Completed:** 2026-12-28
 - **Details:** [docs/tasks/fix-taxiway-wgsl-reserved-keyword.md](fix-taxiway-wgsl-reserved-keyword.md)
 - **Summary:** Renamed the WGSL local `patch` (reserved keyword) to `paving` in the taxiway/apron shaders, fixing the invalid terrain pipeline that blanked the WebGPU world while 2D HUD/clouds/lights remained visible. 695 checks green.
+
+
+
+## fix-headlight-h-visibility
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/fix-headlight-h-visibility.md](fix-headlight-h-visibility.md)
+- **Summary:** Made H headlights visibly toggle in the default Noon mission: aircraft headlights now keep a subtle noon level, beam/pool/lamp alpha boosted, LIGHTS ON indicator moved above the controls strip, and H toggle falls back to the school's flying entry if scene selection is empty. 695 checks green.
