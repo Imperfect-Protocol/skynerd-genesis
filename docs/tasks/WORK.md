@@ -1122,3 +1122,14 @@
 - **Completed:** 2026-12-28
 - **Details:** [docs/tasks/c172-headlight-mounting.md](c172-headlight-mounting.md)
 - **Summary:** Mounted the dual headlights per C172S POH Section 7 in the left wing leading edge (WS 100–118; landing inboard, taxi outboard) using aircraft body axes in DroneView; each lamp has its own down-tilt/range/spot radius (landing farther/narrower, taxi shorter/wider). 697 checks green.
+
+
+
+## dynamic-headlight-texel-lighting
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/dynamic-headlight-texel-lighting.md](dynamic-headlight-texel-lighting.md)
+- **Summary:** Removed the fake 2D headlight circles/cone overlay and implemented real dynamic spot lighting in the terrain fragment shader: two C172 POH left-wing leading-edge spot lights (landing inboard, taxi outboard) passed via Frame uniform rows, evaluated per terrain texel with cone/range/falloff and added to texel colour (CPU ground path mirrors). 698 checks green.

@@ -14,7 +14,8 @@ import { LandUse, type BoulderSpot, type HouseSpot, type TreeSpot }
 import { Ground } from "../src/app/ground.js";
 import {
   AIRPORT_FLOOD_POLES, AIRPORT_LIGHTS, C172_HEADLIGHT_MOUNTS,
-  aircraftHeadlightLevel, airportLightLevel, headlightSpot,
+  aircraftHeadlightLevel, airportLightLevel, c172HeadlightSpots,
+  headlightIllumination, spotLightAt,
 } from "../src/app/airport-lights.js";
 import { Aircraft } from "../src/physics/aircraft.js";
 import { RigidBody } from "../src/physics/rigid-body.js";
@@ -172,20 +173,27 @@ section("T22 airport lights and aircraft headlights");
     && !viewOff.headlightsOn
     && !fresh.headlightsOn
     && body.position.z === before);
-  const spot = headlightSpot({
-    x: 0, y: 0, z: 5, fwdX: 1, fwdY: 0, pitch: 0,
-  }, () => 0);
-  const highSpot = headlightSpot({
-    x: 0, y: 0, z: 500, fwdX: 1, fwdY: 0, pitch: 0,
-  }, () => 0);
   const landing = C172_HEADLIGHT_MOUNTS.find((m) => m.id === "landing")!;
   const taxi = C172_HEADLIGHT_MOUNTS.find((m) => m.id === "taxi")!;
-  check("headlight cone projects a ground spot ahead along the nose",
-    spot !== null && spot.x > 10 && Math.abs(spot.y) < 1e-6
-    && Math.abs(spot.z) < 1e-6 && spot.radius >= 2.5
-    && highSpot !== null && highSpot.x > spot.x
-    && headlightSpot({ x: 0, y: 0, z: 5, fwdX: 1, fwdY: 0, pitch: 0 },
-      () => 0, 1) === null);
+  const pose = {
+    x: 0, y: 0, z: 30, fwdX: 1, fwdY: 0, fwdZ: 0,
+    leftX: 0, leftY: 1, leftZ: 0, upX: 0, upY: 0, upZ: 1, pitch: 0,
+  };
+  const lights = c172HeadlightSpots(pose, 1, true);
+  const beam = lights[0]!;
+  const beamT = (beam.position[2] - 0.1) / -beam.direction[2];
+  const beamX = beam.position[0] + beam.direction[0] * beamT;
+  const beamY = beam.position[1] + beam.direction[1] * beamT;
+  const litAhead = headlightIllumination(lights, beamX, beamY, 0.1);
+  const darkBehind = headlightIllumination(lights, -beamX, beamY, 0.1);
+  const darkOff = headlightIllumination(c172HeadlightSpots(pose, 1, false),
+    beamX, beamY, 0.1);
+  check("headlight spot lights illuminate texels ahead in the cone",
+    lights.length === 2
+    && spotLightAt(beam, beamX, beamY, 0.1) > 0
+    && litAhead > 0 && darkBehind === 0 && darkOff === 0
+    && lights[0]!.intensity > lights[1]!.intensity
+    && lights[0]!.range > lights[1]!.range);
   check("C172 dual spot lights mount in the left wing leading edge per POH",
     C172_HEADLIGHT_MOUNTS.length === 2
     && landing.y > 2.54 && landing.y < taxi.y && taxi.y <= 3.0
@@ -193,26 +201,48 @@ section("T22 airport lights and aircraft headlights");
     && Math.abs(landing.z - landing.y * Math.tan(1.5 * Math.PI / 180)) < 1e-9
     && Math.abs(taxi.z - taxi.y * Math.tan(1.5 * Math.PI / 180)) < 1e-9
     && landing.downTilt < taxi.downTilt
-    && landing.maxRange > taxi.maxRange);
+    && landing.maxRange > taxi.maxRange
+    && landing.coneHalfAngle < taxi.coneHalfAngle
+    && Math.abs(lights[0]!.position[1] - landing.y) < 1e-9
+    && Math.abs(lights[1]!.position[1] - taxi.y) < 1e-9);
   const main = readFileSync(
     new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
   const cockpit = readFileSync(
     new URL("../../src/app/cockpit.ts", import.meta.url).pathname, "utf8");
   const html = readFileSync(
     new URL("../../index.html", import.meta.url).pathname, "utf8");
-  check("H key handling and cockpit beam/indicator are wired",
+  const wgsl = readFileSync(
+    new URL("../../imperfect-graphics/src/core/wgsl.ts",
+      import.meta.url).pathname, "utf8");
+  const terrain = readFileSync(
+    new URL("../../imperfect-graphics/src/kernels/terrain-quads.ts",
+      import.meta.url).pathname, "utf8");
+  const renderer = readFileSync(
+    new URL("../../imperfect-graphics/src/renderer/gpu-world-renderer.ts",
+      import.meta.url).pathname, "utf8");
+  check("H key handling and cockpit indicator are wired",
     PLAYER_CONTROL_CODES.includes("KeyH")
     && main.includes('event.code === "KeyH"')
     && main.includes("!event.repeat")
     && main.includes("toggleHeadlights()")
     && cockpit.includes("function drawAirportLights(")
-    && cockpit.includes("function drawAircraftHeadlight(")
-    && cockpit.includes("headlightSpot(")
-    && cockpit.includes("C172_HEADLIGHT_MOUNTS")
+    && cockpit.includes("c172HeadlightSpots(")
+    && cockpit.includes("setAircraftLights(")
     && cockpit.includes("airportLightLevel(RENDER_STATE.tod)")
     && cockpit.includes("aircraftHeadlightLevel(RENDER_STATE.tod)")
     && cockpit.includes("LIGHTS ON")
-    && html.includes("H headlights"));
+    && html.includes("H headlights")
+    && !cockpit.includes("function drawAircraftHeadlight(")
+    && !cockpit.includes("headlightSpot("));
+  check("headlights are real fragment-shader spot lights on terrain texels",
+    wgsl.includes("fn spotLightContribution(")
+    && wgsl.includes("fn headlightIllumination(")
+    && wgsl.includes("smoothstep(lightCone.y, lightCone.x, cosTheta)")
+    && wgsl.includes("headlight0Pos : vec4f")
+    && wgsl.includes("headlight1Pos : vec4f")
+    && terrain.includes("col += headlightIllumination(p) * 0.55;")
+    && renderer.includes("setAircraftLights(")
+    && renderer.includes("this.record.setAircraftLights(this.aircraftLights)"));
 }
 
 finish("taxiways-aprons.test");

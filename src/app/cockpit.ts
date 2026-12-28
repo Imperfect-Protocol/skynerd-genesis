@@ -35,12 +35,12 @@ import { Flora, hash01, SUN_DIR,
 import type { SceneAircraft } from "./scene.js";
 import { levelOf } from "../learning/instruments.js";
 import { SURFACE_LIMITS } from "../physics/surfaces.js";
-import type { WorldRenderer } from "imperfect-graphics";
+import type { AircraftSpotLight, WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { HAZE_REFERENCE_RANGE, RENDER_STATE } from "./render-state.js";
 import {
-  AIRPORT_FLOOD_POLES, AIRPORT_LIGHTS, C172_HEADLIGHT_MOUNTS,
-  aircraftHeadlightLevel, airportLightLevel, headlightSpot,
+  AIRPORT_FLOOD_POLES, AIRPORT_LIGHTS, aircraftHeadlightLevel,
+  airportLightLevel, c172HeadlightSpots, headlightIllumination,
 } from "./airport-lights.js";
 import {
   ExposureEma, FLARE_VERTICAL_SQUASH, FlareVisibilityEma,
@@ -417,7 +417,8 @@ function worldBuffer(w: number, h: number): {
  * spin's nose-down view included. Cells render only within the ground's
  * K distance; beyond, haze fades the far earth into the sky.
  */
-function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
+function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera,
+                   lights: readonly AircraftSpotLight[] = []): void {
   // CPU fallback is capped at 400 px on its longest side so a fullscreen
   // Safari window (or a lost GPU device) can never freeze the main thread
   // in the per-pixel ray march; the result is scaled to the canvas.
@@ -524,10 +525,20 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
                                 cam.pz - ground.heightAt(cam.px, cam.py),
                                 [cam.px, cam.py, cam.pz], nowSeconds,
                                 hitZ[i]);
+        let cr = c[0] * gradeR;
+        let cg = c[1] * gradeG;
+        let cb = c[2] * gradeB;
+        if (lights.length > 0) {
+          const lit = headlightIllumination(lights,
+            hitU[i], hitV[i], hitZ[i]) * 0.55 * 255.0;
+          cr += lit;
+          cg += lit * 0.93;
+          cb += lit * 0.76;
+        }
         const mix = Math.min(1.0, Math.max(0.0, (hitT[i] - hazeFrom) / hazeSpan));
-        r = (c[0] * gradeR + (fog[0] - c[0] * gradeR) * mix);
-        g = (c[1] * gradeG + (fog[1] - c[1] * gradeG) * mix);
-        bl = (c[2] * gradeB + (fog[2] - c[2] * gradeB) * mix);
+        r = cr + (fog[0] - cr) * mix;
+        g = cg + (fog[1] - cg) * mix;
+        bl = cb + (fog[2] - cb) * mix;
       } else {
         // the sky's gradient: fog at the horizon, deepening with
         // elevation — the mood's own colours (the GPU uniform's twin)
@@ -1945,109 +1956,6 @@ function drawAirportLights(ctx: CanvasRenderingContext2D, cam: Camera): void {
   ctx.restore();
 }
 
-/** Aircraft landing/taxi headlights: the C172 dual spot lights in the left
- *  wing leading edge (landing inboard, taxi outboard) project ground spots. */
-function drawAircraftHeadlight(ctx: CanvasRenderingContext2D, cam: Camera,
-                               view: DroneView): void {
-  if (!view.headlightsOn) {
-    return;
-  }
-  const level = aircraftHeadlightLevel(RENDER_STATE.tod);
-  if (level <= 0.001) {
-    return;
-  }
-  const horizontal = Math.hypot(view.fwdX, view.fwdY) || 1.0;
-  const fx0 = view.fwdX / horizontal;
-  const fy0 = view.fwdY / horizontal;
-  ctx.save();
-  ctx.globalCompositeOperation = "lighter";
-  for (const mount of C172_HEADLIGHT_MOUNTS) {
-    const mx = view.x + view.fwdX * mount.x
-      + view.leftX * mount.y + view.upX * mount.z;
-    const my = view.y + view.fwdY * mount.x
-      + view.leftY * mount.y + view.upY * mount.z;
-    const mz = view.z + view.fwdZ * mount.x
-      + view.leftZ * mount.y + view.upZ * mount.z;
-    const nose = projectPoint(cam, mx, my, mz);
-    if (nose === null) {
-      continue;
-    }
-    const spot = headlightSpot({
-      x: mx, y: my, z: mz,
-      fwdX: view.fwdX, fwdY: view.fwdY, pitch: view.pitch,
-    }, (x, y) => ground.heightAt(x, y),
-    mount.maxRange, mount.downTilt, mount.radiusFactor);
-    const lampStrength = mount.id === "landing" ? 1.0 : 0.75;
-    if (spot !== null) {
-      const centre = projectPoint(cam, spot.x, spot.y, spot.z + 0.15);
-      const edgeL = projectPoint(cam,
-        spot.x - fy0 * spot.radius, spot.y + fx0 * spot.radius,
-        ground.heightAt(spot.x - fy0 * spot.radius,
-          spot.y + fx0 * spot.radius) + 0.15);
-      const edgeR = projectPoint(cam,
-        spot.x + fy0 * spot.radius, spot.y - fx0 * spot.radius,
-        ground.heightAt(spot.x + fy0 * spot.radius,
-          spot.y - fx0 * spot.radius) + 0.15);
-      if (centre !== null && edgeL !== null && edgeR !== null) {
-        const cone = ctx.createLinearGradient(
-          nose[0], nose[1], centre[0], centre[1]);
-        cone.addColorStop(0.0,
-          `rgba(255,244,210,${(0.16 * level * lampStrength).toFixed(3)})`);
-        cone.addColorStop(0.55,
-          `rgba(255,238,190,${(0.06 * level * lampStrength).toFixed(3)})`);
-        cone.addColorStop(1.0, "rgba(255,238,190,0)");
-        ctx.fillStyle = cone;
-        ctx.beginPath();
-        ctx.moveTo(nose[0], nose[1]);
-        ctx.lineTo(edgeL[0], edgeL[1]);
-        ctx.lineTo(edgeR[0], edgeR[1]);
-        ctx.closePath();
-        ctx.fill();
-        const rings = [
-          { scale: 1.0, alpha: 0.10 },
-          { scale: 0.68, alpha: 0.14 },
-          { scale: 0.36, alpha: 0.24 },
-        ];
-        for (const ring of rings) {
-          const pts: [number, number][] = [];
-          for (let i = 0; i < 18; i++) {
-            const a = (i / 18) * Math.PI * 2;
-            const rx = spot.x + Math.cos(a) * spot.radius * ring.scale;
-            const ry = spot.y + Math.sin(a) * spot.radius * ring.scale;
-            const p = projectPoint(cam, rx, ry,
-              ground.heightAt(rx, ry) + 0.15);
-            if (p === null) {
-              pts.length = 0;
-              break;
-            }
-            pts.push(p);
-          }
-          if (pts.length === 0) {
-            continue;
-          }
-          ctx.fillStyle = `rgba(255,238,190,${
-            (ring.alpha * level * lampStrength).toFixed(3)})`;
-          ctx.beginPath();
-          ctx.moveTo(pts[0]![0], pts[0]![1]);
-          for (let i = 1; i < pts.length; i++) {
-            ctx.lineTo(pts[i]![0], pts[i]![1]);
-          }
-          ctx.closePath();
-          ctx.fill();
-        }
-      }
-    }
-    const lamp = ctx.createRadialGradient(
-      nose[0], nose[1], 0.0, nose[0], nose[1], 12.0);
-    lamp.addColorStop(0.0,
-      `rgba(255,248,220,${(0.65 * level * lampStrength).toFixed(3)})`);
-    lamp.addColorStop(1.0, "rgba(255,248,220,0)");
-    ctx.fillStyle = lamp;
-    ctx.fillRect(nose[0] - 12.0, nose[1] - 12.0, 24.0, 24.0);
-  }
-  ctx.restore();
-}
-
 /** Legacy combined helper: solid objects then clouds on one context. */
 function drawWorldObjects(ctx: CanvasRenderingContext2D, cam: Camera,
                           withTrees: boolean): void {
@@ -2338,6 +2246,13 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   // march, sky, sun and all — fills the WHOLE square right here
   const gpuWorld = world !== null && world !== undefined
                    && world.ready;
+  const aircraftLights = s.headlightsOn ? c172HeadlightSpots({
+    x: s.x, y: s.y, z: s.z,
+    fwdX: s.fwdX, fwdY: s.fwdY, fwdZ: s.fwdZ,
+    leftX: s.leftX, leftY: s.leftY, leftZ: s.leftZ,
+    upX: s.upX, upY: s.upY, upZ: s.upZ,
+    pitch: s.pitch,
+  }, aircraftHeadlightLevel(RENDER_STATE.tod), true) : [];
   // THE HUD GLASS: additive only when the world lives on its own
   // canvas below (GPU path) — then the HUD ink ADDS to the world.
   // On the CPU path THIS canvas holds the opaque world itself, so it
@@ -2350,6 +2265,7 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
     world!.setFlareCenter(visibility.center);
     world!.setGlare(glareAmount(cam, world!.featuresOf.glare));
     world!.setExposure(dynamicExposureFactor(cam, world!.featuresOf.glare));
+    world!.setAircraftLights(aircraftLights);
     world!.renderFrame(cam, eyeHeight);    // the sun and glare veil: light ink on the additive layer
     // — the sky's own glow family, ADDED to the world's own glare.
     // The 2D lens flare is drawn once on the whole-panel flareCanvas
@@ -2366,7 +2282,7 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
       ctx.globalCompositeOperation = "source-over";
     }
   } else {
-    drawWorld(ctx, cam);
+    drawWorld(ctx, cam, aircraftLights);
     // the CPU reference path: the sun, flare and glare add onto the
     // world painted in THIS canvas (their own lighter composite)
     drawSun(ctx, cam, visibility.scale, visibility.center);
@@ -2441,7 +2357,6 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   const glowTarget = gpuWorld ? (lightCtx ?? ctx) : ctx;
   drawCloudLayer(glowTarget, cam);
   drawAirportLights(glowTarget, cam);
-  drawAircraftHeadlight(glowTarget, cam, s);
   // traffic: other drones in the forward view
   ctx.font = "10px Rajdhani, 'SF Mono', monospace";
   for (const other of others) {
@@ -2676,6 +2591,13 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
   world.setGlare(glareAmount(cam, world.featuresOf.glare));
   world.setExposure(dynamicExposureFactor(cam, world.featuresOf.glare));
   const eyeHeight = cam.pz - ground.heightAt(cam.px, cam.py);
+  world.setAircraftLights(view.headlightsOn ? c172HeadlightSpots({
+    x: view.x, y: view.y, z: view.z,
+    fwdX: view.fwdX, fwdY: view.fwdY, fwdZ: view.fwdZ,
+    leftX: view.leftX, leftY: view.leftY, leftZ: view.leftZ,
+    upX: view.upX, upY: view.upY, upZ: view.upZ,
+    pitch: view.pitch,
+  }, aircraftHeadlightLevel(RENDER_STATE.tod), true) : []);
   world.renderFrame(cam, eyeHeight);
   // THE PANE'S INK: one additive layer above the pane's world canvas,
   // carrying the centre pane's own light — the shade parity law
@@ -2695,7 +2617,6 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
   drawSolidObjects(objectCtx ?? ink, cam, false);
   drawCloudLayer(ink, cam);
   drawAirportLights(ink, cam);
-  drawAircraftHeadlight(ink, cam, view);
   // THE PANE'S GLARE: its own top layer, separate from the light ink.
   if (glareCanvas !== null && glareCanvas !== undefined) {
     const glare = fitCanvas(glareCanvas);
