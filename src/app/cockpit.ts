@@ -39,8 +39,8 @@ import type { WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { HAZE_REFERENCE_RANGE, RENDER_STATE } from "./render-state.js";
 import {
-  AIRPORT_FLOOD_POLES, AIRPORT_LIGHTS, aircraftHeadlightLevel,
-  airportLightLevel,
+  AIRPORT_FLOOD_POLES, AIRPORT_LIGHTS, C172_HEADLIGHT_MOUNTS,
+  aircraftHeadlightLevel, airportLightLevel, headlightSpot,
 } from "./airport-lights.js";
 import {
   ExposureEma, FLARE_VERTICAL_SQUASH, FlareVisibilityEma,
@@ -64,6 +64,14 @@ export interface DroneView {
   z: number;
   fwdX: number;
   fwdY: number;
+  fwdZ: number;
+  /** Aircraft body axes in world space (FLU: forward, left, up). */
+  leftX: number;
+  leftY: number;
+  leftZ: number;
+  upX: number;
+  upY: number;
+  upZ: number;
   velX: number;     // velocity components, m/s — drive the flight path marker
   velY: number;
   pitch: number;    // rad, positive nose up
@@ -114,11 +122,13 @@ export interface DroneView {
 export function droneViewOf(entry: SceneAircraft): DroneView {
   const machine = entry.aircraft;
   const body = machine.body;
-  const [fwdX, fwdY] = machine.forward;
+  const [fwd, left, up] = body.bodyAxes;
   const choices = entry.hand.choices;
   return {
     x: body.position.x, y: body.position.y, z: body.position.z,
-    fwdX, fwdY,
+    fwdX: fwd.x, fwdY: fwd.y, fwdZ: fwd.z,
+    leftX: left.x, leftY: left.y, leftZ: left.z,
+    upX: up.x, upY: up.y, upZ: up.z,
     pitch: machine.pitch, bank: machine.bank,
     speed: machine.asi, vs: machine.vsi,
     velX: body.velocity.x, velY: body.velocity.y,
@@ -1935,7 +1945,8 @@ function drawAirportLights(ctx: CanvasRenderingContext2D, cam: Camera): void {
   ctx.restore();
 }
 
-/** Aircraft landing/taxi headlight beam + ground pool (visual only). */
+/** Aircraft landing/taxi headlights: the C172 dual spot lights in the left
+ *  wing leading edge (landing inboard, taxi outboard) project ground spots. */
 function drawAircraftHeadlight(ctx: CanvasRenderingContext2D, cam: Camera,
                                view: DroneView): void {
   if (!view.headlightsOn) {
@@ -1948,71 +1959,92 @@ function drawAircraftHeadlight(ctx: CanvasRenderingContext2D, cam: Camera,
   const horizontal = Math.hypot(view.fwdX, view.fwdY) || 1.0;
   const fx0 = view.fwdX / horizontal;
   const fy0 = view.fwdY / horizontal;
-  const cp = Math.cos(view.pitch);
-  const fx = fx0 * cp;
-  const fy = fy0 * cp;
-  const fz = Math.sin(view.pitch);
-  const nose = projectPoint(cam, view.x, view.y, view.z);
-  if (nose === null) {
-    return;
-  }
-  const perpX = -fy0;
-  const perpY = fx0;
-  const length = 150.0;
-  const halfWidth = 18.0;
-  const farX = view.x + fx * length;
-  const farY = view.y + fy * length;
-  const farZ = Math.max(ground.heightAt(farX, farY),
-    view.z + fz * length);
-  const far = projectPoint(cam, farX, farY, farZ + 0.2);
-  const farL = projectPoint(cam, farX + perpX * halfWidth,
-    farY + perpY * halfWidth, farZ + 0.2);
-  const farR = projectPoint(cam, farX - perpX * halfWidth,
-    farY - perpY * halfWidth, farZ + 0.2);
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
-  if (far !== null && farL !== null && farR !== null) {
-    const grad = ctx.createLinearGradient(nose[0], nose[1],
-      far[0], far[1]);
-    grad.addColorStop(0.0,
-      `rgba(255,244,210,${(0.28 * level).toFixed(3)})`);
-    grad.addColorStop(0.35,
-      `rgba(255,238,190,${(0.14 * level).toFixed(3)})`);
-    grad.addColorStop(1.0, "rgba(255,238,190,0)");
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.moveTo(nose[0], nose[1]);
-    ctx.lineTo(farL[0], farL[1]);
-    ctx.lineTo(farR[0], farR[1]);
-    ctx.closePath();
-    ctx.fill();
-  }
-  const poolX = view.x + fx * 60.0;
-  const poolY = view.y + fy * 60.0;
-  const pool = projectPoint(cam, poolX, poolY,
-    ground.heightAt(poolX, poolY) + 0.2);
-  if (pool !== null) {
-    const depth = (poolX - cam.px) * cam.fx
-      + (poolY - cam.py) * cam.fy
-      + (ground.heightAt(poolX, poolY) - cam.pz) * cam.fz;
-    if (depth > 2.0) {
-      const rpx = Math.max(6.0, Math.min(320.0, cam.f * 22.0 / depth));
-      const grad = ctx.createRadialGradient(
-        pool[0], pool[1], 0.0, pool[0], pool[1], rpx);
-      grad.addColorStop(0.0,
-        `rgba(255,238,190,${(0.28 * level).toFixed(3)})`);
-      grad.addColorStop(1.0, "rgba(255,238,190,0)");
-      ctx.fillStyle = grad;
-      ctx.fillRect(pool[0] - rpx, pool[1] - rpx, rpx * 2.0, rpx * 2.0);
+  for (const mount of C172_HEADLIGHT_MOUNTS) {
+    const mx = view.x + view.fwdX * mount.x
+      + view.leftX * mount.y + view.upX * mount.z;
+    const my = view.y + view.fwdY * mount.x
+      + view.leftY * mount.y + view.upY * mount.z;
+    const mz = view.z + view.fwdZ * mount.x
+      + view.leftZ * mount.y + view.upZ * mount.z;
+    const nose = projectPoint(cam, mx, my, mz);
+    if (nose === null) {
+      continue;
     }
+    const spot = headlightSpot({
+      x: mx, y: my, z: mz,
+      fwdX: view.fwdX, fwdY: view.fwdY, pitch: view.pitch,
+    }, (x, y) => ground.heightAt(x, y),
+    mount.maxRange, mount.downTilt, mount.radiusFactor);
+    const lampStrength = mount.id === "landing" ? 1.0 : 0.75;
+    if (spot !== null) {
+      const centre = projectPoint(cam, spot.x, spot.y, spot.z + 0.15);
+      const edgeL = projectPoint(cam,
+        spot.x - fy0 * spot.radius, spot.y + fx0 * spot.radius,
+        ground.heightAt(spot.x - fy0 * spot.radius,
+          spot.y + fx0 * spot.radius) + 0.15);
+      const edgeR = projectPoint(cam,
+        spot.x + fy0 * spot.radius, spot.y - fx0 * spot.radius,
+        ground.heightAt(spot.x + fy0 * spot.radius,
+          spot.y - fx0 * spot.radius) + 0.15);
+      if (centre !== null && edgeL !== null && edgeR !== null) {
+        const cone = ctx.createLinearGradient(
+          nose[0], nose[1], centre[0], centre[1]);
+        cone.addColorStop(0.0,
+          `rgba(255,244,210,${(0.16 * level * lampStrength).toFixed(3)})`);
+        cone.addColorStop(0.55,
+          `rgba(255,238,190,${(0.06 * level * lampStrength).toFixed(3)})`);
+        cone.addColorStop(1.0, "rgba(255,238,190,0)");
+        ctx.fillStyle = cone;
+        ctx.beginPath();
+        ctx.moveTo(nose[0], nose[1]);
+        ctx.lineTo(edgeL[0], edgeL[1]);
+        ctx.lineTo(edgeR[0], edgeR[1]);
+        ctx.closePath();
+        ctx.fill();
+        const rings = [
+          { scale: 1.0, alpha: 0.10 },
+          { scale: 0.68, alpha: 0.14 },
+          { scale: 0.36, alpha: 0.24 },
+        ];
+        for (const ring of rings) {
+          const pts: [number, number][] = [];
+          for (let i = 0; i < 18; i++) {
+            const a = (i / 18) * Math.PI * 2;
+            const rx = spot.x + Math.cos(a) * spot.radius * ring.scale;
+            const ry = spot.y + Math.sin(a) * spot.radius * ring.scale;
+            const p = projectPoint(cam, rx, ry,
+              ground.heightAt(rx, ry) + 0.15);
+            if (p === null) {
+              pts.length = 0;
+              break;
+            }
+            pts.push(p);
+          }
+          if (pts.length === 0) {
+            continue;
+          }
+          ctx.fillStyle = `rgba(255,238,190,${
+            (ring.alpha * level * lampStrength).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.moveTo(pts[0]![0], pts[0]![1]);
+          for (let i = 1; i < pts.length; i++) {
+            ctx.lineTo(pts[i]![0], pts[i]![1]);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    }
+    const lamp = ctx.createRadialGradient(
+      nose[0], nose[1], 0.0, nose[0], nose[1], 12.0);
+    lamp.addColorStop(0.0,
+      `rgba(255,248,220,${(0.65 * level * lampStrength).toFixed(3)})`);
+    lamp.addColorStop(1.0, "rgba(255,248,220,0)");
+    ctx.fillStyle = lamp;
+    ctx.fillRect(nose[0] - 12.0, nose[1] - 12.0, 24.0, 24.0);
   }
-  const lamp = ctx.createRadialGradient(
-    nose[0], nose[1], 0.0, nose[0], nose[1], 18.0);
-  lamp.addColorStop(0.0,
-    `rgba(255,248,220,${(0.75 * level).toFixed(3)})`);
-  lamp.addColorStop(1.0, "rgba(255,248,220,0)");
-  ctx.fillStyle = lamp;
-  ctx.fillRect(nose[0] - 18.0, nose[1] - 18.0, 36.0, 36.0);
   ctx.restore();
 }
 

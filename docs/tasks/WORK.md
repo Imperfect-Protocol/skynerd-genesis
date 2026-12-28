@@ -1100,3 +1100,25 @@
 - **Completed:** 2026-12-28
 - **Details:** [docs/tasks/fix-headlight-h-visibility.md](fix-headlight-h-visibility.md)
 - **Summary:** Made H headlights visibly toggle in the default Noon mission: aircraft headlights now keep a subtle noon level, beam/pool/lamp alpha boosted, LIGHTS ON indicator moved above the controls strip, and H toggle falls back to the school's flying entry if scene selection is empty. 695 checks green.
+
+
+
+## headlight-ground-spot
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/headlight-ground-spot.md](headlight-ground-spot.md)
+- **Summary:** Headlights now cast a downward spot-light cone with a terrain-intersection helper (`headlightSpot`) and render a projected concentric-ring ground spot (plus soft cone/nose glow) instead of a fixed pool; tests cover spot projection/range. 695 checks green.
+
+
+
+## c172-headlight-mounting
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/c172-headlight-mounting.md](c172-headlight-mounting.md)
+- **Summary:** Mounted the dual headlights per C172S POH Section 7 in the left wing leading edge (WS 100–118; landing inboard, taxi outboard) using aircraft body axes in DroneView; each lamp has its own down-tilt/range/spot radius (landing farther/narrower, taxi shorter/wider). 697 checks green.

@@ -148,3 +148,89 @@ export function airportLightLevel(tod: TimeOfDay): number {
 export function aircraftHeadlightLevel(tod: TimeOfDay): number {
   return tod === "noon" ? 0.2 : airportLightLevel(tod);
 }
+
+/** Downward aim of the landing/taxi headlight cone relative to the nose. */
+export const HEADLIGHT_DOWN_TILT_RAD = 0.16;
+export const HEADLIGHT_MAX_RANGE_M = 4000;
+
+/** Cessna 172S POH Section 7 exterior lighting: a dual landing (inboard) /
+ *  taxi (outboard) light configuration in the LEFT WING leading edge,
+ *  between wing stations WS 100.00 and WS 118.00 (~2.54-3.00 m left of the
+ *  centerline). Body FLU metres: +X forward, +Y left, +Z up; the wing
+ *  quarter-chord is x = 0 with chord 16.17/11 = 1.47 m (LE +0.37 m) and
+ *  1.5 deg dihedral (z = y*tan(1.5 deg)). */
+export const C172_HEADLIGHT_MOUNTS = [
+  {
+    id: "landing" as const,
+    x: 0.37,
+    y: 2.64,
+    z: 2.64 * Math.tan(1.5 * Math.PI / 180),
+    downTilt: 0.12,
+    radiusFactor: 0.035,
+    maxRange: 4000,
+  },
+  {
+    id: "taxi" as const,
+    x: 0.37,
+    y: 2.92,
+    z: 2.92 * Math.tan(1.5 * Math.PI / 180),
+    downTilt: 0.22,
+    radiusFactor: 0.060,
+    maxRange: 1000,
+  },
+] as const;
+
+export interface HeadlightAim {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly fwdX: number;
+  readonly fwdY: number;
+  readonly pitch: number;
+}
+
+export interface HeadlightSpot {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly distance: number;
+  readonly radius: number;
+}
+
+/** Project the headlight cone axis onto the terrain: returns the ground
+ *  spot centre/radius, or null when the ray leaves the max range first. */
+export function headlightSpot(aim: HeadlightAim,
+                              heightAt: (x: number, y: number) => number,
+                              maxRange: number = HEADLIGHT_MAX_RANGE_M,
+                              downTilt: number = HEADLIGHT_DOWN_TILT_RAD,
+                              radiusFactor: number = 0.045):
+    HeadlightSpot | null {
+  const horizontal = Math.hypot(aim.fwdX, aim.fwdY) || 1.0;
+  const fx = aim.fwdX / horizontal;
+  const fy = aim.fwdY / horizontal;
+  const beamPitch = aim.pitch - downTilt;
+  const cp = Math.cos(beamPitch);
+  const dx = fx * cp;
+  const dy = fy * cp;
+  const dz = Math.sin(beamPitch);
+  if (dz >= -1e-4) {
+    return null;
+  }
+  let t = 0.0;
+  for (let i = 0; i < 24; i++) {
+    const px = aim.x + dx * t;
+    const py = aim.y + dy * t;
+    const pz = aim.z + dz * t;
+    const groundZ = heightAt(px, py);
+    if (pz <= groundZ + 0.05) {
+      const radius = Math.min(60.0, Math.max(2.5, t * radiusFactor));
+      return { x: px, y: py, z: groundZ, distance: t, radius };
+    }
+    const step = Math.max(2.0, (pz - groundZ) / Math.max(-dz, 0.02));
+    t += step;
+    if (t > maxRange) {
+      return null;
+    }
+  }
+  return null;
+}

@@ -13,8 +13,8 @@ import { LandUse, type BoulderSpot, type HouseSpot, type TreeSpot }
   from "../src/app/land.js";
 import { Ground } from "../src/app/ground.js";
 import {
-  AIRPORT_FLOOD_POLES, AIRPORT_LIGHTS, aircraftHeadlightLevel,
-  airportLightLevel,
+  AIRPORT_FLOOD_POLES, AIRPORT_LIGHTS, C172_HEADLIGHT_MOUNTS,
+  aircraftHeadlightLevel, airportLightLevel, headlightSpot,
 } from "../src/app/airport-lights.js";
 import { Aircraft } from "../src/physics/aircraft.js";
 import { RigidBody } from "../src/physics/rigid-body.js";
@@ -172,6 +172,28 @@ section("T22 airport lights and aircraft headlights");
     && !viewOff.headlightsOn
     && !fresh.headlightsOn
     && body.position.z === before);
+  const spot = headlightSpot({
+    x: 0, y: 0, z: 5, fwdX: 1, fwdY: 0, pitch: 0,
+  }, () => 0);
+  const highSpot = headlightSpot({
+    x: 0, y: 0, z: 500, fwdX: 1, fwdY: 0, pitch: 0,
+  }, () => 0);
+  const landing = C172_HEADLIGHT_MOUNTS.find((m) => m.id === "landing")!;
+  const taxi = C172_HEADLIGHT_MOUNTS.find((m) => m.id === "taxi")!;
+  check("headlight cone projects a ground spot ahead along the nose",
+    spot !== null && spot.x > 10 && Math.abs(spot.y) < 1e-6
+    && Math.abs(spot.z) < 1e-6 && spot.radius >= 2.5
+    && highSpot !== null && highSpot.x > spot.x
+    && headlightSpot({ x: 0, y: 0, z: 5, fwdX: 1, fwdY: 0, pitch: 0 },
+      () => 0, 1) === null);
+  check("C172 dual spot lights mount in the left wing leading edge per POH",
+    C172_HEADLIGHT_MOUNTS.length === 2
+    && landing.y > 2.54 && landing.y < taxi.y && taxi.y <= 3.0
+    && landing.x > 0.3 && taxi.x === landing.x
+    && Math.abs(landing.z - landing.y * Math.tan(1.5 * Math.PI / 180)) < 1e-9
+    && Math.abs(taxi.z - taxi.y * Math.tan(1.5 * Math.PI / 180)) < 1e-9
+    && landing.downTilt < taxi.downTilt
+    && landing.maxRange > taxi.maxRange);
   const main = readFileSync(
     new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
   const cockpit = readFileSync(
@@ -185,6 +207,8 @@ section("T22 airport lights and aircraft headlights");
     && main.includes("toggleHeadlights()")
     && cockpit.includes("function drawAirportLights(")
     && cockpit.includes("function drawAircraftHeadlight(")
+    && cockpit.includes("headlightSpot(")
+    && cockpit.includes("C172_HEADLIGHT_MOUNTS")
     && cockpit.includes("airportLightLevel(RENDER_STATE.tod)")
     && cockpit.includes("aircraftHeadlightLevel(RENDER_STATE.tod)")
     && cockpit.includes("LIGHTS ON")
