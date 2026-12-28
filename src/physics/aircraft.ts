@@ -208,6 +208,20 @@ export class Aircraft {
     this.body.engineOn = value;
   }
 
+  /** Landing/taxi headlight state (visual only). */
+  get headlightsOn(): boolean {
+    return this.body.headlightsOn;
+  }
+
+  set headlightsOn(value: boolean) {
+    this.body.headlightsOn = value;
+  }
+
+  toggleHeadlights(): boolean {
+    this.body.headlightsOn = !this.body.headlightsOn;
+    return this.body.headlightsOn;
+  }
+
   /** Control surface positions, rad (where the actuators actually are). */
   get aileron(): number {
     return this.actuators.positions[AILERON];

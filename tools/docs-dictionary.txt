@@ -90,3 +90,7 @@ vfe
 vsi
 walkthrough
 waypoint
+centrelines
+midfield
+taxiway
+taxiways

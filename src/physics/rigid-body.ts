@@ -45,6 +45,8 @@ export class RigidBody {
   slowSeconds = 0.0;
   /** Engine running state; false cuts thrust and reads 0 RPM. */
   engineOn = true;
+  /** Landing/taxi headlight state; visual only, never affects physics. */
+  headlightsOn = false;
   readonly tables: AeroTables;
   readonly gusts: GustField | null;
   lastDiag: AeroDiag | null = null;

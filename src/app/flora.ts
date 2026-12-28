@@ -3,7 +3,7 @@
  * clouds, placed from the shared land-use plan.
  */
 import {
-  Biome, FIELD, HAMLET, hash01,
+  Biome, FIELD, HAMLET, hash01, isOnPaved,
   type BoulderSpot, type CloudSpot, type HouseSpot, type LandUse,
   type TreeSpot,
 } from "./land.js";
@@ -111,6 +111,11 @@ export class Flora {
           if (x < x0 || x > x1 || y < y0 || y > y1) {
             continue;
           }
+          const hfx = (x - FIELD.cx) / FIELD.rx;
+          const hfy = y / FIELD.ry;
+          if (isOnPaved(x, y) || hfx * hfx + hfy * hfy < FIELD.rim) {
+            continue;                      // no houses on paved/airfield
+          }
           if (this.land.biomeAt(x, y) === Biome.Water) {
             continue;                      // no houses in the lakes
           }
@@ -154,12 +159,15 @@ export class Flora {
     }
   }
 
-  /** Nothing plants on the airfield or the roads. */
+  /** Nothing plants on the airfield, paved surfaces or the roads. */
   private excluded(x: number, y: number): boolean {
     const fx = (x - FIELD.cx) / FIELD.rx;
     const fy = y / FIELD.ry;
     if (fx * fx + fy * fy < FIELD.rim) {
       return true;             // the whole carved apron stays clear
+    }
+    if (isOnPaved(x, y)) {
+      return true;
     }
     const [dx, dy] = this.land.roadDistances(x, y);
     return Math.abs(dx) < 13.0 || Math.abs(dy) < 13.0;

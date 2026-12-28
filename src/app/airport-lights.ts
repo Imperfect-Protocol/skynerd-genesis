@@ -1,0 +1,149 @@
+/**
+ * Deterministic airport lighting layout and time-of-day visibility law.
+ *
+ * Geometry is derived from the shared RUNWAY/TAXIWAYS/APRONS definitions so
+ * the renderer, tests and future collision/lighting code agree on every
+ * light position. Arrays are built once at module load (no per-frame
+ * allocations).
+ */
+import type { TimeOfDay } from "imperfect-graphics";
+import { AIRFIELD, APRONS, RUNWAY, TAXIWAYS } from "../core/world.js";
+
+export type AirportLightKind =
+  | "taxi-edge" | "taxi-center" | "runway-edge"
+  | "runway-threshold" | "runway-end" | "apron-flood";
+
+export interface AirportLight {
+  readonly id: string;
+  readonly kind: AirportLightKind;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly color: readonly [number, number, number];
+  /** Ground glow radius for floodlight pools, metres. */
+  readonly radius?: number;
+}
+
+export interface FloodlightPole {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly height: number;
+}
+
+const GROUND_Z = AIRFIELD.elev;
+const TAXI_EDGE_BLUE: readonly [number, number, number] = [70, 140, 255];
+const TAXI_CENTRE_GREEN: readonly [number, number, number] = [70, 255, 130];
+const RUNWAY_EDGE_WHITE: readonly [number, number, number] = [245, 245, 230];
+const RUNWAY_THRESHOLD_GREEN: readonly [number, number, number] = [70, 255, 120];
+const RUNWAY_END_RED: readonly [number, number, number] = [255, 70, 70];
+const APRON_FLOOD_WARM: readonly [number, number, number] = [255, 225, 170];
+
+function buildLights(): AirportLight[] {
+  const lights: AirportLight[] = [];
+  for (const taxiway of TAXIWAYS) {
+    const centreX = (taxiway.x0 + taxiway.x1) * 0.5;
+    for (let y = taxiway.y0 + 4; y <= taxiway.y1 - 4 + 1e-6; y += 20) {
+      lights.push({
+        id: `taxi-${taxiway.id}-edge-${y.toFixed(0)}-L`,
+        kind: "taxi-edge", x: taxiway.x0 + 0.35, y, z: GROUND_Z,
+        color: TAXI_EDGE_BLUE,
+      });
+      lights.push({
+        id: `taxi-${taxiway.id}-edge-${y.toFixed(0)}-R`,
+        kind: "taxi-edge", x: taxiway.x1 - 0.35, y, z: GROUND_Z,
+        color: TAXI_EDGE_BLUE,
+      });
+    }
+    for (let y = taxiway.y0 + 8; y <= taxiway.y1 - 8 + 1e-6; y += 16) {
+      lights.push({
+        id: `taxi-${taxiway.id}-centre-${y.toFixed(0)}`,
+        kind: "taxi-center", x: centreX, y, z: GROUND_Z,
+        color: TAXI_CENTRE_GREEN,
+      });
+    }
+  }
+  // Runway edge (white), threshold (green) and end (red) lights.
+  for (let x = RUNWAY.near + 30; x <= RUNWAY.far - 30 + 1e-6; x += 120) {
+    lights.push({
+      id: `runway-edge-${x.toFixed(0)}-N`,
+      kind: "runway-edge", x, y: RUNWAY.half + 0.6, z: GROUND_Z,
+      color: RUNWAY_EDGE_WHITE,
+    });
+    lights.push({
+      id: `runway-edge-${x.toFixed(0)}-S`,
+      kind: "runway-edge", x, y: -RUNWAY.half - 0.6, z: GROUND_Z,
+      color: RUNWAY_EDGE_WHITE,
+    });
+  }
+  for (let y = -RUNWAY.half + 3; y <= RUNWAY.half - 3 + 1e-6; y += 8) {
+    lights.push({
+      id: `runway-threshold-${y.toFixed(0)}`,
+      kind: "runway-threshold", x: RUNWAY.near + 2, y, z: GROUND_Z,
+      color: RUNWAY_THRESHOLD_GREEN,
+    });
+    lights.push({
+      id: `runway-end-${y.toFixed(0)}`,
+      kind: "runway-end", x: RUNWAY.far - 2, y, z: GROUND_Z,
+      color: RUNWAY_END_RED,
+    });
+  }
+  return lights;
+}
+
+function buildPoles(): FloodlightPole[] {
+  const poles: FloodlightPole[] = [];
+  for (const apron of APRONS) {
+    const north = apron.y1 > 0;
+    const y = north ? apron.y1 + 5 : apron.y0 - 5;
+    poles.push({
+      id: `apron-${apron.id}-pole-L`,
+      x: apron.x0 - 5, y, height: 9,
+    });
+    poles.push({
+      id: `apron-${apron.id}-pole-R`,
+      x: apron.x1 + 5, y, height: 9,
+    });
+  }
+  return poles;
+}
+
+const BASE_LIGHTS = buildLights();
+const BASE_POLES = buildPoles();
+
+/** The deterministic light list (taxiway + runway + apron flood pools). */
+export const AIRPORT_LIGHTS: readonly AirportLight[] = [
+  ...BASE_LIGHTS,
+  ...BASE_POLES.flatMap((pole): AirportLight[] => [
+    {
+      id: `${pole.id}-pool`,
+      kind: "apron-flood", x: pole.x, y: pole.y, z: GROUND_Z,
+      color: APRON_FLOOD_WARM, radius: 42,
+    },
+    {
+      id: `${pole.id}-lamp`,
+      kind: "apron-flood", x: pole.x, y: pole.y,
+      z: GROUND_Z + pole.height, color: APRON_FLOOD_WARM,
+    },
+  ]),
+];
+
+export const AIRPORT_FLOOD_POLES: readonly FloodlightPole[] = BASE_POLES;
+
+/** 0..1 light visibility by time-of-day: night/dusk/dawn lit, daylight off. */
+export function airportLightLevel(tod: TimeOfDay): number {
+  switch (tod) {
+    case "night": return 1.0;
+    case "dusk": return 0.8;
+    case "dawn": return 0.7;
+    case "sunrise": return 0.35;
+    case "sunset": return 0.4;
+    case "noon": return 0.0;
+    default: return 0.0;
+  }
+}
+
+/** Aircraft landing/taxi headlight beam visibility (same time-of-day law). */
+export function aircraftHeadlightLevel(tod: TimeOfDay): number {
+  return airportLightLevel(tod);
+}

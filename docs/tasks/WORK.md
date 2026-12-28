@@ -1068,3 +1068,14 @@
 - **Completed:** 2026-12-28
 - **Details:** [docs/tasks/corrections-csv-row-major-recorder.md](corrections-csv-row-major-recorder.md)
 - **Summary:** Correction download is CSV-only (`skynerd-corrections-<timestamp>.csv`): all runs flattened with run metadata + fixed row columns and first-row `studentSnapshots`/`aiSnapshot`/`pretraining` JSON columns (RFC-4180 escaped, download does not clear). CorrectionRecorder now stores fixed-size 71-cell Float64Array rows in per-run rings with O(1) active metadata (`activeRunMetadata` used by the 100 Hz hot path) and materializes rows only on export/tests. 684 checks green.
+
+
+
+## taxiways-aprons-airport-lights
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/taxiways-aprons-airport-lights.md](taxiways-aprons-airport-lights.md)
+- **Summary:** Added shared TAXIWAYS/APRONS geometry and isOnTaxiway/isOnApron/isOnPaved helpers, Flora/paved exclusions, CPU+GPU tarmac/markings (yellow centrelines/edges, hold-short bars, apron stand markings), deterministic airport lights (blue taxi edges, green centrelines, runway lights, apron floodlight poles/pools) visible night/dusk/dawn and off at noon, and aircraft H headlights with RigidBody/Aircraft/DroneView state, cockpit beam + LIGHTS ON indicator, main key handling and player help text. 695 checks green.

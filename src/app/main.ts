@@ -2485,6 +2485,13 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 window.addEventListener("keydown", (event) => {
+  if (!isEditableTarget(event.target) && event.code === "KeyH") {
+    if (!event.repeat) {
+      scene()?.current?.aircraft.toggleHeadlights();
+    }
+    event.preventDefault();
+    return;
+  }
   if (!isEditableTarget(event.target)
       && PLAYER_CONTROL_CODES.includes(event.code)) {
     playerInput.setKey(event.code, true);

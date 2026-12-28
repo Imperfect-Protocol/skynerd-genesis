@@ -39,6 +39,10 @@ import type { WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
 import { HAZE_REFERENCE_RANGE, RENDER_STATE } from "./render-state.js";
 import {
+  AIRPORT_FLOOD_POLES, AIRPORT_LIGHTS, aircraftHeadlightLevel,
+  airportLightLevel,
+} from "./airport-lights.js";
+import {
   ExposureEma, FLARE_VERTICAL_SQUASH, FlareVisibilityEma,
   flareRayExposureGain, flareRayStrength, flareTintFor, lensFlareGeometry,
   lensFlareStrength, sampleSunVisibility,
@@ -68,6 +72,8 @@ export interface DroneView {
   vs: number;       // m/s, vertical speed
   throttle: number; // commanded 0..1
   engineOn: boolean; // false = engine shut off (0 RPM, 0 bars)
+  /** Landing/taxi headlights (visual only; toggled with H). */
+  headlightsOn: boolean;
   ail: number;      // physical surface positions, rad
   elev: number;
   rud: number;
@@ -121,6 +127,7 @@ export function droneViewOf(entry: SceneAircraft): DroneView {
     // selected aircraft actually holds them.
     throttle: machine.throttle,
     engineOn: machine.engineOn,
+    headlightsOn: machine.headlightsOn,
     ail: machine.aileron, elev: machine.elevator, rud: machine.rudder,
     handChoices: choices === null
       ? null : [choices[0], choices[1], choices[2], choices[3]],
@@ -1855,6 +1862,160 @@ function drawCloudLayer(ctx: CanvasRenderingContext2D, cam: Camera): void {
   }
 }
 
+/** Airport night/dusk/dawn lighting: blue taxiway edges, green taxiway
+ *  centrelines, runway edge/threshold/end lights and apron floodlight
+ *  poles/pools, projected through the active pane camera. */
+function drawAirportLights(ctx: CanvasRenderingContext2D, cam: Camera): void {
+  const level = airportLightLevel(RENDER_STATE.tod);
+  if (level <= 0.001) {
+    return;
+  }
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  for (const pole of AIRPORT_FLOOD_POLES) {
+    const baseZ = ground.heightAt(pole.x, pole.y);
+    const base = projectPoint(cam, pole.x, pole.y, baseZ);
+    const top = projectPoint(cam, pole.x, pole.y, baseZ + pole.height);
+    if (base === null || top === null) {
+      continue;
+    }
+    const depth = (pole.x - cam.px) * cam.fx
+      + (pole.y - cam.py) * cam.fy + (baseZ - cam.pz) * cam.fz;
+    if (depth < 2.0) {
+      continue;
+    }
+    ctx.strokeStyle = `rgba(150,158,166,${(0.55 * level).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1.0, Math.min(3.0, cam.f * 0.28 / depth));
+    ctx.beginPath();
+    ctx.moveTo(base[0], base[1]);
+    ctx.lineTo(top[0], top[1]);
+    ctx.stroke();
+  }
+  for (const light of AIRPORT_LIGHTS) {
+    const p = projectPoint(cam, light.x, light.y, light.z);
+    if (p === null) {
+      continue;
+    }
+    const [sx, sy] = p;
+    if (sx < -120 || sx > cam.W + 120 || sy < -120 || sy > cam.H + 120) {
+      continue;
+    }
+    const depth = (light.x - cam.px) * cam.fx
+      + (light.y - cam.py) * cam.fy + (light.z - cam.pz) * cam.fz;
+    if (depth < 2.0) {
+      continue;
+    }
+    const [r, g, b] = light.color;
+    if (light.radius !== undefined) {
+      const rpx = Math.max(4.0, Math.min(400.0,
+        cam.f * light.radius / depth));
+      const grad = ctx.createRadialGradient(sx, sy, 0.0, sx, sy, rpx);
+      grad.addColorStop(0.0,
+        `rgba(${r},${g},${b},${(0.24 * level).toFixed(3)})`);
+      grad.addColorStop(1.0, `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(sx - rpx, sy - rpx, rpx * 2.0, rpx * 2.0);
+      continue;
+    }
+    const radius = Math.max(1.2, Math.min(7.0, cam.f * 1.5 / depth));
+    const halo = radius * 3.2;
+    const grad = ctx.createRadialGradient(sx, sy, 0.0, sx, sy, halo);
+    grad.addColorStop(0.0,
+      `rgba(${r},${g},${b},${(0.85 * level).toFixed(3)})`);
+    grad.addColorStop(0.35,
+      `rgba(${r},${g},${b},${(0.35 * level).toFixed(3)})`);
+    grad.addColorStop(1.0, `rgba(${r},${g},${b},0)`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(sx - halo, sy - halo, halo * 2.0, halo * 2.0);
+    ctx.fillStyle = `rgba(255,255,255,${(0.65 * level).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, Math.max(0.8, radius * 0.45), 0, 2.0 * Math.PI);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Aircraft landing/taxi headlight beam + ground pool (visual only). */
+function drawAircraftHeadlight(ctx: CanvasRenderingContext2D, cam: Camera,
+                               view: DroneView): void {
+  if (!view.headlightsOn) {
+    return;
+  }
+  const level = aircraftHeadlightLevel(RENDER_STATE.tod);
+  if (level <= 0.001) {
+    return;
+  }
+  const horizontal = Math.hypot(view.fwdX, view.fwdY) || 1.0;
+  const fx0 = view.fwdX / horizontal;
+  const fy0 = view.fwdY / horizontal;
+  const cp = Math.cos(view.pitch);
+  const fx = fx0 * cp;
+  const fy = fy0 * cp;
+  const fz = Math.sin(view.pitch);
+  const nose = projectPoint(cam, view.x, view.y, view.z);
+  if (nose === null) {
+    return;
+  }
+  const perpX = -fy0;
+  const perpY = fx0;
+  const length = 150.0;
+  const halfWidth = 18.0;
+  const farX = view.x + fx * length;
+  const farY = view.y + fy * length;
+  const farZ = Math.max(ground.heightAt(farX, farY),
+    view.z + fz * length);
+  const far = projectPoint(cam, farX, farY, farZ + 0.2);
+  const farL = projectPoint(cam, farX + perpX * halfWidth,
+    farY + perpY * halfWidth, farZ + 0.2);
+  const farR = projectPoint(cam, farX - perpX * halfWidth,
+    farY - perpY * halfWidth, farZ + 0.2);
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  if (far !== null && farL !== null && farR !== null) {
+    const grad = ctx.createLinearGradient(nose[0], nose[1],
+      far[0], far[1]);
+    grad.addColorStop(0.0,
+      `rgba(255,244,210,${(0.20 * level).toFixed(3)})`);
+    grad.addColorStop(0.35,
+      `rgba(255,238,190,${(0.10 * level).toFixed(3)})`);
+    grad.addColorStop(1.0, "rgba(255,238,190,0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(nose[0], nose[1]);
+    ctx.lineTo(farL[0], farL[1]);
+    ctx.lineTo(farR[0], farR[1]);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const poolX = view.x + fx * 60.0;
+  const poolY = view.y + fy * 60.0;
+  const pool = projectPoint(cam, poolX, poolY,
+    ground.heightAt(poolX, poolY) + 0.2);
+  if (pool !== null) {
+    const depth = (poolX - cam.px) * cam.fx
+      + (poolY - cam.py) * cam.fy
+      + (ground.heightAt(poolX, poolY) - cam.pz) * cam.fz;
+    if (depth > 2.0) {
+      const rpx = Math.max(6.0, Math.min(320.0, cam.f * 22.0 / depth));
+      const grad = ctx.createRadialGradient(
+        pool[0], pool[1], 0.0, pool[0], pool[1], rpx);
+      grad.addColorStop(0.0,
+        `rgba(255,238,190,${(0.22 * level).toFixed(3)})`);
+      grad.addColorStop(1.0, "rgba(255,238,190,0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(pool[0] - rpx, pool[1] - rpx, rpx * 2.0, rpx * 2.0);
+    }
+  }
+  const lamp = ctx.createRadialGradient(
+    nose[0], nose[1], 0.0, nose[0], nose[1], 18.0);
+  lamp.addColorStop(0.0,
+    `rgba(255,248,220,${(0.65 * level).toFixed(3)})`);
+  lamp.addColorStop(1.0, "rgba(255,248,220,0)");
+  ctx.fillStyle = lamp;
+  ctx.fillRect(nose[0] - 18.0, nose[1] - 18.0, 36.0, 36.0);
+  ctx.restore();
+}
+
 /** Legacy combined helper: solid objects then clouds on one context. */
 function drawWorldObjects(ctx: CanvasRenderingContext2D, cam: Camera,
                           withTrees: boolean): void {
@@ -2245,7 +2406,10 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   // clouds stay on the additive light/HUD layer.
   const solidTarget = gpuWorld && objectCtx !== null ? objectCtx : ctx;
   drawSolidObjects(solidTarget, cam, !gpuWorld);
-  drawCloudLayer(gpuWorld ? (lightCtx ?? ctx) : ctx, cam);
+  const glowTarget = gpuWorld ? (lightCtx ?? ctx) : ctx;
+  drawCloudLayer(glowTarget, cam);
+  drawAirportLights(glowTarget, cam);
+  drawAircraftHeadlight(glowTarget, cam, s);
   // traffic: other drones in the forward view
   ctx.font = "10px Rajdhani, 'SF Mono', monospace";
   for (const other of others) {
@@ -2279,6 +2443,11 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   // flight path marker: rides the world, not the frame
   drawFlightPathMarker(ctx, s, cam);
   ctx.restore();                              // un-clip
+  if (s.headlightsOn) {
+    ctx.fillStyle = "#ffd98a";
+    ctx.font = "600 9px Rajdhani, 'SF Mono', monospace";
+    ctx.fillText("LIGHTS ON", 10, H - 10);
+  }
 
   // the fixed HUD: painted on the glass, not in the world
   const cx = W / 2;
@@ -2493,6 +2662,8 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
   }
   drawSolidObjects(objectCtx ?? ink, cam, false);
   drawCloudLayer(ink, cam);
+  drawAirportLights(ink, cam);
+  drawAircraftHeadlight(ink, cam, view);
   // THE PANE'S GLARE: its own top layer, separate from the light ink.
   if (glareCanvas !== null && glareCanvas !== undefined) {
     const glare = fitCanvas(glareCanvas);

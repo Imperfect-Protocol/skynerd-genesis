@@ -35,8 +35,9 @@
  * on rock or water.
  */
 
-import { AIRFIELD, RUNWAY } from "../core/world.js";
-export { RUNWAY } from "../core/world.js";
+import { AIRFIELD, RUNWAY, TAXIWAYS, APRONS } from "../core/world.js";
+export { RUNWAY, TAXIWAYS, APRONS, isOnRunway, isOnTaxiway, isOnApron, isOnPaved } from "../core/world.js";
+export type { Apron, Taxiway } from "../core/world.js";
 
 /** The landscape's biomes: the base palettes the terrain texture paints in. */
 export enum Biome {

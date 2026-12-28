@@ -12,6 +12,7 @@
  *   D / E                trim pull / push (persistent elevator bias)
  *   F / G                flaps down / up (one detent per press)
  *   C / V                left / right wheel brake (held)
+ *   H                    toggle landing/taxi headlights
  *
  * Keys set held targets; the pilot moves the lever targets at bounded
  * rates, and the yoke/rudder spring back to neutral when released.
@@ -83,7 +84,7 @@ export const playerInput = new PlayerInput();
 export const PLAYER_CONTROL_CODES: readonly string[] = [
   "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown",
   "KeyZ", "KeyX", "KeyQ", "KeyA", "KeyD", "KeyE",
-  "KeyF", "KeyG", "KeyC", "KeyV",
+  "KeyF", "KeyG", "KeyC", "KeyV", "KeyH",
   "ShiftLeft", "ShiftRight", "AltLeft", "AltRight",
 ];
 

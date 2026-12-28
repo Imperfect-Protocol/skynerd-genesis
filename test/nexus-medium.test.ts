@@ -2061,7 +2061,8 @@ section("solid buildings and 3D control tower (T12)");
     && /#objectsCanvas, #objectsCanvasL, #objectsCanvasR \{[^}]*mix-blend-mode: normal;/s.test(css)
     && cockpit.includes('ctx.globalCompositeOperation = "source-over"')
     && cockpit.includes("drawSolidObjects(solidTarget, cam, !gpuWorld)")
-    && cockpit.includes("drawCloudLayer(gpuWorld ? (lightCtx ?? ctx) : ctx, cam)")
+    && cockpit.includes("const glowTarget = gpuWorld ? (lightCtx ?? ctx) : ctx;")
+    && cockpit.includes("drawCloudLayer(glowTarget, cam)")
     && cockpit.includes("drawSolidObjects(objectCtx ?? ink, cam, false)")
     && cockpit.includes("drawCloudLayer(ink, cam)")
     && ["objectsCanvas", "objectsCanvasL", "objectsCanvasR"]

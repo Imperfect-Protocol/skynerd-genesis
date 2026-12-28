@@ -26,7 +26,7 @@
  * as a height field (heightAt) with a marching intersectRay, and the
  * cockpit pipeline does not change.
  */
-import { Biome, FIELD, FIELD_ELEV, LandUse, MAXMIP_LEVELS, RUNWAY, SUN_DIR, TERRAIN_MAX, hash01 } from "./land.js";
+import { APRONS, Biome, FIELD, FIELD_ELEV, LandUse, MAXMIP_LEVELS, RUNWAY, SUN_DIR, TAXIWAYS, TERRAIN_MAX, hash01, type Apron, type Taxiway } from "./land.js";
 import { groundRender } from "./ground-render.js";
 import {
   FOREST_TREE_MIX, TARMAC_PALETTE, TEXTURE_PALETTES, TREE_PALETTE,
@@ -49,6 +49,11 @@ const ROAD_GAP_LEN = 4.0;          // gap, m
 const ROAD_PATCH_LEN = 40.0;       // length patches, m
 const ROAD_FADE_NEAR = 300.0;      // dash fully painted below, m
 const ROAD_FADE_FAR = 800.0;       // dash fully faded beyond, m
+
+/** Taxiway/apron tarmac and markings (mirrored in WGSL_GROUND). */
+const TAXI_YELLOW: RGB = [232, 197, 71];
+const TAXI_EDGE: RGB = [225, 225, 210];
+const APRON_WHITE: RGB = [220, 224, 220];
 
 /** Runway markings fade out with distance (they are thin paint). */
 const MARK_FADE_NEAR = 1000.0;
@@ -801,11 +806,36 @@ export class Ground {
     colour = [colour[0] * ambientScale,
               colour[1] * ambientScale,
               colour[2] * ambientScale];
-    // the runway's footprint coverage: soft slab edges in both axes
+    // Paved overlays: taxiways and aprons first, then the runway.
     const wU = Math.min(Math.hypot(stepXU, stepXV), RUNWAY_FILTER_MAX);
     const wV = Math.min(Math.hypot(stepYU, stepYV), RUNWAY_FILTER_MAX);
-    const cov = Ground.coverage(u - wU / 2, u + wU / 2, RUNWAY.near, RUNWAY.far)
-                * Ground.coverage(v - wV / 2, v + wV / 2, -RUNWAY.half, RUNWAY.half);
+    const coverRect = (x0: number, x1: number, y0: number, y1: number): number =>
+      Ground.coverage(u - wU / 2, u + wU / 2, x0, x1)
+      * Ground.coverage(v - wV / 2, v + wV / 2, y0, y1);
+    for (const taxiway of TAXIWAYS) {
+      const covT = coverRect(taxiway.x0, taxiway.x1,
+        taxiway.y0, taxiway.y1);
+      if (covT > 0.0) {
+        const tc = Ground.taxiwayShade(taxiway, u, v, distance);
+        colour = [
+          tc[0] + (colour[0] - tc[0]) * (1.0 - covT),
+          tc[1] + (colour[1] - tc[1]) * (1.0 - covT),
+          tc[2] + (colour[2] - tc[2]) * (1.0 - covT),
+        ];
+      }
+    }
+    for (const apron of APRONS) {
+      const covA = coverRect(apron.x0, apron.x1, apron.y0, apron.y1);
+      if (covA > 0.0) {
+        const ac = Ground.apronShade(apron, u, v, distance);
+        colour = [
+          ac[0] + (colour[0] - ac[0]) * (1.0 - covA),
+          ac[1] + (colour[1] - ac[1]) * (1.0 - covA),
+          ac[2] + (colour[2] - ac[2]) * (1.0 - covA),
+        ];
+      }
+    }
+    const cov = coverRect(RUNWAY.near, RUNWAY.far, -RUNWAY.half, RUNWAY.half);
     if (cov <= 0.0) {
       return colour;
     }
@@ -827,6 +857,69 @@ export class Ground {
       return 0.0;
     }
     return Math.min(1.0, inside / (b - a));
+  }
+
+  /** Taxiway tarmac + yellow centreline/edge/hold-short markings. */
+  private static taxiwayShade(taxiway: Taxiway, x: number, y: number,
+                              distance: number): RGB {
+    const patch = Math.floor((x + y) / 30.0) & 1;
+    const base: RGB = patch === 0
+      ? TARMAC_PALETTE[2]!.colour : TARMAC_PALETTE[1]!.colour;
+    let colour: RGB = base;
+    const centreX = (taxiway.x0 + taxiway.x1) * 0.5;
+    const nearY = taxiway.x0 < 0.0 ? taxiway.y0 : taxiway.y1;
+    const dy = Math.abs(y - nearY);
+    if (Math.abs(x - centreX) <= 0.45) {
+      colour = TAXI_YELLOW;
+    } else if (Math.abs(x - (taxiway.x0 + 0.6)) <= 0.3
+        || Math.abs(x - (taxiway.x1 - 0.6)) <= 0.3) {
+      colour = TAXI_EDGE;
+    } else if ((dy >= 8.0 && dy <= 9.2) || (dy >= 11.0 && dy <= 12.2)) {
+      colour = TAXI_YELLOW;
+    }
+    const paint = distance <= MARK_FADE_NEAR ? 1.0
+      : distance >= MARK_FADE_FAR ? 0.0
+        : (MARK_FADE_FAR - distance) / (MARK_FADE_FAR - MARK_FADE_NEAR);
+    return [
+      base[0] + (colour[0] - base[0]) * paint,
+      base[1] + (colour[1] - base[1]) * paint,
+      base[2] + (colour[2] - base[2]) * paint,
+    ];
+  }
+
+  /** Apron tarmac + yellow lead-in and stand/parking bay markings. */
+  private static apronShade(apron: Apron, x: number, y: number,
+                            distance: number): RGB {
+    const patch = Math.floor((x + y) / 30.0) & 1;
+    const base: RGB = patch === 0
+      ? TARMAC_PALETTE[2]!.colour : TARMAC_PALETTE[1]!.colour;
+    let colour: RGB = base;
+    const junctionY = apron.y1 > 0.0 ? apron.y0 : apron.y1;
+    const junctionX = apron.x0 < 0.0 ? -28.0 : 780.0;
+    const width = apron.x1 - apron.x0;
+    const inY = y >= apron.y0 + 10.0 && y <= apron.y1 - 10.0;
+    const stand0 = apron.x0 + width * 0.25;
+    const stand1 = apron.x0 + width * 0.75;
+    const bay0 = apron.x0 + width * 0.375;
+    const bay1 = apron.x0 + width * 0.625;
+    if (Math.abs(x - junctionX) <= 0.45
+        && Math.abs(y - junctionY) <= 25.0) {
+      colour = TAXI_YELLOW;
+    } else if (inY && (Math.abs(x - stand0) <= 0.3
+        || Math.abs(x - stand1) <= 0.3)) {
+      colour = APRON_WHITE;
+    } else if (inY && (Math.abs(x - bay0) <= 0.25
+        || Math.abs(x - bay1) <= 0.25)) {
+      colour = TAXI_YELLOW;
+    }
+    const paint = distance <= MARK_FADE_NEAR ? 1.0
+      : distance >= MARK_FADE_FAR ? 0.0
+        : (MARK_FADE_FAR - distance) / (MARK_FADE_FAR - MARK_FADE_NEAR);
+    return [
+      base[0] + (colour[0] - base[0]) * paint,
+      base[1] + (colour[1] - base[1]) * paint,
+      base[2] + (colour[2] - base[2]) * paint,
+    ];
   }
 
   /** The runway's texture at a ground point on the slab, with the paint
