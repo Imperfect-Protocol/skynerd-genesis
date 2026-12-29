@@ -3,10 +3,10 @@
  *
  * Every aerodynamic load is derived from local air-relative velocity and the
  * orientation/aerodynamic polar of the surface. There are no bank-angle
- * thresholds or control substitutions. Ailerons/rudder are represented as
- * deflected panels; the elevator is a hinged flap on the complete tail section,
- * so its hinge deflection changes section circulation rather than rotating the
- * entire horizontal-tail chord through the hinge angle.
+ * thresholds or control substitutions. Ailerons are represented as deflected
+ * panels; the elevator, rudder and wing flaps are hinged flaps on their
+ * parent airfoil, so hinge deflection changes section circulation rather than
+ * rotating the entire parent chord through the hinge angle.
  *
  * Body axes: right-handed FLU (X forward, Y left, Z up).
  */
@@ -125,6 +125,9 @@ function wingWakeVelocity(
 // Positive geometric deflection is elevator UP in this model's FLU convention.
 const ELEVATOR_MIN_DEFLECTION = -23.0 * Math.PI / 180.0;
 const ELEVATOR_MAX_DEFLECTION =  28.0 * Math.PI / 180.0;
+/** Above this stall fraction an aileron panel is treated as separated, so
+ *  the attached wing-section lift scaling is disabled. */
+const AILERON_ATTACHED_STALL_LIMIT = 0.9;
 
 // Cessna 172 elevator increments from the public PyFME C172 DATCOM model
 // (Roskam / USAF Digital DATCOM estimation; not manufacturer flight-test data).
@@ -189,14 +192,33 @@ export class AeroTables {
   readonly clMax = 1.50;
   /** Tail/fin section CL envelope (baseline C172 value). */
   readonly tailClMax = 1.50;
-  /** Post-stall lift-loss transition width (~4.6 deg of AoA). */
+  /** Post-stall lift-loss transition width (~4.6 deg of AoA) for the
+   *  NACA 2412 wing. Section data shows an abrupt leading-edge stall: the
+   *  attached polar breaks at ~17 deg and the separated section sheds most
+   *  of its lift within the next ~5 deg; 0.08 rad is the calibrated
+   *  transition width for that break. */
   readonly stallLossRangeRad = 0.08;
+  /** Maximum fraction of attached lift lost after full separation. NACA
+   *  2412 post-stall data retains a small residual normal force (flat-plate
+   *  separated flow rather than zero lift); 0.85 leaves 15% attached lift,
+   *  matching the observed sharp C172 wing break. */
   readonly wingStallMaxLoss = 0.85;
   readonly aileronAoaEffectiveness = 0.80;
-  /** Effective aileron-induced parent-wing incidence coupling (down-going
-   *  aileron raises its wing's local incidence; calibrated for the C172
-   *  differential aileron geometry). */
-  readonly aileronWingAlphaCoupling = 0.50;
+  /** C172 aileron chord as a fraction of the outer wing chord. */
+  readonly aileronChordFraction = 0.25;
+  /** Fraction of a surface's p/r rate-damping force lost at full
+   *  separation. Model closure: separated-flow normal-force slope falls to
+   *  ~35% of the attached NACA 2412 slope (flat-plate limit). Applied per
+   *  surface from that surface's own kinematic stall fraction; the local
+   *  flow angle used for stall diagnostics is never scaled. */
+  readonly separatedDampingReduction = 0.65;
+  /** Effective lift multiplier for the deflection-dependent part of an
+   *  aileron panel's lift. A deflected aileron changes the lift of the wing
+   *  section over its span (area aileronArea / aileronChordFraction), not
+   *  only the small aileron surface; thin-airfoil plain-flap theory gives
+   *  the ratio dCl/dδ / (E · clAlpha). The neutral (zero-deflection) panel
+   *  lift is unchanged so trim and wing loading stay continuous. */
+  readonly aileronLiftScale: number;
 
   readonly cd0 = 0.065;
   readonly kInduced = 0.0545;
@@ -240,6 +262,12 @@ export class AeroTables {
   /** Fin/rudder section slope stays at the baseline C172 value; the wing
    *  slope is the high-lift trainer value above. */
   readonly finClAlpha = 5.0;
+  /** Thin-airfoil plain-flap lift effectiveness for the rudder hinged on
+   *  the fin, per radian of rudder deflection. */
+  readonly rudderControlClPerRad = 2.0 * (
+    Math.acos(1.0 - 2.0 * (this.rudderArea / (this.finArea + this.rudderArea)))
+    + 2.0 * Math.sqrt((this.rudderArea / (this.finArea + this.rudderArea))
+      * (1.0 - this.rudderArea / (this.finArea + this.rudderArea))));
 
   readonly thrustMax = 2600.0;
   readonly propFalloffSpeed = 88.0;
@@ -284,6 +312,12 @@ export class AeroTables {
       - this.flapArea * flapY) / wingPanelArea;
     const wingPanelZNew = wingPanelYNew * Math.tan(this.wingDihedral);
     const stabilizerArea = this.tailplaneArea - this.elevatorArea;
+    const aileronSectionClPerRad = 2.0 * (
+      Math.acos(1.0 - 2.0 * this.aileronChordFraction)
+      + 2.0 * Math.sqrt(this.aileronChordFraction
+        * (1.0 - this.aileronChordFraction)));
+    this.aileronLiftScale = aileronSectionClPerRad
+      / (this.aileronChordFraction * this.clAlpha);
 
     const tailClAlpha = this.cmAlpha
       / ((this.tailLever / chord) * (this.tailplaneArea / this.wingArea));
@@ -397,6 +431,7 @@ export class AeroTables {
         cl0: 0, clAlpha: finClAlpha, alphaZero: 0,
         control: "rudder", controlSign: 1,
         controlEffectiveness: 1.0,
+        controlClPerRad: this.rudderControlClPerRad,
         cd0: 0.018, kInduced: this.kInduced * 0.5,
         cdAlpha: this.cdAlpha * 0.25,
       },
@@ -608,11 +643,6 @@ export function evaluateAero(
   const qDyn = 0.5 * rho * airspeed * airspeed;
   const [p, q, r] = rates;
   const flapRad = clampedFlapRad(servos, tables);
-  // Aileron-induced parent-wing incidence is a dynamic stall effect:
-  // scale it with the airframe's roll/yaw rate so a static zero-rate
-  // evaluation remains symmetric while a departing wing sees the coupling.
-  const wingCouplingRateScale = Math.min(1.0,
-    (Math.abs(p) + Math.abs(r)) / 0.1);
 
   // Estimate total wing circulation using the same local airflow/surface-frame
   // calculation as the force pass, but without its own wake. This avoids deriving
@@ -623,6 +653,7 @@ export function evaluateAero(
   const groundZ = groundEnabled ? bodyPosition.z - agl : Number.NaN;
   let estimatedWingLift = 0.0;
   let maxWingStallFraction = 0.0;
+  const wingStallFraction = new Map<string, number>();
   for (const spec of tables.liftingSurfaces) {
     const name = spec.diagnosticName ?? spec.name;
     if (!diagnosticNameIsWing(spec)) continue;
@@ -657,16 +688,10 @@ export function evaluateAero(
     const inPlane = flow.sub(span.scale(flow.dot(span)));
     const chordFlow = inPlane.length() > 1e-9 ? inPlane.normalized() : chord;
     const alpha = Math.atan2(-chordFlow.dot(normal), chordFlow.dot(chord));
-    const wingCoupling = name === "left_wing"
-      ? wingCouplingRateScale * tables.aileronWingAlphaCoupling
-        * tables.aileronAoaEffectiveness * (servos.positions[0] ?? 0.0)
-      : name === "right_wing"
-        ? -wingCouplingRateScale * tables.aileronWingAlphaCoupling
-          * tables.aileronAoaEffectiveness * (servos.positions[0] ?? 0.0)
-        : 0.0;
-    const effectiveAlpha = alpha - spec.alphaZero + wingCoupling;
+    const effectiveAlpha = alpha - spec.alphaZero;
     const excess = Math.max(0.0, Math.abs(effectiveAlpha) - tables.criticalAoa(localSpeed));
     const stallFraction = clamp(excess / tables.stallLossRangeRad, 0.0, 1.0);
+    wingStallFraction.set(name, stallFraction);
     maxWingStallFraction = Math.max(maxWingStallFraction, stallFraction);
     const parentCl = wakeLiftCoefficient(spec, effectiveAlpha, tables);
     const flapDeltaCl = isFlap ? (spec.controlClPerRad ?? 0.0) * deflection : 0.0;
@@ -694,14 +719,6 @@ export function evaluateAero(
   const thrust = engineOn
     ? power * tables.thrustMax * propFalloff * densityRatio : 0.0;
 
-  // Separated flow reduces the aerodynamic roll/yaw damping generated by
-  // surface rotation: a stalled wing no longer responds to p/r with full
-  // attached-flow damping, so a developed spin persists until recovered.
-  // (0.65 is the effective separated-flow damping reduction; no C172
-  // spin-tunnel polar is public, so this is documented model closure.)
-  const separatedDampingScale = 1.0 - 0.65 * maxWingStallFraction;
-  const pRate = p * separatedDampingScale;
-  const rRate = r * separatedDampingScale;
   const forceStations = new Map<string, { position: Vec3; force: Vec3 }>();
   const surfaces: SurfaceAeroDiag[] = [];
   let totalLift = 0.0;
@@ -740,18 +757,6 @@ export function evaluateAero(
     // ground-reflected counterpart. Project the complete vector into this
     // surface's body axes before computing incidence and aerodynamic forces.
     const inducedWorld = wake.total;
-    const localV = new Vec3(
-      velocityX + q * position.z - rRate * position.y
-        - localAir.wind.dot(forward) - inducedWorld.dot(forward),
-      velocityY + rRate * position.x - pRate * position.z
-        - localAir.wind.dot(left) - inducedWorld.dot(left),
-      velocityZ + pRate * position.y - q * position.x
-        - localAir.wind.dot(up) - inducedWorld.dot(up),
-    );
-    const localSpeed = localV.length();
-    const surfaceQ = 0.5 * rho * localSpeed * localSpeed;
-    const criticalAlpha = tables.criticalAoa(localSpeed);
-
     const controlPosition = spec.control === "aileron" ? (servos.positions[0] ?? 0.0)
       : spec.control === "elevator" ? (servos.positions[1] ?? 0.0)
         : spec.control === "rudder" ? (servos.positions[2] ?? 0.0)
@@ -767,55 +772,61 @@ export function evaluateAero(
     const span = vec(spec.spanDirection).normalized();
     const isElevator = spec.control === "elevator";
     const isFlap = spec.control === "flap";
-    // Aileron/rudder surfaces are represented as their own deflected panels.
-    // The elevator and wing flaps are hinged flaps on their parent airfoil:
-    // hinge deflection changes section circulation rather than rotating the
-    // whole parent chord. Keep the parent reference frame for local AoA.
-    const chord = isElevator || isFlap
+    const isRudder = spec.control === "rudder";
+    // Ailerons are represented as their own deflected panels. The elevator,
+    // rudder and wing flaps are hinged flaps on their parent airfoil: hinge
+    // deflection changes section circulation rather than rotating the whole
+    // parent chord. Keep the parent reference frame for local AoA/stall.
+    const chord = isElevator || isFlap || isRudder
       ? vec(spec.chordDirection).normalized()
       : rotateAroundAxis(vec(spec.chordDirection), span, controlDeflection).normalized();
-    const normal = isElevator || isFlap
+    const normal = isElevator || isFlap || isRudder
       ? vec(spec.normalDirection).normalized()
       : rotateAroundAxis(vec(spec.normalDirection), span, controlDeflection).normalized();
+
+    const localV = new Vec3(
+      velocityX + q * position.z - r * position.y
+        - localAir.wind.dot(forward) - inducedWorld.dot(forward),
+      velocityY + r * position.x - p * position.z
+        - localAir.wind.dot(left) - inducedWorld.dot(left),
+      velocityZ + p * position.y - q * position.x
+        - localAir.wind.dot(up) - inducedWorld.dot(up),
+    );
+    const localSpeed = localV.length();
+    const criticalAlpha = tables.criticalAoa(localSpeed);
     const flowDirection = localSpeed > 1e-9
       ? localV.scale(1.0 / localSpeed) : new Vec3(1.0, 0.0, 0.0);
     const inPlaneFlow = flowDirection.sub(span.scale(flowDirection.dot(span)));
     const planeLength = inPlaneFlow.length();
     const chordwiseFlow = planeLength > 1e-9
       ? inPlaneFlow.scale(1.0 / planeLength) : chord;
-
-    // Same angle-of-attack equation for horizontal and vertical surfaces.
     const alpha = localSpeed > 0.05
       ? Math.atan2(-chordwiseFlow.dot(normal), chordwiseFlow.dot(chord)) : 0.0;
+
     // Hinged surface loads use the parent-section circulation increment above,
     // but the plotted local AoA is the airfoil angle seen by the deflected
     // chord. Positive flap deflection is trailing-edge-down (negative rotation
     // about the span axis); positive elevator deflection is trailing-edge-up.
     const hingeRotation = isFlap ? -controlDeflection
-      : isElevator ? controlDeflection : 0.0;
-    const hingedChord = isFlap || isElevator
+      : isElevator || isRudder ? controlDeflection : 0.0;
+    const hingedChord = isFlap || isElevator || isRudder
       ? rotateAroundAxis(vec(spec.chordDirection), span, hingeRotation)
         .normalized()
       : chord;
-    const hingedNormal = isFlap || isElevator
+    const hingedNormal = isFlap || isElevator || isRudder
       ? rotateAroundAxis(vec(spec.normalDirection), span, hingeRotation)
         .normalized()
       : normal;
-    const surfaceAlpha = (isFlap || isElevator)
+    const surfaceAlpha = (isFlap || isElevator || isRudder)
         && Math.abs(controlDeflection) > 1e-12 && localSpeed > 0.05
       ? Math.atan2(-chordwiseFlow.dot(hingedNormal),
           chordwiseFlow.dot(hingedChord))
       : alpha;
     // alphaZero is the zero-lift incidence of the fixed parent surface.
+    // Aileron deflection is represented solely by its deflected panel's own
+    // lift/drag/stall polar (no parent-wing incidence injection).
     const diagnosticName = spec.diagnosticName ?? spec.name;
-    const wingCoupling = diagnosticName === "left_wing"
-      ? wingCouplingRateScale * tables.aileronWingAlphaCoupling
-        * tables.aileronAoaEffectiveness * (servos.positions[0] ?? 0.0)
-      : diagnosticName === "right_wing"
-        ? -wingCouplingRateScale * tables.aileronWingAlphaCoupling
-          * tables.aileronAoaEffectiveness * (servos.positions[0] ?? 0.0)
-        : 0.0;
-    const effectiveAlpha = alpha - spec.alphaZero + wingCoupling;
+    const effectiveAlpha = alpha - spec.alphaZero;
     // A hinged elevator changes the tail section's circulation. The calibrated
     // flap increment is applied to CL; it is NOT misinterpreted as rotating the
     // complete tail chord by the full mechanical hinge angle.
@@ -836,7 +847,8 @@ export function evaluateAero(
     const controlDeltaCl = isElevator
       ? -elevatorCmDelta * tables.wingArea * tables.chord
         / (spec.area * elevatorArm)
-      : isFlap ? (spec.controlClPerRad ?? 0.0) * controlDeflection : 0.0;
+      : isFlap || isRudder
+        ? (spec.controlClPerRad ?? 0.0) * controlDeflection : 0.0;
     // The hinge deflection changes circulation through the flap derivative
     // above; it does not rotate the parent tail-section chord. Stall onset is
     // therefore evaluated from the actual local airflow against the fixed
@@ -851,23 +863,91 @@ export function evaluateAero(
     const stallFraction = clamp(excess / tables.stallLossRangeRad, 0.0, 1.0);
     const liftLoss = tables.wingStallMaxLoss * stallFraction;
 
+    // The kinematic local flow above sets the true stall state/diagnostics.
+    // A separated surface generates less incremental normal force for the
+    // same p/r rotation, so scale only the rotational part of the flow used
+    // to compute the force. Wing surfaces use their own local stall
+    // fraction; tail/fin surfaces also lose damping when the wing wake is
+    // separated over them (wake blanking), derived from the wing stall state.
+    const wakeBlankedStall = diagnosticNameIsWing(spec)
+      ? stallFraction : Math.max(stallFraction, maxWingStallFraction);
+    const dampingScale = 1.0
+      - tables.separatedDampingReduction * wakeBlankedStall;
+    const forceLocalV = dampingScale < 1.0
+      ? new Vec3(
+          velocityX + q * position.z - dampingScale * r * position.y
+            - localAir.wind.dot(forward) - inducedWorld.dot(forward),
+          velocityY + dampingScale * r * position.x
+            - dampingScale * p * position.z
+            - localAir.wind.dot(left) - inducedWorld.dot(left),
+          velocityZ + dampingScale * p * position.y - q * position.x
+            - localAir.wind.dot(up) - inducedWorld.dot(up),
+        )
+      : localV;
+    const forceSpeed = forceLocalV.length();
+    const forceQ = 0.5 * rho * forceSpeed * forceSpeed;
+    const forceDirection = forceSpeed > 1e-9
+      ? forceLocalV.scale(1.0 / forceSpeed) : new Vec3(1.0, 0.0, 0.0);
+    const forceInPlane = forceDirection.sub(
+      span.scale(forceDirection.dot(span)));
+    const forcePlaneLength = forceInPlane.length();
+    const forceChordwiseFlow = forcePlaneLength > 1e-9
+      ? forceInPlane.scale(1.0 / forcePlaneLength) : chord;
+    const forceAlpha = forceSpeed > 0.05
+      ? Math.atan2(-forceChordwiseFlow.dot(normal),
+          forceChordwiseFlow.dot(chord)) : 0.0;
+    const forceEffectiveAlpha = forceAlpha - spec.alphaZero;
+    const forceExcess = Math.max(0.0,
+      Math.abs(forceEffectiveAlpha) - tables.criticalAoa(forceSpeed));
+    const forceStalled = forceSpeed > 0.05 && forceExcess > 0.0;
+    const forceStallFraction = clamp(
+      forceExcess / tables.stallLossRangeRad, 0.0, 1.0);
+    // Wing panels keep the greater of their kinematic and rate-scaled
+    // separation so a developed spin cannot artificially unstall; tail/fin/
+    // rudder forces use the wake-scaled flow so a separated wing wake does
+    // not stall the rudder out of recovery authority.
+    const appliedStallFraction = diagnosticNameIsWing(spec)
+      ? Math.max(forceStallFraction, stallFraction) : forceStallFraction;
+    const appliedStalled = appliedStallFraction > 0.0;
+    const appliedLiftLoss = tables.wingStallMaxLoss * appliedStallFraction;
+
     let lift = 0.0;
     let drag = 0.0;
     let forceSurface = Vec3.zero();
-    if (localSpeed > 0.05) {
-      const parentCl = attachedLiftCoefficient(spec, effectiveAlpha, tables);
+    if (forceSpeed > 0.05) {
+      // Scale the deflection-dependent part of the aileron's lift to the
+      // wing section it cambers while both ailerons are attached; once
+      // either aileron separates, the panel's own deflected-chord polar is
+      // the honest (loss-limited) model.
+      const anyAileronStalled =
+        (wingStallFraction.get("left_aileron") ?? 0.0)
+          > AILERON_ATTACHED_STALL_LIMIT
+        || (wingStallFraction.get("right_aileron") ?? 0.0)
+          > AILERON_ATTACHED_STALL_LIMIT;
+      const liftEffectiveAlpha = spec.control === "aileron"
+        && !anyAileronStalled
+        ? (() => {
+            const neutralAlpha = Math.atan2(
+              -forceChordwiseFlow.dot(vec(spec.normalDirection).normalized()),
+              forceChordwiseFlow.dot(vec(spec.chordDirection).normalized()));
+            const neutralEffective = neutralAlpha - spec.alphaZero;
+            return neutralEffective + tables.aileronLiftScale
+              * (forceEffectiveAlpha - neutralEffective);
+          })()
+        : forceEffectiveAlpha;
+      const parentCl = attachedLiftCoefficient(spec, liftEffectiveAlpha, tables);
       // Do not clip the DATCOM flap increment with the parent airfoil's clean
       // CLmin/CLmax, but the flapped section still has a physical CL envelope:
       // past it the tail airfoil is fully separated. Clamp the TOTAL section
       // lift, not the parent term alone.
-      const clAttached = isElevator
+      const clAttached = isElevator || isRudder
         ? clamp(parentCl + controlDeltaCl,
             -tables.tailFlappedClLimit, tables.tailFlappedClLimit)
         : isFlap
           ? clamp(parentCl + controlDeltaCl,
               tables.clMin, flapClLimit(controlDeflection, tables))
           : parentCl + controlDeltaCl;
-      const cl = clAttached * (1.0 - liftLoss);
+      const cl = clAttached * (1.0 - appliedLiftLoss);
       const cdDeltaAircraft = isElevator
         ? interpolateLinearExtrapolated(
             DATCOM_ELEVATOR_DELTA_DEG,
@@ -879,23 +959,27 @@ export function evaluateAero(
         ? cdDeltaAircraft * tables.wingArea / spec.area
         : isFlap
           ? tables.cdFlap * controlDeflection * controlDeflection
-          : tables.cdControl * controlDeflection * controlDeflection;
+          : isRudder || spec.control === "aileron"
+            ? tables.cdControl * controlDeflection * controlDeflection
+            : 0.0;
       const isWingPlanform = diagnosticNameIsWing(spec);
       let cd = spec.cd0
         + (isWingPlanform ? 0.0 : spec.kInduced * clAttached * clAttached)
-        + spec.cdAlpha * Math.abs(stallEffectiveAlpha) + controlDrag;
-      if (stalled) cd += tables.cdStall * stallFraction;
+        + spec.cdAlpha * Math.abs(forceEffectiveAlpha) + controlDrag;
+      if (appliedStalled) cd += tables.cdStall * appliedStallFraction;
 
-      let liftDirection = normal.sub(chordwiseFlow.scale(normal.dot(chordwiseFlow)));
+      let liftDirection = normal.sub(
+        forceChordwiseFlow.scale(normal.dot(forceChordwiseFlow)));
       liftDirection = liftDirection.length() > 1e-9
         ? liftDirection.normalized() : normal;
       if (isElevator) {
         elevatorLiftDirectionBody = liftDirection;
         elevatorPositionBody = position;
       }
-      lift = surfaceQ * spec.area * cl;
-      drag = surfaceQ * spec.area * cd;
-      forceSurface = liftDirection.scale(lift).sub(flowDirection.scale(drag));
+      lift = forceQ * spec.area * cl;
+      drag = forceQ * spec.area * cd;
+      forceSurface = liftDirection.scale(lift)
+        .sub(forceDirection.scale(drag));
     }
 
     const isAileron = spec.control === "aileron";
@@ -906,7 +990,9 @@ export function evaluateAero(
     const flapStall = stalled && isFlap;
     const tailStall = stalled && isTailplane;
     const verticalTailStall = stalled && spec.kind === "vertical";
-    if (isTailplane) tailAttachedFactor = Math.min(tailAttachedFactor, 1.0 - liftLoss);
+    if (isTailplane) {
+      tailAttachedFactor = Math.min(tailAttachedFactor, 1.0 - appliedLiftLoss);
+    }
     surfaces.push({
       name: diagnosticName,
       alpha: surfaceAlpha,

@@ -13,8 +13,16 @@ import { dirname, join } from "node:path";
 
 import { Vec3 } from "../src/core/vec.js";
 import { RigidBody } from "../src/physics/rigid-body.js";
-import { SurfacesState } from "../src/physics/surfaces.js";
+import {
+  SURFACE_LIMITS, SurfacesState, TRIM_TAB_DOWN_RAD, TRIM_TAB_UP_RAD,
+  TRIM_TAB_ELEVATOR_AUTHORITY, trimElevatorBiasRad,
+  trimNormalizedFromElevatorBias,
+} from "../src/physics/surfaces.js";
 import { AeroTables, evaluateAero } from "../src/physics/aero.js";
+import { PlayerInput, PlayerPilot } from "../src/learning/player-pilot.js";
+import type { PilotSighting } from "../src/learning/pilot-contracts.js";
+import { HeadingMark, missionPlan } from "../src/learning/mission.js";
+import type { PhaseReadings } from "../src/learning/school.js";
 import {
   densityAt, pressureAt, RHO_SEA_LEVEL, temperatureAt,
 } from "../src/physics/atmosphere.js";
@@ -316,6 +324,129 @@ section("lifting-surface stall and deterministic procedural gusts");
   });
   check("training conditions stay within C172 20 kt wind / 9 kt gust limits",
     scenarios.length >= 20 && bounded);
+}
+
+section("T23 physics closure: trim authority, aero damping, thrust/ISA, mission AGL");
+{
+  const tables = new AeroTables();
+  const forward = new Vec3(1, 0, 0);
+  const leftAxis = new Vec3(0, 1, 0);
+  const up = new Vec3(0, 0, 1);
+  const mg = tables.mass * 9.81;
+
+  // Solve steady level-flight elevator deflection at a speed (alpha and
+  // elevator satisfy lift = weight and pitch moment = 0).
+  const trimElevatorForMph = (mph: number): number => {
+    const speed = mph * 0.44704;
+    const evalAt = (alpha: number, elevator: number) => evaluateAero(
+      new Vec3(speed * Math.cos(alpha), 0, -speed * Math.sin(alpha)),
+      forward, leftAxis, up, { positions: [0, elevator, 0, 0.8] }, tables,
+      1.225, 1000, [0, 0, 0], null, new Vec3(0, 0, 1000), 0);
+    const momentRoot = (alpha: number): number | null => {
+      let lo = SURFACE_LIMITS[1]![0];
+      let hi = SURFACE_LIMITS[1]![1];
+      let mlo = evalAt(alpha, lo).moment.y;
+      const mhi = evalAt(alpha, hi).moment.y;
+      if (mlo * mhi > 0) return null;
+      for (let i = 0; i < 50; i++) {
+        const mid = (lo + hi) / 2;
+        const mm = evalAt(alpha, mid).moment.y;
+        if ((mm > 0) === (mlo > 0)) { lo = mid; mlo = mm; } else hi = mid;
+      }
+      return (lo + hi) / 2;
+    };
+    let best = { alpha: 0, elevator: 0, err: Infinity };
+    for (let i = 0; i <= 120; i++) {
+      const alpha = 0.29 * i / 120;
+      const elevator = momentRoot(alpha);
+      if (elevator === null) continue;
+      const err = Math.abs(evalAt(alpha, elevator).diag.lift - mg);
+      if (err < best.err) best = { alpha, elevator, err };
+    }
+    return best.elevator;
+  };
+  const lowSpeedElevator = trimElevatorForMph(70);
+  const highSpeedElevator = trimElevatorForMph(125);
+  const maxUp = trimElevatorBiasRad(1);
+  const maxDown = trimElevatorBiasRad(-1);
+  check("trim tab effective authority covers 70-125 mph without full elevator travel",
+    maxUp > lowSpeedElevator && lowSpeedElevator > 0
+    && maxDown < highSpeedElevator && highSpeedElevator < 0
+    && Math.abs(maxUp - TRIM_TAB_ELEVATOR_AUTHORITY * TRIM_TAB_UP_RAD) < 1e-12
+    && Math.abs(maxDown + TRIM_TAB_ELEVATOR_AUTHORITY * TRIM_TAB_DOWN_RAD) < 1e-12
+    && maxUp < 0.25 * SURFACE_LIMITS[1]![1]
+    && Math.abs(maxDown) < 0.25 * Math.abs(SURFACE_LIMITS[1]![0])
+    && Math.abs(trimNormalizedFromElevatorBias(trimElevatorBiasRad(0.6)) - 0.6)
+      < 1e-12);
+
+  // Full nose-up trim is a bounded effective bias, not full tab travel added
+  // to the elevator command.
+  const trimInput = new PlayerInput();
+  const trimPilot = new PlayerPilot(trimInput);
+  const trimSighting = { dt: 0.01 } as PilotSighting;
+  let trimCommands = Float64Array.of(0, 0, 0, 0.8);
+  trimInput.setKey("KeyD", true);
+  for (let i = 0; i < 1000; i++) {
+    trimCommands = trimPilot.step(trimSighting, trimCommands);
+  }
+  check("PlayerPilot full nose-up trim uses the calibrated effective bias",
+    Math.abs(trimCommands[1]! - maxUp) < 1e-6
+    && Math.abs(trimPilot.trim - TRIM_TAB_UP_RAD) < 1e-9
+    && maxUp < 0.5 * SURFACE_LIMITS[1]![1]);
+
+  const aeroSource = readFileSync(
+    new URL("../../src/physics/aero.ts", import.meta.url).pathname, "utf8");
+  check("aero uses per-surface separated damping and physical aileron section scaling",
+    !aeroSource.includes("aileronWingAlphaCoupling")
+    && !aeroSource.includes("wingCouplingRateScale")
+    && !aeroSource.includes("separatedDampingScale")
+    && aeroSource.includes("separatedDampingReduction")
+    && aeroSource.includes("aileronLiftScale")
+    && aeroSource.includes("AILERON_ATTACHED_STALL_LIMIT")
+    && aeroSource.includes("NACA 2412"));
+
+  // C172S 180 hp thrust/ISA closure: static thrust is in the plausible
+  // 2-3 kN range, density scales thrust, and engine-off cuts it.
+  const staticThrust = evaluateAero(
+    Vec3.zero(), forward, leftAxis, up,
+    { positions: [0, 0, 0, 1] }, tables).diag.thrust;
+  const engineOff = evaluateAero(
+    Vec3.zero(), forward, leftAxis, up,
+    { positions: [0, 0, 0, 1] }, tables, RHO_SEA_LEVEL, 1000,
+    [0, 0, 0], null, Vec3.zero(), 0, true, false).diag.thrust;
+  const cruiseThrust = evaluateAero(
+    new Vec3(38, 0, 0), forward, leftAxis, up,
+    { positions: [0, 0, 0, 0.8] }, tables).diag.thrust;
+  const highThrust = evaluateAero(
+    new Vec3(38, 0, 0), forward, leftAxis, up,
+    { positions: [0, 0, 0, 0.8] }, tables, densityAt(1524), 1000,
+    [0, 0, 0], null, new Vec3(0, 0, 1524), 0).diag.thrust;
+  check("C172S thrust/ISA closure: plausible static thrust, density scaling, engine-off",
+    staticThrust >= 2000 && staticThrust <= 3000
+    && engineOff === 0
+    && cruiseThrust > 1000 && cruiseThrust < staticThrust
+    && Math.abs(highThrust / cruiseThrust
+      - densityAt(1524) / RHO_SEA_LEVEL) < 1e-9);
+
+  // Drone Attack mission altitudes are height above terrain, not absolute
+  // MSL: the 500 ft attack floor must stay clear of ~1000 ft hills.
+  const plan = missionPlan(-1, new HeadingMark());
+  const reading = (aglM: number, altitudeM: number, vsMps = 0,
+                   levelTicks = 0): PhaseReadings => ({
+    aglM, altitudeM, vsMps, levelTicks,
+  } as unknown as PhaseReadings);
+  const climb3000 = plan.phases[6]!;
+  const level3000 = plan.phases[7]!;
+  const descendAttack = plan.phases[13]!;
+  check("mission altitudes are terrain-relative AGL (climb/level/attack)",
+    climb3000.done(reading(600, 1000)) === false
+    && climb3000.done(reading(3000 / 3.28084, 500)) === true
+    && level3000.law.altitudeTargetAgl === 3000 / 3.28084
+    && level3000.law.altitudeTarget === undefined
+    && level3000.levelAltitudeOk(reading(3000 / 3.28084, 2000), 0) === true
+    && level3000.levelAltitudeOk(reading(600, 3000 / 3.28084), 0) === false
+    && descendAttack.done(reading(152.4, 800, -1)) === true
+    && descendAttack.done(reading(400, 152.4, -1)) === false);
 }
 
 finish("physics.test");

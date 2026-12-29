@@ -61,6 +61,36 @@ export function trimTabDeflectionRad(normalized: number): number {
     : clamped * TRIM_TAB_DOWN_RAD;
 }
 
+/**
+ * Effective elevator-equivalent authority of the C172 trim tab. The tab
+ * changes elevator hinge moment; it does not rotate the whole elevator by
+ * its own travel. This calibrated ratio maps the tab's up 22° / down 19°
+ * travel to the equivalent elevator bias that trims the C172 across its
+ * operating speed envelope (~65-140 mph), derived from tab/elevator area
+ * ratio (~0.2), thin-airfoil plain-flap effectiveness, and tab lever arm.
+ */
+export const TRIM_TAB_ELEVATOR_AUTHORITY = 0.25;
+
+/** Elevator-command bias (radians) produced by a normalized trim input. */
+export function trimElevatorBiasRad(normalized: number): number {
+  return TRIM_TAB_ELEVATOR_AUTHORITY * trimTabDeflectionRad(normalized);
+}
+
+/** Recover the normalized trim input from a physical trim-tab angle. */
+export function trimNormalizedFromTabRad(radians: number): number {
+  const clamped = Math.max(-TRIM_TAB_DOWN_RAD,
+    Math.min(TRIM_TAB_UP_RAD, radians));
+  return clamped >= 0.0
+    ? clamped / TRIM_TAB_UP_RAD
+    : clamped / TRIM_TAB_DOWN_RAD;
+}
+
+/** Recover normalized trim from an elevator-command trim bias. */
+export function trimNormalizedFromElevatorBias(radians: number): number {
+  const tabRad = radians / TRIM_TAB_ELEVATOR_AUTHORITY;
+  return trimNormalizedFromTabRad(tabRad);
+}
+
 /** Map normalized control input ([-1, 1] signed or [0, 1] throttle) to physical C172S units. */
 export function surfaceDeflectionRad(channel: number, normalized: number): number {
   const [low, high] = SURFACE_LIMITS[channel] ?? [-1.0, 1.0];

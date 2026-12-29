@@ -1133,3 +1133,53 @@
 - **Completed:** 2026-12-28
 - **Details:** [docs/tasks/dynamic-headlight-texel-lighting.md](dynamic-headlight-texel-lighting.md)
 - **Summary:** Removed the fake 2D headlight circles/cone overlay and implemented real dynamic spot lighting in the terrain fragment shader: two C172 POH left-wing leading-edge spot lights (landing inboard, taxi outboard) passed via Frame uniform rows, evaluated per terrain texel with cone/range/falloff and added to texel colour (CPU ground path mirrors). 698 checks green.
+
+
+## mid-air-outcome-accounting
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-29
+- **Status:** Done
+- **Completed:** 2026-12-29
+- **Details:** [docs/tasks/mid-air-outcome-accounting.md](mid-air-outcome-accounting.md)
+- **Summary:** Removed the scripted `STALLED` outcome/timer (`classifyOutcome` now ends only on physics crashed/sunk or bounds), preserved `SUNK` in Drone Attack chain-phase outcomes, made `OUT_OF_BOUNDS` a bounded non-dead mission end with `OUT OF AREA` panel text/no red crash X, and added deterministic mid-air/OOB/sunk regression tests. 703 checks green.
+
+
+## scenery-lights-occlusion
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-29
+- **Status:** Done
+- **Completed:** 2026-12-29
+- **Details:** [docs/tasks/scenery-lights-occlusion.md](scenery-lights-occlusion.md)
+- **Summary:** Added depth-tested GPU structure clump (tower boxes/glazing, house walls + ridge roofs, lit floodlight poles/lamp heads), removed GPU-path 2D solid/shadows painter draws, added CPU fallback terrain-ray face/object/shadow occlusion, matched WGSL flora exclusion to CPU airfield ellipse + paved surfaces + roads with deterministic parity tests, and feathered airport light glows/pools through terrain + object collider masks (19 new scenery/occlusion checks green).
+
+
+## controls-focus-trim-pic-invariant
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-29
+- **Status:** Done
+- **Completed:** 2026-12-29
+- **Details:** [docs/tasks/controls-focus-trim-pic-invariant.md](controls-focus-trim-pic-invariant.md)
+- **Summary:** Added text-entry-only keyboard focus policy (`keyboard-focus.ts`) with select blur on change so dropdowns no longer trap flight keys; `PlayerPilot.reseat()` recovers trim from current elevator bias and the cockpit trim gauge shows physical trim-tab radians; wired per-drone sticky PIC/Second Seat through Drone Attack (`WavesShow.setSeating`, `MissionFlight` secondSeatKind/PlayerOverlay/auxiliary/handInputs/control trace) with no double-apply and selected-drone dropdown sync; `SoloFlight` brain resets use base PIC controls; removed active `both-*` overlay/controller paths while keeping compatibility facades; added keyboard/trim/Free Flight/Drone Attack PIC × Second Seat regression tests.
+
+
+## c172-physics-hacks-cleanup
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-29
+- **Status:** Done
+- **Completed:** 2026-12-29
+- **Details:** [docs/tasks/c172-physics-hacks-cleanup.md](c172-physics-hacks-cleanup.md)
+- **Summary:** Removed the rate-scaled aileron-to-wing incidence injection and global p/r separated-damping scale; aileron deflection now acts through its deflected panel plus a thin-airfoil wing-section lift scale, rudder is a hinged flap on the fin, and separated-flow rate damping is applied per surface from local stall state. Trim maps the tab through calibrated effective elevator authority (`0.25`) with inverse reseat and trim-speed coverage. Contact/damage/water/bog closure constants and submergence thresholds are documented and tested (tree damage floor removed). Drone Attack climb/level/attack altitudes are terrain-relative AGL. Regenerated `reference/c172-physics-frozen.json` and `weights/instructor-phase-ticks.json`. 747 checks green.
+
+
+## black-world-shader-fix
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-29
+- **Status:** Done
+- **Completed:** 2026-12-29
+- **Details:** [docs/tasks/black-world-shader-fix.md](black-world-shader-fix.md)
+- **Summary:** Added the missing `@fragment` stage attribute to `solidFs`, added a WGSL pipeline entry-point stage audit test, wrapped `GpuWorldRenderer.create` pipeline construction in a WebGPU validation error scope with clear console logging and CPU fallback, pinned `imperfect-graphics` at commit `5091a7f`, rebuilt node/web/dist/wasmer, and verified the built app in the embedded browser with no WebGPU validation errors (terrain, tower/structures, airport glows/lights, flare and centre/side panes rendered at noon, night, dusk and sunset).

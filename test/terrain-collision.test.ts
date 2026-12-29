@@ -16,7 +16,10 @@ import { DamageModel } from "../src/physics/damage.js";
 import {
   ContactSolver, DEFAULT_HULL_CONTACT_POINTS,
 } from "../src/physics/contact.js";
-import { WaterContact } from "../src/physics/water.js";
+import {
+  WaterContact, WATER_SUNK_SUBMERGED_FRACTION,
+} from "../src/physics/water.js";
+import { BOG_SUNK_SUBMERGED_FRACTION } from "../src/physics/bog.js";
 import { LandscapeCollision } from "../src/app/landscape-collision.js";
 import { FlightSchoolShow } from "../src/app/school-show.js";
 import { SYLLABUS } from "../src/learning/school.js";
@@ -320,6 +323,53 @@ section("T17 water buoyancy, sinking and sunk outcome");
     && !rigidSource.includes("waterSeconds")
     && contactSource.includes("wheel.staticCompression")
     && !contactSource.includes("? 0.035 : 0.035"));
+}
+
+section("T23 contact/damage/water/bog calibrated closure");
+{
+  const contactSource = readFileSync(
+    new URL("../../src/physics/contact.ts", import.meta.url).pathname, "utf8");
+  check("contact/damage closure is documented and has no tree damage floor",
+    !contactSource.includes("Math.max(amount, 0.35)")
+    && contactSource.includes("TERRAIN_IMPACT_THRESHOLD_MPS")
+    && contactSource.includes("OBSTACLE_IMPACT_THRESHOLD_MPS")
+    && contactSource.includes("WHEEL_HARD_LANDING_MPS")
+    && contactSource.includes("WHEEL_OVERLOAD_LIMIT")
+    && contactSource.includes("SLOPE_NORMAL_LIMIT")
+    && contactSource.includes("ROLLOVER_UP_LIMIT")
+    && contactSource.includes("normalized impact energy"));
+
+  const treeWorld = flatWorld([
+    cylinderObstacle("tree_trunk", "tree", 0, 0, 0, 0.5, 5),
+  ]);
+  const damage = new DamageModel();
+  const solver = new ContactSolver(1157);
+  const treeResult = solver.evaluate(
+    new Vec3(-1.86, 0, 2), new Vec3(-2, 0, 0),
+    new Vec3(1, 0, 0), new Vec3(0, 1, 0), new Vec3(0, 0, 1),
+    [0, 0, 0], treeWorld, undefined, damage);
+  check("slow tree contact damage is energy-derived, not a fixed 0.35 floor",
+    treeResult.obstacleContact && treeResult.damage > 0
+    && treeResult.damage < 0.35 && !damage.crashed);
+
+  const waterSource = readFileSync(
+    new URL("../../src/physics/water.ts", import.meta.url).pathname, "utf8");
+  const bogSource = readFileSync(
+    new URL("../../src/physics/bog.ts", import.meta.url).pathname, "utf8");
+  const hull = DEFAULT_HULL_CONTACT_POINTS;
+  const hullVolume = hull.reduce((sum, point) =>
+    sum + (4 / 3) * Math.PI * point.radius ** 3, 0);
+  const weight = 1157 * 9.81;
+  check("water/bog sunk thresholds are submergence-derived and documented",
+    WATER_SUNK_SUBMERGED_FRACTION === 0.65
+    && BOG_SUNK_SUBMERGED_FRACTION === 0.35
+    && waterSource.includes("WATER_SUNK_SUBMERGED_FRACTION")
+    && waterSource.includes("submergence")
+    && bogSource.includes("BOG_SUNK_SUBMERGED_FRACTION")
+    && bogSource.includes("hull submergence")
+    && 1000 * 9.81 * hullVolume < weight
+    && 1600 * 9.81 * hullVolume < weight
+    && WATER_SUNK_SUBMERGED_FRACTION > BOG_SUNK_SUBMERGED_FRACTION);
 }
 
 function landscapeWorldFor(landscape: LandscapeCollision): CollisionWorld {

@@ -74,11 +74,12 @@ import type { AuxiliaryControlTargets } from "../physics/auxiliary-controls.js";
 import { AircraftController, controllerFor } from "./aircraft-controller.js";
 import { springStickTowardNeutral, TRIM_COMMAND } from "./flight.js";
 import {
-  SYLLABUS, LEVEL_OFF_LEAD_S, PhaseCursor, stepMachine, startCommandsFor,
+  SYLLABUS, LEVEL_OFF_LEAD_S, LEVEL_FLIGHT_SPEED_MPS,
+  LEVEL_FLIGHT_TOLERANCES, PhaseCursor, stepMachine, startCommandsFor,
   DECISION_EVERY, FlightSchool, FlightElement, wrapPi,
   type MachineHost, type ElementLaw, type PhaseReadings, type ElementName,
   type RudderLaw,
-  RunwayRollElement, RotateElement, ClimbElement, LevelOffElement,
+  RunwayRollElement, RotateElement,
   SettleElement, RollInElement,
   StallEntryElement, StallWaitElement, DropWingElement, SpinElement,
   OppositeRudderElement, DiveElement,
@@ -126,12 +127,17 @@ export const DRONE_ATTACK_MISSION = "drone_attack";
 export const MISSION_AREA_M = 9000.0;
 
 const FT = 1.0 / 3.28084;
+// Mission altitudes are height above terrain (AGL), not absolute MSL: the
+// landscape reaches ~1000 ft and the airfield sits at ~95 ft, so a fixed
+// 500 ft MSL attack floor would fly into hills. Terrain-relative legs keep
+// the 3000 ft flank, 500 ft attack run and 1500 ft rally clear of terrain
+// everywhere in the 9 km operating area.
 /** The mission altitude — the level moment in the flank. */
-const MISSION_ALT_M = 3000.0 * FT;
+const MISSION_AGL_M = 3000.0 * FT;
 /** The attack run's floor: the steep descending turn ends here. */
-const ATTACK_ALT_M = 500.0 * FT;
+const ATTACK_AGL_M = 500.0 * FT;
 /** The rally altitude: the climbing turn and the spin happen here. */
-const RALLY_ALT_M = 1500.0 * FT;
+const RALLY_AGL_M = 1500.0 * FT;
 /** The split: the columns peel apart onto HSI ±45°. */
 const SPLIT_TURN = Math.PI / 4.0;
 /** The attack: the flanks converge onto HSI ∓90°. */
@@ -156,7 +162,7 @@ const ATTACK_VS_MPS = -6.0;
  * departure off the runway is flown from here up, wings loaded and
  * speed built — never in ground effect.
  */
-const SPLIT_CLIMB_ALT_M = 800.0 * FT;
+const SPLIT_CLIMB_AGL_M = 800.0 * FT;
 
 /**
  * A held-bank turn through an ARBITRARY heading change — the mission's
@@ -286,23 +292,57 @@ class LevelWingsElement extends FlightElement {
   }
 }
 
+/** Climb to a height above terrain (AGL), wings level at climb pitch. */
+class ClimbAglElement extends FlightElement {
+  readonly name: ElementName = "climb";
+  readonly stamp = true;
+
+  constructor(private readonly toAglM: number,
+              options: { pitchTarget?: number } = {}) {
+    super({ pitchTarget: options.pitchTarget ?? SYLLABUS.pitchClimb,
+            bankTarget: 0.0, rudder: 0.0, throttle: 1.0 });
+  }
+
+  done(r: PhaseReadings): boolean {
+    return r.aglM >= this.toAglM - LEVEL_OFF_LEAD_S * r.vsMps
+           && r.vsMps >= -0.2;
+  }
+}
+
+/** Level off and hold a height above terrain (AGL). */
+class LevelOffAglElement extends FlightElement {
+  readonly name: ElementName = "level off";
+  readonly stamp = true;
+
+  constructor(private readonly atAglM: number) {
+    super({ pitchCapture: true, vsTarget: 0.0, bankTarget: 0.0,
+            speedTarget: LEVEL_FLIGHT_SPEED_MPS,
+            altitudeTargetAgl: atAglM, levelHold: true,
+            rudder: 0.0, throttle: SYLLABUS.cruiseThrottle });
+  }
+
+  done(r: PhaseReadings): boolean {
+    return r.levelTicks >= LEVEL_FLIGHT_TOLERANCES.holdTicks;
+  }
+}
+
 /**
  * The attack glide: a held-sink descent (the vertical speed on the
  * elevator, the speed on the power) down to the attack floor — the run
- * on the tank below, finished at exactly 500 ft.
+ * on the tank below, finished at 500 ft above terrain.
  */
 class DescendToElement extends FlightElement {
   readonly name: ElementName = "descend";
   readonly stamp = true;
 
-  constructor(private readonly toAltitudeM: number, vsTarget: number,
+  constructor(private readonly toAglM: number, vsTarget: number,
               speedTarget: number, throttle: number) {
     super({ vsTarget, bankTarget: 0.0, speedTarget,
             rudder: 0.0, throttle });
   }
 
   done(r: PhaseReadings): boolean {
-    return r.altitudeM <= this.toAltitudeM + LEVEL_OFF_LEAD_S * (-r.vsMps)
+    return r.aglM <= this.toAglM + LEVEL_OFF_LEAD_S * (-r.vsMps)
            && r.vsMps <= -0.2;
   }
 }
@@ -392,7 +432,7 @@ export function missionPlan(flankSign: number,
     // rotate, the straight climb out of ground effect.
     new RunwayRollElement(),                          // 0
     new RotateElement(),                              // 1
-    new ClimbElement(SPLIT_CLIMB_ALT_M),              // 2
+    new ClimbAglElement(SPLIT_CLIMB_AGL_M),           // 2
     // [split] the columns peel apart ON THE CLIMB: a turning
     // departure onto the flank heading (left column HSI-45, right
     // column HSI+45), the climb never stopping.
@@ -407,8 +447,8 @@ export function missionPlan(flankSign: number,
     // [flank] the climb-out IN THE FLANK: straight down the flank
     // heading to 3000 ft, level off, settle — the moment in the
     // flank.
-    new ClimbElement(MISSION_ALT_M),                  // 6
-    new LevelOffElement(MISSION_ALT_M, "3000 ft"),    // 7
+    new ClimbAglElement(MISSION_AGL_M),               // 6
+    new LevelOffAglElement(MISSION_AGL_M),            // 7
     new SettleElement(),                              // 8
     new LevelHoldElement(FLANK_HOLD_TICKS),           // 9
     // [attack] into the other flank's side: the left column turns
@@ -422,7 +462,7 @@ export function missionPlan(flankSign: number,
                                 S.steepLeadOut),      // 11
     new LevelWingsElement(ATTACK_VS_MPS, S.cruiseSpeedMps,
                           S.descendThrottle),         // 12
-    new DescendToElement(ATTACK_ALT_M, ATTACK_VS_MPS,
+    new DescendToElement(ATTACK_AGL_M, ATTACK_VS_MPS,
                          S.cruiseSpeedMps, S.descendThrottle),  // 13
     // [climb] the rally: the left column's climbing turn LEFT
     // (HSI-45), the right column's climbing turn RIGHT (HSI+45),
@@ -435,8 +475,8 @@ export function missionPlan(flankSign: number,
                               S.pitchClimb),          // 15
     new RollOutToHeadingElement(flankMark, 0.0, S.climbSpeedMps, 1.0,
                                 S.pitchClimb),        // 16
-    new ClimbElement(RALLY_ALT_M),                    // 17
-    new LevelOffElement(RALLY_ALT_M, "1500 ft"),      // 18
+    new ClimbAglElement(RALLY_AGL_M),                 // 17
+    new LevelOffAglElement(RALLY_AGL_M),              // 18
     // [spin] pitch up, spin OWN side (left column left, right column
     // right), and recover.
     new StallEntryElement(),                          // 19
@@ -445,8 +485,8 @@ export function missionPlan(flankSign: number,
     new SpinElement(flankSign),                       // 22
     new OppositeRudderElement(),                      // 23
     new DiveElement(),                                // 24
-    new ClimbElement(RALLY_ALT_M),                    // 25
-    new LevelOffElement(RALLY_ALT_M, "1500 ft"),     // 26
+    new ClimbAglElement(RALLY_AGL_M),                 // 25
+    new LevelOffAglElement(RALLY_AGL_M),              // 26
     // [will] fly level — and from here the drone's will decides.
     new LevelHoldElement(WILL_HOLD_TICKS),            // 27
   ];
@@ -462,6 +502,8 @@ export function missionPlan(flankSign: number,
   return { phases, tokens };
 }
 
+export type SecondSeatKind = "none" | "instructor" | "player" | "model";
+
 export interface MissionOptions {
   /** The drone's flank: -1 the left column, +1 the right column —
    *  it mirrors the split, the attack turn, the rally, and the spin. */
@@ -473,6 +515,8 @@ export interface MissionOptions {
   /** Whose hands fly the drone from the runway (default: the PAIR —
    *  the instructor flies, the AI suggests and learns). */
   readonly mode?: ControlMode;
+  /** Second Seat role: only "player" overlays keyboard corrections. */
+  readonly secondSeatKind?: SecondSeatKind;
   /** How far from the origin the mission's area reaches. */
   readonly worldHalfExtent?: number;
   /** Deterministic gust seed for this drone's air texture. */
@@ -510,6 +554,8 @@ export class MissionFlight implements MachineHost {
   private readonly decisionEvery = DECISION_EVERY;
   private readonly steps = Infinity;
   private commands = Float64Array.from(startCommandsFor("runway"));
+  private basePicControlsValue = Float64Array.from(startCommandsFor("runway"));
+  private lastPlayerCorrection = new Float64Array(4);
   private auxiliaryTargets: AuxiliaryControlTargets | undefined = undefined;
   private readonly candidates: readonly number[];
 
@@ -527,6 +573,7 @@ export class MissionFlight implements MachineHost {
   private readonly freeInstructor = new InstructorPilot(TRIM_COMMAND, true);
   private controller: AircraftController;
   private mode: ControlMode;
+  private secondSeatKind: SecondSeatKind = "none";
   /** The flank heading — marked every tick of the flank's level leg
    *  (the rally's roll-out captures back onto it). */
   private readonly flankMark = new HeadingMark();
@@ -565,7 +612,8 @@ export class MissionFlight implements MachineHost {
     const plan = missionPlan(options.flankSign, this.flankMark);
     this.phases = plan.phases;
     this.tokens = plan.tokens;
-    this.cursor = new PhaseCursor(this.phases, this.aircraft.body);
+    this.cursor = new PhaseCursor(this.phases, this.aircraft.body, 0,
+      (x, y) => this.world.terrainHeight(x, y));
     this.candidates = this.phases
       .filter((phase) => phase.stamp)
       .map((phase) => phase.elementId);
@@ -574,7 +622,8 @@ export class MissionFlight implements MachineHost {
     // recurrence starts clean at the takeoff roll), the memory persists.
     ai.beginFlight(this.phases[0].elementId);
     this.instructor = new InstructorPilot(startCommandsFor("runway"), false);
-    this.mode = options.mode ?? "both-suggest";
+    this.mode = options.mode ?? "ai";
+    this.secondSeatKind = options.secondSeatKind ?? "none";
     this.controller = controllerFor(this.aircraft, this.mode, this.ai,
                                     this.instructor, undefined, this.player);
     this.dense = new DenseReward(instruments, 5.0);
@@ -591,6 +640,38 @@ export class MissionFlight implements MachineHost {
     return this.mode;
   }
 
+  get secondSeatKindValue(): SecondSeatKind {
+    return this.secondSeatKind;
+  }
+
+  get secondSeatIsPlayer(): boolean {
+    return this.secondSeatKind === "player";
+  }
+
+  /** Swap PIC and/or Second Seat together, keeping per-drone seats
+   *  sticky. PIC alone selects the controller; Second Seat Player only
+   *  overlays keyboard corrections when PIC is not Player. */
+  setSeating(mode: ControlMode, secondSeatKind: SecondSeatKind): void {
+    const modeChanged = mode !== this.mode;
+    const seatChanged = secondSeatKind !== this.secondSeatKind;
+    if (!modeChanged && !seatChanged) {
+      return;
+    }
+    this.mode = mode;
+    this.secondSeatKind = secondSeatKind;
+    if (seatChanged || modeChanged) {
+      this.playerOverlay.reset();
+      this.lastPlayerCorrection.fill(0);
+    }
+    if (modeChanged) {
+      const instructor = this.willPhase
+        ? this.freeInstructor : this.instructor;
+      this.controller = controllerFor(this.aircraft, mode, this.ai,
+        instructor,
+        { commands: this.commands, body: this.aircraft.body }, this.player);
+    }
+  }
+
   /** Swap the whole controller — the mode IS the controller. A
    *  mid-mission swap re-seats the instructor's hand from the drone's
    *  CURRENT lever targets; the cursor and the brain run on untouched.
@@ -598,16 +679,21 @@ export class MissionFlight implements MachineHost {
    *  free-flight instructor (the stabilizer, firm hand, captured
    *  altitude) flies or watches beside the AI. */
   setControlsMode(mode: ControlMode): void {
-    if (mode === this.mode) {
-      return;
-    }
-    this.mode = mode;
-    this.playerOverlay.reset();
-    const instructor = this.willPhase
-      ? this.freeInstructor : this.instructor;
-    this.controller = controllerFor(this.aircraft, mode, this.ai,
-      instructor,
-      { commands: this.commands, body: this.aircraft.body }, this.player);
+    this.setSeating(mode, this.secondSeatKind);
+  }
+
+  setSecondSeat(kind: SecondSeatKind): void {
+    this.setSeating(this.mode, kind);
+  }
+
+  /** Base PIC commands before any Second Seat Player overlay. */
+  get basePicControls(): Float64Array {
+    return Float64Array.from(this.basePicControlsValue);
+  }
+
+  /** Latest bounded Second Seat Player correction offsets. */
+  get playerCorrection(): Float64Array {
+    return Float64Array.from(this.lastPlayerCorrection);
   }
 
   /** Whether the instructor's hand is on the levers right now (the
@@ -627,7 +713,7 @@ export class MissionFlight implements MachineHost {
                brakeLeft: auxiliary.brakeLeft,
                brakeRight: auxiliary.brakeRight };
     }
-    if (this.mode === "both-player") {
+    if (this.secondSeatKind === "player") {
       const auxiliary = this.playerOverlay.auxiliaryTargets;
       return {
         choices: this.ai.choices,
@@ -686,20 +772,22 @@ export class MissionFlight implements MachineHost {
 
   /** The AI's proposed levers at this tick (legacy compatibility). */
   get aiControls(): Float64Array {
-    return this.mode === "player" || this.mode === "both-player"
+    return this.mode === "player"
       ? Float64Array.from(this.commands)
       : this.ai.commandedControls;
   }
 
-  /** The PIC's actual lever commands at this tick (blue plot line). */
+  /** The PIC's base lever commands at this tick (blue plot line). */
   get picControls(): Float64Array {
-    return Float64Array.from(this.commands);
+    return Float64Array.from(this.basePicControlsValue);
   }
 
-  /** The learning-only Student's proposal (null: drones have no
-   *  separate learning Student by default). */
+  /** Second Seat Player's final corrected controls (orange line), or
+   *  null when the Second Seat is not Player. */
   get studentControls(): Float64Array | null {
-    return null;
+    return this.secondSeatKind === "player"
+      ? Float64Array.from(this.commands)
+      : null;
   }
 
   /** The mission chain is complete (will phase) or the sortie has ended. */
@@ -760,7 +848,8 @@ export class MissionFlight implements MachineHost {
     if (target <= entry) {
       return;                 // forward only — ahead drones fly on
     }
-    this.cursor = new PhaseCursor(this.phases, this.aircraft.body, target);
+    this.cursor = new PhaseCursor(this.phases, this.aircraft.body, target,
+      (x, y) => this.world.terrainHeight(x, y));
   }
 
   /**
@@ -833,12 +922,15 @@ export class MissionFlight implements MachineHost {
     const sighting = this.willPhase
       ? this.willSighting() : this.missionSighting();
     this.commands = this.controller.step(sighting, this.commands);
-    if (this.mode === "both-player") {
+    this.basePicControlsValue = Float64Array.from(this.commands);
+    this.lastPlayerCorrection.fill(0);
+    if (this.secondSeatKind === "player" && this.mode !== "player") {
       this.commands = this.playerOverlay.step(sighting, this.commands);
+      this.lastPlayerCorrection = this.playerOverlay.correction;
     }
     if (this.mode === "player") {
       this.auxiliaryTargets = this.player.auxiliaryTargets;
-    } else if (this.mode === "both-player") {
+    } else if (this.secondSeatKind === "player") {
       this.auxiliaryTargets = this.playerOverlay.auxiliaryTargets;
     } else {
       this.auxiliaryTargets = undefined;
@@ -856,7 +948,7 @@ export class MissionFlight implements MachineHost {
       this.commands = this.controller.relax(this.commands, this.dt);
       this.pendingReward += this.dense.tick(this.aircraft.body) + 0.0005;
       const outcome = classifyOutcome(this.aircraft.body, this.world,
-                                      this.tick * this.dt, 4.0, 1.5, this.dt);
+                                      this.tick * this.dt);
       if (outcome !== null) {
         this.finish(outcome);
         return false;
@@ -877,6 +969,14 @@ export class MissionFlight implements MachineHost {
     this.commands = this.controller.relax(this.commands, this.dt);
     this.pendingReward += this.dense.tick(this.aircraft.body) + 0.0005;
     if (!flying) {
+      if (this.aircraft.body.sunk) {
+        this.finish(EpisodeOutcome.SUNK);
+        return false;
+      }
+      if (this.aircraft.body.crashed) {
+        this.finish(EpisodeOutcome.CRASHED);
+        return false;
+      }
       if (this.cursor.finished) {
         this.enterWill();     // the chain is complete: the will decides
       } else {

@@ -388,6 +388,10 @@ export function startCommandsFor(
 export interface PhaseReadings {
   airspeed: number;      // m/s
   altitudeM: number;
+  /** Terrain height under the aircraft, m (0 when no terrain is supplied). */
+  terrainM: number;
+  /** Height above terrain, m. */
+  aglM: number;
   /** Lateral position in world metres (+Y is left of the runway +X line). */
   y: number;
   /** World lateral ground velocity, m/s (+Y is left). */
@@ -517,8 +521,10 @@ export interface ElementLaw {
   readonly headingTo?: () => number;
   /** Hold vertical speed (m/s) with the elevator, if defined. */
   readonly vsTarget?: number;
-  /** Hold this altitude (m) with the elevator, if defined. */
+  /** Hold this altitude (m, absolute) with the elevator, if defined. */
   readonly altitudeTarget?: number;
+  /** Hold this height above ground (m) with the elevator, if defined. */
+  readonly altitudeTargetAgl?: number;
   /** Restored level-flight hold: stronger attitude/speed/turn control. */
   readonly levelHold?: boolean;
   /** Gentle pitch control for slow recovery pull-ups. */
@@ -656,6 +662,10 @@ export abstract class FlightElement {
   /** Constant-altitude part of restored level flight. Default: hold
    *  within the altitude band of the level-run anchor altitude. */
   levelAltitudeOk(r: PhaseReadings, anchorAltitudeM: number): boolean {
+    if (this.law.altitudeTargetAgl !== undefined) {
+      return Math.abs(r.aglM - this.law.altitudeTargetAgl)
+        <= LEVEL_FLIGHT_TOLERANCES.altitudeM;
+    }
     return Math.abs(r.altitudeM - anchorAltitudeM)
       <= LEVEL_FLIGHT_TOLERANCES.altitudeM;
   }
@@ -674,7 +684,8 @@ export abstract class FlightElement {
                              cursor: PhaseCursor): number {
     const base = levelAttitudeRad(r.airspeed, r.bank, r.altitudeM);
     const altitudeTarget = this.law.altitudeTarget
-      ?? (this.law.levelHold === true ? cursor.phaseStartAltitudeM : undefined);
+      ?? (this.law.levelHold === true && this.law.altitudeTargetAgl === undefined
+        ? cursor.phaseStartAltitudeM : undefined);
     const steepBank = Math.abs(r.bank) > 0.75;
     const vsGain = steepBank ? 0.10 : 0.010;
     const vsClamp = steepBank ? 0.55 : 0.040;
@@ -687,8 +698,10 @@ export abstract class FlightElement {
     } else {
       cursor.vsIntegral *= 0.98;
     }
-    if (altitudeTarget !== undefined) {
-      const altitudeError = altitudeTarget - r.altitudeM;
+    const altitudeError = this.law.altitudeTargetAgl !== undefined
+      ? this.law.altitudeTargetAgl - r.aglM
+      : altitudeTarget !== undefined ? altitudeTarget - r.altitudeM : undefined;
+    if (altitudeError !== undefined) {
       let altitudeIntegralPitch = 0.0;
       if (this.law.levelHold === true && !steepBank) {
         cursor.altitudeIntegral = clamp(cursor.altitudeIntegral
@@ -964,7 +977,8 @@ export class PhaseCursor {
   levelAnchorAltitudeM = 0;
 
   constructor(readonly phases: readonly FlightElement[], body: RigidBody,
-              startIndex = 0) {
+              startIndex = 0,
+              private readonly terrainHeight?: (x: number, y: number) => number) {
     const [forward] = body.bodyAxes;
     this.lastHeading = Math.atan2(forward.y, forward.x);
     this.index = Math.min(startIndex, phases.length - 1);
@@ -1057,9 +1071,13 @@ export class PhaseCursor {
     const turnCoordinator = Math.max(-1.0, Math.min(1.0,
       (-body.rateR / Math.max(0.2, Math.cos(body.deckPitch)))
       / (3.0 * Math.PI / 60.0)));
+    const terrainM = this.terrainHeight === undefined
+      ? 0.0 : this.terrainHeight(body.position.x, body.position.y);
     return {
       airspeed: speed,
       altitudeM: body.position.z,
+      terrainM,
+      aglM: body.position.z - terrainM,
       y: body.position.y,
       lateralVelocity: body.velocity.y,
       bank: bankRadTargetOf(body),
@@ -2580,14 +2598,14 @@ export class SoloFlight extends ExamFlight {
 
   setPicBrain(patternBrain: PatternBrain | null): void {
     this.patternBrain = patternBrain;
-    this.patternBrain?.reset(this.commandsNow);
+    this.patternBrain?.reset(this.basePicControlsValue);
   }
 
   setSecondSeat(kind: "none" | "instructor" | "player" | "model",
                 studentBrain: PatternBrain | null): void {
     this.secondSeatKind = kind;
     this.studentBrain = kind === "model" ? studentBrain : null;
-    this.studentBrain?.reset(this.commandsNow);
+    this.studentBrain?.reset(this.basePicControlsValue);
     this.studentProposal = null;
     this.playerOverlay.reset();
     this.lastPlayerCorrection.fill(0);
@@ -2688,7 +2706,7 @@ export class SoloFlight extends ExamFlight {
   /** The AI's own proposed levers at this tick — the student's line of
    *  the 10 ms control trace, whether or not its hands fly. */
   get aiControls(): Float64Array {
-    if (this.mode === "player" || this.mode === "both-player") {
+    if (this.mode === "player") {
       return Float64Array.from(this.commandsNow);
     }
     return this.patternControls !== null
@@ -2720,7 +2738,7 @@ export class SoloFlight extends ExamFlight {
                brakeLeft: auxiliary.brakeLeft,
                brakeRight: auxiliary.brakeRight };
     }
-    if (this.mode === "both-player" || this.secondSeatKind === "player") {
+    if (this.secondSeatKind === "player") {
       const auxiliary = this.playerOverlay.auxiliaryTargets;
       return { choices: this.patternBrain?.choices ?? this.ai.choices,
                fresh: this.tick % DECISION_EVERY < DECISION_EVERY / 2,
@@ -2802,17 +2820,13 @@ export class SoloFlight extends ExamFlight {
     }
     this.basePicControlsValue = Float64Array.from(this.commandsNow);
     this.lastPlayerCorrection.fill(0);
-    if (this.mode === "both-player") {
-      this.commandsNow = this.playerOverlay.step(sighting, this.commandsNow);
-      this.lastPlayerCorrection = this.playerOverlay.correction;
-    } else if (this.secondSeatKind === "player" && this.mode !== "player") {
+    if (this.secondSeatKind === "player" && this.mode !== "player") {
       this.commandsNow = this.playerOverlay.step(sighting, this.commandsNow);
       this.lastPlayerCorrection = this.playerOverlay.correction;
     }
     if (this.mode === "player") {
       this.auxiliaryTargets = this.player.auxiliaryTargets;
-    } else if (this.mode === "both-player"
-               || this.secondSeatKind === "player") {
+    } else if (this.secondSeatKind === "player") {
       this.auxiliaryTargets = this.playerOverlay.auxiliaryTargets;
     } else {
       this.auxiliaryTargets = undefined;

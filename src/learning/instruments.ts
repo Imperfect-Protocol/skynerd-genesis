@@ -542,32 +542,26 @@ export class DenseReward {
 export const EpisodeOutcome = {
   ALIVE: "alive",            // reached the time horizon still flying
   CRASHED: "crashed",        // damage / catastrophic contact
-  SUNK: "sunk",              // water immersion
-  STALLED: "stalled",        // too slow for too long
+  SUNK: "sunk",              // water or bog immersion
   OUT_OF_BOUNDS: "out_of_bounds",
 } as const;
 export type EpisodeOutcomeName = typeof EpisodeOutcome[keyof typeof EpisodeOutcome];
 
 /**
  * None while flying; an EpisodeOutcome name when the episode ends.
+ * Only physical contact/water/bog state may end a flight crashed or
+ * sunk — stall is an aerodynamic state, never a scripted death.
  * (The Python signature takes an unused `elapsed` — kept for parity.)
  */
-export function classifyOutcome(body: RigidBody, world: World, _elapsed: number,
-                                stallSpeed = 4.0, slowLimit = 1.5,
-                                dt = 0.02): string | null {
+export function classifyOutcome(body: RigidBody, world: World,
+                                _elapsed: number,
+                                _stallSpeed = 4.0, _slowLimit = 1.5,
+                                _dt = 0.02): string | null {
   if (body.sunk) {
     return EpisodeOutcome.SUNK;
   }
   if (body.crashed) {
     return EpisodeOutcome.CRASHED;
-  }
-  if (body.velocity.length() < stallSpeed) {
-    body.slowSeconds += dt;
-    if (body.slowSeconds >= slowLimit) {
-      return EpisodeOutcome.STALLED;
-    }
-  } else {
-    body.slowSeconds = 0.0;
   }
   if (!world.isInsideBounds(body.position)) {
     return EpisodeOutcome.OUT_OF_BOUNDS;

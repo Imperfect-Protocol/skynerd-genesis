@@ -20,7 +20,8 @@
  * through its own sealed Aircraft.command path.
  */
 import {
-  SURFACE_LIMITS, surfaceDeflectionRad, trimTabDeflectionRad,
+  SURFACE_LIMITS, surfaceDeflectionRad, trimElevatorBiasRad,
+  trimNormalizedFromElevatorBias, trimTabDeflectionRad,
 } from "../physics/surfaces.js";
 import type { AuxiliaryControlTargets } from "../physics/auxiliary-controls.js";
 import { PlayerAuxiliaryControls } from "./player-auxiliary.js";
@@ -94,9 +95,9 @@ const THROTTLE_RATE_PER_S = 0.6;
 const TRIM_RATE_PER_S = 0.25;
 const TRIM_LIMIT = 1.0;
 
-/** Scale full C172S trim tab deflection (-19°..+22°) into elevator bias. */
+/** Effective elevator bias from the C172S trim tab (-19°..+22°). */
 function trimElevatorBias(normalizedTrim: number): number {
-  return trimTabDeflectionRad(normalizedTrim);
+  return trimElevatorBiasRad(normalizedTrim);
 }
 
 function approach(current: number, target: number, maxStep: number): number {
@@ -120,8 +121,9 @@ export class PlayerPilot implements Pilot {
   private trimValue = 0.0;
   private throttleDownHeld = false;
 
+  /** Trim-tab deflection in radians (matches the cockpit gauge). */
   get trim(): number {
-    return this.trimValue;
+    return trimTabDeflectionRad(this.trimValue);
   }
 
   get auxiliaryTargets(): AuxiliaryControlTargets {
@@ -135,6 +137,7 @@ export class PlayerPilot implements Pilot {
     for (let channel = 0; channel < 4; channel++) {
       this.levers[channel] = commands[channel] ?? 0.0;
     }
+    this.trimValue = trimNormalizedFromElevatorBias(this.levers[1]!);
     this.auxiliary.reset();
     this.initialized = true;
   }
@@ -229,8 +232,9 @@ export class PlayerOverlay {
   private readonly auxiliary = new PlayerAuxiliaryControls();
   private trimValue = 0.0;
 
+  /** Trim-tab deflection in radians (matches the cockpit gauge). */
   get trim(): number {
-    return this.trimValue;
+    return trimTabDeflectionRad(this.trimValue);
   }
 
   get auxiliaryTargets(): AuxiliaryControlTargets {

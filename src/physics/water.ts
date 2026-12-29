@@ -13,10 +13,22 @@ import type { PointForce } from "./physics-model.js";
 import type { HullContactPoint } from "./contact.js";
 
 const G = 9.80665;
+/** Fresh-water density, kg/m³. */
 const WATER_RHO = 1000.0;
-/** Bluff-body drag coefficient for the submerged airframe. */
+/** Bluff-body drag coefficient for the submerged airframe (~1.2 for a
+ *  flat-plate/bluff fuselage cross-section). */
 const DRAG_CD = 1.20;
 const WATER_SURFACE_Z = 0.0;
+/**
+ * Fraction of total hull-point displaced volume submerged before the
+ * airframe is declared sunk. Model closure: the hull points displace
+ * ~0.60 m³ total (~52% of the C172's 1157 kg weight in buoyancy), so the
+ * airframe has no positive reserve buoyancy at any immersion; 65% means
+ * the cabin/wing-root hull is substantially underwater and the airframe is
+ * committed to sinking under its own weight. Derived from submergence,
+ * not a timer.
+ */
+export const WATER_SUNK_SUBMERGED_FRACTION = 0.65;
 
 export interface WaterContactResult {
   readonly pointForces: readonly PointForce[];

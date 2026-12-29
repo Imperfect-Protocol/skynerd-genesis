@@ -19,6 +19,8 @@ const G = 9.80665;
 // C172 airframe is a semi-monocoque aluminium shell; these stiffness/damping
 // values are model closure for a non-penetrating 100 Hz contact solve (not
 // published airframe constants) and are applied at the physical hull points.
+// A 1 cm hull penetration produces ~6 kN normal force (about half weight),
+// and the damping ratio ~0.9 keeps the explicit 100 Hz solve non-oscillatory.
 const HULL_STIFFNESS = 600000.0;
 const HULL_DAMPING = 35000.0;
 const HULL_FRICTION = 0.50;         // aluminium/terrain sliding friction
@@ -26,6 +28,27 @@ const OBSTACLE_STIFFNESS = 800000.0;
 const OBSTACLE_DAMPING = 40000.0;
 const OBSTACLE_FRICTION = 0.45;
 const TERRAIN_EPS = 0.25;
+
+// Damage closure: normalized impact energy above a structural crush
+// threshold. The airframe/gear absorbs small impacts up to the threshold;
+// above it, damage grows with the square of excess impact speed (kinetic
+// energy) and linearly with penetration depth. The scales are calibrated so
+// a ~20 m/s terrain impact or ~8 m/s obstacle impact reaches unit damage
+// (DAMAGE_CRASH_THRESHOLD) after the contact point's damage weight.
+const TERRAIN_IMPACT_THRESHOLD_MPS = 2.5;
+const TERRAIN_IMPACT_SCALE_MPS = 16.0;
+const TERRAIN_PENETRATION_DAMAGE = 0.6;
+const OBSTACLE_IMPACT_THRESHOLD_MPS = 1.0;
+const OBSTACLE_IMPACT_SCALE_MPS = 7.0;
+const OBSTACLE_PENETRATION_DAMAGE = 0.8;
+const WHEEL_HARD_LANDING_MPS = 4.0;   // ~800 fpm sink: gear crush stroke limit
+const WHEEL_HARD_LANDING_SCALE_MPS = 10.0;
+const WHEEL_OVERLOAD_LIMIT = 3.0;     // 3x static wheel load = 3 g gear limit
+const WHEEL_OVERLOAD_DAMAGE = 0.05;
+const SLOPE_NORMAL_LIMIT = 0.97;      // ~14 deg side slope at hull contact
+const SLOPE_DAMAGE_SCALE = 1.5;
+const ROLLOVER_UP_LIMIT = 0.35;       // ~70 deg bank at contact
+const ROLLOVER_DAMAGE_SCALE = 0.9;
 
 export interface HullContactPoint {
   readonly name: string;
@@ -230,8 +253,9 @@ export class ContactSolver {
       terrainContact = true;
       const impact = Math.max(0.0, -normalVelocity);
       const amount = point.damageWeight * (
-        Math.pow(Math.max(0.0, impact - 2.5) / 16.0, 2)
-        + penetration * 0.6);
+        Math.pow(Math.max(0.0, impact - TERRAIN_IMPACT_THRESHOLD_MPS)
+          / TERRAIN_IMPACT_SCALE_MPS, 2)
+        + penetration * TERRAIN_PENETRATION_DAMAGE);
       addDamage(amount, "terrain", impact);
       contacts.push({
         point: point.name, kind: "terrain", target: "terrain",
@@ -268,12 +292,10 @@ export class ContactSolver {
         const impact = Math.max(0.0, -normalVelocity);
         const weight = kindWeight(collider.kind)
           * Math.max(0.5, point.damageWeight);
-        let amount = weight * (
-          Math.pow(Math.max(0.0, impact - 1.0) / 7.0, 2)
-          + hit.penetration * 0.8);
-        if (collider.kind === "tree" && impact > 0.5) {
-          amount = Math.max(amount, 0.35);
-        }
+        const amount = weight * (
+          Math.pow(Math.max(0.0, impact - OBSTACLE_IMPACT_THRESHOLD_MPS)
+            / OBSTACLE_IMPACT_SCALE_MPS, 2)
+          + hit.penetration * OBSTACLE_PENETRATION_DAMAGE);
         addDamage(amount, kindCause(collider.kind), impact);
         contacts.push({
           point: point.name, kind: "obstacle", target: collider.id,
@@ -284,15 +306,20 @@ export class ContactSolver {
     }
 
     // Hard landing / rough-ground gear damage from the real wheel contact.
+    // Wheel sink above the gear crush-stroke threshold damages the gear
+    // quadratically with excess sink; static overload beyond 3x static load
+    // (3 g) accumulates fatigue/overload damage linearly.
     for (const wheel of wheelContacts) {
       const impact = Math.max(0.0, -wheel.pointVelocityWorld.z);
-      if (impact > 4.0) {
-        addDamage(Math.pow((impact - 4.0) / 10.0, 2) * 1.2,
-          "terrain", impact);
+      if (impact > WHEEL_HARD_LANDING_MPS) {
+        addDamage(Math.pow(
+          (impact - WHEEL_HARD_LANDING_MPS) / WHEEL_HARD_LANDING_SCALE_MPS,
+          2) * 1.2, "terrain", impact);
       }
-      const overload = wheel.compression / wheel.staticCompression - 3.0;
+      const overload = wheel.compression / wheel.staticCompression
+        - WHEEL_OVERLOAD_LIMIT;
       if (overload > 0.0) {
-        addDamage(overload * 0.05, "terrain", impact);
+        addDamage(overload * WHEEL_OVERLOAD_DAMAGE, "terrain", impact);
       }
     }
 
@@ -300,11 +327,13 @@ export class ContactSolver {
     const bodyBog = sampler.bogWeightAt?.(position.x, position.y) ?? 0.0;
     const bodyNormal = sampler.normalAt(position.x, position.y);
     if ((terrainContact || wheelContacts.length > 0) && bodyWater <= 0.5
-        && bodyBog <= 0.5 && bodyNormal.z < 0.97) {
-      addDamage((0.97 - bodyNormal.z) * 1.5, "terrain", 0.0);
+        && bodyBog <= 0.5 && bodyNormal.z < SLOPE_NORMAL_LIMIT) {
+      addDamage((SLOPE_NORMAL_LIMIT - bodyNormal.z) * SLOPE_DAMAGE_SCALE,
+        "terrain", 0.0);
     }
-    if ((terrainContact || obstacleContact) && up.z < 0.35) {
-      addDamage((0.35 - up.z) * 0.9, "rollover", 0.0);
+    if ((terrainContact || obstacleContact) && up.z < ROLLOVER_UP_LIMIT) {
+      addDamage((ROLLOVER_UP_LIMIT - up.z) * ROLLOVER_DAMAGE_SCALE,
+        "rollover", 0.0);
     }
 
     return {

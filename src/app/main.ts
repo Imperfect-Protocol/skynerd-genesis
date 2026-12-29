@@ -79,9 +79,9 @@ import { deltaWingBackgroundSvg } from "./delta-wing-art.js";
 import { UNIFIED_TENSOR_IDS } from "./unified-tensor-view.js";
 import { getAiBaselineSnapshot, preloadUnifiedNetwork } from "./weights-store.js";
 import {
-  DEFAULT_PIC, DEFAULT_SECOND_SEAT, picOptions, resolveSeating,
-  seatingFromMode, secondSeatOptions,
+  DEFAULT_PIC, DEFAULT_SECOND_SEAT, picOptions, secondSeatOptions,
 } from "./seating.js";
+import { isEditableTarget } from "./keyboard-focus.js";
 import {
   FREE_FLIGHT_1500_SCENARIO, FREE_FLIGHT_SCENARIO, WAVES_SCENARIO,
   isFreeFlightScenario, scenarioOptions,
@@ -970,15 +970,18 @@ function drawPanel(): void {
   }
   const view = droneViewOf(entry);
   const title = `${entry.label.toUpperCase()} \u00b7 ` +
-    `${view.alive ? "AIRBORNE" : view.sunk ? "SUNK" : "DOWN"}`;
-  const foot = view.alive
-    ? `${altFtOf(view.z).toFixed(0)} ft \u00b7 ` +
-      `${view.vs >= 0 ? "+" : ""}${vsHundredsOf(view.vs).toFixed(1)}\u00d7100fpm \u00b7 ` +
-      `${mphOf(view.speed).toFixed(0)} mph \u00b7 ` +
-      `${rpmOf(view.throttle, view.engineOn).toFixed(0)} rpm`
-    : view.sunk
-      ? "sunk \u2014 the aircraft is swallowed by bog or water"
-      : "crashed \u2014 the flight ended on the ground";
+    `${view.outOfBounds ? "OUT OF AREA"
+      : view.alive ? "AIRBORNE" : view.sunk ? "SUNK" : "DOWN"}`;
+  const foot = view.outOfBounds
+    ? "left mission area \u2014 the flight ended in bounds"
+    : view.alive
+      ? `${altFtOf(view.z).toFixed(0)} ft \u00b7 ` +
+        `${view.vs >= 0 ? "+" : ""}${vsHundredsOf(view.vs).toFixed(1)}\u00d7100fpm \u00b7 ` +
+        `${mphOf(view.speed).toFixed(0)} mph \u00b7 ` +
+        `${rpmOf(view.throttle, view.engineOn).toFixed(0)} rpm`
+      : view.sunk
+        ? "sunk \u2014 the aircraft is swallowed by bog or water"
+        : "crashed \u2014 the flight ended on the ground";
   // THE CURVED WINDSHIELD: the view is three seamless panes — left,
   // centre, right — one eye, one shared focal (the whole view spans
   // the 90° law, so every pane renders at the same px-per-degree and
@@ -2081,11 +2084,10 @@ els.aircraft.addEventListener("change", () => {
     state.pinned = true;
   }
   if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
-    const mode = state.waves.selectedControlsMode;
-    if (mode !== null) {
-      const seating = seatingFromMode(mode);
+    const seating = state.waves.selectedSeating;
+    if (seating !== null) {
       els.pic.value = seating.pic;
-      els.secondSeat.value = seating.student;
+      els.secondSeat.value = seating.secondSeat;
     }
   }
 });
@@ -2112,7 +2114,7 @@ function applySeatingSelection(): void {
   const pic = els.pic.value;
   const secondSeat = els.secondSeat.value;
   if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
-    state.waves.setControlsMode(resolveSeating(pic, secondSeat).mode);
+    state.waves.setSeating(pic, secondSeat);
     return;
   }
   state.school?.setSeating(pic, secondSeat);
@@ -2130,8 +2132,15 @@ els.secondSeat.addEventListener("change", () => {
  *  sticky selection; a selected Drone Attack drone maps its mode back. */
 function refreshSeatingDropdowns(): void {
   if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
-    // Drone Attack's PIC/Student values stay independent control-role
-    // overrides; they are only re-read when the selected drone changes.
+    const seating = state.waves.selectedSeating;
+    if (seating !== null) {
+      if (els.pic.value !== seating.pic) {
+        els.pic.value = seating.pic;
+      }
+      if (els.secondSeat.value !== seating.secondSeat) {
+        els.secondSeat.value = seating.secondSeat;
+      }
+    }
     return;
   }
   const school = state.school;
@@ -2478,12 +2487,6 @@ window.addEventListener("resize", () => {
   applyPanelWidths();
   layoutBottom();
 });
-function isEditableTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement
-    && (target.tagName === "INPUT" || target.tagName === "SELECT"
-      || target.tagName === "TEXTAREA" || target.isContentEditable);
-}
-
 window.addEventListener("keydown", (event) => {
   if (!isEditableTarget(event.target) && event.code === "KeyH") {
     if (!event.repeat) {
@@ -2517,6 +2520,12 @@ window.addEventListener("keyup", (event) => {
     if (!isEditableTarget(event.target)) {
       event.preventDefault();
     }
+  }
+});
+// A dropdown change returns keyboard ownership to the aircraft.
+document.addEventListener("change", (event) => {
+  if (event.target instanceof HTMLSelectElement) {
+    event.target.blur();
   }
 });
 window.addEventListener("blur", () => {

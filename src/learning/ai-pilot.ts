@@ -248,10 +248,10 @@ export class AiPilot implements Pilot {
   }
 
   /** The flight's epilogue: the final reinforcement of its own recent
-   *  decisions, once. A crash or a stall teaches −2; reaching the
+   *  decisions, once. A crash or sinking teaches −2; reaching the
    *  horizon still flying teaches +0.5; anything else ends neutral. */
   settle(outcome: string | null, epoch: number): void {
-    if (outcome === "crashed" || outcome === "stalled") {
+    if (outcome === "crashed" || outcome === "sunk") {
       this.policy.reinforce(this.recent, -2.0, epoch);
     } else if (outcome === null) {
       this.policy.reinforce(this.recent, 0.5, epoch);

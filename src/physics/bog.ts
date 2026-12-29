@@ -10,10 +10,24 @@ import type { PointForce } from "./physics-model.js";
 import type { HullContactPoint } from "./contact.js";
 
 const G = 9.80665;
+/** Mud density, kg/m³ (~1.6x water for saturated silt/clay). */
 const BOG_RHO = 1600.0;
+/** Bluff-body drag coefficient in mud (higher than water due to yield). */
 const BOG_DRAG_CD = 3.0;
+/** Linear viscous drag coefficient, N per (m/s) per unit immersion: dense
+ *  mud resists slow motion even when inertial drag is small. */
 const BOG_VISCOSITY = 1200.0;
+/** Effective mud depth, m: bog surface to firm bottom under the airframe. */
 const BOG_DEPTH_M = 2.0;
+/**
+ * Fraction of total hull-point displaced volume in mud before the airframe
+ * is declared sunk. Model closure: mud density gives ~0.83 of weight in
+ * full-displacement buoyancy, and the 35% threshold corresponds to the
+ * gear/belly hull being buried past the point where wheel/hull support is
+ * lost and viscous drag plus weight swallow the aircraft. Derived from
+ * hull submergence, not a timer.
+ */
+export const BOG_SUNK_SUBMERGED_FRACTION = 0.35;
 
 export interface BogContactResult {
   readonly pointForces: readonly PointForce[];

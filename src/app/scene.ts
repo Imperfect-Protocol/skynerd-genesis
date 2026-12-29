@@ -36,6 +36,8 @@ export interface SceneAircraft {
   dead: boolean;
   /** Whether the airframe sank in water (blue `sunk` outcome). */
   sunk?: boolean;
+  /** Whether the flight ended by leaving the mission area (non-dead). */
+  outOfBounds?: boolean;
 }
 
 /** The world right now: all aircraft, one selected. */

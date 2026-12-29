@@ -23,3 +23,5 @@ import "./brain-tensor-map.test.js";
 import "./brain-impulse-servo.test.js";
 import "./brain-gpu.test.js";
 import "./brain-unified-network.test.js";
+
+import "./scenery-occlusion.test.js";

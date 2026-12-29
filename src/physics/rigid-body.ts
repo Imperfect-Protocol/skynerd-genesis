@@ -29,8 +29,12 @@ import {
 import type { AuxiliaryControls } from "./auxiliary-controls.js";
 import { ContactSolver, type HullContactDiag } from "./contact.js";
 import { DamageModel, type CrashCause } from "./damage.js";
-import { WaterContact } from "./water.js";
-import { BogContact } from "./bog.js";
+import {
+  WaterContact, WATER_SUNK_SUBMERGED_FRACTION,
+} from "./water.js";
+import {
+  BogContact, BOG_SUNK_SUBMERGED_FRACTION,
+} from "./bog.js";
 import type { CollisionWorld } from "./collision.js";
 
 export class RigidBody {
@@ -42,7 +46,6 @@ export class RigidBody {
   rateR = 0.0;
   /** Body-frame angular momentum, kg m²/s. */
   angularMomentum = Vec3.zero();
-  slowSeconds = 0.0;
   /** Engine running state; false cuts thrust and reads 0 RPM. */
   engineOn = true;
   /** Landing/taxi headlight state; visual only, never affects physics. */
@@ -272,7 +275,8 @@ export class RigidBody {
     // volume underwater), not a timer or a fixed height threshold. The
     // C172 hull-point displacement cannot support MTOW, so once the hull
     // is substantially submerged the airframe settles under its own weight.
-    if (this.waterContact && water.submergedFraction >= 0.65) {
+    if (this.waterContact
+        && water.submergedFraction >= WATER_SUNK_SUBMERGED_FRACTION) {
       this.sunk = true;
     }
     this.bogImmersion = bog.immersion;
@@ -280,7 +284,8 @@ export class RigidBody {
     this.bogContact = bog.inBog || bog.immersion > 0.0;
     // A bog swallows the airframe: once enough of the hull has sunk into
     // the mud it is marked sunk (and the mission ends as SUNK).
-    if (this.bogContact && bog.submergedFraction >= 0.35) {
+    if (this.bogContact
+        && bog.submergedFraction >= BOG_SUNK_SUBMERGED_FRACTION) {
       this.sunk = true;
       this.sunkByBog = true;
     }

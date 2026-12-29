@@ -101,16 +101,35 @@ section("D/E add persistent elevator trim");
   let commands = Float64Array.from([0, 0, 0, 0.5]);
   input.setKey("KeyD", true);
   for (let tick = 0; tick < 200; tick++) commands = pilot.step(sighting, commands);
-  check("D trims nose up", pilot.trim > 0.0 && commands[1]! > 0.08);
+  check("D trims nose up", pilot.trim > 0.0 && commands[1]! > 0.02);
   input.setKey("KeyD", false);
   for (let tick = 0; tick < 100; tick++) commands = pilot.step(sighting, commands);
   check("trim persists after release",
-    pilot.trim > 0.0 && commands[1]! > 0.05);
+    pilot.trim > 0.0 && commands[1]! > 0.02);
   input.setKey("KeyE", true);
   for (let tick = 0; tick < 300; tick++) commands = pilot.step(sighting, commands);
   check("E trims nose down", pilot.trim < 0.0 && commands[1]! < 0.0);
   check("D and E are captured player keys",
     PLAYER_CONTROL_CODES.includes("KeyD") && PLAYER_CONTROL_CODES.includes("KeyE"));
+}
+
+section("PlayerPilot reseat preserves airborne trim");
+{
+  const input = new PlayerInput();
+  const pilot = new PlayerPilot(input);
+  const sighting = { dt: 0.01 } as PilotSighting;
+  const trimmed = Float64Array.of(0.0, 0.02485, 0.0, 0.8);
+  pilot.reseat(trimmed);
+  let commands = Float64Array.from(trimmed);
+  for (let tick = 0; tick < 50; tick++) {
+    commands = pilot.step(sighting, commands);
+  }
+  check("reseat recovers trim from the current lever state",
+    Math.abs(commands[0]!) < 1e-9
+    && Math.abs(commands[1]! - trimmed[1]!) < 1e-9
+    && Math.abs(commands[2]!) < 1e-9
+    && Math.abs(commands[3]! - trimmed[3]!) < 1e-9
+    && pilot.trim > 0.0);
 }
 
 section("Solo: Player drives the flight-school aircraft");
@@ -172,7 +191,7 @@ section("Pair: Player adds the keyboard on top of the AI");
 
   const show = FlightSchoolShow.withFreshPolicy();
   show.flyLesson("level_cruise");
-  show.setControlsMode("both-player");
+  show.setSeating("ai", "player");
   playerInput.clear();
   for (let tick = 0; tick < 40; tick++) show.step();
   const baseAileron = show.aircraftEntry.aircraft.handCommands[0]!;
@@ -186,8 +205,9 @@ section("Pair: Player adds the keyboard on top of the AI");
   // The player's offset must reach the aircraft (the ramp peak). The net
   // hand command may settle back near the AI's own counter-roll command:
   // the wings-level AI cancels a held full-deflection player input.
-  check("Pair: Player drives the AI aircraft with the keyboard on top",
-    show.moment.controlsMode === "both-player"
+  check("Second Seat Player drives the AI aircraft with the keyboard on top",
+    show.moment.controlsMode === "ai"
+    && show.moment.secondSeatLabel === "Player"
     && peakAileron > baseAileron + 0.05
     && show.aircraftEntry.hand.playerDirections?.[0] === 1);
   playerInput.clear();
@@ -228,7 +248,7 @@ section("Player flaps and wheel brakes reach only the player's aircraft");
 
   const pairShow = FlightSchoolShow.withFreshPolicy();
   pairShow.flyLesson("level_cruise");
-  pairShow.setControlsMode("both-player");
+  pairShow.setSeating("ai", "player");
   playerInput.clear();
   playerInput.setKey("KeyF", true);
   playerInput.setKey("KeyV", true);

@@ -607,7 +607,7 @@ export class FlightSchoolShow {
         this.flight.setSecondSeat(second.kind, second.brain);
       } else {
         const brains = this.buildBrains();
-        this.flight.setBrains(brains.picBrain, brains.studentBrain);
+        this.flight.setPicBrain(brains.picBrain);
         this.flight.setSecondSeat(brains.secondSeatKind, brains.studentBrain);
       }
     }
@@ -866,6 +866,8 @@ export class FlightSchoolShow {
             && flight.freeFlightFailureReason !== "out-of-bounds";
           this.entry.sunk = flight.freeFlightFailureReason === "sunk"
             || flight.aircraft.body.sunk;
+          this.entry.outOfBounds =
+            flight.freeFlightFailureReason === "out-of-bounds";
           this.lastScore = null;
           this.lastScoreByInstructor = false;
           this.flight = null;
@@ -873,6 +875,7 @@ export class FlightSchoolShow {
         } else {
           this.entry.dead = this.school.grounded(flight.aircraft.body);
           this.entry.sunk = flight.aircraft.body.sunk;
+          this.entry.outOfBounds = false;
           const byInstructor = flight.controlsMode === "instructor";
           const score = flight.goalScore;
           const name = this.lesson.name;
