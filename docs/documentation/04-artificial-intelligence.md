@@ -61,9 +61,10 @@ Caption: perception and control data flow through the unified tensor network. Di
 `src/app/seating.ts` implements the selection law:
 
 - **PIC** is the sole controller selector: `Player`, `Instructor`, `AI` or `Student 1..4`. PIC determines the control mode (`player`, `instructor` or `ai`); no `both-*` mode is produced.
-- **Second Seat** options are `None`, `Instructor`, `Passenger`, `AI` and `Student 1..4`.
-  - `None` or `Passenger`: no orange trace and no learning.
+- **Second Seat** options are `None`, `Instructor`, `Player`, `AI` and `Student 1..4`.
+  - `None`: no orange trace and no learning.
   - `Instructor`: deterministic instructor hand plotted as comparison.
+  - `Player`: bounded keyboard corrections overlaid on PIC's base levers (trim/flaps/brakes included); never learns and never double-applies when PIC is also Player. Corrections and all Student whole-model snapshots download together as one multi-run JSON (`corrections/2`).
   - `AI`: pristine instance zero proposals for comparison only; never learns.
   - `Student i`: learns continuously from PIC's actual lever commands and persists in `students[i - 1]` without taking the levers.
 - **PIC = AI** always flies pristine instance zero. **PIC = Student i** flies student copy `i`.

@@ -19,7 +19,7 @@
 - **Relay vector:** a deterministic stored class vector with no literal tensor input; displayed with stored shape only, for example `32×1`.
 - **Weight bank:** a learned matrix or tensor of parameters, such as `21×372` intuition weights.
 - **PIC:** Pilot In Command; the sole controller selector (`Player`, `Instructor`, `AI` or `Student 1..4`).
-- **Second Seat:** learning or comparison-only seat (`None`, `Instructor`, `Passenger`, `AI` or `Student 1..4`). It never takes the controls from PIC.
+- **Second Seat:** comparison, correction or learning seat (`None`, `Instructor`, `Player`, `AI` or `Student 1..4`). It never replaces PIC as base controller. `Player` overlays bounded keyboard corrections on PIC's levers and records them; it updates no weights.
 - **Student i:** independent deep copy of the AI baseline stored in student pool index `i`; the only seat that learns in live flight when selected as Second Seat.
 - **GA:** genetic algorithm; whole-model crossover (`weaveUnifiedSnapshots`) and mutation (`mutateUnifiedSnapshot`) between generations.
 - **Elite:** survivor student kept unchanged across a GA generation; `PRETRAIN_ELITES = 2`.

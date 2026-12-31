@@ -32,9 +32,9 @@
         </label>
         <label>PIC
           <select id="pic">
-            <option value="player" selected title="Arrows yoke · Z/X rudder · Q/A throttle · F/G flaps · C/V wheel brakes">Player</option>
+            <option value="player" title="Arrows yoke · Z/X rudder · Q/A throttle (A idle+stopped shuts engine) · F/G flaps · C/V wheel brakes">Player</option>
             <option value="instructor">Instructor</option>
-            <option value="ai">AI</option>
+            <option value="ai" selected>AI</option>
             <option value="student:1">Student 1</option>
             <option value="student:2">Student 2</option>
             <option value="student:3">Student 3</option>
@@ -43,9 +43,9 @@
         </label>
         <label>Second Seat
           <select id="secondSeat">
-            <option value="none" selected>None</option>
-            <option value="instructor">Instructor</option>
-            <option value="passenger">Passenger</option>
+            <option value="none">None</option>
+            <option value="instructor" selected>Instructor</option>
+            <option value="player">Player</option>
             <option value="ai">AI</option>
             <option value="student:1">Student 1</option>
             <option value="student:2">Student 2</option>
@@ -55,6 +55,8 @@
         </label>
         <button id="next" title="N — next maneuver">&#9654; next maneuver</button>
         <button id="restart" title="R — restart">&#8635; restart</button>
+        <button id="train" title="open the pre-training screen">train</button>
+        <button id="downloadCorrections" title="download Second Seat Player correction recording and Student models as JSON" disabled>download corrections</button>
         <span id="badge"></span>
       </div>
       <div class="bar-row">
@@ -79,7 +81,7 @@
         <label class="cb" title="the sun's glare veil"><input type="checkbox" id="cbGlare" checked>glare</label>
         <label class="cb" title="the horizon's fog dissolve"><input type="checkbox" id="cbHaze" checked>haze</label>
         <label class="cb" title="hill shadows (the corner-ray field)"><input type="checkbox" id="cbSunShadows" checked>shadows</label>
-        <label class="brightness-wrap" title="HDR brightness gain (dB, -12 to +6 dB)"><input type="range" id="brightness" min="-12" max="6" step="0.5" value="-6"><span id="brightnessOut" class="brightness-balloon" role="tooltip">-6.0 dB</span></label>
+        <label class="brightness-wrap" title="HDR brightness gain (dB, -12 to +6 dB)"><input type="range" id="brightness" min="-12" max="6" step="0.5" value="-3"><span id="brightnessOut" class="brightness-balloon" role="tooltip">-3.0 dB</span></label>
         <label class="cb" title="the biome checkerboard ground"><input type="checkbox" id="cbChecker">checker</label>
         <label>time
           <select id="timeOfDay">
@@ -97,6 +99,17 @@
             <option value="panavision">NerdVision</option>
             <option value="michaelbay" selected>MichaelNerd</option>
           </select>
+        </label>
+        <label>projection
+          <select id="projection">
+            <option value="flat">Flat</option>
+            <option value="three-view">Three-View</option>
+            <option value="partly-curved" selected>Partly Curved</option>
+          </select>
+        </label>
+        <label class="fov-wrap" title="horizontal field of view">FOV
+          <input type="range" id="fov" min="90" max="180" step="1" value="120">
+          <span id="fovOut">120°</span>
         </label>
       </div>
     </div>
@@ -125,12 +138,16 @@
       </div>
       <div class="cockpit-view" id="cockpit-view">
         <canvas id="worldCanvasL"></canvas>
+        <canvas id="objectsCanvasL"></canvas>
         <canvas id="lightCanvasL"></canvas>
         <canvas id="worldCanvas"></canvas>
+        <canvas id="objectsCanvas"></canvas>
         <canvas id="lightCanvas"></canvas>
         <canvas id="cockpitCanvas"></canvas>
         <canvas id="worldCanvasR"></canvas>
+        <canvas id="objectsCanvasR"></canvas>
         <canvas id="lightCanvasR"></canvas>
+        <canvas id="flareCanvas"></canvas>
         <canvas id="controlsCanvas"></canvas>
         <canvas id="glareCanvasL"></canvas>
         <canvas id="glareCanvas"></canvas>
@@ -145,11 +162,20 @@
       <label title="simulation speed">speed
         <select id="fullscreenSpeed"></select>
       </label>
+      <label title="cockpit projection">projection
+        <select id="fullscreenProjection">
+          <option value="flat">Flat</option>
+          <option value="three-view">Three-View</option>
+          <option value="partly-curved" selected>Partly Curved</option>
+        </select>
+      </label>
       <label id="fullscreenLesson" class="fullscreen-lesson" title="select lesson">
         <span>lesson</span>
         <select id="fullscreenScenario"></select>
       </label>
       <button id="fullscreenRestart" title="R — restart">&#8635; restart</button>
+      <button id="fullscreenTrain" title="open the pre-training screen">train</button>
+      <button id="fullscreenDownloadCorrections" title="download correction recording and Student models as JSON" disabled>download corrections</button>
     </div>
 
     <div id="results">
@@ -166,7 +192,7 @@
     <div id="bottomGrip" class="grip" title="drag to resize the log panel — under 10% it hides"></div>
   </div>
 
-  <div id="boot">
+  <div id="boot" class="hidden">
     <div class="boot-page">
       <div class="boot-head">
         <h1>SKYNERD FLIGHT SCHOOL</h1>
@@ -189,6 +215,19 @@
         <div class="boot-bar"><div id="bootFill"></div></div>
         <button id="bootExpand" title="show the training log">SHOW DETAILS</button>
         <button id="bootDone" title="stop the endless classroom and fly">DONE</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="flightLoading" class="flight-loading" role="status" aria-live="polite" aria-hidden="true" hidden
+       data-title-preparing="Preparing flight school…" data-title-rendering="Rendering the world…">
+    <div class="flight-loading-inner">
+      <div class="flight-loading-ring" aria-hidden="true"></div>
+      <p class="flight-loading-title" id="flightLoadingTitle">Preparing flight school…</p>
+      <p class="flight-loading-sub" id="flightLoadingSub">Preparing terrain, textures and lighting</p>
+      <div class="flight-loading-progress" id="flightLoadingProgress" role="progressbar"
+           aria-label="Preparing flight view" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="flight-loading-fill" id="flightLoadingFill"></div>
       </div>
     </div>
   </div>

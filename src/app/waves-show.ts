@@ -58,6 +58,7 @@ import { RUNWAY } from "./land.js";
 import { ControlTrace, surfaceAoAsFromDiag } from "./control-trace.js";
 import { AstraMonitor } from "./astra-monitor.js";
 import { DEFAULT_PROFILE } from "../brain/config/profile.js";
+import { LandscapeCollision } from "./landscape-collision.js";
 
 /** The sky holds at most this many living drones: a new pair lifts off
  * only when the sky has room for both of its seats (40 alive —
@@ -151,6 +152,7 @@ export function droneSeatFor(pair: number, flankSign: number,
 /** The drone attack, live — see the file header. */
 export class WavesShow {
   readonly scene = new Scene();
+  private readonly collision = new LandscapeCollision();
   private readonly flock = new Flock();
   private readonly instruments = new FlightInstruments(TRIM_SPEED);
   /** The swarm's master dice: flock inheritance, and each new drone's
@@ -530,6 +532,7 @@ export class WavesShow {
         epsilonOverride: PAIR_EPSILON,
         mode: seat.controlsMode ?? this.defaultControlsMode,
         worldHalfExtent: MISSION_AREA_M,
+        collision: this.collision,
         gustSeed: deriveGustSeed(pair + 1,
           flankSign < 0 ? "drone-left" : "drone-right"),
       });
@@ -554,6 +557,7 @@ export class WavesShow {
     const outcome = drone.flight.episodeOutcome;
     drone.entry.flying = false;
     drone.entry.dead = outcome !== null && died(outcome);
+    drone.entry.sunk = outcome === EpisodeOutcome.SUNK;
     if (drone.entry.dead) {
       this.flock.reap(drone.pilot);
       this.flock.broadcastObituary(drone.pilot, this.rng);
@@ -611,6 +615,7 @@ export class WavesShow {
 /** The outcomes that end a drone dead. */
 function died(outcome: string): boolean {
   return outcome === EpisodeOutcome.CRASHED
+    || outcome === EpisodeOutcome.SUNK
     || outcome === EpisodeOutcome.STALLED
     || outcome === EpisodeOutcome.OUT_OF_BOUNDS;
 }

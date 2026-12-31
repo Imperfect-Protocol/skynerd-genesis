@@ -1,6 +1,6 @@
 # Known limitations
 
-- The simulator is an in-process synthetic "battle-C172" (1111 kg) — not a
+- The simulator is an in-process C172S-based model (1157 kg MTOW) — not a
   validated C172 and not a certified flight model. README notes dynamics are
   off, especially spin recovery. No simulator result is evidence of
   real-aircraft safety.

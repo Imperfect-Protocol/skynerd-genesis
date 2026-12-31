@@ -167,7 +167,7 @@ export class AeroTables {
   readonly tailplaneArea = 2.00;
   readonly elevatorArea = 1.35;
   readonly finArea = 1.04;
-  readonly rudderArea = 0.69;
+  readonly rudderArea = 0.90;
   readonly verticalTailArea = 1.73;
 
   readonly inertiaX = 2424.2;
@@ -176,14 +176,24 @@ export class AeroTables {
   /** Signed off-diagonal inertia-tensor entries [Ixy, Ixz, Iyz], kg m². */
   readonly inertiaProducts: readonly [number, number, number] = [0.0, -161.15, 0.0];
 
+  // C172S clean wing (NACA 2412): CLmax ~1.50 at 17 deg geometric stall
+  // gives the POH clean stall of ~53 KCAS (~61.8 mph) at 2550 lb; full
+  // flaps (30 deg) reach ~48 KCAS via the 0.33 incremental CL capacity.
   readonly cl0 = 0.30;
   readonly clAlpha = 5.0;
   readonly alphaStall = 0.2967;
   readonly clMin = -1.0;
   readonly clMax = 1.50;
-  readonly stallLossRangeRad = 0.14;
+  /** Tail/fin section CL envelope (baseline C172 value). */
+  readonly tailClMax = 1.50;
+  /** Post-stall lift-loss transition width (~4.6 deg of AoA). */
+  readonly stallLossRangeRad = 0.08;
   readonly wingStallMaxLoss = 0.85;
   readonly aileronAoaEffectiveness = 0.80;
+  /** Effective aileron-induced parent-wing incidence coupling (down-going
+   *  aileron raises its wing's local incidence; calibrated for the C172
+   *  differential aileron geometry). */
+  readonly aileronWingAlphaCoupling = 0.50;
 
   readonly cd0 = 0.065;
   readonly kInduced = 0.0545;
@@ -224,6 +234,9 @@ export class AeroTables {
   /** C172 DATCOM yaw-rate reference near alpha=0; local geometry is retained as the active model. */
   readonly cnR = -0.0275;
   readonly cyBeta = 0.15;
+  /** Fin/rudder section slope stays at the baseline C172 value; the wing
+   *  slope is the high-lift trainer value above. */
+  readonly finClAlpha = 5.0;
 
   readonly thrustMax = 2600.0;
   readonly propFalloffSpeed = 88.0;
@@ -244,8 +257,9 @@ export class AeroTables {
     + 2.0 * Math.sqrt(this.flapChordFraction * (1.0 - this.flapChordFraction)));
   /** Certified C172S full-flap stop, radians. */
   readonly flapMaxDeflectionRad = 30.0 * Math.PI / 180.0;
-  /** Additional flapped-section CL capacity at full deflection. */
-  readonly flapMaxClGain = 0.55;
+  /** Additional flapped-section CL capacity at full deflection: POH 30 deg
+   *  flap stall 48 KCAS vs clean 53 KCAS gives CLmax ~1.83 (+0.33). */
+  readonly flapMaxClGain = 0.33;
   /** Incremental flap section drag coefficient at full deflection. */
   readonly cdFlap = 0.90;
 
@@ -283,7 +297,7 @@ export class AeroTables {
     // The fin and rudder use the same section lift slope. Their actual
     // directional stability/control moments emerge from q, area, incidence,
     // and the physical tail lever arm rather than a separately injected Cn.
-    const finClAlpha = this.clAlpha;
+    const finClAlpha = this.finClAlpha;
 
     const hChord: Vec3Tuple = [1, 0, 0];
     // The C172 wing has a small positive dihedral. Apply it to both span
@@ -523,6 +537,21 @@ function diagnosticNameIsWing(spec: LiftingSurfaceSpec): boolean {
     || name === "left_flap" || name === "right_flap";
 }
 
+function attachedLiftCoefficient(spec: LiftingSurfaceSpec, alpha: number,
+                                 tables: AeroTables): number {
+  const linear = spec.cl0 + spec.clAlpha * alpha;
+  if (diagnosticNameIsWing(spec)) {
+    return clamp(linear, tables.clMin, tables.clMax);
+  }
+  return clamp(linear, tables.clMin, tables.tailClMax);
+}
+
+function wakeLiftCoefficient(spec: LiftingSurfaceSpec, alpha: number,
+                             tables: AeroTables): number {
+  return clamp(spec.cl0 + spec.clAlpha * alpha,
+    tables.clMin, tables.tailClMax);
+}
+
 function gustSurfaceOf(spec: LiftingSurfaceSpec): GustSurface {
   return spec.gustSurface ?? spec.name as GustSurface;
 }
@@ -553,12 +582,16 @@ export function evaluateAero(
   time: number = 0,
   /** Internal guard for the zero-pitch-rate reference evaluation. */
   applyPitchRateDampingCorrection: boolean = true,
+  engineOn: boolean = true,
 ): AeroEvaluation {
   const globalGust = gustField === null ? STILL_AIR : gustField.sample(time);
   const wind = globalGust.wind;
-  const vx = velocity.dot(forward) - wind.dot(forward);
-  const vy = velocity.dot(left) - wind.dot(left);
-  const vz = velocity.dot(up) - wind.dot(up);
+  const velocityX = velocity.dot(forward);
+  const velocityY = velocity.dot(left);
+  const velocityZ = velocity.dot(up);
+  const vx = velocityX - wind.dot(forward);
+  const vy = velocityY - wind.dot(left);
+  const vz = velocityZ - wind.dot(up);
   const airspeed = Math.hypot(vx, vy, vz);
   const alphaBody = airspeed > 0.5 ? Math.atan2(-vz, vx) : 0.0;
   const betaBody = airspeed > 0.5
@@ -566,6 +599,11 @@ export function evaluateAero(
   const qDyn = 0.5 * rho * airspeed * airspeed;
   const [p, q, r] = rates;
   const flapRad = clampedFlapRad(servos, tables);
+  // Aileron-induced parent-wing incidence is a dynamic stall effect:
+  // scale it with the airframe's roll/yaw rate so a static zero-rate
+  // evaluation remains symmetric while a departing wing sees the coupling.
+  const wingCouplingRateScale = Math.min(1.0,
+    (Math.abs(p) + Math.abs(r)) / 0.1);
 
   // Estimate total wing circulation using the same local airflow/surface-frame
   // calculation as the force pass, but without its own wake. This avoids deriving
@@ -575,6 +613,7 @@ export function evaluateAero(
   const groundEnabled = Number.isFinite(agl) && agl > 0.0 && wakeEnabled;
   const groundZ = groundEnabled ? bodyPosition.z - agl : Number.NaN;
   let estimatedWingLift = 0.0;
+  let maxWingStallFraction = 0.0;
   for (const spec of tables.liftingSurfaces) {
     const name = spec.diagnosticName ?? spec.name;
     if (!diagnosticNameIsWing(spec)) continue;
@@ -585,9 +624,12 @@ export function evaluateAero(
       ? { wind: Vec3.zero(), alphaBias: 0.0 }
       : gustField.localAir(worldPosition, time, gustSurfaceOf(spec));
     const localV = new Vec3(
-      vx + q * position.z - r * position.y - localAir.wind.dot(forward),
-      vy + r * position.x - p * position.z - localAir.wind.dot(left),
-      vz + p * position.y - q * position.x - localAir.wind.dot(up),
+      velocityX + q * position.z - r * position.y
+        - localAir.wind.dot(forward),
+      velocityY + r * position.x - p * position.z
+        - localAir.wind.dot(left),
+      velocityZ + p * position.y - q * position.x
+        - localAir.wind.dot(up),
     );
     const localSpeed = localV.length();
     if (localSpeed <= 0.05) continue;
@@ -604,11 +646,18 @@ export function evaluateAero(
     const inPlane = flow.sub(span.scale(flow.dot(span)));
     const chordFlow = inPlane.length() > 1e-9 ? inPlane.normalized() : chord;
     const alpha = Math.atan2(-chordFlow.dot(normal), chordFlow.dot(chord));
-    const effectiveAlpha = alpha - spec.alphaZero;
+    const wingCoupling = name === "left_wing"
+      ? wingCouplingRateScale * tables.aileronWingAlphaCoupling
+        * tables.aileronAoaEffectiveness * (servos.positions[0] ?? 0.0)
+      : name === "right_wing"
+        ? -wingCouplingRateScale * tables.aileronWingAlphaCoupling
+          * tables.aileronAoaEffectiveness * (servos.positions[0] ?? 0.0)
+        : 0.0;
+    const effectiveAlpha = alpha - spec.alphaZero + wingCoupling;
     const excess = Math.max(0.0, Math.abs(effectiveAlpha) - tables.criticalAoa(localSpeed));
     const stallFraction = clamp(excess / tables.stallLossRangeRad, 0.0, 1.0);
-    const parentCl = clamp(spec.cl0 + spec.clAlpha * effectiveAlpha,
-      tables.clMin, tables.clMax);
+    maxWingStallFraction = Math.max(maxWingStallFraction, stallFraction);
+    const parentCl = wakeLiftCoefficient(spec, effectiveAlpha, tables);
     const flapDeltaCl = isFlap ? (spec.controlClPerRad ?? 0.0) * deflection : 0.0;
     const cl = isFlap
       ? clamp(parentCl + flapDeltaCl, tables.clMin, flapClLimit(deflection, tables))
@@ -626,11 +675,20 @@ export function evaluateAero(
   let groundVelocityMagnitudeSum = 0.0;
   let groundVelocityCount = 0;
 
-  const power = engineThrottleFromInput(servos.positions[3] ?? 0.0);
+  const power = engineOn
+    ? engineThrottleFromInput(servos.positions[3] ?? 0.0) : 0.0;
   const propFalloff = Math.max(tables.propFloor,
     1.0 - (airspeed / tables.propFalloffSpeed) ** 2);
-  const thrust = power * tables.thrustMax * propFalloff;
+  const thrust = engineOn ? power * tables.thrustMax * propFalloff : 0.0;
 
+  // Separated flow reduces the aerodynamic roll/yaw damping generated by
+  // surface rotation: a stalled wing no longer responds to p/r with full
+  // attached-flow damping, so a developed spin persists until recovered.
+  // (0.65 is the effective separated-flow damping reduction; no C172
+  // spin-tunnel polar is public, so this is documented model closure.)
+  const separatedDampingScale = 1.0 - 0.65 * maxWingStallFraction;
+  const pRate = p * separatedDampingScale;
+  const rRate = r * separatedDampingScale;
   const forceStations = new Map<string, { position: Vec3; force: Vec3 }>();
   const surfaces: SurfaceAeroDiag[] = [];
   let totalLift = 0.0;
@@ -668,11 +726,11 @@ export function evaluateAero(
     // surface's body axes before computing incidence and aerodynamic forces.
     const inducedWorld = wake.total;
     const localV = new Vec3(
-      vx + q * position.z - r * position.y
+      velocityX + q * position.z - rRate * position.y
         - localAir.wind.dot(forward) - inducedWorld.dot(forward),
-      vy + r * position.x - p * position.z
+      velocityY + rRate * position.x - pRate * position.z
         - localAir.wind.dot(left) - inducedWorld.dot(left),
-      vz + p * position.y - q * position.x
+      velocityZ + pRate * position.y - q * position.x
         - localAir.wind.dot(up) - inducedWorld.dot(up),
     );
     const localSpeed = localV.length();
@@ -734,7 +792,15 @@ export function evaluateAero(
           chordwiseFlow.dot(hingedChord))
       : alpha;
     // alphaZero is the zero-lift incidence of the fixed parent surface.
-    const effectiveAlpha = alpha - spec.alphaZero;
+    const diagnosticName = spec.diagnosticName ?? spec.name;
+    const wingCoupling = diagnosticName === "left_wing"
+      ? wingCouplingRateScale * tables.aileronWingAlphaCoupling
+        * tables.aileronAoaEffectiveness * (servos.positions[0] ?? 0.0)
+      : diagnosticName === "right_wing"
+        ? -wingCouplingRateScale * tables.aileronWingAlphaCoupling
+          * tables.aileronAoaEffectiveness * (servos.positions[0] ?? 0.0)
+        : 0.0;
+    const effectiveAlpha = alpha - spec.alphaZero + wingCoupling;
     // A hinged elevator changes the tail section's circulation. The calibrated
     // flap increment is applied to CL; it is NOT misinterpreted as rotating the
     // complete tail chord by the full mechanical hinge angle.
@@ -774,10 +840,7 @@ export function evaluateAero(
     let drag = 0.0;
     let forceSurface = Vec3.zero();
     if (localSpeed > 0.05) {
-      const parentCl = clamp(
-        spec.cl0 + spec.clAlpha * effectiveAlpha,
-        tables.clMin, tables.clMax,
-      );
+      const parentCl = attachedLiftCoefficient(spec, effectiveAlpha, tables);
       // Do not clip the DATCOM flap increment with the parent airfoil's clean
       // CLmin/CLmax, but the flapped section still has a physical CL envelope:
       // past it the tail airfoil is fully separated. Clamp the TOTAL section
@@ -821,7 +884,6 @@ export function evaluateAero(
     }
 
     const isAileron = spec.control === "aileron";
-    const diagnosticName = spec.diagnosticName ?? spec.name;
     const isWing = diagnosticName === "left_wing" || diagnosticName === "right_wing";
     const isTailplane = diagnosticName === "stabilizer" || diagnosticName === "elevator";
     const wingStall = stalled && isWing;
@@ -883,7 +945,7 @@ export function evaluateAero(
     const zeroPitchRate: readonly [number, number, number] = [p, 0.0, r];
     const noPitchRate = evaluateAero(
       velocity, forward, left, up, servos, tables, rho, agl,
-      zeroPitchRate, gustField, bodyPosition, time, false,
+      zeroPitchRate, gustField, bodyPosition, time, false, engineOn,
     );
     const normalizedPitchRate = q * tables.chord / (2.0 * airspeed);
     const referenceMomentScale = qDyn * tables.wingArea * tables.chord * normalizedPitchRate;

@@ -50,6 +50,13 @@ section("graphics: the app imports the imperfect-graphics package");
   }
   check("the local src/graphics.ts shim is gone (package import used)",
     localGraphicsShimGone);
+  check("sun mood brightness attenuation: noon/night +3dB, sunrise/sunset -8dB, dawn/dusk 0dB",
+    Math.abs(SKY_MOODS.noon.brightness - 10 ** (3 / 20)) < 1e-12
+    && Math.abs(SKY_MOODS.sunrise.brightness - 10 ** (-8 / 20)) < 1e-12
+    && Math.abs(SKY_MOODS.sunset.brightness - 10 ** (-8 / 20)) < 1e-12
+    && Math.abs(SKY_MOODS.dawn.brightness - 0.15) < 1e-12
+    && Math.abs(SKY_MOODS.dusk.brightness - 0.12) < 1e-12
+    && Math.abs(SKY_MOODS.night.brightness - 10 ** (3 / 20)) < 1e-12);
 }
 
 section("pipeline: the world renderer's laws, headless");
@@ -225,6 +232,18 @@ section("pipeline: the world renderer's laws, headless");
   check("the WGSL's braces balance",
         (common.match(/{/g) ?? []).length === (common.match(/}/g) ?? []).length,
         "unbalanced");
+  const terrainSource = readFileSync(
+    new URL("../../imperfect-graphics/src/kernels/terrain-quads.ts",
+      import.meta.url).pathname, "utf8");
+  check("curved panes reconstruct ground from the pane ray and forward depth",
+    terrainSource.includes("abs(frame.pane.x) > 0.5")
+    && terrainSource.includes("paneRay(v.pos.xy)")
+    && terrainSource.includes("let along = dot(ray, frame.fwd.xyz)")
+    && terrainSource.includes("v.depth / along")
+    && terrainSource.includes("quads[index] = Quad(0.0, 0.0, 0.0, 0.0)")
+    && readFileSync(
+      new URL("../../imperfect-graphics/src/kernels/tile-index.ts",
+        import.meta.url).pathname, "utf8").includes("if (q.size <= 0.0)"));
   check("water is flat at level 0 and has a depth-dependent colour law",
     common.includes("if (waterWeightAt(p) > 0.02)")
     && common.includes("waterColour(p, time, waterDepth, distance, fp)")

@@ -152,7 +152,7 @@ export class SensorFrame {
         "synthetic:physics-truth-aoa");
       add("sideslip", state.truth.sideslipRad, UNITS.rad, FRAMES.body,
         "synthetic:physics-truth-sideslip");
-      const weight = 1111.0 * 9.81;
+      const weight = 1157.0 * 9.81;
       add("load_factor", state.truth.liftN / weight, UNITS.g, FRAMES.body,
         "synthetic:physics-truth-load");
     }

@@ -1,15 +1,15 @@
 /**
  * Aircraft/simulator profile (M3, ADR-004): every physical class centre,
  * threshold, envelope bound and temporal window the brain uses. Values
- * default to the synthetic 1111 kg battle-C172 model constants used by
- * the frozen simulator — these are SIMULATOR-MODEL constants, never
- * aircraft POH limits or real-aircraft procedures. Override per
+ * default to the C172S POH airframe references (1157 kg MTOW, 53 KCAS
+ * clean stall, 16.5 deg NACA 2412 stall alpha) — these are SIMULATOR-MODEL
+ * constants, never real-aircraft operating procedures. Override per
  * experiment; the profile's version string keys reproducibility.
  *
  * Generic tensor code must never hard-code physical thresholds: it reads
  * them from here.
  */
-export const DEFAULT_PROFILE_VERSION = "battle-c172-synthetic-v1";
+export const DEFAULT_PROFILE_VERSION = "c172s-poh-v1";
 
 export class ProfileError extends Error {
   constructor(message: string) {
@@ -217,7 +217,7 @@ export class AircraftProfile {
       ?? [-100, -45, 0, 45, 100];
     this.forceRateCentresNs = input.forceRateCentresNs
       ?? [-200, -60, 0, 60, 200];
-    this.criticalAoaRad = input.criticalAoaRad ?? 0.35;   // synthetic alphaStall
+    this.criticalAoaRad = input.criticalAoaRad ?? 16.5 * deg; // NACA 2412 stall alpha
     this.stallMarginAoaCentresRad = input.stallMarginAoaCentresRad
       ?? [0.05, 0.13, 0.19, 0.25, 0.315, 0.37];
     this.kineticSpeedCentresMps = input.kineticSpeedCentresMps
@@ -278,10 +278,10 @@ export class AircraftProfile {
       ?? [-8, -4, -2, -0.5, 0, 0.5, 2, 4, 8];
     this.fuzzyIntegralCentres = input.fuzzyIntegralCentres
       ?? [-0.05, -0.02, -0.01, 0, 0.01, 0.02, 0.05, 0.1, 0.15];
-    // 1 g clean stall from the synthetic C172 model: CLmax 2.2 at 1111 kg /
-    // 16.17 m² gives ~50 mph (~22.37 m/s). Bank raises Vstall by
-    // sqrt(1 / cos(bank)); risk fades to zero at the configured margin.
-    this.fuzzyStallSpeed1gMps = input.fuzzyStallSpeed1gMps ?? 22.37;
+    // 1 g clean stall from the C172S POH: 53 KCAS (~27.2 m/s) at 2550 lb /
+    // 16.17 m² with CLmax 1.55. Bank raises Vstall by sqrt(1 / cos(bank));
+    // risk fades to zero at the configured margin.
+    this.fuzzyStallSpeed1gMps = input.fuzzyStallSpeed1gMps ?? 27.19;
     this.fuzzyStallSpeedRiskMargin = input.fuzzyStallSpeedRiskMargin ?? 1.4;
     this.fuzzyStallMinCosBank = input.fuzzyStallMinCosBank ?? 0.2;
     this.fuzzyVerticalSignScaleMps = input.fuzzyVerticalSignScaleMps ?? 0.25;

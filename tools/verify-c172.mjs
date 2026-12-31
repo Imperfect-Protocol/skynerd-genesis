@@ -1,8 +1,8 @@
 /**
  * C172 airframe verification driver: flies the spec numbers headlessly and
  * prints them, so the tables/gains can be tuned against the syllabus
- * targets (rotate 60 mph, cruise 85 mph @ 2300 RPM, stall ~50 mph,
- * climb to 1000 ft, dive to 65 mph).
+ * targets (rotate 60 mph, cruise 85 mph @ 2300 RPM, clean stall ~61 mph /
+ * 53 KCAS, climb to 1000 ft, dive to 65 mph).
  */
 import { Vec3 } from "../build/src/core/vec.js";
 import { RigidBody } from "../build/src/physics/rigid-body.js";
@@ -95,7 +95,7 @@ console.log("== stall speed check (1 g, CLmax):");
 {
   const CL = T.clMax;
   const V = Math.sqrt(2 * T.mass * 9.81 / (1.225 * T.wingArea * CL));
-  console.log(`  CLmax ${CL} → V_stall = ${mph(V)} mph (clean at MTOW; POH ~55 KCAS)`);
+  console.log(`  CLmax ${CL} → V_stall = ${mph(V)} mph (clean at MTOW; POH 53 KCAS)`);
 }
 
 console.log("== takeoff roll (pin at 10 ft, full throttle, rotate 60 mph → pitch 10°):");

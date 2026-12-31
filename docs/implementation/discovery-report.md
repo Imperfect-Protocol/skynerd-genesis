@@ -67,7 +67,7 @@ skynerd_genesis/
   coefficient-table aerodynamics (`AeroTables`), rate-limited actuators
   (`SurfacesState`), tricycle gear contact laws (`GearContact`), flat-plateau
   terrain + Gaussian hills (`World`).
-- **Aircraft:** a synthetic **1111 kg "battle-C172"** — C172-inspired geometry
+- **Aircraft:** a **1157 kg C172S-based model** — published C172 geometry
   (16.17 m² wing, 11 m span) with deliberately tuned coefficients (clMax 2.2,
   alphaStall 0.35 rad ≈ 20°, 3000 N static thrust, ground-effect "glue").
   Per the README and the frozen-reference notes, this is a *research toy
