@@ -15,7 +15,7 @@ import { type SensorFrame } from "../brain/adapters/sensor-frame.js";
 import { type ElementPattern } from "../learning/school.js";
 import {
   FuzzyControlsTensor, FuzzyInteroceptiveTensor, FuzzyInertialTensor,
-  FuzzyNavigationTensor,
+  FuzzyNavigationTensor, type InteroceptiveTensorWeights,
 } from "../brain/tensors/fuzzy.js";
 import {
   type ManoeuvreTensorEncoding,
@@ -223,6 +223,7 @@ export class AstraMonitor {
   private readonly episode = episodeId("ui-unified-monitor");
   private featureBuilder: FuzzyFeatureBuilder;
   private chartBuilder: FuzzyFeatureBuilder;
+  private chartWeights: InteroceptiveTensorWeights | null = null;
   private readonly inertial: FuzzyInertialTensor;
   private readonly navigation: FuzzyNavigationTensor;
   private interoceptive: FuzzyInteroceptiveTensor;
@@ -264,6 +265,7 @@ export class AstraMonitor {
       weights: snapshot.interoceptiveWeights,
       biases: snapshot.interoceptiveBiases,
     };
+    this.chartWeights = interoceptiveWeights;
     this.featureBuilder = new FuzzyFeatureBuilder(this.profile,
       interoceptiveWeights);
     this.chartBuilder = new FuzzyFeatureBuilder(this.profile,
@@ -294,6 +296,15 @@ export class AstraMonitor {
     }
     const navigation = this.navigation.encode(frame);
     return { encoding: plan.step(navigation, tick), plan };
+  }
+
+  /** Clear chart-only latches/history for a fresh attempt (restart). */
+  resetChartState(): void {
+    this.chartPlans.clear();
+    this.chartEmergencyLatch.reset();
+    this.chartMissionName = null;
+    this.chartBuilder = new FuzzyFeatureBuilder(this.profile,
+      this.chartWeights);
   }
 
   /** Per-10 ms series for the left-side tensor plots. Uses a separate

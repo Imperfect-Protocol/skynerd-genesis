@@ -175,7 +175,7 @@ export class WavesShow {
   /** The selected drone's 10 ms control trace for the plots panel. */
   readonly controlTrace = new ControlTrace();
   private traceDrone: ConveyorDrone | null = null;
-  private readonly tensorMonitor = new AstraMonitor(DEFAULT_PROFILE);
+  private readonly tensorMonitor: AstraMonitor;
   /** THE SINGULARITY BRAIN — the one shared tensor the flock maintains
    *  together, and its super-goal over the formation. */
   private readonly singularity = new SingularityTensor();
@@ -190,6 +190,8 @@ export class WavesShow {
               studentBrains: readonly UnifiedNetworkSnapshot[] = []) {
     this.rng = new NumpyPcg64(BigInt(seed.state), BigInt(seed.inc));
     this.aiSnapshot = aiBrain == null ? null : cloneUnifiedSnapshot(aiBrain);
+    this.tensorMonitor = new AstraMonitor(DEFAULT_PROFILE, undefined,
+      undefined, aiBrain ?? null);
     this.studentSnapshots = studentBrains.map((snapshot) =>
       cloneUnifiedSnapshot(snapshot));
     this.launchPair();
@@ -629,6 +631,7 @@ export class WavesShow {
     if (drone !== this.traceDrone) {
       this.traceDrone = drone;
       this.controlTrace.clear();
+      this.tensorMonitor.resetChartState();
     }
     const flight = drone.flight;
     const outputs = this.tensorMonitor.sampleSeries(

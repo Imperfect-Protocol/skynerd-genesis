@@ -25,3 +25,9 @@ import "./brain-gpu.test.js";
 import "./brain-unified-network.test.js";
 
 import "./scenery-occlusion.test.js";
+
+import "./lesson-switch-readiness.test.js";
+
+import "./physics-thread.test.js";
+
+import "./loop-bounds.test.js";

@@ -10,8 +10,9 @@ export const FRAME_PACING_TOLERANCE_MS = 1.0;
 /** Maximum real elapsed wall time consumed by one frame (spiral guard). */
 export const MAX_CATCH_UP_WALL_SECONDS = 0.5;
 
-/** Maximum fixed physics steps run in one rendered frame (catch-up cap). */
-export const MAX_PHYSICS_STEPS_PER_FRAME = 200;
+/** Maximum fixed physics steps run in one rendered frame (catch-up cap):
+ *  100 steps = one simulated second at DT = 0.01 s. */
+export const MAX_PHYSICS_STEPS_PER_FRAME = 100;
 
 /** Milliseconds between rendered frames for a cap; 0 (Off) means uncapped. */
 export function frameIntervalMs(cap: number): number {

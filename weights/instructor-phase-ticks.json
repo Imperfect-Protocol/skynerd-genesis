@@ -1,6 +1,6 @@
 {
   "version": "instructor-phase-ticks/1",
-  "maxTicks": 100000,
+  "maxTicks": 300000,
   "gustSeed": 0,
   "lessons": {
     "takeoff": {
@@ -8,172 +8,160 @@
         85,
         85,
         574,
-        70
+        35
       ],
-      "totalTicks": 16296,
+      "totalTicks": 15596,
       "completed": true
     },
     "level_cruise": {
       "phaseTicks": [
-        49
+        14
       ],
-      "totalTicks": 999,
+      "totalTicks": 299,
       "completed": true
     },
     "climb_to_5000": {
       "phaseTicks": [
         348,
-        65
+        30
       ],
-      "totalTicks": 8269,
+      "totalTicks": 7569,
       "completed": true
     },
     "descend_to_1000": {
       "phaseTicks": [
         137,
-        68
+        33
       ],
-      "totalTicks": 4111,
+      "totalTicks": 3411,
       "completed": true
     },
     "turn_left_180": {
       "phaseTicks": [
         20,
         104,
-        17,
-        50
+        55
       ],
-      "totalTicks": 3836,
+      "totalTicks": 3597,
       "completed": true
     },
     "turn_right_180": {
       "phaseTicks": [
         21,
         103,
-        16,
-        53
+        57
       ],
-      "totalTicks": 3879,
+      "totalTicks": 3629,
       "completed": true
     },
     "head_to": {
       "phaseTicks": [
-        141,
-        50
+        10,
+        130,
+        15
       ],
-      "totalTicks": 3826,
+      "totalTicks": 3119,
       "completed": true
     },
     "climbing_turn_left_180": {
       "phaseTicks": [
         21,
         95,
-        21,
-        59
+        56
       ],
-      "totalTicks": 3932,
+      "totalTicks": 3440,
       "completed": true
     },
     "climbing_turn_right_180": {
       "phaseTicks": [
         22,
         95,
-        28,
-        57
+        46
       ],
-      "totalTicks": 4058,
+      "totalTicks": 3270,
       "completed": true
     },
     "descending_turn_left_180": {
       "phaseTicks": [
         19,
         114,
-        26,
-        67
+        52
       ],
-      "totalTicks": 4525,
+      "totalTicks": 3703,
       "completed": true
     },
     "descending_turn_right_180": {
       "phaseTicks": [
         19,
         113,
-        33,
-        66
+        51
       ],
-      "totalTicks": 4622,
+      "totalTicks": 3669,
       "completed": true
     },
     "steep_turn_left_180": {
       "phaseTicks": [
         22,
         24,
-        66,
-        83
+        44
       ],
-      "totalTicks": 3907,
+      "totalTicks": 1805,
       "completed": true
     },
     "steep_turn_right_180": {
       "phaseTicks": [
         22,
         24,
-        34,
-        80
+        40
       ],
-      "totalTicks": 3214,
+      "totalTicks": 1734,
       "completed": true
     },
     "steep_climbing_turn_left_180": {
       "phaseTicks": [
         22,
         22,
-        67,
-        75
+        65
       ],
-      "totalTicks": 3736,
+      "totalTicks": 2191,
       "completed": true
     },
     "steep_climbing_turn_right_180": {
       "phaseTicks": [
         22,
         23,
-        67,
-        76
+        65
       ],
-      "totalTicks": 3771,
+      "totalTicks": 2212,
       "completed": true
     },
     "steep_descending_turn_left_180": {
       "phaseTicks": [
         21,
         25,
-        64,
-        68
+        44
       ],
-      "totalTicks": 3564,
+      "totalTicks": 1805,
       "completed": true
     },
     "steep_descending_turn_right_180": {
       "phaseTicks": [
         21,
         25,
-        36,
-        69
+        41
       ],
-      "totalTicks": 3023,
+      "totalTicks": 1745,
       "completed": true
     },
     "stall_recovery": {
       "phaseTicks": [
         27,
-        8,
-        16,
+        24,
         27,
         408,
-        61
+        26
       ],
-      "totalTicks": 10947,
+      "totalTicks": 10247,
       "completed": true
     },
     "spin_recovery_left": {
@@ -186,9 +174,9 @@
         4,
         30,
         1688,
-        64
+        29
       ],
-      "totalTicks": 37414,
+      "totalTicks": 36714,
       "completed": true
     },
     "spin_recovery_right": {
@@ -201,9 +189,9 @@
         5,
         30,
         2620,
-        64
+        29
       ],
-      "totalTicks": 56822,
+      "totalTicks": 56122,
       "completed": true
     },
     "comprehensive": {
@@ -211,49 +199,44 @@
         87,
         81,
         2253,
-        58,
+        23,
         22,
-        104,
-        17,
-        50,
-        21,
         103,
-        29,
-        50,
-        18,
-        22,
-        215,
-        91,
-        18,
-        41,
+        54,
+        21,
+        105,
         53,
-        90,
+        338,
+        30,
+        38,
+        284,
+        29,
+        81,
         26,
-        8,
+        24,
+        28,
+        875,
+        27,
+        28,
+        3,
         14,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0
+        8,
+        13,
+        1,
+        36,
+        1240,
+        28,
+        28,
+        3,
+        13,
+        7,
+        14,
+        4,
+        31,
+        1167,
+        27
       ],
-      "totalTicks": 69435,
+      "totalTicks": 144956,
       "completed": true
     }
   }

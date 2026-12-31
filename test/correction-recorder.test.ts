@@ -291,15 +291,18 @@ section("CSV-only multi-run export (T14)");
     && recorder.count === countBefore);
   const main = readFileSync(
     new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
+  const worker = readFileSync(
+    new URL("../../src/app/physics-worker.ts", import.meta.url).pathname,
+    "utf8");
   const schoolShow = readFileSync(
     new URL("../../src/app/school-show.ts", import.meta.url).pathname, "utf8");
   const html = readFileSync(
     new URL("../../index.html", import.meta.url).pathname, "utf8");
   check("download wiring is CSV-only and hot path uses activeRunMetadata",
-    main.includes("correctionsCsv")
+    worker.includes("correctionsCsv")
     && main.includes("text/csv")
     && !main.includes("correctionsJson")
-    && main.includes("correctionFilename(exported.exportedAt)")
+    && worker.includes("correctionFilename(exported.exportedAt)")
     && schoolShow.includes("correctionRecorder.activeRunMetadata")
     && !schoolShow.includes("correctionRecorder.activeRun;")
     && html.includes("Student models as CSV")

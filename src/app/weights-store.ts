@@ -62,20 +62,36 @@ export function getAiBaselineSnapshot(): UnifiedNetworkSnapshot | null {
   return loaded === null ? null : cloneUnifiedSnapshot(loaded);
 }
 
-/** Browser/startup preload for the unified network. Safe to repeat. */
+/** Browser/startup preload for the unified network. Safe to repeat;
+ *  throws a descriptive error when the weights cannot be loaded so boot
+ *  can keep the splash up and show the failure explicitly. */
 export async function preloadUnifiedNetwork(): Promise<void> {
-  if (typeof fetch !== "function" || unifiedLoaded) {
+  if (unifiedLoaded && unifiedCache !== null && unifiedCache !== undefined) {
     return;
   }
-  try {
-    const url = new URL(`../../../weights/${UNIFIED_NETWORK_FILE}`,
-      import.meta.url).href;
-    const response = await fetch(url, { cache: "no-store" });
-    if (response.ok) {
-      unifiedCache = parseUnifiedNetworkCsv(await response.text());
-      unifiedLoaded = true;
-    }
-  } catch {
-    // Leave unloaded so a later call/attempt can retry.
+  if (typeof fetch !== "function") {
+    throw new Error("unified-network: fetch is unavailable");
   }
+  const url = new URL(`../../../weights/${UNIFIED_NETWORK_FILE}`,
+    import.meta.url).href;
+  let response: { ok: boolean; status: number; text(): Promise<string> };
+  try {
+    response = await fetch(url, { cache: "no-store" });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`unified-network: failed to fetch ${url}: ${detail}`);
+  }
+  if (!response.ok) {
+    throw new Error(`unified-network: HTTP ${response.status} loading ${url}`);
+  }
+  try {
+    unifiedCache = parseUnifiedNetworkCsv(await response.text());
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`unified-network: invalid ${url}: ${detail}`);
+  }
+  if (unifiedCache === null || unifiedCache === undefined) {
+    throw new Error(`unified-network: parsed empty model from ${url}`);
+  }
+  unifiedLoaded = true;
 }

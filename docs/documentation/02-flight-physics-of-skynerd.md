@@ -66,6 +66,37 @@ The default synthetic battle-C172 model is defined in `src/brain/config/profile.
 - Landing completion requires the 1000 ft checkpoint, touchdown and full stop below `0.5 m/s` for `50` ticks; the stopped state latches on actual ground contact without zeroing momentum.
 - The mission is capped at `30 minutes` (`1800 s`); out-of-bounds ends the mission without marking the aircraft dead.
 
+## Loop bounds and safety limits
+
+Every variable-length, retry, drain or collision-grid loop in the physics, AI, collision, world and pretraining paths carries an explicit upper bound directly in its loop header. The shared ceilings live in `src/core/loop-limits.ts`; the table below documents each constant, its value, the loop(s) that use it, and why that value was chosen.
+
+| Constant | Value | Used by | Why this value |
+| --- | ---: | --- | --- |
+| `MAX_TENSOR_PUMP_STEPS` | `64` | `TensorNetwork.pump()` in `src/learning/servo-tensor.ts` | Normal cascade horizon is 2.5 decision units with a minimum stun of 0.1, so a normal sweep fires about 25 times; 64 is more than twice the normal maximum and stops a self-perpetuating cascade. |
+| `MAX_PLAN_EXECUTOR_STEPS` | `64` | `PlanExecutor.step()` in `src/brain/learning/plan-executor.ts` | Normal execution breaks after one leg decision; 64 is a safety margin against malformed plan/leg state. |
+| `MAX_ANGLE_WRAP_STEPS` | `4` | Angle-wrap loops in `src/learning/guardian.ts`, `src/app/hud-delta.ts` and `src/app/cockpit.ts` | Inputs are `atan2` angles in `[-π, π]`; normal differences need at most 1–2 wraps, and 4 guards oversized or non-finite angles. |
+| `MAX_FLAP_NOTCH_STEPS` | `4` | `FlapActuator.command()` in `src/physics/flaps.ts` | There are four flap detents (`0–3`); the loop can never need more than three decrements, so 4 is a one-step safety margin. |
+| `MAX_HEADLESS_FLIGHT_TICKS` | `1_000_000` | `while (exam.step())` in `FlightSchool.studentQuality()` (`src/learning/school.ts`) | At 100 Hz this is 10,000 simulated seconds, far beyond the 30-minute free-flight cap and all lessons; it prevents an endless headless exam if a flight never terminates. |
+| `MAX_SESSION_FLIGHTS` | `10_000` | `SchoolSession.runToCompletion()` (`src/learning/school.ts`) | Caps endless lesson/retry loops far above normal curriculum attempt counts. |
+| `MAX_SESSION_FLIGHT_TICKS` | `1_000_000` | `SchoolSession.runToCompletion()` per-flight loop (`src/learning/school.ts`) | Same 10,000-second headless ceiling per flight as the exam bound. |
+| `MAX_GENETIC_CHUNK_STEPS` | `100_000` | `GeneticClassroom.advanceChunk()` (`src/learning/genetic-classroom.ts`) | The wall-clock budget is 14 ms; 100,000 iterations is far above normal work but stops a spin if clock or stop state misbehaves. |
+| `MAX_GENETIC_PARENT_RETRIES` | `64` | `GeneticClassroom.breed()` distinct-parent retry (`src/learning/genetic-classroom.ts`) | Random parent selection normally succeeds in 1–2 draws; 64 attempts then falls back to the next parent in a deterministic order. |
+| `MAX_RNG_REJECTION_ATTEMPTS` | `1024` | Rejection loops in `NumpyPcg64.integers()` and `lemire()` (`src/core/rng.ts`) | Rejection-sampling probability is tiny; 1024 attempts is a generous safety ceiling and then throws a clear error instead of spinning. |
+| `MAX_RNG_PERMUTATION_RETRIES` | `64` | Masked draw in `NumpyPcg64.permutation()` (`src/core/rng.ts`) | Masked draws succeed in a few tries; 64 is a safety margin and then falls back to `j = i`. |
+| `MAX_RNG_LINEAR_PROBE_STEPS` | `4096` | Linear-probe loops in `NumpyPcg64.choice()` (`src/core/rng.ts`) | The hash table is sized around 1.2k entries; probing is bounded by table length, and 4096 stops any full-table spin. |
+| `MAX_GPU_DRAIN_WAIT_STEPS` | `100_000` | Asynchronous wait loops in `GpuTensorEngine.drain()` (`src/brain/gpu/engine.ts`) | Normal drains complete in a few awaits; 100,000 prevents an infinite spin on unresolved promises if a job never completes. |
+| `MAX_GPU_PUMP_ITERATIONS` | `100_000` | Queue loop in `GpuTensorEngine.pump()` (`src/brain/gpu/engine.ts`) | Bounded by queued jobs; 100,000 protects against malformed queue state. |
+| `MAX_GPU_BUDGET_ITERATIONS` | `100_000` | Batch budget allocation in `GpuTensorEngine` (`src/brain/gpu/engine.ts`) | Budget is finite and decreases per allocation; 100,000 protects against non-decrementing allocation. |
+| `MAX_GPU_TAKE_ITERATIONS` | `100_000` | `GpuTensorEngine.takeFromClient()` (`src/brain/gpu/engine.ts`) | Remaining work decreases per take; 100,000 protects against malformed zero-length jobs. |
+| `MAX_FLORA_GRID_ROWS` | `64` | Near queries in `treesNear`, `bouldersNear`, `housesNear`, `cloudsNear` (`src/app/flora.ts`) | Normal collision queries are about ±25 m (a few cells); 64 rows/cells is a large finite ceiling, and non-finite bounds are rejected. |
+| `MAX_FLORA_GRID_CELLS` | `4096` | Same Flora grid loops (`src/app/flora.ts`) | Normal queries touch fewer than 16 cells; 4096 prevents huge or invalid queries from iterating millions of cells. |
+| `MAX_GROUND_RAY_MARCH_STEPS` | `100_000` | Terrain ray march in `Ground.intersectRay()` (`src/app/ground.ts`) | March grows geometrically to `K`; 100,000 is far above normal probes but stops non-finite or non-progressing rays. |
+| `MAX_GROUND_VISIBILITY_RAY_STEPS` | `256` | Shadow visibility ray in `src/app/ground.ts` | 8 m to 2000 m at 16 m steps is 125 iterations; 256 is about twice the normal maximum. |
+| `MAX_LENS_FLARE_RAY_STEPS` | `1024` | `terrainRayBlocked()` in `src/app/lens-flare.ts` | Geometric march to 50 km normally takes about 150 steps; 1024 is a safety margin against non-progressing rays. |
+| `MAX_PRETRAIN_CHUNK_STEPS` | `100_000` | Worker drive loop in `src/app/pretrain-worker.ts` | The chunk budget is 4 ms; 100,000 is far above normal work and adds an explicit ceiling alongside the wall-clock deadline. |
+| `MAX_PRETRAIN_PARENT_RETRIES` | `64` | Parent retry in `src/app/pretrain-orchestrator.ts` | Same retry guard as genetic breeding; 64 attempts then falls back to the next parent in a deterministic order. |
+| `MAX_BOOT_TRAINING_ITERATIONS` | `100_000` | Boot training loop in `src/app/main.ts` | Training is driven by trainer chunks; 100,000 iterations prevents an endless boot loop while remaining far above normal progress updates. |
+
 ## Implementation mapping
 
 - `src/physics/aero.ts` — lifting-surface aerodynamic model and local airflow.

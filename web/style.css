@@ -639,6 +639,12 @@ td .na { color: var(--dim); }
   letter-spacing: 0.18em;
   text-transform: uppercase;
 }
+#splash .splash-status.error {
+  color: #ff9b7a;
+  max-width: 80vw;
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
 #splash.fading { opacity: 0.0; pointer-events: none; }
 #splash.gone { display: none; }
 @media (prefers-reduced-motion: reduce) {

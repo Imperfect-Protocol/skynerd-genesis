@@ -8,6 +8,7 @@
  * generation, weights only), and aggregates the boot table's numbers:
  * per-lesson completions, samples, and per-lesson accuracies.
  */
+import { MAX_PRETRAIN_PARENT_RETRIES } from "../core/loop-limits.js";
 import { NumpyPcg64 } from "../core/rng.js";
 import { RNG0_STATE, RNG0_INC, QUALITY_CAP } from "../learning/school.js";
 import { getUnifiedNetwork } from "./weights-store.js";
@@ -459,8 +460,13 @@ export class PretrainOrchestrator {
       const a = parents[Math.floor(this.rng.uniform() * parents.length)]!;
       let b = parents[Math.floor(this.rng.uniform() * parents.length)]!;
       if (parents.length > 1) {
-        while (b === a) {
+        for (let guard = 0;
+             guard < MAX_PRETRAIN_PARENT_RETRIES && b === a; guard++) {
           b = parents[Math.floor(this.rng.uniform() * parents.length)]!;
+        }
+        if (b === a) {
+          const index = parents.indexOf(a);
+          b = parents[(index + 1) % parents.length]!;
         }
       }
       const child = mutateUnifiedSnapshot(

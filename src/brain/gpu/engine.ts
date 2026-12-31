@@ -25,6 +25,11 @@ import {
   deltaRuleWgsl, mlpWgsl, sparseWgsl, memoryWgsl,
 } from "./wgsl.js";
 
+import {
+  MAX_GPU_BUDGET_ITERATIONS, MAX_GPU_DRAIN_WAIT_STEPS,
+  MAX_GPU_PUMP_ITERATIONS, MAX_GPU_TAKE_ITERATIONS,
+} from "../../core/loop-limits.js";
+
 export interface GpuMlpModel {
   readonly id: string;
   readonly inputSize: number;
@@ -668,12 +673,16 @@ export class GpuTensorEngine {
    *  flush has completed its readback. */
   async drain(): Promise<void> {
     this.schedulePump();
-    while (this.hasQueued() || this.pumping) {
+    for (let guard = 0;
+         guard < MAX_GPU_DRAIN_WAIT_STEPS
+           && (this.hasQueued() || this.pumping);
+         guard++) {
       await new Promise<void>((resolve) => {
         this.pumpWaiters.push(resolve);
       });
     }
-    while (this.inFlight > 0) {
+    for (let guard = 0;
+         guard < MAX_GPU_DRAIN_WAIT_STEPS && this.inFlight > 0; guard++) {
       await new Promise<void>((resolve) => {
         this.idleWaiters.push(resolve);
       });
@@ -748,7 +757,8 @@ export class GpuTensorEngine {
     }
     this.pumping = true;
     try {
-      while (this.hasQueued()) {
+      for (let guard = 0;
+           guard < MAX_GPU_PUMP_ITERATIONS && this.hasQueued(); guard++) {
         if (this.backend === "webgpu") {
           const slot = await this.acquireSlot();
           if (!this.hasQueued()) {
@@ -841,7 +851,8 @@ export class GpuTensorEngine {
     // the smallest allocated/weight ratio (tie-break rotated order).
     const orderIndex = new Map<string, number>();
     active.forEach((client, index) => orderIndex.set(client, index));
-    while (budget > 0) {
+    for (let guard = 0;
+         guard < MAX_GPU_BUDGET_ITERATIONS && budget > 0; guard++) {
       let best: string | null = null;
       let bestRatio = Infinity;
       let bestIndex = Infinity;
@@ -974,7 +985,10 @@ export class GpuTensorEngine {
       return;
     }
     let remaining = count;
-    while (remaining > 0 && queue.length > 0) {
+    for (let guard = 0;
+         guard < MAX_GPU_TAKE_ITERATIONS
+           && remaining > 0 && queue.length > 0;
+         guard++) {
       const job = queue[0];
       const available = job.totalSamples - job.cursor;
       if (available <= 0) {

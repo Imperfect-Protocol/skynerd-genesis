@@ -16,7 +16,7 @@ import { Biome, Flora, LandUse, hash01 } from "../src/app/land.js";
 import { Ground } from "../src/app/ground.js";
 import {
   FOREST_TREE_MIX, SKY_GROUND_COLOUR, TARMAC_PALETTE, TEXTURE_PALETTES,
-  TREE_PALETTE, samplePalette,
+  TREE_PALETTE, mixRGB, paletteMean, samplePalette,
 } from "../src/app/texture-palettes.js";
 import { Camera } from "imperfect-graphics/scene/camera";
 import { Clump } from "imperfect-graphics/scene/clump";
@@ -364,13 +364,59 @@ section("pipeline: the world renderer's laws, headless");
   check("forest planting is 3x denser (three tries per forest cell)",
     floraSource.includes("const tries = forest ? 3 : 1;")
     && floraWgsl.includes("let tries = select(1u, 3u, forest);"));
-  check("forest texture is a palette mix of forest and tree colours",
+  check("palette means are frequency-weighted blends, not endpoint colours",
+    (() => {
+      const grass = TEXTURE_PALETTES[Biome.Grass];
+      const mean = paletteMean(grass);
+      const expected = [0, 1, 2].map((c) =>
+        grass.reduce((sum, stop) =>
+          sum + stop.colour[c]! * stop.frequency, 0)
+        / grass.reduce((sum, stop) => sum + stop.frequency, 0));
+      const last = grass[grass.length - 1]!.colour;
+      const forestMean = paletteMean(TEXTURE_PALETTES[Biome.Forest]);
+      const forestLast = TEXTURE_PALETTES[Biome.Forest].at(-1)!.colour;
+      return mean.every((v, c) => Math.abs(v - expected[c]!) < 1e-9)
+        && mean.some((v, c) => Math.abs(v - last[c]!) > 1)
+        && forestMean.some((v, c) => Math.abs(v - forestLast[c]!) > 1);
+    })());
+  check("forest texture mixes picked and mean colours with the 35% canopy mix",
     FOREST_TREE_MIX === 0.35
     && !common.includes("forestCanopyColour")
-    && common.includes("return mix(col, weightedPalette(6, t), 0.35)")
+    && common.includes("fn paletteMean(palette: i32) -> vec3f")
+    && common.includes("sum += stop.xyz * stop.w;")
+    && common.includes("return sum / max(total, 1e-6) / 255.0;")
+    && common.includes("let pick = colourPick(p, biome);")
+    && common.includes("let col = mix(paletteMean(biome), weightedPalette(biome, pick), strength);")
+    && common.includes("let tree = mix(paletteMean(6), weightedPalette(6, pick), strength);")
+    && common.includes("return mix(col, tree, 0.35);")
+    && !common.includes("let t = mix(1.0, colourPick")
     && !groundSource.includes("forestCanopyColour")
-    && groundSource.includes("FOREST_TREE_MIX")
-    && groundSource.includes("samplePalette(TREE_PALETTE, t)"));
+    && groundSource.includes("paletteMean(TEXTURE_PALETTES[biome])")
+    && groundSource.includes("samplePalette(TEXTURE_PALETTES[biome], noiseT)")
+    && groundSource.includes("paletteMean(TREE_PALETTE)")
+    && groundSource.includes("samplePalette(TREE_PALETTE, noiseT)")
+    && groundSource.includes("mixRGB(base, tree, FOREST_TREE_MIX)")
+    && !groundSource.includes("const t = 1 + (noiseT - 1) * strength"));
+  check("distant palette blend commutes with forest canopy mix",
+    (() => {
+      const meanBase = paletteMean(TEXTURE_PALETTES[Biome.Forest]);
+      const pickedBase = samplePalette(TEXTURE_PALETTES[Biome.Forest], 0.7);
+      const meanTree = paletteMean(TREE_PALETTE);
+      const pickedTree = samplePalette(TREE_PALETTE, 0.7);
+      for (const strength of [0, 0.25, 0.6, 1]) {
+        const base = mixRGB(meanBase, pickedBase, strength);
+        const tree = mixRGB(meanTree, pickedTree, strength);
+        const mixed = mixRGB(base, tree, FOREST_TREE_MIX);
+        const meanMixed = mixRGB(
+          mixRGB(meanBase, meanTree, FOREST_TREE_MIX),
+          mixRGB(pickedBase, pickedTree, FOREST_TREE_MIX),
+          strength);
+        if (mixed.some((v, c) => Math.abs(v - meanMixed[c]!) > 1e-9)) {
+          return false;
+        }
+      }
+      return true;
+    })());
   check("GPU frames are paced by onSubmittedWorkDone and CPU fallback is capped",
     readFileSync(
       new URL("../../imperfect-graphics/src/core/gpu-device.ts",
@@ -392,7 +438,11 @@ section("pipeline: the world renderer's laws, headless");
         import.meta.url).pathname, "utf8").includes(
       "fn renderRangeScale() -> f32")
     && common.includes("let ds = rangeDist(dist)")
-    && common.includes("clamp((2000.0 - rangeDist(dist)) / 1800.0")
+    && common.includes("let s = clamp((rangeDist(dist) - 200.0) / 600.0, 0.0, 3.0);")
+    && common.includes("mix(1.0, 0.335, s)")
+    && common.includes("mix(0.335, 0.090, s - 1.0)")
+    && common.includes("mix(0.090, 0.0, s - 2.0)")
+    && !common.includes("(2000.0 - rangeDist(dist)) / 1800.0")
     && !readFileSync(
       new URL("../../imperfect-graphics/src/kernels/terrain-quads.ts",
         import.meta.url).pathname, "utf8").includes(
@@ -420,6 +470,32 @@ section("pipeline: the world renderer's laws, headless");
     && !readFileSync(
       new URL("../../imperfect-graphics/src/renderer/features.ts",
         import.meta.url).pathname, "utf8").includes("checker"));
+  {
+    const strengthAt = (worldM: number, scale: number = 2.4): number => {
+      const s = Math.max(0, Math.min(3, (worldM / scale - 200) / 600));
+      return s < 1
+        ? 1 + (0.335 - 1) * s
+        : s < 2
+          ? 0.335 + (0.090 - 0.335) * (s - 1)
+          : 0.090 + (0 - 0.090) * (s - 2);
+    };
+    check("terrain palette noise uses the 3-segment 200->2000 m base curve",
+      groundSource.includes("const s = Math.max(0, Math.min(3, (dist - 200) / 600));")
+      && groundSource.includes("? 1 + (0.335 - 1) * s")
+      && groundSource.includes("? 0.335 + (0.090 - 0.335) * (s - 1)")
+      && groundSource.includes(": 0.090 + (0 - 0.090) * (s - 2)")
+      && !groundSource.includes("(2000 - dist) / 1800")
+      && Math.abs(strengthAt(480) - 1) < 1e-9
+      && Math.abs(strengthAt(1920) - 0.335) < 1e-9
+      && Math.abs(strengthAt(3360) - 0.090) < 1e-9
+      && Math.abs(strengthAt(4800) - 0) < 1e-9
+      && strengthAt(4800 * 2) === 0
+      // slider scaling: world thresholds scale linearly with renderRange
+      && Math.abs(strengthAt(200, 1) - 1) < 1e-9
+      && Math.abs(strengthAt(2000, 1) - 0) < 1e-9
+      && Math.abs(strengthAt(800, 4) - 1) < 1e-9
+      && Math.abs(strengthAt(8000, 4) - 0) < 1e-9);
+  }
   check("haze reference is range 2.4 and scales from there",
     readFileSync(
       new URL("../../imperfect-graphics/src/core/wgsl.ts",

@@ -1183,3 +1183,123 @@
 - **Completed:** 2026-12-29
 - **Details:** [docs/tasks/black-world-shader-fix.md](black-world-shader-fix.md)
 - **Summary:** Added the missing `@fragment` stage attribute to `solidFs`, added a WGSL pipeline entry-point stage audit test, wrapped `GpuWorldRenderer.create` pipeline construction in a WebGPU validation error scope with clear console logging and CPU fallback, pinned `imperfect-graphics` at commit `5091a7f`, rebuilt node/web/dist/wasmer, and verified the built app in the embedded browser with no WebGPU validation errors (terrain, tower/structures, airport glows/lights, flare and centre/side panes rendered at noon, night, dusk and sunset).
+
+
+## lesson-switch-rendering-overlay
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-30
+- **Status:** Done
+- **Completed:** 2026-12-30
+- **Details:** [docs/tasks/lesson-switch-rendering-overlay.md](lesson-switch-rendering-overlay.md)
+- **Summary:** Made scenario switching async/awaited with a 1 s delayed `Rendering…` overlay that is skipped when the switch and first frame finish sooner, and stays up until the first frame when needed; gated splash fade on successful instructor/network preloads with explicit boot failure text; removed `goalSpec()` from wiki/reportRows and early-returned badge without golden scores; added non-blocking browser `FlightSchool` fallback for missing instructor metadata so SoloFlight/ExamFlight never dry-run synchronously; added 17 regression checks and verified in the embedded browser that quick switches skip the overlay while a >1 s switch reveals `Rendering…` and hides after the first frame (no console errors).
+
+
+## lesson-waypoints-goals-timeouts
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-30
+- **Status:** Done
+- **Completed:** 2026-12-30
+- **Details:** [docs/tasks/lesson-waypoints-goals-timeouts.md](lesson-waypoints-goals-timeouts.md)
+- **Summary:** Rewrote the 21 lesson waypoint chains/goals (3 s sustained level hold, accurate labels, every waypoint graded, 3-waypoint turns, wait/break stall waypoint, head_to turn/capture/level-off, 39-waypoint comprehensive), added per-waypoint timeout metadata/timers/reset/failure reporting with recommended 10 s default + physical budgets for long waypoints, fixed SoloFlight double-stepping the instructor twin, regenerated `weights/instructor-phase-ticks.json`, and added T26 regression tests. 788 checks green.
+
+
+## terrain-palette-attenuation-blend
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-30
+- **Status:** Done
+- **Completed:** 2026-12-30
+- **Details:** [docs/tasks/terrain-palette-attenuation-blend.md](terrain-palette-attenuation-blend.md)
+- **Summary:** Implemented T30 terrain palette attenuation in CPU/GPU twins: all biomes use base rangeDist 200 → 2000 m (world 480 → 4800 m at 2.4×) with the fast 3-segment curve 1.0 → 0.335 → 0.090 → 0.0, blending each palette's frequency-weighted mean toward the noise-picked colour; forest applies the same 35% tree-canopy mix to picked and mean colours; updated pipeline parity/curve tests and verified Free Flight 1500 / noon in the embedded browser with no console errors.
+
+
+## performance-plot
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-30
+- **Status:** Done
+- **Completed:** 2026-12-30
+- **Details:** [docs/tasks/performance-plot.md](performance-plot.md)
+- **Summary:** Added a Performance section at the top of the plots panel with a Frame Render Time (ms) plot showing per-frame render time (bright line) and sleep/wait time (dark line) on one auto-scaled face; added FrameTimingTrace rolling history, main-loop render/sleep timing capture, and chart geometry/wiring tests (21 checks in brain-control-chart.test).
+
+
+## physics-step-cap-100
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-30
+- **Status:** Done
+- **Completed:** 2026-12-30
+- **Details:** [docs/tasks/physics-step-cap-100.md](physics-step-cap-100.md)
+- **Summary:** Lowered `MAX_PHYSICS_STEPS_PER_FRAME` from 200 to 100 (one simulated second at fixed 0.01 s DT); excess catch-up backlog is dropped; added explicit constant/cap assertions in frame-pacing tests.
+
+
+## interval-frame-pacing
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-30
+- **Status:** Done
+- **Completed:** 2026-12-30
+- **Details:** [docs/tasks/interval-frame-pacing.md](interval-frame-pacing.md)
+- **Summary:** Capped FPS now uses `setInterval(() => prepareNextFrame(renderFrame), 1000 / fps)`; `prepareNextFrame` runs fixed-step `doPhysics()` (100 Hz `PHYSICS_DT = 0.01`, wall-time accumulator, 100-step cap/backlog drop) then requests one rAF render; Off has no interval and re-arms `prepareNextFrame` after each render; intervals clear and pending rAF callbacks are generation-guarded on cap/visibility/blur changes; renderFrame holds only drawing/UI and Performance plot timing; updated frame-pacing and performance-plot tests.
+
+
+## physics-thread-ring
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-30
+- **Status:** Done
+- **Completed:** 2026-12-30
+- **Details:** [docs/tasks/physics-thread-ring.md](physics-thread-ring.md)
+- **Summary:** Moved live physics + AI onto a dedicated 100 Hz Physics Thread Web Worker with lock-free SharedArrayBuffer snapshot and 600-frame control-trace rings, 16 ms lag-window newest-eligible snapshot consumption, fixed-layout typed snapshots, main→worker input/command wiring, cross-origin-isolation boot check, and snapshot-backed render facades; restored all render-thread panels/plots (Performance timing, 600-frame control trace, surface AoA, tensor plots with class/value series, snapshot-backed HUD delta/monitor/model getters and worker-side Astra monitor/state log with trace reset on new attempts); added T35 ring/snapshot/trace/wiring tests and verified FPS 10/30/60/Off real-time physics, scenarios, seating, pause/speed/restart/corrections and plots in the embedded browser with no console errors.
+
+
+## map-trail-reset
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-30
+- **Status:** Done
+- **Completed:** 2026-12-30
+- **Details:** [docs/tasks/map-trail-reset.md](map-trail-reset.md)
+- **Summary:** Added a snapshot `trailEpoch` incremented on scenario/restart/next and new-attempt discontinuities in the Physics Thread, and cleared render-side per-label trail buffers whenever the epoch changes so the map trail resets cleanly after restart or new lesson selection.
+
+
+## tensor-plot-worker-weights
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-30
+- **Status:** Done
+- **Completed:** 2026-12-30
+- **Details:** [docs/tasks/tensor-plot-worker-weights.md](tensor-plot-worker-weights.md)
+- **Summary:** Passed the loaded brain snapshot into `FlightSchoolShow`/`WavesShow` tensor monitors so the Physics Thread worker has real unified-network weights for Interoceptive, Manoeuvre, Intuition, Skills and Executive tensor plots; added a regression test that clears the global weights store to mimic worker conditions and verified live values/plots in the embedded browser.
+
+
+## tensor-plots-always-visible
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-30
+- **Status:** Done
+- **Completed:** 2026-12-30
+- **Details:** [docs/tasks/tensor-plots-always-visible.md](tensor-plots-always-visible.md)
+- **Summary:** Kept the fixed tensor plot layout in `drawControlCharts` even when the control trace is briefly empty after restart (including paused), preventing the tensor section from disappearing/collapsing the panel and losing scroll position; added a regression check and verified live values return on resume.
+
+
+## restart-clear-rings
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-30
+- **Status:** Done
+- **Completed:** 2026-12-30
+- **Details:** [docs/tasks/restart-clear-rings.md](restart-clear-rings.md)
+- **Summary:** On RESTART, clear every SharedArrayBuffer ring slot value and slot seq and reset snapshot writeSeq=0/readSeq=1 and trace writeSeq=0; reset worker Astra monitor and chart urgency latch so URGENCY returns to 0 after restart; scenario/next only reset trace/trail state. Verified tests and embedded browser.
+
+
+## loop-bounds
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-31
+- **Status:** Done
+- **Completed:** 2026-12-31
+- **Details:** [docs/tasks/loop-bounds.md](loop-bounds.md)
+- **Summary:** Added `src/core/loop-limits.ts` with all 24 named bounds; replaced unbounded physics/AI/collision/world/pretraining loops with explicit header guards; documented every constant (value, loop use, rationale) in `docs/documentation/02-flight-physics-of-skynerd.md` with cross-links from AI and brain architecture docs; added `test/loop-bounds.test.ts` source/documentation checks. Docs check, builds, and relevant tests pass.

@@ -29,9 +29,13 @@ import {
   getAiBaselineSnapshot, getUnifiedNetwork,
 } from "../src/app/weights-store.js";
 import {
-  FlightSchool, SoloFlight, RUNWAY, InstructorTwin,
-  type PatternBrain,
+  CruiseElement, DECISION_EVERY, DEFAULT_WAYPOINT_TIMEOUT_S, DemoFlight,
+  ExamFlight, FlightElement, FlightSchool, GoalChecks, GoalTrace,
+  InstructorTwin, LEVEL_FLIGHT_TOLERANCES, LEVEL_HOLD_SAMPLES, Lesson,
+  LevelOffElement, RollOutElement, RUNWAY, SettleElement, SoloFlight,
+  type ElementName, type PatternBrain, type PhaseReadings,
 } from "../src/learning/school.js";
+import { ServoPolicy } from "../src/learning/servo-tensor.js";
 import type { MissionFlight } from "../src/learning/mission.js";
 import type { SceneAircraft } from "../src/app/scene.js";
 import {
@@ -542,6 +546,7 @@ section("Second Seat Player overlay + downloadable corrections (T14)");
 
   const html = readFileSync(new URL("../../index.html", import.meta.url).pathname, "utf8");
   const mainSource = readFileSync(new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
+  const workerSource = readFileSync(new URL("../../src/app/physics-worker.ts", import.meta.url).pathname, "utf8");
   check("toolbar and fullscreen expose one CSV correction download button",
     html.includes('id="downloadCorrections"')
     && html.includes('id="fullscreenDownloadCorrections"')
@@ -550,8 +555,8 @@ section("Second Seat Player overlay + downloadable corrections (T14)");
     && html.includes('<option value="player">Player</option>')
     && !html.includes("passenger")
     && mainSource.includes("downloadCorrections")
-    && mainSource.includes("buildCorrectionExport")
-    && mainSource.includes("correctionsCsv")
+    && workerSource.includes("buildCorrectionExport")
+    && workerSource.includes("correctionsCsv")
     && mainSource.includes("text/csv")
     && !mainSource.includes("correctionsJson")
     && mainSource.includes("state.students")
@@ -866,6 +871,203 @@ section("mid-air outcomes: no scripted stall death; OOB non-dead; sunk preserved
     sunkDrone.flight.episodeOutcome === EpisodeOutcome.SUNK
     && sunkDrone.entry.dead === true
     && sunkDrone.entry.sunk === true);
+}
+
+section("T26 lesson waypoints, goals and per-waypoint timeout");
+{
+  const school = new FlightSchool(new FlightInstruments(TRIM_SPEED),
+    undefined, { instructorData: null });
+  check("level-flight hold is 3 s (300 ticks, 15 decision samples)",
+    LEVEL_FLIGHT_TOLERANCES.holdTicks === 300
+    && LEVEL_HOLD_SAMPLES === 15
+    && LEVEL_HOLD_SAMPLES * DECISION_EVERY
+      === LEVEL_FLIGHT_TOLERANCES.holdTicks
+    && DEFAULT_WAYPOINT_TIMEOUT_S === 10.0);
+
+  const labelsOf = (name: string): string[] =>
+    school.lessons.get(name)!.phases.map((phase) => phase.label);
+  const takeoff = school.lessons.get("takeoff")!;
+  check("takeoff waypoints are roll, rotate, climb, level off",
+    labelsOf("takeoff").join("|") === "roll|rotate|climb|level off"
+    && takeoff.phases.every((phase) => phase.goals.length > 0)
+    && takeoff.phases[2]!.goals.some((goal) =>
+      goal.label.includes("15°") && goal.label.includes("1000 ft"))
+    && takeoff.phases[3]!.goals.some((goal) =>
+      goal.label.includes("1000 ft") && goal.label.includes("3 s"))
+    && !takeoff.phases.some((phase) => phase.goals.some((goal) =>
+      goal.label.includes("recovery pitch"))));
+
+  for (const name of ["turn_left_180", "turn_right_180",
+    "climbing_turn_left_180", "climbing_turn_right_180",
+    "descending_turn_left_180", "descending_turn_right_180",
+    "steep_turn_left_180", "steep_turn_right_180",
+    "steep_climbing_turn_left_180", "steep_climbing_turn_right_180",
+    "steep_descending_turn_left_180", "steep_descending_turn_right_180"]) {
+    const lesson = school.lessons.get(name)!;
+    check(`${name} has bank -> keep turn -> level off (3 waypoints)`,
+      lesson.phases.length === 3
+      && labelsOf(name).join("|") === "bank|keep turn|level off"
+      && lesson.phases.every((phase) => phase.goals.length > 0)
+      && lesson.phases.every((phase) => Number.isFinite(phase.timeoutS)
+        && phase.timeoutS > 0)
+      && lesson.phases[1]!.timeoutS > DEFAULT_WAYPOINT_TIMEOUT_S
+      && lesson.phases[2]!.goals.some((goal) =>
+        goal.label.includes("3 s")));
+  }
+
+  check("head_to has turn, capture and level-off waypoints",
+    labelsOf("head_to").join("|")
+      === "bank/turn toward target heading|capture target heading|level off");
+  check("stall recovery has stall entry, wait/break, push, climb, level off",
+    labelsOf("stall_recovery").join("|")
+      === "stall entry|wait/break|push|climb|level off");
+  check("spin recovery has all explicit waypoints",
+    labelsOf("spin_recovery_left").join("|")
+      === "stall entry|wait|drop wing|spin|opposite rudder|dive|push|climb|level off"
+    && labelsOf("spin_recovery_right").join("|")
+      === "stall entry|wait|drop wing|spin|opposite rudder|dive|push|climb|level off");
+
+  let everyPhaseGraded = true;
+  let noMislabeledGoals = true;
+  let everyLessonFinalThreeSecond = true;
+  for (const [name, lesson] of school.lessons) {
+    for (const phase of lesson.phases) {
+      if (phase.goals.length === 0) everyPhaseGraded = false;
+      for (const goal of phase.goals) {
+        if (goal.label.includes("recovery pitch")
+            || goal.label.includes("wings level after recovery")) {
+          noMislabeledGoals = false;
+        }
+      }
+    }
+    const last = lesson.phases[lesson.phases.length - 1]!;
+    const finalLevel = last.label === "level off" || last.label === "cruise"
+      || last.name === "settle";
+    if (finalLevel && !last.goals.some((goal) =>
+      goal.label.includes("3 s"))) {
+      everyLessonFinalThreeSecond = false;
+    }
+    if (name === "comprehensive") {
+      if (lesson.phases.length !== 39) everyPhaseGraded = false;
+    }
+  }
+  check("every lesson waypoint has explicit goals and accurate labels",
+    everyPhaseGraded && noMislabeledGoals);
+  check("every final level-off/cruise waypoint requires 3 s level flight",
+    everyLessonFinalThreeSecond);
+
+  const levelOff = new LevelOffElement(SYLLABUS.climbToM, "1000 ft");
+  const cruise = new CruiseElement();
+  const rollOut = new RollOutElement();
+  const settle = new SettleElement();
+  const atTicks = (ticks: number): PhaseReadings =>
+    ({ levelTicks: ticks, turned: Math.PI, bank: 0.0, rateQ: 0.0,
+       vsMps: 0.0, airspeed: SYLLABUS.cruiseSpeedMps, altitudeM: 300,
+       pitch: 0.0 } as unknown as PhaseReadings);
+  check("level off, cruise, roll-out and settle complete only after 300 level ticks",
+    !levelOff.done(atTicks(299)) && levelOff.done(atTicks(300))
+    && !cruise.done(atTicks(299)) && cruise.done(atTicks(300))
+    && !rollOut.done(atTicks(299)) && rollOut.done(atTicks(300))
+    && !settle.done(atTicks(299)) && settle.done(atTicks(300)));
+
+  const trace = new GoalTrace();
+  const sample = (bank: number): PhaseReadings => ({
+    airspeed: SYLLABUS.cruiseSpeedMps,
+    altitudeM: 300,
+    terrainM: 0,
+    aglM: 300,
+    y: 0,
+    lateralVelocity: 0,
+    bank,
+    pitch: 0,
+    rateP: 0,
+    rateQ: 0,
+    rateR: 0,
+    deckPitchRate: 0,
+    vsMps: 0,
+    turned: 0,
+    heading: 0,
+    headingRate: 0,
+    ticks: 0,
+    alpha: 0,
+    levelTicks: 0,
+    phaseStartAltitudeM: 300,
+    turnCoordinator: 0,
+    onGround: false,
+    waypointTicks: 0,
+    gust: {
+      lateral: 0, vertical: 0, longitudinal: 0,
+      wingRoll: 0, wingAlphaRoll: 0,
+    },
+  } as unknown as PhaseReadings);
+  for (let i = 0; i < 14; i++) trace.record(0, sample(0));
+  trace.record(0, sample(0.5));
+  for (let i = 0; i < 15; i++) trace.record(0, sample(0));
+  const sustained = GoalChecks.sustained("level 3 s", (s) => Math.abs(s.bank) < 0.01);
+  check("sustained goal requires 15 consecutive level samples",
+    sustained.judge(trace, 0) === 1.0
+    && (() => {
+      const short = new GoalTrace();
+      for (let i = 0; i < 14; i++) short.record(0, sample(0));
+      return sustained.judge(short, 0) < 1.0
+        && sustained.judge(short, 0) === 14 / 15;
+    })());
+
+  class ProbeWaypoint extends FlightElement {
+    readonly name: ElementName = "roll";
+    readonly stamp = true;
+    constructor(private readonly waypointName: string,
+                private readonly limitS: number,
+                private readonly needTicks: number) {
+      super({ bankTarget: 0.0, rudder: 0.0, throttle: 0.0 });
+    }
+    override get label(): string {
+      return this.waypointName;
+    }
+    override get timeoutS(): number {
+      return this.limitS;
+    }
+    done(r: PhaseReadings): boolean {
+      return r.ticks >= this.needTicks;
+    }
+  }
+
+  const resetLesson = new Lesson("probe_reset", 4, [0, 0, 0], [
+    new ProbeWaypoint("first", 0.25, 20),
+    new ProbeWaypoint("second", 0.25, 20),
+  ], { startKind: "cruise1000" });
+  const resetFlight = new DemoFlight(school, resetLesson, new ServoPolicy());
+  while (resetFlight.step()) { /* fly */ }
+  check("waypoint timeout resets at every waypoint transition",
+    resetFlight.finished && !resetFlight.failed
+    && resetFlight.cursor.finished);
+
+  const stuckLesson = new Lesson("probe_timeout", 4, [0, 0, 0], [
+    new ProbeWaypoint("stuck waypoint", 0.10, 9999),
+  ], { startKind: "cruise1000" });
+  const stuckFlight = new DemoFlight(school, stuckLesson, new ServoPolicy());
+  while (stuckFlight.step()) { /* fly */ }
+  check("unachieved waypoint fails with waypoint-timeout and its label",
+    stuckFlight.failed && stuckFlight.failureReason === "waypoint-timeout"
+    && stuckFlight.failedWaypoint === "stuck waypoint");
+
+  school.lessons.set("probe_timeout", stuckLesson);
+  const exam = new ExamFlight(school, stuckLesson, new ServoPolicy(),
+    new NumpyPcg64(RNG0_STATE, RNG0_INC));
+  while (exam.step()) { /* fly */ }
+  check("timed-out repeat scores 0 and never counts as a pass",
+    exam.failed && exam.failureReason === "waypoint-timeout"
+    && exam.goalScore === 0);
+
+  const timeoutSession = new (await import("../src/learning/school.js"))
+    .SchoolSession(school, new ServoPolicy(), {
+      lessons: ["probe_timeout"], maxAttempts: 1,
+    });
+  timeoutSession.runToCompletion();
+  check("SchoolSession surfaces waypoint timeout failure",
+    timeoutSession.failureReports.get("probe_timeout")?.includes(
+      "waypoint-timeout") === true
+    && timeoutSession.failed.includes("probe_timeout"));
 }
 
 section("Free Flight: state machine, bounds, ground tolerance");
@@ -1456,13 +1658,17 @@ section("instructor procedures, idle RPM, stall and spin physics (T13)");
         lastPhase = phase;
       }
       minAsi = Math.min(minAsi, asi);
-      if (phase === "wait") waitMaxBank = Math.max(waitMaxBank, Math.abs(readings.bank));
       if (phase === "break") {
+        waitMaxBank = Math.max(waitMaxBank, Math.abs(readings.bank));
         breakMinAsi = Math.min(breakMinAsi, asi);
         breakMaxAsi = Math.max(breakMaxAsi, asi);
-        breakMaxControl = Math.max(breakMaxControl,
-          Math.abs(twin.aircraft.aileron), Math.abs(twin.aircraft.elevator),
-          Math.abs(twin.aircraft.rudder));
+        // Allow the control surfaces to finish slewing neutral from the
+        // stall entry before checking the hands-off break.
+        if (twin.cursor.ticks > 20) {
+          breakMaxControl = Math.max(breakMaxControl,
+            Math.abs(twin.aircraft.aileron), Math.abs(twin.aircraft.elevator),
+            Math.abs(twin.aircraft.rudder));
+        }
       }
       if (phase === "push") pushMaxThrottle = Math.max(pushMaxThrottle,
         twin.aircraft.throttle);
@@ -1477,7 +1683,7 @@ section("instructor procedures, idle RPM, stall and spin physics (T13)");
       breakMinAsi <= 62 && breakMaxAsi >= 79
       && pushMaxThrottle < 0.05 && Math.abs(pushEndPitch) <= 0.05
       && climbMaxThrottle > 0.95
-      && transitions.join(">") === "stall entry>wait>break>push>climb>level off");
+      && transitions.join(">") === "stall entry>break>push>climb>level off");
   }
 
   // Spin recovery left/right: run-5 update — deep entry, held full

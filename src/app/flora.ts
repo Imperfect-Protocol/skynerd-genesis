@@ -3,6 +3,9 @@
  * clouds, placed from the shared land-use plan.
  */
 import {
+  MAX_FLORA_GRID_CELLS, MAX_FLORA_GRID_ROWS,
+} from "../core/loop-limits.js";
+import {
   Biome, FIELD, HAMLET, hash01, isOnPaved,
   type BoulderSpot, type CloudSpot, type HouseSpot, type LandUse,
   type TreeSpot,
@@ -25,13 +28,42 @@ export class Flora {
     }
   }
 
+  /** Finite bounds + capped grid ranges shared by the near queries. */
+  private static gridRange(x0: number, y0: number, x1: number, y1: number,
+                           spacing: number, margin: number = 0): {
+    ix0: number; iy0: number; cols: number; rows: number;
+  } | null {
+    if (!Number.isFinite(x0) || !Number.isFinite(y0)
+        || !Number.isFinite(x1) || !Number.isFinite(y1)
+        || x1 < x0 || y1 < y0) {
+      return null;
+    }
+    const ix0 = Math.floor((x0 - margin) / spacing);
+    const iy0 = Math.floor((y0 - margin) / spacing);
+    const ix1 = Math.floor((x1 + margin) / spacing);
+    const iy1 = Math.floor((y1 + margin) / spacing);
+    const cols = Math.min(MAX_FLORA_GRID_ROWS, ix1 - ix0 + 1);
+    const rows = Math.min(MAX_FLORA_GRID_ROWS, iy1 - iy0 + 1);
+    if (cols <= 0 || rows <= 0) {
+      return null;
+    }
+    return { ix0, iy0, cols, rows };
+  }
+
   /** The trees whose trunk stands inside the query rectangle, appended
    *  to `out`. Dense in the forest, lone specimens elsewhere. */
   treesNear(x0: number, y0: number, x1: number, y1: number,
             out: TreeSpot[]): void {
     const SP = 20.0;                        // the planting grid, m
-    for (let iy = Math.floor(y0 / SP); iy <= Math.floor(y1 / SP); iy++) {
-      for (let ix = Math.floor(x0 / SP); ix <= Math.floor(x1 / SP); ix++) {
+    const range = Flora.gridRange(x0, y0, x1, y1, SP);
+    if (range === null) return;
+    let cells = 0;
+    for (let ry = 0; ry < range.rows; ry++) {
+      const iy = range.iy0 + ry;
+      for (let rx = 0; rx < range.cols; rx++) {
+        if (cells >= MAX_FLORA_GRID_CELLS) return;
+        cells += 1;
+        const ix = range.ix0 + rx;
         const biome = this.land.biomeAt((ix + 0.5) * SP, (iy + 0.5) * SP);
         const forest = biome === Biome.Forest;
         const tries = forest ? 3 : 1;
@@ -65,8 +97,15 @@ export class Flora {
   bouldersNear(x0: number, y0: number, x1: number, y1: number,
                out: BoulderSpot[]): void {
     const SP = 20.0;
-    for (let iy = Math.floor(y0 / SP); iy <= Math.floor(y1 / SP); iy++) {
-      for (let ix = Math.floor(x0 / SP); ix <= Math.floor(x1 / SP); ix++) {
+    const range = Flora.gridRange(x0, y0, x1, y1, SP);
+    if (range === null) return;
+    let cells = 0;
+    for (let ry = 0; ry < range.rows; ry++) {
+      const iy = range.iy0 + ry;
+      for (let rx = 0; rx < range.cols; rx++) {
+        if (cells >= MAX_FLORA_GRID_CELLS) return;
+        cells += 1;
+        const ix = range.ix0 + rx;
         const cx = (ix + 0.5) * SP;
         const cy = (iy + 0.5) * SP;
         if (this.land.biomeAt(cx, cy) !== Biome.Rocky) {
@@ -101,10 +140,15 @@ export class Flora {
              out: HouseSpot[]): void {
     const S = 4096.0;                      // the crossings' spacing, m
     const L = 2560.0;                     // the crossings' phase
-    for (let j = Math.floor((y0 - L - 120) / S);
-         j <= Math.floor((y1 - L + 120) / S); j++) {
-      for (let i = Math.floor((x0 - L - 120) / S);
-           i <= Math.floor((x1 - L + 120) / S); i++) {
+    const range = Flora.gridRange(x0 - L, y0 - L, x1 - L, y1 - L, S, 120);
+    if (range === null) return;
+    let cells = 0;
+    for (let rj = 0; rj < range.rows; rj++) {
+      const j = range.iy0 + rj;
+      for (let ri = 0; ri < range.cols; ri++) {
+        if (cells >= MAX_FLORA_GRID_CELLS) return;
+        cells += 1;
+        const i = range.ix0 + ri;
         for (const [ox, oy, along] of HAMLET) {
           const x = L + i * S + ox;
           const y = L + j * S + oy;
@@ -139,8 +183,15 @@ export class Flora {
   cloudsNear(x0: number, y0: number, x1: number, y1: number,
              out: CloudSpot[]): void {
     const SP = 1024.0;                      // the cloud lattice, m
-    for (let iy = Math.floor(y0 / SP); iy <= Math.floor(y1 / SP); iy++) {
-      for (let ix = Math.floor(x0 / SP); ix <= Math.floor(x1 / SP); ix++) {
+    const range = Flora.gridRange(x0, y0, x1, y1, SP);
+    if (range === null) return;
+    let cells = 0;
+    for (let ry = 0; ry < range.rows; ry++) {
+      const iy = range.iy0 + ry;
+      for (let rx = 0; rx < range.cols; rx++) {
+        if (cells >= MAX_FLORA_GRID_CELLS) return;
+        cells += 1;
+        const ix = range.ix0 + rx;
         if (hash01(ix, iy, 31) >= 0.30) {
           continue;                         // most lattice cells stay clear
         }

@@ -101,7 +101,7 @@ export class InstructorTwin {
     const rates = this.cursor.current.stamp ? undefined : InstructorHand.entry();
     const smooth = this.hand.easeToward(raw, school.dt, rates);
     if (!stepMachine(school, this.aircraft, this.cursor,
-                     Float64Array.from(smooth))) {
+                     Float64Array.from(smooth)) || this.cursor.timedOut) {
       this.ended = true;
       return false;
     }
@@ -149,6 +149,10 @@ export class InstructorTwin {
  * a skipped, blown, or never-reached phase costs exactly its share of the
  * 0-6 grade.
  */
+import {
+  MAX_HEADLESS_FLIGHT_TICKS, MAX_SESSION_FLIGHTS,
+  MAX_SESSION_FLIGHT_TICKS,
+} from "../core/loop-limits.js";
 import { Vec3 } from "../core/vec.js";
 import { World, RUNWAY, isOnRunway } from "../core/world.js";
 import type { CollisionWorld } from "../physics/collision.js";
@@ -270,8 +274,11 @@ export const LEVEL_FLIGHT_TOLERANCES = {
   speedMps: 2.5,
   vsMps: 1.0,
   turn: 0.35,
-  holdTicks: 1000,      // 10 s at 100 Hz
+  holdTicks: 300,       // 3 s at 100 Hz
 } as const;
+
+/** Default waypoint timeout, seconds (short transition waypoints). */
+export const DEFAULT_WAYPOINT_TIMEOUT_S = 10.0;
 
 // The syllabus numbers, in SI (the user's C172 procedure spec).
 export const SYLLABUS = {
@@ -420,6 +427,10 @@ export interface PhaseReadings {
   phaseStartAltitudeM: number;
   /** Turn coordinator reading (0 = no turn). */
   turnCoordinator: number;
+  /** Whether the aircraft is on the ground (wheels/hull contact). */
+  onGround: boolean;
+  /** Waypoint timer ticks spent in this phase. */
+  waypointTicks: number;
   /** Deterministic gust/wind sample in body axes. */
   gust: GustDisturbance;
 }
@@ -579,6 +590,21 @@ export abstract class FlightElement {
     return elementIdOf(this.name);
   }
 
+  /** The lesson waypoint name shown to the pilot (bank, keep turn, ...). */
+  get label(): string {
+    return this.name;
+  }
+
+  /** Compatibility alias for label. */
+  get waypointLabel(): string {
+    return this.label;
+  }
+
+  /** Per-waypoint timeout, seconds. Default 10 s; long waypoints override. */
+  get timeoutS(): number {
+    return DEFAULT_WAYPOINT_TIMEOUT_S;
+  }
+
   get carryTurn(): boolean {
     return this.law.carryTurn === true;
   }
@@ -671,7 +697,7 @@ export abstract class FlightElement {
   }
 
   /** Whether this tick demonstrates restored level flight. Final
-   *  level-off/settle/cruise phases require 10 simulated seconds of
+   *  level-off/settle/cruise phases require 3 simulated seconds of
    *  consecutive level flight before the lesson can complete. */
   levelFlight(r: PhaseReadings): boolean {
     return this.attitudeLevel(r)
@@ -955,6 +981,10 @@ export abstract class FlightElement {
 export class PhaseCursor {
   index = 0;
   ticks = 0;
+  /** Ticks spent in the current waypoint (reset on every phase advance). */
+  waypointTicks = 0;
+  /** Current waypoint's timeout in ticks (Infinity = untimed). */
+  timeoutTicks = Infinity;
   turned = 0.0;
   pitchIntegral = 0.0;   // residual only — the stick feedforward carries the trim
   /** One-way latch: a pitch-capture element has handed off to normal hold. */
@@ -984,6 +1014,7 @@ export class PhaseCursor {
     this.index = Math.min(startIndex, phases.length - 1);
     this.phaseStartAltitudeM = body.position.z;
     this.levelAnchorAltitudeM = body.position.z;
+    this.resetWaypointTimeout();
   }
 
   get current(): FlightElement {
@@ -992,6 +1023,23 @@ export class PhaseCursor {
 
   get finished(): boolean {
     return this.index >= this.phases.length;
+  }
+
+  /** Whether the current waypoint has used up its timeout. */
+  get timedOut(): boolean {
+    return !this.finished && this.waypointTicks >= this.timeoutTicks;
+  }
+
+  private resetWaypointTimeout(): void {
+    this.waypointTicks = 0;
+    if (this.finished) {
+      this.timeoutTicks = Infinity;
+      return;
+    }
+    const timeoutS = this.current.timeoutS;
+    this.timeoutTicks = Number.isFinite(timeoutS) && timeoutS > 0
+      ? Math.max(1, Math.round(timeoutS / SCHOOL_DT))
+      : Infinity;
   }
 
   /** Advance per-tick bookkeeping; returns true when the phase completed. */
@@ -1004,6 +1052,7 @@ export class PhaseCursor {
     this.turned += wrapPi(heading - this.lastHeading);
     this.lastHeading = heading;
     this.ticks += 1;
+    this.waypointTicks += 1;
     const element = this.current;
     const readings = this.readings(body);
     if (element.attitudeLevel(readings)) {
@@ -1038,6 +1087,7 @@ export class PhaseCursor {
       this.bankIntegral = 0.0;
       this.altitudeIntegral = 0.0;
       this.captureDone = false;
+      this.resetWaypointTimeout();
       if (!carry) {
         this.turned = 0.0;
       }
@@ -1095,6 +1145,8 @@ export class PhaseCursor {
       levelTicks: this.levelTicks,
       phaseStartAltitudeM: this.phaseStartAltitudeM,
       turnCoordinator,
+      onGround: body.onGround,
+      waypointTicks: this.waypointTicks,
       gust: gustDisturbanceOf(body),
     };
   }
@@ -1239,6 +1291,8 @@ abstract class ClassroomFlight implements Stepper {
   readonly cursor: PhaseCursor;
   tick = 0;
   protected ended = false;
+  private failureReasonValue: string | null = null;
+  private failedWaypointValue: string | null = null;
   protected readonly steps: number;
   /** Auxiliary targets commanded by the Player, if any; AI/instructor neutral. */
   protected auxiliaryTargets: AuxiliaryControlTargets | undefined = undefined;
@@ -1273,6 +1327,21 @@ abstract class ClassroomFlight implements Stepper {
     return this.ended;
   }
 
+  /** Whether the flight failed (e.g. a waypoint timeout). */
+  get failed(): boolean {
+    return this.failureReasonValue !== null;
+  }
+
+  /** Failure reason, or null when the flight did not fail. */
+  get failureReason(): string | null {
+    return this.failureReasonValue;
+  }
+
+  /** The waypoint label that failed, if any. */
+  get failedWaypoint(): string | null {
+    return this.failedWaypointValue;
+  }
+
   /** The hand's own input state — a COPY (the machine is sealed). */
   get commands(): Float64Array {
     return Float64Array.from(this.handCommands());
@@ -1305,7 +1374,15 @@ abstract class ClassroomFlight implements Stepper {
   protected stepAircraft(aircraft: Aircraft, cursor: PhaseCursor,
                          commands: Float64Array,
                          auxiliary?: AuxiliaryControlTargets): boolean {
-    return stepMachine(this.school, aircraft, cursor, commands, auxiliary);
+    const alive = stepMachine(this.school, aircraft, cursor, commands,
+      auxiliary);
+    if (cursor.timedOut && !this.failed) {
+      this.failureReasonValue = "waypoint-timeout";
+      this.failedWaypointValue = cursor.current.label;
+      this.ended = true;
+      return false;
+    }
+    return alive;
   }
 
   protected tickPhysics(commands: Float64Array,
@@ -1397,7 +1474,11 @@ export interface GoalSample {
   readonly turned: number;
   readonly heading: number;
   readonly alpha: number;
+  readonly rateQ: number;
   readonly rateR: number;
+  readonly turnCoordinator: number;
+  readonly onGround: boolean;
+  readonly phaseStartAltitudeM: number;
 }
 
 /** The student's repeat, recorded at every decision tick. */
@@ -1408,7 +1489,10 @@ export class GoalTrace {
     this.samples.push({
       phaseIndex, airspeed: r.airspeed, altitudeM: r.altitudeM,
       bank: r.bank, pitch: r.pitch, vsMps: r.vsMps, turned: r.turned,
-      heading: r.heading, alpha: r.alpha, rateR: r.rateR,
+      heading: r.heading, alpha: r.alpha, rateQ: r.rateQ,
+      rateR: r.rateR, turnCoordinator: r.turnCoordinator,
+      onGround: r.onGround,
+      phaseStartAltitudeM: r.phaseStartAltitudeM,
     });
   }
 
@@ -1446,6 +1530,26 @@ export interface ManeuverGoal {
  */
 export const REPEAT_EPSILON = 0.0;
 
+/** Number of 0.2 s goal samples in a 3 s sustained level hold. */
+export const LEVEL_HOLD_SAMPLES =
+  Math.max(1, Math.round(LEVEL_FLIGHT_TOLERANCES.holdTicks / DECISION_EVERY));
+
+/** Whether a recorded goal sample is restored level flight at altitudeM
+ *  (null = hold whatever altitude the level run has settled on). */
+export function levelFlightSampleOk(s: GoalSample,
+                                    altitudeM: number | null): boolean {
+  const levelPitch = levelAttitudeRad(s.airspeed, s.bank, s.altitudeM);
+  return Math.abs(s.pitch - levelPitch) <= LEVEL_FLIGHT_TOLERANCES.pitchRad
+    && Math.abs(s.rateQ) <= LEVEL_FLIGHT_TOLERANCES.pitchRateRadS
+    && Math.abs(s.bank) <= LEVEL_FLIGHT_TOLERANCES.bankRad
+    && Math.abs(s.airspeed - LEVEL_FLIGHT_SPEED_MPS)
+      <= LEVEL_FLIGHT_TOLERANCES.speedMps
+    && Math.abs(s.vsMps) <= LEVEL_FLIGHT_TOLERANCES.vsMps
+    && Math.abs(s.turnCoordinator) <= LEVEL_FLIGHT_TOLERANCES.turn
+    && (altitudeM === null
+      || Math.abs(s.altitudeM - altitudeM) <= LEVEL_FLIGHT_TOLERANCES.altitudeM);
+}
+
 /** Goal helpers: the band-hold and the phase-event shapes. */
 export const GoalChecks = {
   /** The fraction of a phase's samples that satisfy the band check. */
@@ -1479,6 +1583,34 @@ export const GoalChecks = {
     judge: (trace) => {
       const s = trace.last();
       return s !== null && ok(s) ? 1.0 : 0.0;
+    },
+  }),
+  /**
+   * Sustained condition: full credit requires requiredSamples consecutive
+   * decision-tick samples satisfying ok (default 15 = 3 s at 0.2 s/sample).
+   * Partial credit is the longest run divided by the requirement.
+   */
+  sustained: (label: string, ok: (s: GoalSample) => boolean,
+              requiredSamples: number = LEVEL_HOLD_SAMPLES): ManeuverGoal => ({
+    label,
+    judge: (trace, phaseIndex) => {
+      const ofPhase = trace.ofPhase(phaseIndex);
+      if (ofPhase.length === 0) {
+        return 0.0;
+      }
+      let run = 0;
+      let best = 0;
+      for (const s of ofPhase) {
+        if (ok(s)) {
+          run += 1;
+          if (run > best) {
+            best = run;
+          }
+        } else {
+          run = 0;
+        }
+      }
+      return Math.min(1.0, best / Math.max(1, requiredSamples));
     },
   }),
   /**
@@ -1528,10 +1660,23 @@ export class RunwayRollElement extends FlightElement {
     super({ bankTarget: 0.0, elevatorOverride: 0.0, rudder: 0.0, throttle: 1.0 });
   }
 
-  readonly goals = [GoalChecks.hold(
-    "roll on the ground, wings level, nose on the wheels, until 62 mph",
-    (s) => Math.abs(s.pitch) <= 0.06
-           && Math.abs(s.bank) <= GOAL_TOLERANCES.wingsLevel)];
+  override get label(): string {
+    return "roll";
+  }
+
+  override get timeoutS(): number {
+    return 30.0;
+  }
+
+  readonly goals = [
+    GoalChecks.hold(
+      "roll on the runway, wings level, nose on the wheels",
+      (s) => s.onGround && Math.abs(s.pitch) <= 0.06
+             && Math.abs(s.bank) <= GOAL_TOLERANCES.wingsLevel),
+    GoalChecks.atPhaseEnd(
+      "accelerate to 62 mph on the roll",
+      (s) => s.airspeed >= 0.98 * SYLLABUS.rotateMps),
+  ];
 
   override targets(r: PhaseReadings, cursor: PhaseCursor,
                    clampToLimits: boolean = true): Float64Array {
@@ -1561,14 +1706,24 @@ export class RotateElement extends FlightElement {
             rudder: 0.0, throttle: 1.0, allowStall: true });
   }
 
+  override get label(): string {
+    return "rotate";
+  }
+
+  override get timeoutS(): number {
+    return 30.0;
+  }
+
   readonly goals = [
     GoalChecks.firstWhere(
       "rotate at 60-65 mph (target 62 mph)",
-      (s) => s.pitch > 0.07,
+      (s) => s.pitch > 0.01 && s.airspeed >= 55.0 / 2.23694,
       (s) => s.airspeed >= 60.0 / 2.23694
              && s.airspeed <= 65.0 / 2.23694),
     GoalChecks.hold("hold 15° pitch through ground effect to 100 ft",
       (s) => Math.abs(s.pitch - SYLLABUS.pitchClimb) <= GOAL_TOLERANCES.pitchHold),
+    GoalChecks.atPhaseEnd("lift off to 100 ft",
+      (s) => s.altitudeM >= SYLLABUS.runwayM + SYLLABUS.liftOffToM - 2.0),
   ];
 
   override targets(r: PhaseReadings, cursor: PhaseCursor,
@@ -1606,19 +1761,39 @@ export class ClimbElement extends FlightElement {
   readonly name: ElementName = "climb";
   readonly stamp = true;
   private readonly pitchTarget: number;
+  private readonly altitudeName: string;
+  private readonly timeoutSeconds: number;
+  readonly goals: readonly ManeuverGoal[];
 
   constructor(private readonly toAltitudeM: number,
-              options: { pitchTarget?: number; gentle?: boolean } = {}) {
+              options: { pitchTarget?: number; gentle?: boolean;
+                         altitudeName?: string; timeoutS?: number } = {}) {
     const pitchTarget = options.pitchTarget ?? SYLLABUS.pitchClimb;
     super({ pitchTarget, gentlePitch: options.gentle === true,
             bankTarget: 0.0, rudder: 0.0, throttle: 1.0,
             allowStall: options.gentle === true });
     this.pitchTarget = pitchTarget;
+    this.altitudeName = options.altitudeName
+      ?? `${Math.round(toAltitudeM * 3.28084)} ft`;
+    // Conservative physical climb budget: at least 1 m/s average climb
+    // from runway altitude plus a 30 s entry/trim margin.
+    this.timeoutSeconds = options.timeoutS
+      ?? Math.max(30.0, (toAltitudeM - SYLLABUS.runwayM) / 1.0 + 30.0);
+    const pitchDeg = Math.round(pitchTarget * 180.0 / Math.PI);
+    this.goals = [
+      GoalChecks.hold(
+        `climb at ${pitchDeg}° to ${this.altitudeName}, wings level`,
+        (s) => Math.abs(s.pitch - pitchTarget) <= GOAL_TOLERANCES.pitchHold
+               && Math.abs(s.bank) <= GOAL_TOLERANCES.wingsLevel),
+      GoalChecks.atPhaseEnd(
+        `reach ${this.altitudeName} in the climb`,
+        (s) => Math.abs(s.altitudeM - this.toAltitudeM) <= 25.0),
+    ];
   }
 
-  readonly goals = [GoalChecks.hold("climb at recovery pitch, wings level",
-    (s) => Math.abs(s.pitch - this.pitchTarget) <= GOAL_TOLERANCES.pitchHold
-           && Math.abs(s.bank) <= GOAL_TOLERANCES.wingsLevel)];
+  override get timeoutS(): number {
+    return this.timeoutSeconds;
+  }
 
   done(r: PhaseReadings): boolean {
     return r.altitudeM >= this.toAltitudeM - LEVEL_OFF_LEAD_S * r.vsMps
@@ -1635,6 +1810,7 @@ export class LevelOffElement extends FlightElement {
   readonly name: ElementName = "level off";
   readonly stamp = true;
   private readonly atAltitudeM: number;
+  private readonly altitudeName: string;
 
   constructor(atAltitudeM: number, altitudeName: string) {
     super({ pitchCapture: true, vsTarget: 0.0, bankTarget: 0.0,
@@ -1642,14 +1818,16 @@ export class LevelOffElement extends FlightElement {
             altitudeTarget: atAltitudeM, levelHold: true,
             rudder: 0.0, throttle: SYLLABUS.cruiseThrottle });
     this.atAltitudeM = atAltitudeM;
+    this.altitudeName = altitudeName;
     this.goals = [
-      GoalChecks.atPhaseEnd(
-        `level off smoothly at ${altitudeName}`,
-        (s) => Math.abs(s.altitudeM - this.atAltitudeM) <= 25.0
-               && Math.abs(s.vsMps) <= GOAL_TOLERANCES.vsLevel),
-      GoalChecks.atPhaseEnd("wings level after recovery",
-        (s) => Math.abs(s.bank) <= GOAL_TOLERANCES.wingsLevel),
+      GoalChecks.sustained(
+        `level off at ${altitudeName}: wings level, VSI ~0, 80 mph, hold 3 s`,
+        (s) => levelFlightSampleOk(s, this.atAltitudeM)),
     ];
+  }
+
+  override get timeoutS(): number {
+    return 20.0;
   }
 
   override levelAltitudeOk(r: PhaseReadings,
@@ -1659,7 +1837,7 @@ export class LevelOffElement extends FlightElement {
   }
 
   done(r: PhaseReadings): boolean {
-    // 10 simulated seconds of restored level flight at the target altitude.
+    // 3 simulated seconds of restored level flight at the target altitude.
     return r.levelTicks >= LEVEL_FLIGHT_TOLERANCES.holdTicks;
   }
 }
@@ -1676,13 +1854,15 @@ export class CruiseElement extends FlightElement {
   }
 
   readonly goals = [
-    GoalChecks.hold("hold altitude (VSI ~0)",
+    GoalChecks.sustained("hold altitude (VSI ~0) for 3 s",
       (s) => Math.abs(s.vsMps) <= GOAL_TOLERANCES.vsLevel),
-    GoalChecks.hold("wings level",
+    GoalChecks.sustained("wings level for 3 s",
       (s) => Math.abs(s.bank) <= GOAL_TOLERANCES.wingsLevel),
-    GoalChecks.hold("hold 80 mph",
+    GoalChecks.sustained("hold 80 mph for 3 s",
       (s) => Math.abs(s.airspeed - SYLLABUS.cruiseSpeedMps)
              <= GOAL_TOLERANCES.speedHold),
+    GoalChecks.sustained("hold level flight for 3 s",
+      (s) => levelFlightSampleOk(s, s.phaseStartAltitudeM)),
   ];
 
   done(r: PhaseReadings): boolean {
@@ -1694,13 +1874,48 @@ export class CruiseElement extends FlightElement {
 export class RollInElement extends FlightElement {
   readonly name: ElementName = "roll in";
   readonly stamp = true;
+  private readonly minEntrySpeedMps: number | null;
 
   constructor(bank: number, speedTarget: number, throttle: number,
               rudder: RudderLaw, vsTarget: number = 0.0,
               pitchTarget?: number) {
-    super({ bankTarget: bank, carryTurn: true, vsTarget,
+    super({ bankTarget: bank, carryTurn: false, vsTarget,
             speedTarget, rudder, throttle, pitchTarget,
             allowStall: Math.abs(bank) > 0.8 });
+    const target = Math.abs(bank);
+    // A steep turn needs energy before the bank loads the wing: hold
+    // wings level at full power until 90% of the steep-turn speed.
+    this.minEntrySpeedMps = target > 0.8 ? speedTarget * 0.95 : null;
+    const bankDeg = Math.round(target * 180.0 / Math.PI);
+    const label = Math.abs(target - SYLLABUS.bankSteep) < 0.05
+      ? `roll into the ${bankDeg}° steep-turn bank`
+      : `roll into the ${bankDeg}° bank (20-30° band)`;
+    this.goals = [
+      GoalChecks.atPhaseEnd(label,
+        (s) => Math.abs(s.bank) >= 0.9 * target
+               && Math.abs(s.bank) <= 1.3 * target),
+    ];
+  }
+
+  override get label(): string {
+    return "bank";
+  }
+
+  override get timeoutS(): number {
+    return this.minEntrySpeedMps === null ? DEFAULT_WAYPOINT_TIMEOUT_S : 90.0;
+  }
+
+  override targets(r: PhaseReadings, cursor: PhaseCursor,
+                   clampToLimits: boolean = true): Float64Array {
+    if (this.minEntrySpeedMps !== null
+        && r.airspeed < this.minEntrySpeedMps) {
+      const out = super.targets(r, cursor, clampToLimits);
+      const aileron = clamp(-1.2 * r.bank - 0.9 * r.rateP, AILERON_LIMIT);
+      out[0] = aileron;
+      out[3] = 1.0;
+      return out;
+    }
+    return super.targets(r, cursor, clampToLimits);
   }
 
   done(r: PhaseReadings): boolean {
@@ -1723,6 +1938,7 @@ export class TurnElement extends FlightElement {
     this.leadOut = leadOut;
     this.speedTarget = speedTarget;
     this.steep = steep;
+    const speedMph = Math.round(speedTarget * 2.23694);
     this.goals = [
       steep
         ? GoalChecks.hold("hold the bank at 60° (steep turn)",
@@ -1737,10 +1953,19 @@ export class TurnElement extends FlightElement {
           : "hold altitude through the turn (elevator)",
         (s) => Math.abs(s.vsMps) <= (steep ? 1.5 : 1.0) * GOAL_TOLERANCES.vsTurn),
       GoalChecks.hold(
-        steep ? "hold ~107 mph through the steep turn"
-              : "hold 85 mph through the turn",
-        (s) => Math.abs(s.airspeed - speedTarget) <= (steep ? 5.0 : 4.0)),
+        steep ? `hold ~${speedMph} mph through the steep turn`
+              : "hold ~85 mph through the turn",
+        (s) => Math.abs(s.airspeed - (steep ? speedTarget : 85.0 / 2.23694))
+               <= (steep ? 8.0 : 4.0)),
     ];
+  }
+
+  override get label(): string {
+    return "keep turn";
+  }
+
+  override get timeoutS(): number {
+    return 60.0;
   }
 
   done(r: PhaseReadings): boolean {
@@ -1756,20 +1981,35 @@ export class RollOutElement extends FlightElement {
   readonly name: ElementName = "roll out";
   readonly stamp = true;
 
-  constructor(speedTarget: number, throttle: number, vsTarget: number = 0.0,
-              pitchTarget?: number) {
+  constructor(speedTarget: number = SYLLABUS.cruiseSpeedMps,
+              throttle: number = SYLLABUS.cruiseThrottle,
+              vsTarget: number = 0.0, pitchTarget?: number) {
     super({ headingHold: true, carryTurn: true, vsTarget,
+            bankTarget: 0.0, levelHold: true,
             speedTarget, rudder: 0.0, throttle, pitchTarget });
     this.goals = [
-      GoalChecks.atPhaseEnd("turn a full 180°",
+      GoalChecks.atPhaseEnd("roll out to a full 180°",
         (s) => Math.abs(s.turned) >= 0.87 * SYLLABUS.turnAmount
                && Math.abs(s.turned) <= 1.06 * SYLLABUS.turnAmount),
+      GoalChecks.atPhaseEnd("wings level on the roll-out heading",
+        (s) => Math.abs(s.bank) <= GOAL_TOLERANCES.wingsLevel),
+      GoalChecks.sustained("hold level flight for 3 s after roll-out",
+        (s) => levelFlightSampleOk(s, null)),
     ];
+  }
+
+  override get label(): string {
+    return "level off";
+  }
+
+  override get timeoutS(): number {
+    return 45.0;
   }
 
   done(r: PhaseReadings): boolean {
     return Math.abs(wrapPi(Math.PI - Math.abs(r.turned))) <= 0.014
-           && Math.abs(r.bank) <= 0.022;
+           && Math.abs(r.bank) <= 0.022
+           && r.levelTicks >= LEVEL_FLIGHT_TOLERANCES.holdTicks;
   }
 }
 
@@ -1780,20 +2020,44 @@ export class RollOutElement extends FlightElement {
 export class HeadToElement extends FlightElement {
   readonly name: ElementName = "turn";
   readonly stamp = true;
+  private readonly capture: boolean;
 
-  constructor(readonly targetHeading: number) {
+  constructor(readonly targetHeading: number,
+              options: { capture?: boolean } = {}) {
     super({ headingTo: () => targetHeading, vsTarget: 0.0,
             speedTarget: SYLLABUS.cruiseSpeedMps,
             rudder: 0.0, throttle: SYLLABUS.cruiseThrottle });
-    this.goals = [
-      GoalChecks.atPhaseEnd("capture the absolute target heading",
-        (s) => Math.abs(wrapPi(targetHeading - s.heading)) <= 0.03),
-      GoalChecks.hold("hold wings level on the target heading",
-        (s) => Math.abs(s.bank) <= GOAL_TOLERANCES.wingsLevel),
-    ];
+    this.capture = options.capture === true;
+    const headingDeg = Math.round(
+      ((targetHeading * 180.0 / Math.PI) % 360 + 360) % 360);
+    this.goals = this.capture
+      ? [
+        GoalChecks.atPhaseEnd(
+          `capture the ${headingDeg}° target heading`,
+          (s) => Math.abs(wrapPi(targetHeading - s.heading)) <= 0.03),
+        GoalChecks.atPhaseEnd("wings level on the target heading",
+          (s) => Math.abs(s.bank) <= GOAL_TOLERANCES.wingsLevel),
+      ]
+      : [
+        GoalChecks.atPhaseEnd(
+          `roll into the turn toward the ${headingDeg}° target heading`,
+          (s) => Math.abs(s.bank) >= 0.10),
+      ];
+  }
+
+  override get label(): string {
+    return this.capture ? "capture target heading"
+      : "bank/turn toward target heading";
+  }
+
+  override get timeoutS(): number {
+    return this.capture ? 60.0 : 15.0;
   }
 
   done(r: PhaseReadings): boolean {
+    if (!this.capture) {
+      return Math.abs(r.bank) >= 0.20;
+    }
     return Math.abs(wrapPi(this.targetHeading - r.heading)) <= 0.02
       && Math.abs(r.bank) <= 0.03;
   }
@@ -1808,10 +2072,23 @@ export class SettleElement extends FlightElement {
     super({ vsTarget: 0.0, bankTarget: 0.0, levelHold: true,
             speedTarget: SYLLABUS.cruiseSpeedMps,
             rudder: 0.0, throttle: SYLLABUS.cruiseThrottle });
+    this.goals = [
+      GoalChecks.sustained(
+        "hold level flight at 80 mph, wings level, VSI ~0 for 3 s",
+        (s) => levelFlightSampleOk(s, s.phaseStartAltitudeM)),
+    ];
+  }
+
+  override get label(): string {
+    return "level off";
+  }
+
+  override get timeoutS(): number {
+    return 15.0;
   }
 
   done(r: PhaseReadings): boolean {
-    // 10 simulated seconds of restored level flight after the maneuver.
+    // 3 simulated seconds of restored level flight after the maneuver.
     return r.levelTicks >= LEVEL_FLIGHT_TOLERANCES.holdTicks;
   }
 }
@@ -1821,21 +2098,29 @@ export class SettleElement extends FlightElement {
 export class DescendElement extends FlightElement {
   readonly name: ElementName = "descend";
   readonly stamp = true;
+  private readonly altitudeName: string;
 
-  constructor(private readonly toAltitudeM: number) {
+  constructor(private readonly toAltitudeM: number,
+              altitudeName?: string) {
     super({ pitchTarget: SYLLABUS.pitchDescend, bankTarget: 0.0,
             rudder: 0.0, throttle: SYLLABUS.descendThrottle,
             speedTarget: SYLLABUS.cruiseSpeedMps });
+    this.altitudeName = altitudeName
+      ?? `${Math.round(toAltitudeM * 3.28084)} ft`;
+    this.goals = [
+      GoalChecks.hold("descend nose-down, wings level",
+        (s) => s.pitch <= -0.01
+               && Math.abs(s.bank) <= GOAL_TOLERANCES.wingsLevel),
+      GoalChecks.hold("hold ~85 mph in the descent",
+        (s) => Math.abs(s.airspeed - 85.0 / 2.23694) <= 4.0),
+      GoalChecks.atPhaseEnd(`reach ${this.altitudeName} in the descent`,
+        (s) => Math.abs(s.altitudeM - this.toAltitudeM) <= 25.0),
+    ];
   }
 
-  readonly goals = [
-    GoalChecks.hold("descend nose-down, wings level",
-      (s) => s.pitch <= -0.01
-             && Math.abs(s.bank) <= GOAL_TOLERANCES.wingsLevel),
-    GoalChecks.hold("hold 85 mph in the descent",
-      (s) => Math.abs(s.airspeed - SYLLABUS.cruiseSpeedMps)
-             <= GOAL_TOLERANCES.speedHold),
-  ];
+  override get timeoutS(): number {
+    return 90.0;
+  }
 
   done(r: PhaseReadings): boolean {
     return r.altitudeM <= this.toAltitudeM + LEVEL_OFF_LEAD_S * (-r.vsMps)
@@ -1860,6 +2145,7 @@ export class ClimbingTurnElement extends FlightElement {
             speedTarget, rudder, throttle, pitchTarget,
             allowStall: steep });
     this.leadOut = leadOut;
+    const speedMph = Math.round(speedTarget * 2.23694);
     this.goals = [
       steep
         ? GoalChecks.hold("hold the bank at 60° (steep climbing turn)",
@@ -1870,16 +2156,26 @@ export class ClimbingTurnElement extends FlightElement {
                    && Math.abs(s.bank) <= 1.3 * SYLLABUS.bankTurn),
       GoalChecks.hold(
         steep ? "hold positive VSI through the steep climbing turn"
-              : "hold the climb through the turn",
-        (s) => s.vsMps > (steep ? 0.0 : this.vsTarget * 0.5)),
+              : "hold the climb attitude through the turn",
+        (s) => steep ? s.vsMps > 0.0 : s.pitch > 0.05),
       GoalChecks.hold(
         steep ? "hold ~90 mph through the steep climbing turn"
-              : "hold 80 mph through the climbing turn",
-        (s) => Math.abs(s.airspeed - speedTarget) <= (steep ? 5.0 : 4.0)),
+              : `hold ~${speedMph} mph through the climbing turn`,
+        (s) => Math.abs(s.airspeed
+          - (steep ? 90.0 / 2.23694 : speedTarget))
+          <= (steep ? 7.0 : 4.0)),
       ...(steep ? [GoalChecks.hold(
         "hold a positive nose attitude in the steep climbing turn",
         (s) => s.pitch >= 0.06 && s.pitch <= 0.40)] : []),
     ];
+  }
+
+  override get label(): string {
+    return "keep turn";
+  }
+
+  override get timeoutS(): number {
+    return 60.0;
   }
 
   done(r: PhaseReadings): boolean {
@@ -1905,6 +2201,7 @@ export class DescendingTurnElement extends FlightElement {
             speedTarget, rudder, throttle, pitchTarget,
             allowStall: steep });
     this.leadOut = leadOut;
+    const speedMph = Math.round(speedTarget * 2.23694);
     this.goals = [
       steep
         ? GoalChecks.hold("hold the bank at 60° (steep descending turn)",
@@ -1916,10 +2213,20 @@ export class DescendingTurnElement extends FlightElement {
       GoalChecks.hold("hold the descent through the turn",
         (s) => s.vsMps <= this.vsTarget * 0.5),
       GoalChecks.hold(
-        steep ? "hold 85 mph through the steep descending turn"
-              : "hold 85 mph through the descending turn",
-        (s) => Math.abs(s.airspeed - speedTarget) <= (steep ? 5.0 : 4.0)),
+        steep ? "hold ~85 mph (85-100 mph band) through the steep descending turn"
+              : "hold ~85 mph through the descending turn",
+        (s) => steep
+          ? s.airspeed >= 83.0 / 2.23694 && s.airspeed <= 103.0 / 2.23694
+          : Math.abs(s.airspeed - 85.0 / 2.23694) <= 4.0),
     ];
+  }
+
+  override get label(): string {
+    return "keep turn";
+  }
+
+  override get timeoutS(): number {
+    return 60.0;
   }
 
   done(r: PhaseReadings): boolean {
@@ -1938,6 +2245,21 @@ export class StallEntryElement extends FlightElement {
     super({ pitchTarget: 18.0 * Math.PI / 180.0,
             aileronOverride: 0.0, rudder: 0.0,
             throttle: SYLLABUS.idleThrottle, allowStall: true });
+    this.goals = [
+      GoalChecks.hold("hold wings level and neutral controls into the stall",
+        (s) => Math.abs(s.bank) <= 0.25),
+      GoalChecks.atPhaseEnd("decelerate to the clean stall (~61 mph)",
+        (s) => s.airspeed <= SYLLABUS.stallEntryMps * 1.02
+               && s.airspeed >= 0.85 * SYLLABUS.stallEntryMps),
+    ];
+  }
+
+  override get label(): string {
+    return "stall entry";
+  }
+
+  override get timeoutS(): number {
+    return 20.0;
   }
 
   done(r: PhaseReadings): boolean {
@@ -1963,6 +2285,25 @@ export class StallWaitElement extends FlightElement {
       throttle: SYLLABUS.idleThrottle, allowStall: true,
     });
     this.alphaThreshold = spinWait ? (alphaThreshold ?? 0.30) : null;
+    this.goals = spinWait
+      ? [
+        GoalChecks.hold("hold neutral controls into the spin entry",
+          (s) => Math.abs(s.bank) <= 0.6),
+        GoalChecks.atPhaseEnd("wait for the wing drop (high alpha / sink)",
+          (s) => s.alpha >= 0.20 || s.vsMps < -1.0),
+      ]
+      : [
+        GoalChecks.atPhaseEnd("let the nose drop with neutral controls",
+          (s) => s.pitch <= 0.05),
+      ];
+  }
+
+  override get label(): string {
+    return "wait";
+  }
+
+  override get timeoutS(): number {
+    return 15.0;
   }
 
   done(r: PhaseReadings): boolean {
@@ -1983,17 +2324,26 @@ export class StallBreakElement extends FlightElement {
     super({ elevatorOverride: 0.0, aileronOverride: 0.0,
             rudder: 0.0,
             throttle: SYLLABUS.idleThrottle, allowStall: true });
+    this.goals = [
+      GoalChecks.hold("hold wings and yoke neutral through the stall break",
+        (s) => Math.abs(s.bank) <= 0.35),
+      GoalChecks.atPhaseEnd("let the nose drop with neutral controls",
+        (s) => s.pitch <= 0.05),
+      GoalChecks.atPhaseEnd("build speed to 80 mph with neutral controls",
+        (s) => s.airspeed >= 0.97 * SYLLABUS.stallRecoveryMps),
+    ];
   }
 
-  readonly goals = [
-    GoalChecks.hold("hold wings and yoke neutral while speed builds",
-      (s) => Math.abs(s.bank) <= 0.35),
-    GoalChecks.atPhaseEnd("build speed to 80 mph with neutral controls",
-      (s) => s.airspeed >= 0.97 * SYLLABUS.stallRecoveryMps),
-  ];
+  override get label(): string {
+    return "wait/break";
+  }
+
+  override get timeoutS(): number {
+    return 20.0;
+  }
 
   done(r: PhaseReadings): boolean {
-    return r.airspeed >= SYLLABUS.stallRecoveryMps;
+    return r.pitch <= 0.0 && r.airspeed >= SYLLABUS.stallRecoveryMps;
   }
 }
 
@@ -2011,8 +2361,12 @@ export class PushElement extends FlightElement {
       GoalChecks.atPhaseEnd(
         firm ? "pull firmly to 0° level attitude"
           : "gently pull to 0° level attitude",
-        (s) => Math.abs(s.pitch) <= 0.05),
+        (s) => Math.abs(s.pitch) <= (firm ? 0.08 : 0.05)),
     ];
+  }
+
+  override get timeoutS(): number {
+    return 20.0;
   }
 
   done(r: PhaseReadings): boolean {
@@ -2040,6 +2394,12 @@ export class DropWingElement extends FlightElement {
             elevatorOverride: 0.24, allowStall: true,
             rudder: 0.0, spinSign,
             throttle: SYLLABUS.idleThrottle });
+    this.goals = [
+      GoalChecks.atPhaseEnd("drop the wing into the spin",
+        (s) => Math.abs(s.bank) >= 0.10 || Math.abs(s.rateR) >= 0.20),
+      GoalChecks.atPhaseEnd("start the spin rotation",
+        (s) => Math.abs(s.rateR) >= 0.20),
+    ];
   }
 
   done(r: PhaseReadings): boolean {
@@ -2058,6 +2418,16 @@ export class SpinElement extends FlightElement {
             elevatorOverride: 0.24, allowStall: true,
             rudder: 0.0, spinSign,
             throttle: SYLLABUS.idleThrottle });
+    this.goals = [
+      GoalChecks.hold("hold the developed spin rotation",
+        (s) => Math.abs(s.rateR) >= 0.4),
+      GoalChecks.atPhaseEnd("rotate 180° in the spin",
+        (s) => Math.abs(s.turned) >= 0.70 * Math.PI),
+    ];
+  }
+
+  override get timeoutS(): number {
+    return 15.0;
   }
 
   done(r: PhaseReadings): boolean {
@@ -2079,9 +2449,17 @@ export class OppositeRudderElement extends FlightElement {
             throttle: SYLLABUS.idleThrottle });
   }
 
-  readonly goals = [GoalChecks.atPhaseEnd(
-    "opposite rudder until the rotation stops",
-    (s) => Math.abs(s.rateR) <= GOAL_TOLERANCES.spinStopped)];
+  readonly goals = [
+    GoalChecks.atPhaseEnd(
+      "opposite rudder until the rotation stops",
+      (s) => Math.abs(s.rateR) <= GOAL_TOLERANCES.spinStopped),
+    GoalChecks.atPhaseEnd("wings roll level as the rotation stops",
+      (s) => Math.abs(s.bank) <= 0.7),
+  ];
+
+  override get timeoutS(): number {
+    return 30.0;
+  }
 
   done(r: PhaseReadings): boolean {
     return Math.abs(r.rateR) <= 0.1 && Math.abs(r.rateP) <= 0.25
@@ -2108,8 +2486,13 @@ export class DiveElement extends FlightElement {
       (s) => s.airspeed >= 0.95 * SYLLABUS.recoverySpeedMps),
   ];
 
+  override get label(): string {
+    return "dive";
+  }
+
   done(r: PhaseReadings): boolean {
-    return r.airspeed >= SYLLABUS.recoverySpeedMps
+    return r.ticks >= DECISION_EVERY
+      && r.airspeed >= SYLLABUS.recoverySpeedMps
       && Math.abs(r.bank) <= 0.35;
   }
 }
@@ -2131,6 +2514,10 @@ export class FreeFlightElement extends FlightElement {
 
   override get rotates(): boolean {
     return true;
+  }
+
+  override get timeoutS(): number {
+    return Infinity;
   }
 
   done(): boolean {
@@ -2239,8 +2626,12 @@ export class ExamFlight extends ClassroomFlight {
     return this.network.stateView();
   }
 
-  /** The goal score this repeat earned, 0-6. */
+  /** The goal score this repeat earned, 0-6. A failed flight (waypoint
+   *  timeout) never scores as a success. */
   get goalScore(): number {
+    if (this.failed) {
+      return 0.0;
+    }
     let earned = 0.0;
     let nominal = 0.0;
     for (let i = 0; i < this.spec.goals.length; i++) {
@@ -2852,11 +3243,11 @@ export class SoloFlight extends ExamFlight {
       }
       this.trace.record(this.chosenIndex, this.cursor.readings(this.body));
     }
-    this.twin.step(this.school);
     if (this.freeFlight) {
       // FREE FLIGHT MISSION STATE MACHINE: runway roll -> rotate ->
       // climb to 1000 ft checkpoint -> air time -> runway landing ->
       // full stop (or failed: crash / out-of-bounds / 30 min cap).
+      this.twin.step(this.school);
       const machineFlying = this.stepAircraft(this.aircraft, this.cursor,
         this.commandsNow, this.auxiliaryTargets);
       this.tick += 1;
@@ -3008,8 +3399,14 @@ export class FlightSchool {
   readonly gustSeed: number;
   graduate: ServoPolicy | null = null;
   readonly lessons = new Map<string, Lesson>();
+  /** Browser runtimes default to the non-blocking fallback: lesson
+   *  preparation never runs a synchronous DemoFlight dry-run on the UI
+   *  thread when precomputed instructor metadata is missing. Node tools
+   *  and tests keep the synchronous dry-run unless they opt out. */
+  readonly synchronousDryRun: boolean;
   private readonly prepared = new Map<string, {
     phaseTicks: number[];
+    fallback: boolean;
   }>();
   private readonly goalSpecs = new Map<string, LessonGoalSpec>();
 
@@ -3020,6 +3417,7 @@ export class FlightSchool {
                 readonly instructorPath?: string;
                 readonly halfExtent?: number;
                 readonly collision?: CollisionWorld;
+                readonly synchronousDryRun?: boolean;
               } = {}) {
     this.instruments = instruments;
     this.world = world ?? new World({
@@ -3027,6 +3425,9 @@ export class FlightSchool {
       collision: options.collision,
     });
     this.gustSeed = options.gustSeed ?? 0;
+    const hasBrowserWindow =
+      (globalThis as { window?: unknown }).window !== undefined;
+    this.synchronousDryRun = options.synchronousDryRun ?? !hasBrowserWindow;
     this.defineCurriculum();
     for (const [name, lesson] of this.lessons) {
       lesson.gustSeed = deriveGustSeed(this.gustSeed, name);
@@ -3046,7 +3447,9 @@ export class FlightSchool {
     for (const [name, record] of Object.entries(data.lessons)) {
       const lesson = this.lessons.get(name);
       if (lesson !== undefined && record.phaseTicks.length === lesson.phases.length) {
-        this.prepared.set(name, { phaseTicks: [...record.phaseTicks] });
+        this.prepared.set(name, {
+          phaseTicks: [...record.phaseTicks], fallback: false,
+        });
       }
     }
   }
@@ -3072,7 +3475,7 @@ export class FlightSchool {
     lessons.push(["takeoff", DESIRE_CLIMB, [0.1, 0.0, 1.0], [
       new RunwayRollElement(),
       new RotateElement(),
-      new ClimbElement(S.climbToM),
+      new ClimbElement(S.climbToM, { altitudeName: "1000 ft" }),
       new LevelOffElement(S.climbToM, "1000 ft"),
     ], { startKind: "runway", goalId: nextGoalId() }]);
 
@@ -3084,7 +3487,7 @@ export class FlightSchool {
     // --- CLIMB 1000 -> 1500 FT: from a 1000 ft start, the held 15° climb
     // at full power up to 1500 ft, then the smooth level-off. ----------
     lessons.push(["climb_to_5000", DESIRE_CLIMB, [0.0, 0.0, 1.0], [
-      new ClimbElement(S.climb1500M),
+      new ClimbElement(S.climb1500M, { altitudeName: "1500 ft" }),
       new LevelOffElement(S.climb1500M, "1500 ft"),
     ], { startKind: "cruise3000", startAltitudeM: S.climbToM,
          goalId: nextGoalId() }]);
@@ -3093,7 +3496,7 @@ export class FlightSchool {
     // horizon at the descent attitude, speed on the power, down to
     // 1000 ft, level off there. -----------------------------------------
     lessons.push(["descend_to_1000", DESIRE_DESCEND, [0.0, 0.0, -1.0], [
-      new DescendElement(S.climbToM),
+      new DescendElement(S.climbToM, "1000 ft"),
       new LevelOffElement(S.climbToM, "1000 ft"),
     ], { startKind: "cruise3000", startAltitudeM: S.climb1500M,
          goalId: nextGoalId() }]);
@@ -3106,8 +3509,7 @@ export class FlightSchool {
       new RollInElement(bank, S.cruiseSpeedMps, S.cruiseThrottle, 0.0),
       new TurnElement(bank, S.cruiseSpeedMps, S.cruiseThrottle, 0.0,
                       S.turnLeadOut, false),
-      new RollOutElement(S.cruiseSpeedMps, S.cruiseThrottle),
-      new SettleElement(),
+      new RollOutElement(),
     ];
     lessons.push(["turn_left_180", DESIRE_LEFT, [0.0, -S.bankTurn, 0.0],
                   turnElements(-S.bankTurn),
@@ -3123,7 +3525,8 @@ export class FlightSchool {
     // as the `waypoint_bearing` parameter so plans can request any
     // absolute heading and keep the skill engaged until it is captured.
     lessons.push(["head_to", DESIRE_LEVEL, [0.0, 0.0, 0.0], [
-      new HeadToElement(Math.PI / 2),
+      new HeadToElement(Math.PI / 2, { capture: false }),
+      new HeadToElement(Math.PI / 2, { capture: true }),
       new SettleElement(),
     ], { startKind: "cruise1000",
          goalId: nextGoalId(), targetBearing: Math.PI / 2 }]);
@@ -3136,17 +3539,14 @@ export class FlightSchool {
       new RollInElement(bank, S.climbSpeedMps, 1.0, 0.0, 0.0, S.pitchClimb),
       new ClimbingTurnElement(bank, 4.0, S.climbSpeedMps, 1.0, 0.0,
                               S.turnLeadOut, false, S.pitchClimb),
-      new RollOutElement(S.climbSpeedMps, 1.0, 0.0, S.pitchClimb),
-      new SettleElement(),
+      new RollOutElement(),
     ];
     const descendingTurnElements = (bank: number): FlightElement[] => [
       new RollInElement(bank, S.cruiseSpeedMps, S.descendThrottle, 0.0, 0.0,
                         S.pitchDescend),
       new DescendingTurnElement(bank, -4.0, S.cruiseSpeedMps, S.descendThrottle,
                                 0.0, S.turnLeadOut, false, S.pitchDescend),
-      new RollOutElement(S.cruiseSpeedMps, S.descendThrottle, 0.0,
-                         S.pitchDescend),
-      new SettleElement(),
+      new RollOutElement(),
     ];
     lessons.push(["climbing_turn_left_180", DESIRE_CLIMB,
                   [0.0, -S.bankTurn, 1.0],
@@ -3177,8 +3577,7 @@ export class FlightSchool {
       new RollInElement(bank, S.steepSpeedMps, 1.0, "top"),
       new TurnElement(bank, S.steepSpeedMps, 1.0, "top",
                       S.steepLeadOut, true),
-      new RollOutElement(S.steepSpeedMps, S.cruiseThrottle),
-      new SettleElement(),
+      new RollOutElement(),
     ];
     lessons.push(["steep_turn_left_180", DESIRE_LEFT, [0.0, -S.bankSteep, 0.0],
                   steepElements(-S.bankSteep),
@@ -3198,15 +3597,13 @@ export class FlightSchool {
                         S.steepClimbVsMps),
       new ClimbingTurnElement(bank, S.steepClimbVsMps, S.steepClimbSpeedMps,
                               1.0, "top", S.steepLeadOut, true),
-      new RollOutElement(S.steepClimbSpeedMps, 1.0, S.steepClimbVsMps),
-      new SettleElement(),
+      new RollOutElement(),
     ];
     const steepDescendingTurnElements = (bank: number): FlightElement[] => [
       new RollInElement(bank, S.steepSpeedMps, S.idleThrottle, "top", -6.0),
       new DescendingTurnElement(bank, -6.0, S.steepSpeedMps, S.idleThrottle,
                                 "top", S.steepLeadOut, true),
-      new RollOutElement(S.steepSpeedMps, S.descendThrottle, -6.0),
-      new SettleElement(),
+      new RollOutElement(),
     ];
     lessons.push(["steep_climbing_turn_left_180", DESIRE_CLIMB,
                   [0.0, -S.bankSteep, 1.0],
@@ -3238,11 +3635,11 @@ export class FlightSchool {
     // never taught.
     lessons.push(["stall_recovery", DESIRE_RECOVER, [0.0, 0.0, 1.0], [
       new StallEntryElement(),
-      new StallWaitElement(),
       new StallBreakElement(),
       new PushElement(),
       new ClimbElement(S.stallAltM,
-        { pitchTarget: S.recoveryPitch, gentle: true }),
+        { pitchTarget: S.recoveryPitch, gentle: true,
+          altitudeName: "3000 ft" }),
       new LevelOffElement(S.stallAltM, "3000 ft"),
     ], { startKind: "cruise3000",
          goalId: nextGoalId() }]);
@@ -3261,7 +3658,8 @@ export class FlightSchool {
       new DiveElement(),
       new PushElement(true),
       new ClimbElement(S.stallAltM,
-        { pitchTarget: S.recoveryPitch, gentle: true }),
+        { pitchTarget: S.recoveryPitch, gentle: true,
+          altitudeName: "3000 ft" }),
       new LevelOffElement(S.stallAltM, "3000 ft"),
     ], { startKind: "cruise3000",
          goalId: nextGoalId() }]);
@@ -3280,7 +3678,8 @@ export class FlightSchool {
       new DiveElement(),
       new PushElement(true),
       new ClimbElement(S.stallAltM,
-        { pitchTarget: S.recoveryPitch, gentle: true }),
+        { pitchTarget: S.recoveryPitch, gentle: true,
+          altitudeName: "3000 ft" }),
       new LevelOffElement(S.stallAltM, "3000 ft"),
     ], { startKind: "cruise3000",
          goalId: nextGoalId() }]);
@@ -3302,24 +3701,25 @@ export class FlightSchool {
       new DiveElement(),
       new PushElement(true),
       new ClimbElement(S.stallAltM,
-        { pitchTarget: S.recoveryPitch, gentle: true }),
+        { pitchTarget: S.recoveryPitch, gentle: true,
+          altitudeName: "3000 ft" }),
       new LevelOffElement(S.stallAltM, "3000 ft"),
     ];
     lessons.push(["comprehensive", DESIRE_CLIMB, [0.1, 0.0, 1.0], [
       new RunwayRollElement(),
       new RotateElement(),
-      new ClimbElement(S.stallAltM),
+      new ClimbElement(S.stallAltM, { altitudeName: "3000 ft" }),
       new LevelOffElement(S.stallAltM, "3000 ft"),
       ...turnElements(-S.bankTurn),
       ...turnElements(S.bankTurn),
       ...steepElements(-S.bankSteep),
       ...steepElements(S.bankSteep),
       new StallEntryElement(),
-      new StallWaitElement(),
       new StallBreakElement(),
       new PushElement(),
       new ClimbElement(S.stallAltM,
-        { pitchTarget: S.recoveryPitch, gentle: true }),
+        { pitchTarget: S.recoveryPitch, gentle: true,
+          altitudeName: "3000 ft" }),
       new LevelOffElement(S.stallAltM, "3000 ft"),
       ...spinRecoveryLeg(-1.0),   // the LEFT spin recovery
       ...spinRecoveryLeg(1.0),    // the RIGHT spin recovery
@@ -3443,10 +3843,19 @@ export class FlightSchool {
    */
   private prepareLesson(lesson: Lesson): {
     phaseTicks: number[];
+    fallback: boolean;
   } {
     const cached = this.prepared.get(lesson.name);
     if (cached !== undefined) {
       return cached;
+    }
+    if (!this.synchronousDryRun) {
+      const fallback = {
+        phaseTicks: lesson.phases.map(() => 1),
+        fallback: true,
+      };
+      this.prepared.set(lesson.name, fallback);
+      return fallback;
     }
     const flight = new DemoFlight(this, lesson, new ServoPolicy());
     const phaseTicks = lesson.phases.map(() => 0);
@@ -3468,7 +3877,7 @@ export class FlightSchool {
         phaseTicks[index] += 1;
       }
     }
-    const result = { phaseTicks };
+    const result = { phaseTicks, fallback: false };
     this.prepared.set(lesson.name, result);
     return result;
   }
@@ -3476,8 +3885,13 @@ export class FlightSchool {
   /** The demonstration's length in seconds — the basis of the headless
    *  exam caps (a repeat gets a fair multiple of the demo's own time). */
   demoSeconds(lesson: Lesson): number {
-    const { phaseTicks } = this.prepareLesson(lesson);
-    const decisions = phaseTicks.reduce((sum, n) => sum + n, 0);
+    const prepared = this.prepareLesson(lesson);
+    if (prepared.fallback) {
+      // Emergency cap for a missing-metadata browser session: generous
+      // enough for the maneuver, never a synchronous dry-run.
+      return Math.max(30.0, lesson.phases.length * 8.0);
+    }
+    const decisions = prepared.phaseTicks.reduce((sum, n) => sum + n, 0);
     return decisions * DECISION_EVERY * this.dt;
   }
 
@@ -3512,7 +3926,10 @@ export class FlightSchool {
   studentQuality(policy: ServoPolicy, lesson: Lesson): number {
     const exam = new ExamFlight(this, lesson, policy,
                                 new NumpyPcg64(RNG0_STATE, RNG0_INC));
-    while (exam.step()) { /* run to completion */ }
+    for (let tick = 0;
+         tick < MAX_HEADLESS_FLIGHT_TICKS && exam.step(); tick++) {
+      /* run to completion */
+    }
     return exam.goalScore;
   }
 
@@ -3607,6 +4024,8 @@ export class SchoolSession {
   readonly attempts = new Map<string, number>();
   /** The latest repeat's per-goal fractions per lesson (the report card). */
   readonly goalReports = new Map<string, GoalReportRow[]>();
+  /** Explicit flight failure reasons per lesson (e.g. waypoint-timeout). */
+  readonly failureReports = new Map<string, string>();
   /** Lessons the student passed, in passing order. */
   readonly passed: string[] = [];
   graduate: ServoPolicy | null = null;
@@ -3681,8 +4100,12 @@ export class SchoolSession {
   /** Run every remaining flight headlessly (the teach() fast path). */
   runToCompletion(): void {
     let next = this.nextFlight();
-    while (next !== null) {
-      while (next.flight.step()) { /* fly */ }
+    for (let flights = 0;
+         flights < MAX_SESSION_FLIGHTS && next !== null; flights++) {
+      for (let tick = 0;
+           tick < MAX_SESSION_FLIGHT_TICKS && next.flight.step(); tick++) {
+        /* fly */
+      }
       next = this.nextFlight();
     }
   }
@@ -3739,10 +4162,15 @@ export class SchoolSession {
     }
     // The student's repeat: grade it against the maneuver's goals.
     const repeat = pending.flight as ExamFlight;
-    const score = repeat.goalScore;
+    const timedOut = repeat.failureReason === "waypoint-timeout";
+    const score = timedOut ? 0.0 : repeat.goalScore;
     this.scores.set(name, score);
     this.goalReports.set(name, repeat.goalVerdicts());
-    if (score >= this.bar) {
+    if (timedOut) {
+      this.failureReports.set(name,
+        `waypoint-timeout: ${repeat.failedWaypoint ?? "unknown"}`);
+    }
+    if (!timedOut && score >= this.bar) {
       this.passed.push(name);
       this.advanceLesson();
       return;

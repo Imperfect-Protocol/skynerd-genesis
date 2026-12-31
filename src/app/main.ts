@@ -40,13 +40,12 @@ import {
 import {
   PROJECTION_FOV, clampProjectionFov, focalForFov,
 } from "./windshield-projection.js";
-import { FlightSchoolShow } from "./school-show.js";
+import type { FlightSchoolShow } from "./school-show.js";
 import { drawControlCharts } from "./control-chart.js";
+import { FrameTimingTrace } from "./frame-timing.js";
 import { PlayRecorder } from "./play-recorder.js";
-import {
-  buildCorrectionExport, correctionFilename, correctionsCsv,
-} from "./correction-recorder.js";
-import { WavesShow } from "./waves-show.js";
+import type { WavesShow } from "./waves-show.js";
+import { PhysicsClient } from "./physics-client.js";
 import {
   AstraMonitor, type AstraSnapshot, type AstraTensorView,
 } from "./astra-monitor.js";
@@ -59,7 +58,7 @@ import {
 import {
   pretrainBootRows, pretrainDiagramActivity,
 } from "./pretrain-boot-rows.js";
-import { FlightSchool, elementNameOf, RNG0_STATE, RNG0_INC }
+import { elementNameOf, RNG0_STATE, RNG0_INC }
   from "../learning/school.js";
 import { NumpyPcg64 } from "../core/rng.js";
 import { DEFAULT_PROFILE } from "../brain/config/profile.js";
@@ -70,8 +69,6 @@ import type { HudDelta } from "./hud-delta.js";
 import type { ControlMode } from "../learning/guardian.js";
 import { controlModeLabel } from "../learning/guardian.js";
 import { PLAYER_CONTROL_CODES, playerInput } from "../learning/player-pilot.js";
-import { FlightInstruments } from "../learning/instruments.js";
-import { TRIM_SPEED } from "../learning/flight.js";
 import {
   ASTRA_CUBE_SPOTS, drawBrainView, setBrainGpuDevice,
 } from "./boot-brain.js";
@@ -91,7 +88,9 @@ import { syncLessonScenario } from "./scenario-sync.js";
 import {
   resolveSeatingDefaults, scenarioDefaultsFor,
 } from "./scenario-defaults.js";
-import { preloadInstructorData } from "../learning/instructor-data.js";
+import {
+  getInstructorData, preloadInstructorData,
+} from "../learning/instructor-data.js";
 import type { UnifiedNetworkSnapshot } from "../brain/learning/unified-network.js";
 import { cloneUnifiedSnapshot } from "../brain/learning/unified-network.js";
 import type { Scene, SceneAircraft } from "./scene.js";
@@ -114,9 +113,7 @@ import {
   FPS_OPTIONS, RENDER_STATE, parseFpsCap, setTimeOfDay,
   type FpsCap, type LensFlare, type ProjectionMode,
 } from "./render-state.js";
-import {
-  advancePhysics, nextFrameDue, simulationWallSeconds,
-} from "./frame-pacing.js";
+import { MAX_BOOT_TRAINING_ITERATIONS } from "../core/loop-limits.js";
 import { groundRender } from "./ground-render.js";
 import {
   FLIGHT_LOADING_MIN_VISIBLE_MS, FLIGHT_LOADING_PREPARING_TITLE,
@@ -131,7 +128,6 @@ interface GoldenLesson {
   goals: { label: string; fraction: number }[];
 }
 
-const DT = 0.01;
 
 const els = {
   app: document.getElementById("app")!,
@@ -563,6 +559,8 @@ const state = {
   school: null as FlightSchoolShow | null,
   /** The drone attack waves (or null). */
   waves: null as WavesShow | null,
+  /** T35 render-side physics client (worker + SAB rings). */
+  physics: null as PhysicsClient | null,
   /** Instance 0: the pristine whole AI model loaded from the CSV. */
   brain: null as UnifiedNetworkSnapshot | null,
   /** Stage A frozen backprop-pretrained perception classifiers for the
@@ -655,6 +653,7 @@ let mapWidth: number | null = null;
 let mapHidden = false;
 let plotsHidden = false;
 let plotsDataVisible = true;
+const frameTiming = new FrameTimingTrace();
 let fullscreenMode = false;
 
 function layoutSidebar(): void {
@@ -1190,7 +1189,13 @@ function astraSnapshotFor(
   subject: { aircraft: Aircraft; tick: number; missionName?: string;
     phaseIndex?: number; snapshot?: UnifiedNetworkSnapshot | null } | null,
 ): AstraSnapshot | null {
-  if (NO_AI || subject === null) {
+  if (NO_AI) {
+    return null;
+  }
+  if (state.physics !== null) {
+    return state.physics.astraSnapshot;
+  }
+  if (subject === null) {
     return null;
   }
   let monitor = astraMonitors.get(subject.aircraft);
@@ -1423,7 +1428,7 @@ function renderTabs(): void {
     plotsDataVisible = trace !== null;
     syncPlotsVisibility();
     if (trace !== null) {
-      drawControlCharts(els.aiControlsChart, trace);
+      drawControlCharts(els.aiControlsChart, trace, frameTiming);
     }
     return;
   }
@@ -1464,7 +1469,7 @@ function renderTabs(): void {
   plotsDataVisible = trace !== null;
   syncPlotsVisibility();
   if (trace !== null) {
-    drawControlCharts(els.aiControlsChart, trace);
+    drawControlCharts(els.aiControlsChart, trace, frameTiming);
   }
   const bodyHtml = tabs.rows.length > 0
     ? `<table>${AI_TABLE_HEAD}<tbody>` +
@@ -1487,9 +1492,17 @@ function updateBadge(): void {
     els.badge.className = "";
     return;
   }
+  // No golden reference yet: nothing to compare, and reportRows must
+  // not walk every lesson just to render an empty badge.
+  const golden = state.golden;
+  if (golden === null || golden.length === 0) {
+    els.badge.textContent = "";
+    els.badge.className = "";
+    return;
+  }
   // Live against the frozen reference: every maneuver the student has
   // already repeated is compared as it happens.
-  const graded = school.reportRows(state.golden ?? [])
+  const graded = school.reportRows(golden)
     .filter((r) => r.exact !== null);
   if (graded.length === 0) {
     els.badge.textContent = "";
@@ -1594,6 +1607,48 @@ function showFlightLoading(): void {
   refreshFlightLoading(flightLoadingShownAt);
 }
 
+let delayedRevealTimer: ReturnType<typeof setTimeout> | null = null;
+let delayedRevealSeq = 0;
+
+/** Start a 1 s delayed Rendering reveal. Fast switches finish before the
+ *  timer fires and skip the overlay entirely. */
+function beginDelayedFlightLoading(): { token: number; startedAt: number } {
+  const token = ++delayedRevealSeq;
+  const startedAt = performance.now();
+  if (delayedRevealTimer !== null) {
+    clearTimeout(delayedRevealTimer);
+    delayedRevealTimer = null;
+  }
+  if (!flightLoadingVisible) {
+    delayedRevealTimer = setTimeout(() => {
+      delayedRevealTimer = null;
+      if (token === delayedRevealSeq && !flightLoadingVisible) {
+        showFlightLoading();
+      }
+    }, FLIGHT_LOADING_SHOW_DELAY_MS);
+  }
+  return { token, startedAt };
+}
+
+/** Cancel the delay timer; reveal now only if the work already took at
+ *  least the delay (the main thread was blocked and could not paint it). */
+function settleDelayedFlightLoading(state: {
+  token: number; startedAt: number;
+}): boolean {
+  if (state.token !== delayedRevealSeq) {
+    return flightLoadingVisible;
+  }
+  if (delayedRevealTimer !== null) {
+    clearTimeout(delayedRevealTimer);
+    delayedRevealTimer = null;
+  }
+  if (!flightLoadingVisible
+      && performance.now() - state.startedAt >= FLIGHT_LOADING_SHOW_DELAY_MS) {
+    showFlightLoading();
+  }
+  return flightLoadingVisible;
+}
+
 /** The new world is installed: allow the next rendered frame to settle
  *  the readiness gate. */
 function completeFlightEntry(): void {
@@ -1602,12 +1657,32 @@ function completeFlightEntry(): void {
   refreshFlightLoading(performance.now());
 }
 
+let flightEntryFrameWaiters: Array<() => void> = [];
+
+function waitForFlightEntryFrame(): Promise<void> {
+  if (!flightLoadingVisible) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    flightEntryFrameWaiters.push(resolve);
+  });
+}
+
+function resolveFlightEntryFrameWaiters(): void {
+  const waiters = flightEntryFrameWaiters;
+  flightEntryFrameWaiters = [];
+  for (const resolve of waiters) {
+    resolve();
+  }
+}
+
 function hideFlightLoading(): void {
   const overlay = els.flightLoading;
   if (overlay === null || !flightLoadingVisible) {
     return;
   }
   flightLoadingVisible = false;
+  resolveFlightEntryFrameWaiters();
   if (flightLoadingTimeoutTimer !== null) {
     clearTimeout(flightLoadingTimeoutTimer);
     flightLoadingTimeoutTimer = null;
@@ -1707,36 +1782,22 @@ function refreshFlightLoading(nowMs: number): void {
 
 // --- the clock -----------------------------------------------------------------------
 
-let lastTs = 0;
-let lastFrameTs: number | null = null;
-function resetFrameClock(): void {
-  lastTs = 0;
-  lastFrameTs = null;
-  state.acc = 0.0;
-}
-function frame(ts: number): void {
-  if (lastTs === 0) {
-    lastTs = ts;
-  }
-  if (!nextFrameDue(ts, lastFrameTs, RENDER_STATE.fpsCap)) {
-    requestAnimationFrame(frame);
-    return;
-  }
-  const wall = simulationWallSeconds(ts, lastTs);
-  lastTs = ts;
-  lastFrameTs = ts;
+let frameRunning = false;
+let frameIntervalId: ReturnType<typeof setInterval> | null = null;
+let frameLoopGeneration = 0;
+let rafPending = false;
+let lastPhysicsSpeed = Number.NaN;
+
+/** Render only: snapshot decode + drawing/UI/panels. Physics and AI run
+ *  in the dedicated Physics Thread worker. */
+function renderFrame(_ts: number): void {
+  const startTime = performance.now();
   const speed = Number(els.speed.value);
-  if (state.playing) {
-    const advance = advancePhysics(wall, speed, state.acc, DT);
-    state.acc = advance.accumulator;
-    for (let i = 0; i < advance.steps; i++) {
-      if (state.scenario === WAVES_SCENARIO) {
-        state.waves?.step();
-      } else {
-        state.school?.step();
-      }
-    }
+  if (speed !== lastPhysicsSpeed) {
+    lastPhysicsSpeed = speed;
+    state.physics?.sendCommand({ type: "speed", value: speed });
   }
+  state.physics?.consumeSnapshot();
   autoSelect();
   layoutSidebar();
   layoutBottom();
@@ -1752,10 +1813,78 @@ function frame(ts: number): void {
   if (flightLoadingVisible) {
     if (!flightLoadingEntryPending && !flightLoadingFirstFrame) {
       flightLoadingFirstFrame = true;
+      resolveFlightEntryFrameWaiters();
     }
     refreshFlightLoading(performance.now());
   }
-  requestAnimationFrame(frame);
+  const endTime = performance.now();
+  const frameRenderTime = endTime - startTime;
+  const targetRenderTime = RENDER_STATE.fpsCap > 0
+    ? 1000 / RENDER_STATE.fpsCap : 0;
+  const sleepTime = targetRenderTime > 0
+    ? Math.max(0, targetRenderTime - frameRenderTime) : 0;
+  frameTiming.sample(frameRenderTime, sleepTime);
+}
+
+/** One frame preparation: request one rAF render. In capped mode the
+ *  setInterval drives this; Off re-arms after each render. Physics/AI
+ *  live in the Physics Thread worker. */
+function prepareNextFrame(f: (ts: number) => void): void {
+  if (!frameRunning || rafPending) {
+    return;
+  }
+  const generation = frameLoopGeneration;
+  rafPending = true;
+  requestAnimationFrame((ts) => {
+    if (generation !== frameLoopGeneration) {
+      return;
+    }
+    rafPending = false;
+    if (!frameRunning) {
+      return;
+    }
+    f(ts);
+    if (RENDER_STATE.fpsCap <= 0 && generation === frameLoopGeneration) {
+      prepareNextFrame(renderFrame);
+    }
+  });
+}
+
+function clearFrameScheduler(): void {
+  frameLoopGeneration += 1;
+  if (frameIntervalId !== null) {
+    clearInterval(frameIntervalId);
+    frameIntervalId = null;
+  }
+  rafPending = false;
+}
+
+function startFrameScheduler(): void {
+  clearFrameScheduler();
+  if (!frameRunning) {
+    return;
+  }
+  if (RENDER_STATE.fpsCap > 0) {
+    frameIntervalId = setInterval(() => prepareNextFrame(renderFrame), 1000 / RENDER_STATE.fpsCap);
+  } else {
+    prepareNextFrame(renderFrame);
+  }
+}
+
+function resetFrameClock(): void {
+  if (frameRunning && !document.hidden) {
+    startFrameScheduler();
+  } else {
+    clearFrameScheduler();
+  }
+}
+
+function ensureFrameLoop(): void {
+  if (frameRunning) {
+    return;
+  }
+  frameRunning = true;
+  startFrameScheduler();
 }
 
 // --- scenario plumbing ----------------------------------------------------------------
@@ -1764,14 +1893,7 @@ function frame(ts: number): void {
  *  waves each keep living across switches — resuming is not restarting.
  *  The chosen maneuver begins: the instructor demonstrates and the
  *  student launches 10 s behind it. */
-function makeWavesShow(): WavesShow | null {
-  if (state.seed === null) {
-    return null;
-  }
-  return new WavesShow(state.seed, state.brain ?? null, state.students);
-}
-
-function applyScenario(id: string): void {
+async function applyScenario(id: string): Promise<void> {
   state.scenario = id;
   els.scenario.value = id;
   if (els.fullscreenScenario !== null) {
@@ -1781,34 +1903,34 @@ function applyScenario(id: string): void {
   state.pinned = false;
   state.reportKey = "";
   state.camera.tracking = true;   // a fresh world: the view follows the action
-  if (id === WAVES_SCENARIO) {
-    if (state.waves === null && state.seed !== null) {
-      state.waves = makeWavesShow();
-    }
-  } else if (id === FREE_FLIGHT_SCENARIO) {
-    state.school?.enterFreeFlight("runway");
-  } else if (id === FREE_FLIGHT_1500_SCENARIO) {
-    state.school?.enterFreeFlight("1500");
-  } else {
-    state.school?.switchToManeuver(id);     // the SAME student, into the chosen lesson
-  }
+  state.physics?.sendCommand({ type: "scenario", id });
   els.next.disabled = id === WAVES_SCENARIO || isFreeFlightScenario(id);
-  state.acc = 0.0;
   state.playing = true;
+  state.physics?.sendCommand({ type: "play", playing: true });
   els.play.textContent = "\u23f8 pause";
 }
 
-/** Switch scenario with a delayed Rendering overlay: quick switches finish
- *  before the delay and never flash it; slower switches (including the next
- *  frame's GPU shadow-field regeneration) reveal it until that frame renders. */
-function setScenario(id: string): void {
-  if (flightLoadingVisible) {
-    applyScenario(id);
-    completeFlightEntry();
+let scenarioSwitchSeq = 0;
+
+/** Switch scenario asynchronously. The Rendering overlay waits a full
+ *  second before appearing and is skipped entirely when the switch and
+ *  first frame finish before then. If it does appear, it stays up until
+ *  the first frame of the new world has rendered. */
+async function setScenario(id: string): Promise<void> {
+  const seq = ++scenarioSwitchSeq;
+  const reveal = beginDelayedFlightLoading();
+  await nextPaint();
+  if (seq !== scenarioSwitchSeq) {
     return;
   }
-  scheduleDelayedFlightLoading();
-  applyScenario(id);
+  await applyScenario(id);
+  if (seq !== scenarioSwitchSeq) {
+    return;
+  }
+  if (settleDelayedFlightLoading(reveal)) {
+    completeFlightEntry();
+    await waitForFlightEntryFrame();
+  }
 }
 
 /** The developer's fast path: ?boot=skip — no offline pre-learning,
@@ -1843,18 +1965,50 @@ function markSplashDismissed(): void {
   }
 }
 
+/** Released by boot() only after every required preload succeeds. Until
+ *  then the splash stays up (and clicks cannot skip the preload). */
+let releaseSplashGate: (() => void) | null = null;
+const splashPreloadGate = new Promise<void>((resolve) => {
+  releaseSplashGate = resolve;
+});
+function allowSplashDismiss(): void {
+  if (releaseSplashGate !== null) {
+    const resolve = releaseSplashGate;
+    releaseSplashGate = null;
+    resolve();
+  }
+}
+
+function showBootFailure(error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  els.status.textContent = `boot failed: ${message}`;
+  const status = els.splash?.querySelector<HTMLElement>(".splash-status")
+    ?? null;
+  if (status !== null) {
+    status.textContent = `failed to load: ${message}`;
+    status.classList.add("error");
+  }
+}
+
 /** THE SPLASH SCREEN: the poster's own moment — the page loads behind
- *  the full-bleed splash.png, it holds a beat, then fades out (the
- *  vite app's law) while the Rendering overlay shows on top of it. A
- *  click dismisses it at once; the developer's ?boot=skip fast path (and
- *  every probe that rides it) never sees it at all. */
+ *  the full-bleed splash.png and stays there until boot() confirms the
+ *  instructor metadata and network weights have preloaded successfully.
+ *  It then holds a beat and fades out while the Rendering overlay shows
+ *  on top of it. The developer's ?boot=skip fast path never sees it. */
 (function mountSplash(): void {
   const splash = els.splash;
   if (splash === null) { markSplashDismissed(); return; }
+  if (BOOT_SKIP) {
+    splash.classList.add("gone");
+    markSplashDismissed();
+    return;
+  }
   let clock: ReturnType<typeof setTimeout> | null = null;
   let dismissed = false;
+  let gateOpen = false;
+  let clicked = false;
   const dismiss = (): void => {
-    if (dismissed) { return; }
+    if (dismissed || !gateOpen) { return; }
     dismissed = true;
     if (clock !== null) { clearTimeout(clock); }
     splash.classList.add("fading");
@@ -1863,21 +2017,25 @@ function markSplashDismissed(): void {
       splash.classList.add("gone");
     }, 900);
   };
-  if (BOOT_SKIP || NO_AI) {
-    splash.classList.add("gone");
-    markSplashDismissed();
-    return;
-  }
-  clock = setTimeout(dismiss, 2600);
-  splash.addEventListener("click", dismiss);
+  splash.addEventListener("click", () => {
+    clicked = true;
+    dismiss();
+  });
+  void splashPreloadGate.then(() => {
+    gateOpen = true;
+    if (clicked) {
+      dismiss();
+      return;
+    }
+    clock = setTimeout(dismiss, 2600);
+  });
 })();
 
 /** Skip mode's world: a new classroom around a beginner's brain — the
  *  same world shape bootTraining lands, minus the training. */
 async function startUntrainedWorld(): Promise<void> {
-  showFlightLoading();
+  const reveal = beginDelayedFlightLoading();
   await nextPaint();
-  const curriculum = new FlightSchool(new FlightInstruments(TRIM_SPEED));
   const brain = getAiBaselineSnapshot();
   if (brain === null) {
     throw new Error("unified network weights not loaded");
@@ -1888,23 +2046,26 @@ async function startUntrainedWorld(): Promise<void> {
   state.students = students;
   state.pretrained = null;
   state.golden = [];
-  state.school = new FlightSchoolShow(curriculum, brain, !NO_AI,
-    playRecorder, students);
+  state.physics?.terminate();
+  const client = await PhysicsClient.create({
+    seed: state.seed,
+    brain,
+    students,
+    aiEnabled: !NO_AI,
+    instructorData: getInstructorData(),
+  });
+  state.physics = client;
+  state.school = client.school as unknown as FlightSchoolShow;
+  state.waves = client.waves as unknown as WavesShow;
   if (NO_AI) {
     state.school.setSeating("player", "none");
   }
-  populateScenarioDropdown([...curriculum.lessons.keys()]);
+  populateScenarioDropdown(client.lessonNames);
   populateSeatingDropdowns(students.length);
   els.boot.classList.add("hidden");
-  setScenario(els.scenario.value || DEFAULT_SCENARIO);
-  if (!frameRunning) {
-    frameRunning = true;
-    requestAnimationFrame((ts) => {
-      lastTs = ts;
-      requestAnimationFrame(frame);
-    });
-  }
-  completeFlightEntry();
+  ensureFrameLoop();
+  settleDelayedFlightLoading(reveal);
+  await setScenario(els.scenario.value || DEFAULT_SCENARIO);
 }
 
 /** The restart button: start the CURRENT SCENARIO over — and only
@@ -1915,19 +2076,7 @@ async function startUntrainedWorld(): Promise<void> {
 function restart(): void {
   state.reportKey = "";
   state.camera.tracking = true;
-  if (state.scenario === WAVES_SCENARIO) {
-    if (state.seed !== null) {
-      state.waves = makeWavesShow();
-    }
-    return;
-  }
-  if (isFreeFlightScenario(state.scenario)) {
-    state.school?.restartFreeFlight();
-    return;
-  }
-  if (state.school !== null && state.scenario !== "") {
-    state.school.switchToManeuver(state.scenario);
-  }
+  state.physics?.sendCommand({ type: "restart" });
 }
 
 function populateScenarioDropdown(lessons: readonly string[]): void {
@@ -1968,34 +2117,29 @@ function populateSeatingDropdowns(studentCount: number): void {
 
 /** Download all recorded Second Seat = Player runs + Student snapshots. */
 function downloadCorrections(): void {
-  const school = state.school;
-  if (school === null) return;
-  const recorder = school.correctionRecorder;
-  if (recorder.count === 0) return;
-  const exported = buildCorrectionExport(recorder, {
-    students: state.students.map((snapshot, index) => ({
-      id: index + 1, snapshot,
-    })),
-    ai: state.brain,
-    pretraining: {
-      checkpoint: "weights/unified-tensor-network.csv",
-      trainingSeed: state.brain?.trainingSeed ?? null,
-      students: state.students.length,
-    },
+  const client = state.physics;
+  if (client === null) {
+    return;
+  }
+  const count = state.school?.correctionRecorder.count ?? 0;
+  if (count === 0) {
+    return;
+  }
+  void client.requestCorrections().then(({ filename, csv }) => {
+    if (csv === "") {
+      return;
+    }
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.style.display = "none";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   });
-  const filename = correctionFilename(exported.exportedAt);
-  const blob = new Blob([correctionsCsv(exported)], {
-    type: "text/csv;charset=utf-8",
-  });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.style.display = "none";
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 function updateCorrectionDownloads(): void {
@@ -2017,6 +2161,7 @@ els.fullscreenDownloadCorrections?.addEventListener("click", downloadCorrections
 
 els.play.addEventListener("click", () => {
   state.playing = !state.playing;
+  state.physics?.sendCommand({ type: "play", playing: state.playing });
   els.play.textContent = state.playing ? "\u23f8 pause" : "\u25b6 play";
 });
 els.restart.addEventListener("click", restart);
@@ -2028,9 +2173,11 @@ els.fullscreenRestart?.addEventListener("click", restart);
     speed.value = els.speed.value;
     speed.addEventListener("change", () => {
       els.speed.value = speed.value;
+      state.physics?.sendCommand({ type: "speed", value: Number(speed.value) });
     });
     els.speed.addEventListener("change", () => {
       speed.value = els.speed.value;
+      state.physics?.sendCommand({ type: "speed", value: Number(speed.value) });
     });
   }
   const fps = els.fullscreenFps;
@@ -2072,15 +2219,18 @@ function refreshScenarioDropdown(): void {
     applyScenarioDefaults(school.currentScenario());
   }
 }
-els.scenario.addEventListener("change", () => setScenario(els.scenario.value));
+els.scenario.addEventListener("change", () => {
+  void setScenario(els.scenario.value);
+});
 els.fullscreenScenario?.addEventListener("change", () => {
-  setScenario(els.fullscreenScenario!.value);
+  void setScenario(els.fullscreenScenario!.value);
 });
 els.aircraft.addEventListener("change", () => {
   // The panel follows the chosen aircraft from here on (pin).
   const world = scene();
   if (world !== null) {
     world.selectLabel(els.aircraft.value);
+    state.physics?.sendCommand({ type: "select", label: els.aircraft.value });
     state.pinned = true;
   }
   if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
@@ -2104,6 +2254,7 @@ function applySeatingDefaults(pic: string, secondSeat: string): void {
     return;
   }
   playerInput.clear();
+  state.physics?.clearInput();
   els.pic.value = pic;
   els.secondSeat.value = secondSeat;
   state.school?.setSeating(pic, secondSeat);
@@ -2111,6 +2262,7 @@ function applySeatingDefaults(pic: string, secondSeat: string): void {
 
 function applySeatingSelection(): void {
   playerInput.clear();
+  state.physics?.clearInput();
   const pic = els.pic.value;
   const secondSeat = els.secondSeat.value;
   if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
@@ -2499,6 +2651,7 @@ window.addEventListener("keydown", (event) => {
   if (!isEditableTarget(event.target)
       && PLAYER_CONTROL_CODES.includes(event.code)) {
     playerInput.setKey(event.code, true);
+    state.physics?.sendInput(event.code, true);
     event.preventDefault();
     return;
   }
@@ -2517,6 +2670,7 @@ window.addEventListener("keydown", (event) => {
 window.addEventListener("keyup", (event) => {
   if (PLAYER_CONTROL_CODES.includes(event.code)) {
     playerInput.setKey(event.code, false);
+    state.physics?.sendInput(event.code, false);
     if (!isEditableTarget(event.target)) {
       event.preventDefault();
     }
@@ -2530,6 +2684,7 @@ document.addEventListener("change", (event) => {
 });
 window.addEventListener("blur", () => {
   playerInput.clear();
+  state.physics?.clearInput();
   resetFrameClock();
 });
 document.addEventListener("visibilitychange", () => {
@@ -2594,8 +2749,6 @@ els.bootExpand.addEventListener("click", () => {
   els.bootExpand.textContent = expanded ? "HIDE DETAILS" : "SHOW DETAILS";
 });
 
-let frameRunning = false;
-
 /**
  * THE OFFLINE PRE-LEARNING — ENDLESS STAGE A BACKPROPAGATION (plan §5.1):
  * the original Flight School screen trains the grouped curriculum —
@@ -2646,13 +2799,11 @@ async function bootTraining(): Promise<void> {
     requestedDone = true;
     done = true;
     els.bootDone.disabled = true;
-    if (!flightLoadingVisible) {
-      showFlightLoading();
-    }
   };
   const t0 = performance.now();
   const bootActivity: Record<string, number> = {};
-  while (!done) {
+  for (let guard = 0;
+       guard < MAX_BOOT_TRAINING_ITERATIONS && !done; guard++) {
     // The WORKERS fly the class in the background; the main thread
     // keeps painting the dialog between ticks — the cubes rotate and
     // the synapses pulse while the four cores fill the table.
@@ -2683,31 +2834,30 @@ async function bootTraining(): Promise<void> {
   // ALL N STUDENTS: Done freezes every student's individual brain in
   // stable id order (Student 1..N); the AI slot stays the trained-
   // weights baseline from file so AI is distinct from Student i.
-  if (!flightLoadingVisible) {
-    showFlightLoading();
-  }
+  const reveal = beginDelayedFlightLoading();
   await nextPaint();
   const survivors = await trainer.finish();
   trainer.dispose();
   state.brain = baseline;
   state.students = survivors;
   state.golden = [];
-  const school = new FlightSchool(new FlightInstruments(TRIM_SPEED),
-    undefined, { gustSeed: 0 });
-  state.school = new FlightSchoolShow(school, baseline, true,
-    playRecorder, survivors);
-  populateScenarioDropdown([...school.lessons.keys()]);
+  state.physics?.terminate();
+  const client = await PhysicsClient.create({
+    seed: state.seed,
+    brain: baseline,
+    students: survivors,
+    aiEnabled: true,
+    instructorData: getInstructorData(),
+  });
+  state.physics = client;
+  state.school = client.school as unknown as FlightSchoolShow;
+  state.waves = client.waves as unknown as WavesShow;
+  populateScenarioDropdown(client.lessonNames);
   populateSeatingDropdowns(survivors.length);
   els.boot.classList.add("hidden");
-  setScenario(els.scenario.value || DEFAULT_SCENARIO);
-  if (!frameRunning) {
-    frameRunning = true;
-    requestAnimationFrame((ts) => {
-      lastTs = ts;
-      requestAnimationFrame(frame);
-    });
-  }
-  completeFlightEntry();
+  ensureFrameLoop();
+  settleDelayedFlightLoading(reveal);
+  await setScenario(els.scenario.value || DEFAULT_SCENARIO);
 }
 
 let trainingRunning = false;
@@ -2757,28 +2907,39 @@ function configureNoAiUi(): void {
   }
 }
 
+function assertSharedMemoryAvailable(): void {
+  if (typeof SharedArrayBuffer !== "function"
+      || !(globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated) {
+    throw new Error(
+      "Physics Thread requires SharedArrayBuffer and cross-origin isolation (COOP/COEP headers)");
+  }
+}
+
 async function boot(): Promise<void> {
+  assertSharedMemoryAvailable();
   if (NO_AI) {
     await preloadUnifiedNetwork();
     configureNoAiUi();
-    await splashDismissed;
-    await startUntrainedWorld();
-    return;
+  } else {
+    // The splash stays up until both required preloads succeed; a failure
+    // is surfaced explicitly instead of silently entering synchronous
+    // lesson dry-runs.
+    await Promise.all([
+      preloadUnifiedNetwork(),
+      preloadInstructorData(),
+    ]);
+    const rngRef = await fetchJson("/reference/rng-ref.json");
+    // The waves' master dice: the reference seed stream (seed 42).
+    const seed42 = rngRef.seeds.find((s: { seed: number }) => s.seed === 42);
+    state.seed = seed42 ?? rngRef.seeds[0];
   }
-  await Promise.all([
-    preloadUnifiedNetwork(),
-    preloadInstructorData(),
-  ]);
-  const rngRef = await fetchJson("/reference/rng-ref.json");
-  // The waves' master dice: the reference seed stream (seed 42).
-  const seed42 = rngRef.seeds.find((s: { seed: number }) => s.seed === 42);
-  state.seed = seed42 ?? rngRef.seeds[0];
   // Straight to the in-flight screen: pre-training is on demand via Train.
-  // Once the splash starts fading, show Rendering on top of it.
+  // Release the splash only now that preloads succeeded.
+  allowSplashDismiss();
   await splashDismissed;
   await startUntrainedWorld();
 }
 
 boot().catch((error) => {
-  els.status.textContent = `boot failed: ${error}`;
+  showBootFailure(error);
 });

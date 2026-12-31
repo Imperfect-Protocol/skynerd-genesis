@@ -18,6 +18,7 @@
  *     the delta's label is the closest wind of the heading the delta
  *     POINTS AT (current + delta), i.e. where the nose should go.
  */
+import { MAX_ANGLE_WRAP_STEPS } from "../core/loop-limits.js";
 import type { Aircraft } from "../physics/aircraft.js";
 
 const FT_PER_M = 3.28084;
@@ -129,10 +130,12 @@ function axisDelta(current: number, expected: number,
  *  wind the delta points at (current + delta = where the nose goes). */
 function headingDelta(current: number, expected: number): string {
   let delta = expected - current;             // rad, the short way
-  while (delta > Math.PI) {
+  for (let guard = 0;
+       guard < MAX_ANGLE_WRAP_STEPS && delta > Math.PI; guard++) {
     delta -= 2.0 * Math.PI;
   }
-  while (delta < -Math.PI) {
+  for (let guard = 0;
+       guard < MAX_ANGLE_WRAP_STEPS && delta < -Math.PI; guard++) {
     delta += 2.0 * Math.PI;
   }
   const target = current + delta;

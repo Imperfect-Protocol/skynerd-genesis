@@ -10,8 +10,9 @@
 export const INSTRUCTOR_DATA_VERSION = "instructor-phase-ticks/1";
 export const INSTRUCTOR_DATA_FILE = "instructor-phase-ticks.json";
 export const DEFAULT_INSTRUCTOR_DATA_URL = `/weights/${INSTRUCTOR_DATA_FILE}`;
-/** Safety cap for dry-run DemoFlight loops (1000 s at 100 Hz). */
-export const DEMO_MAX_TICKS = 100_000;
+/** Safety cap for dry-run DemoFlight loops (3000 s at 100 Hz; the
+ *  comprehensive flight's gentle 10° recovery climbs need >1000 s). */
+export const DEMO_MAX_TICKS = 300_000;
 /** Stop a dry-run DemoFlight this many seconds after the instructor's last lever movement. */
 export const INSTRUCTOR_IDLE_LIMIT_S = 15.0;
 /** Minimum lever command delta that counts as instructor activity. */
@@ -143,21 +144,38 @@ export function setInstructorData(data: InstructorDataFile | null): void {
   loaded = data !== null;
 }
 
-/** Browser/startup preload from a URL (defaults to `/weights/instructor-phase-ticks.json`). */
+/** Browser/startup preload from a URL (defaults to
+ *  `/weights/instructor-phase-ticks.json`). Throws a descriptive error on
+ *  any failure so the caller can keep the splash up instead of silently
+ *  falling into synchronous lesson dry-runs. */
 export async function preloadInstructorData(
   url: string = DEFAULT_INSTRUCTOR_DATA_URL,
-): Promise<InstructorDataFile | null> {
-  if (typeof fetch !== "function" || loaded) {
+): Promise<InstructorDataFile> {
+  if (loaded && cachedData !== null) {
     return cachedData;
   }
-  try {
-    const response = await fetch(url, { cache: "no-store" });
-    if (response.ok) {
-      cachedData = parseInstructorData(await response.text());
-      loaded = true;
-    }
-  } catch {
-    // Leave unloaded so a later call can retry or fall back to capped dry-run.
+  if (typeof fetch !== "function") {
+    throw new Error("instructor-data: fetch is unavailable");
   }
-  return cachedData;
+  let response: { ok: boolean; status: number; text(): Promise<string> };
+  try {
+    response = await fetch(url, { cache: "no-store" });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`instructor-data: failed to fetch ${url}: ${detail}`);
+  }
+  if (!response.ok) {
+    throw new Error(
+      `instructor-data: HTTP ${response.status} loading ${url}`);
+  }
+  let data: InstructorDataFile;
+  try {
+    data = parseInstructorData(await response.text());
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`instructor-data: invalid ${url}: ${detail}`);
+  }
+  cachedData = data;
+  loaded = true;
+  return data;
 }

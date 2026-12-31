@@ -2,6 +2,7 @@
  * AI State control charts: both hands are sampled at the simulator's
  * 20 ms cadence, and each of the four faces keeps one vertex per frame.
  */
+import { readFileSync } from "node:fs";
 import { check, section, finish } from "./harness.js";
 import {
   AOA_SURFACES, CONTROL_CHANNELS, ControlTrace, TRACE_CAPACITY,
@@ -10,9 +11,16 @@ import {
 import {
   AOA_CHART_RANGE_DEG, AOA_FACE_HEIGHT, AOA_FACES, AOA_FLAP_COLOR_FACTOR,
   AOA_FLAP_LINE_WIDTH, AOA_SECTION_HEADER, AOA_WING_COLOR_FACTOR,
-  AOA_WING_LINE_WIDTH, BAND_ALPHA, CHART_SAMPLE_SPACING, allControlChartFaces,
+  AOA_WING_LINE_WIDTH, BAND_ALPHA, CHART_SAMPLE_SPACING,
+  FRAME_RENDER_CHART_MAX_MS, FRAME_RENDER_COLOR, FRAME_RENDER_FACE_HEIGHT,
+  FRAME_RENDER_TIME_LABEL, FRAME_SLEEP_COLOR, PERFORMANCE_SECTION_HEADER,
+  allControlChartFaces,
   aoaChartRangeDeg, controlChartContentWidth, controlChartFace,
+  frameTimingChartFace,
 } from "../src/app/control-chart.js";
+import {
+  FRAME_TIMING_CAPACITY, FrameTimingTrace,
+} from "../src/app/frame-timing.js";
 import { FlightSchoolShow } from "../src/app/school-show.js";
 
 section("the control trace is a 10 ms, four-channel history");
@@ -123,6 +131,51 @@ section("FlightSchoolShow records live instructor and AI samples");
   show.flyLesson("level_cruise");
   check("a new attempt starts a fresh 10 ms trace",
     show.controlTrace.frames.length === 0);
+}
+
+section("Performance section: frame render time and sleep time");
+{
+  const trace = new FrameTimingTrace(3);
+  trace.sample(2, 14);
+  trace.sample(4, 10);
+  trace.sample(6, 8);
+  trace.sample(-1, Number.NaN);
+  check("FrameTimingTrace keeps a bounded rolling history and clamps samples",
+    FRAME_TIMING_CAPACITY === 600
+    && trace.samples.length === 3
+    && trace.samples[0]!.renderMs === 4
+    && trace.samples[1]!.renderMs === 6
+    && trace.samples[2]!.renderMs === 0
+    && trace.samples[2]!.sleepMs === 0);
+  const face = frameTimingChartFace(trace.samples, 44, 0, 2);
+  const high = frameTimingChartFace([{ renderMs: 40, sleepMs: 20 }], 44);
+  check("Performance plot maps render and sleep milliseconds on fixed 0..20 ms scale",
+    PERFORMANCE_SECTION_HEADER === "Performance"
+    && FRAME_RENDER_TIME_LABEL === "Frame Render Time"
+    && FRAME_RENDER_FACE_HEIGHT > 0
+    && FRAME_RENDER_CHART_MAX_MS === 20
+    && (FRAME_RENDER_COLOR as string) !== (FRAME_SLEEP_COLOR as string)
+    && face.render.length === 3 && face.sleep.length === 3
+    && face.maxMs === 20
+    && face.render[0]!.x === 0 && face.render[1]!.x === 1
+    && face.sleep[0]!.y < face.render[0]!.y
+    && face.latestRenderMs === 0 && face.latestSleepMs === 0
+    && high.render[0]!.y === 0
+    && Math.abs(high.sleep[0]!.y - 0) < 1e-9);
+  const main = readFileSync(
+    new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
+  check("main records frame render/sleep timing and passes it to the plots",
+    main.includes("const frameTiming = new FrameTimingTrace()")
+    && main.includes("const startTime = performance.now()")
+    && main.includes("const endTime = performance.now()")
+    && main.includes("const frameRenderTime = endTime - startTime")
+    && main.includes("const targetRenderTime = RENDER_STATE.fpsCap > 0")
+    && main.includes("const sleepTime = targetRenderTime > 0")
+    && main.includes("Math.max(0, targetRenderTime - frameRenderTime)")
+    && main.includes("frameTiming.sample(frameRenderTime, sleepTime)")
+    && main.includes("function renderFrame(_ts: number): void")
+    && (main.match(/drawControlCharts\(els\.aiControlsChart, trace, frameTiming\)/g)
+      ?? []).length >= 2);
 }
 
 section("takeoff AI line tracks the instructor Steering Y");

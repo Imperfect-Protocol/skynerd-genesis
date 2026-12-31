@@ -14,8 +14,10 @@
 import {
   CONTROL_CHANNELS, channelFraction, type ControlTrace,
 } from "./control-trace.js";
+import type { FrameTimingSample } from "./frame-timing.js";
 
 import { UNIFIED_TENSOR_IDS } from "./unified-tensor-view.js";
+import { TENSOR_SERIES_LABELS } from "./shared-control-trace.js";
 
 /** The area between the two hands is filled at 25% opacity. */
 export const BAND_ALPHA = 0.25;
@@ -31,6 +33,59 @@ export const AOA_FACE_HEIGHT = 44;
 export const CHART_GROUP_HEADER_HEIGHT = 20;
 export const CHART_GROUP_GAP = 10;
 export const CHART_SECTION_GAP = 10;
+export const PERFORMANCE_SECTION_HEADER = "Performance";
+export const FRAME_RENDER_TIME_LABEL = "Frame Render Time";
+export const FRAME_RENDER_FACE_HEIGHT = 44;
+/** Fixed vertical range for the Performance plot, milliseconds. */
+export const FRAME_RENDER_CHART_MAX_MS = 20;
+export const FRAME_RENDER_COLOR = "#57d9a3";
+export const FRAME_SLEEP_COLOR = "#3c4a54";
+
+export interface FrameTimingChartFace {
+  readonly render: readonly ChartPoint[];
+  readonly sleep: readonly ChartPoint[];
+  readonly maxMs: number;
+  readonly latestRenderMs: number;
+  readonly latestSleepMs: number;
+}
+
+/** Map rendered-frame timing samples to points in one plot face. Both
+ *  lines share the fixed 0..20 ms range. */
+export function frameTimingChartFace(
+  samples: readonly FrameTimingSample[],
+  height: number,
+  startIndex: number = 0,
+  endIndex: number = samples.length - 1,
+): FrameTimingChartFace {
+  const start = samples.length === 0 ? 0
+    : Math.max(0, Math.min(samples.length - 1, startIndex));
+  const end = samples.length === 0 ? -1
+    : Math.max(start - 1, Math.min(samples.length - 1, endIndex));
+  const maxMs = FRAME_RENDER_CHART_MAX_MS;
+  const render: ChartPoint[] = [];
+  const sleep: ChartPoint[] = [];
+  for (let index = start; index <= end; index++) {
+    const sample = samples[index]!;
+    const x = (index - start) * CHART_SAMPLE_SPACING;
+    render.push({
+      x,
+      y: height * (1 - Math.min(1, sample.renderMs / maxMs)),
+    });
+    sleep.push({
+      x,
+      y: height * (1 - Math.min(1, sample.sleepMs / maxMs)),
+    });
+  }
+  const latest = samples[samples.length - 1];
+  return {
+    render,
+    sleep,
+    maxMs,
+    latestRenderMs: latest?.renderMs ?? 0,
+    latestSleepMs: latest?.sleepMs ?? 0,
+  };
+}
+
 export const AOA_SECTION_HEADER = "SURFACE AoA (deg)";
 export const AOA_COLORS = [
   "#57d9a3", "#3c82ff", "#ffb84a", "#b48cff",
@@ -239,7 +294,10 @@ function strokeFace(ctx: CanvasRenderingContext2D, face: ControlChartFace,
  *  canvas fits the panel width and shows the newest samples that fit at
  *  1 px per 10 ms tick. */
 export function drawControlCharts(canvas: HTMLCanvasElement,
-                                  trace: ControlTrace): void {
+                                  trace: ControlTrace,
+                                  frameTiming: {
+                                    readonly samples: readonly FrameTimingSample[];
+                                  } | null = null): void {
   const scroller = canvas.parentElement;
   const viewportWidth = scroller?.clientWidth ?? canvas.clientWidth;
   if (viewportWidth <= 0) {
@@ -250,11 +308,19 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
   const contentWidth = Math.max(1, Math.floor(viewportWidth));
   const frames = trace.frames;
   const latest = frames[frames.length - 1];
-  const tensorGroups = latest === undefined ? []
-    : UNIFIED_TENSOR_IDS.map((id) => ({
-      id, series: latest.outputs[id] ?? [],
-    })).filter((group) => group.series.length > 0);
+  // Keep the tensor faces laid out even when the trace is briefly empty
+  // (restart/paused) so the panel never collapses or drops the AI plots.
+  // NO_AI runs publish frames with empty outputs and keep tensors hidden.
+  const showTensors = latest === undefined
+    || Object.keys(latest.outputs).length > 0;
+  const tensorGroups = showTensors ? UNIFIED_TENSOR_IDS.map((id) => ({
+    id,
+    series: (TENSOR_SERIES_LABELS[id] ?? []).map((label) => ({ label })),
+  })) : [];
   let cssHeight = CHART_GROUP_HEADER_HEIGHT
+    + FRAME_RENDER_FACE_HEIGHT
+    + CHART_SECTION_GAP
+    + CHART_GROUP_HEADER_HEIGHT
     + faceHeight * CONTROL_CHANNELS.length
     + gap * (CONTROL_CHANNELS.length - 1)
     + CHART_SECTION_GAP + CHART_GROUP_HEADER_HEIGHT
@@ -290,35 +356,91 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
     Math.floor(contentWidth / CHART_SAMPLE_SPACING));
   const startIndex = Math.max(0, frames.length - capacity);
   const endIndex = frames.length - 1;
+  // FRAME RENDER TIME: top plot, render ms (bright) and sleep ms (dark).
+  const timingSamples = frameTiming?.samples ?? [];
+  const timingStart = Math.max(0, timingSamples.length - capacity);
+  const timingEnd = timingSamples.length - 1;
+  const timingFace = frameTimingChartFace(timingSamples,
+    FRAME_RENDER_FACE_HEIGHT, timingStart, timingEnd);
   ctx.font = "10px monospace";
   ctx.textBaseline = "top";
-  ctx.fillStyle = PIC_COLOR;
+  ctx.fillStyle = FRAME_RENDER_COLOR;
   ctx.font = "600 10px monospace";
   ctx.textBaseline = "middle";
-  ctx.fillText("CONTROL TRACE", 4, CHART_GROUP_HEADER_HEIGHT / 2);
+  ctx.fillText(PERFORMANCE_SECTION_HEADER, 4, CHART_GROUP_HEADER_HEIGHT / 2);
+  ctx.fillStyle = "#45606e";
+  ctx.textAlign = "right";
+  ctx.fillText(`0..${FRAME_RENDER_CHART_MAX_MS} ms`,
+    contentWidth - 4, CHART_GROUP_HEADER_HEIGHT / 2);
+  ctx.textAlign = "left";
   ctx.strokeStyle = "rgba(53, 200, 255, 0.22)";
   ctx.beginPath();
   ctx.moveTo(4, CHART_GROUP_HEADER_HEIGHT - 2);
   ctx.lineTo(contentWidth - 4, CHART_GROUP_HEADER_HEIGHT - 2);
   ctx.stroke();
+  const timingTop = CHART_GROUP_HEADER_HEIGHT;
+  ctx.fillStyle = "#02060a";
+  ctx.fillRect(0, timingTop, contentWidth, FRAME_RENDER_FACE_HEIGHT);
+  ctx.strokeStyle = "rgba(53, 200, 255, 0.10)";
+  ctx.beginPath();
+  ctx.moveTo(0, timingTop + FRAME_RENDER_FACE_HEIGHT / 2);
+  ctx.lineTo(contentWidth, timingTop + FRAME_RENDER_FACE_HEIGHT / 2);
+  ctx.stroke();
+  const strokeTimingLine = (points: readonly ChartPoint[],
+                            colour: string): void => {
+    if (points.length < 2) {
+      return;
+    }
+    ctx.beginPath();
+    ctx.moveTo(points[0]!.x, timingTop + points[0]!.y);
+    for (let index = 1; index < points.length; index++) {
+      ctx.lineTo(points[index]!.x, timingTop + points[index]!.y);
+    }
+    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = colour;
+    ctx.stroke();
+  };
+  strokeTimingLine(timingFace.sleep, FRAME_SLEEP_COLOR);
+  strokeTimingLine(timingFace.render, FRAME_RENDER_COLOR);
+  ctx.fillStyle = "#c9e4f2";
+  ctx.font = "9px monospace";
+  ctx.textBaseline = "top";
+  ctx.fillText(FRAME_RENDER_TIME_LABEL, 6, timingTop + 3);
+  ctx.fillStyle = "#45606e";
+  ctx.textAlign = "right";
+  ctx.fillText(
+    `R ${timingFace.latestRenderMs.toFixed(1)} \u00b7 S ${timingFace.latestSleepMs.toFixed(1)} ms`,
+    contentWidth - 4, timingTop + 3);
+  ctx.textAlign = "left";
+  let y = timingTop + FRAME_RENDER_FACE_HEIGHT + CHART_SECTION_GAP;
+  ctx.fillStyle = PIC_COLOR;
+  ctx.font = "600 10px monospace";
+  ctx.textBaseline = "middle";
+  ctx.fillText("CONTROL TRACE", 4, y + CHART_GROUP_HEADER_HEIGHT / 2);
+  ctx.strokeStyle = "rgba(53, 200, 255, 0.22)";
+  ctx.beginPath();
+  ctx.moveTo(4, y + CHART_GROUP_HEADER_HEIGHT - 2);
+  ctx.lineTo(contentWidth - 4, y + CHART_GROUP_HEADER_HEIGHT - 2);
+  ctx.stroke();
   ctx.font = "10px monospace";
   ctx.textBaseline = "top";
+  const controlsTop = y + CHART_GROUP_HEADER_HEIGHT;
   const controlFaces = allControlChartFacesCompat(trace, contentWidth,
     faceHeight, startIndex, endIndex);
   controlFaces.forEach((face, index) => {
-    const y = CHART_GROUP_HEADER_HEIGHT + index * (faceHeight + gap);
+    const faceY = controlsTop + index * (faceHeight + gap);
     ctx.fillStyle = index % 2 === 0 ? "#160e07" : "#1a1108";
-    ctx.fillRect(0, y, contentWidth, faceHeight);
+    ctx.fillRect(0, faceY, contentWidth, faceHeight);
     ctx.strokeStyle = "rgba(53, 200, 255, 0.12)";
     ctx.beginPath();
-    ctx.moveTo(0, y + faceHeight / 2);
-    ctx.lineTo(contentWidth, y + faceHeight / 2);
+    ctx.moveTo(0, faceY + faceHeight / 2);
+    ctx.lineTo(contentWidth, faceY + faceHeight / 2);
     ctx.stroke();
-    strokeFace(ctx, face, 0, y);
+    strokeFace(ctx, face, 0, faceY);
     ctx.fillStyle = PIC_COLOR;
-    ctx.fillText(face.label, 6, y + 3);
+    ctx.fillText(face.label, 6, faceY + 3);
   });
-  let y = CHART_GROUP_HEADER_HEIGHT + faceHeight * CONTROL_CHANNELS.length
+  y = controlsTop + faceHeight * CONTROL_CHANNELS.length
     + gap * (CONTROL_CHANNELS.length - 1);
   // SURFACE AoA: one face per lifting surface, immediately after Throttle.
   y += CHART_SECTION_GAP;

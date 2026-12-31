@@ -25,6 +25,7 @@
  * (src/app/ground.ts) — flat today, a height field with mountains and
  * valleys tomorrow.
  */
+import { MAX_ANGLE_WRAP_STEPS } from "../core/loop-limits.js";
 import {
   mphOf, vsHundredsOf, altFtOf, rpmOf, rpmBarLitCount,
 } from "./units.js";
@@ -2167,8 +2168,10 @@ function drawHeadingTape(ctx: CanvasRenderingContext2D, W: number,
   ctx.textAlign = "center";
   for (let d = 0; d < 360; d += 10) {
     let rel = d - hdg;
-    while (rel > 180) rel -= 360;
-    while (rel < -180) rel += 360;
+    for (let guard = 0;
+         guard < MAX_ANGLE_WRAP_STEPS && rel > 180; guard++) rel -= 360;
+    for (let guard = 0;
+         guard < MAX_ANGLE_WRAP_STEPS && rel < -180; guard++) rel += 360;
     const x = W / 2 + rel * pxPerDeg;
     if (x < 4 || x > W - 4) {
       continue;
