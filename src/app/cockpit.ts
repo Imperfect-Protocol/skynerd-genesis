@@ -6,8 +6,9 @@
  * textured ground plane; runway with markings and a control tower)
  * filling the whole square under an MFD-style HUD — HDG tape on
  * top, ASI tape on the left edge, ALT tape on the right edge with the VSI
- * segment beside it — plus the controls square (yoke, rudder pedals,
- * throttle can with green-to-red bars and the RPM readout). Over the world
+ * segment beside it — plus the controls strip (yoke, rudder pedals,
+ * vertical trim, flap selector, and RPM indicator with throttle slider).
+ * Over the world
  * ride two airframe references: the flight path marker (the velocity
  * vector, glued to the world transform) and the fixed miniature airplane
  * ''''\/\/'''' (the nose). Display laws mirror the Python panel
@@ -2694,9 +2695,10 @@ export function drawCockpitView(canvas: HTMLCanvasElement,
   void foot;
 }
 
-/** The controls square: one NARROW HORIZONTAL STRIP —
- *        LEFT RUDDER | YOKE | RIGHT RUDDER | direction grid | the RPM bar —
- * with every label riding the strip's BOTTOM EDGE.
+/** The controls strip: one NARROW HORIZONTAL STRIP —
+ *   rudder pedals | yoke | vertical trim | direction grid | flaps |
+ *   RPM indicator + throttle slider —
+ * with no bottom label band (the controls are self-describing).
  *
  * THE HAND'S INPUTS drive this panel — what the pilot at the controls is
  * commanding right now (the student's own inputs while it flies), not
@@ -2705,9 +2707,10 @@ export function drawCockpitView(canvas: HTMLCanvasElement,
  * T throttle — ▲ driving the lever up a level, ▼ down a level, · hold;
  * the beat dot pulses when a decision window just opened; while the
  * instructor demonstrates there are no discrete decisions — its hand
- * eases smoothly — the strip rests). The RPM bar reads the engine:
+ * eases smoothly — the strip rests). The RPM indicator reads the engine:
  * idle at the RIGHT edge, INCREASING LEFTWARDS to full — green at
- * idle, red at the redline.
+ * idle, red at the redline — with the RPM text over the bars and a
+ * horizontal throttle slider underneath.
  */
 
 /** THE SIDE VIEWPORT: one third of the curved windshield — the same
@@ -2892,10 +2895,10 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   const inRud = s.rud;
   const inThr = Math.max(0.0, Math.min(1.0, s.throttle));
 
-  // THE STRIP: left rudder pedal, yoke, right rudder pedal, the
-  // direction grid, the RPM bar — all centred on one row, labels below
-  const textY = H - 8;              // the bottom text band's baseline
-  const midY = (H - 26) / 2 + 4;    // the content row's centre
+  // THE STRIP: left rudder pedal, yoke, right rudder pedal, vertical
+  // trim slider, direction grid, flap selector, and the RPM/throttle
+  // column — all centred on the strip (no bottom label band).
+  const midY = H * 0.5;             // the content row's centre
   const pl = W * 0.08;              // the left pedal's centre
   const yk = W * 0.21;              // the yoke's centre
   const pr = W * 0.355;             // the right pedal's centre
@@ -2991,24 +2994,34 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   ctx.restore();
   ctx.lineCap = "butt";
 
-  // --- trim: a small horizontal trim scale + numeric readout ---------------
+  // --- trim: a vertical trim slider + numeric readout -----------------------
   const trim = s.trim;
   const trimX = W * 0.385;
-  const trimY = H - 30;
+  const trimHalf = Math.max(10.0, Math.min(22.0, H * 0.24));
+  const trimTop = midY - trimHalf;
+  const trimBottom = midY + trimHalf;
   ctx.strokeStyle = "#233045";
   ctx.lineWidth = 1.0;
   ctx.beginPath();
-  ctx.moveTo(trimX - 20, trimY);
-  ctx.lineTo(trimX + 20, trimY);
+  ctx.moveTo(trimX, trimTop);
+  ctx.lineTo(trimX, trimBottom);
+  ctx.stroke();
+  // neutral reference mark across the vertical track
+  ctx.beginPath();
+  ctx.moveTo(trimX - 4, midY);
+  ctx.lineTo(trimX + 4, midY);
   ctx.stroke();
   const trimRange = trim >= 0.0 ? TRIM_TAB_UP_RAD : TRIM_TAB_DOWN_RAD;
-  const trimMarker = trimX + (trim / trimRange) * 20;
+  // D trims nose-up (negative tab): marker down. E trims nose-down
+  // (positive tab): marker up.
+  const trimMarkerY = midY - (trim / trimRange) * trimHalf;
   ctx.fillStyle = Math.abs(trim) < 1e-9 ? "#3d5a70" : "#ffb84a";
-  ctx.fillRect(trimMarker - 1, trimY - 4, 2, 8);
+  ctx.fillRect(trimX - 7, trimMarkerY - 1, 14, 2);
   ctx.fillStyle = "#9fb8c8";
   ctx.font = "10px Rajdhani, 'SF Mono', monospace";
-  ctx.fillText("TRIM", trimX - 16, trimY - 7);
-  ctx.fillText(`${(trim * 180 / Math.PI).toFixed(1)}°`, trimX - 16, trimY + 16);
+  ctx.textAlign = "center";
+  const trimReadoutY = Math.min(H - 2.0, trimBottom + 11.0);
+  ctx.fillText(`${(trim * 180 / Math.PI).toFixed(1)}°`, trimX, trimReadoutY);
 
   // --- flap selector: four-detent centre-pedestal quadrant ------------------
   const flapDegrees = [0, 10, 20, 30] as const;
@@ -3019,12 +3032,14 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   const flapGap = 3.0;
   const flapTotalW = 4 * flapW + 3 * flapGap;
   const flapCenter = W * 0.57;
+  // Keep the flap quadrant underneath the AERT direction grid (and drawn
+  // before it, as before).
   const flapTop = H - 34.0;
   const flapLeft = flapCenter - flapTotalW / 2;
   ctx.font = "9px Rajdhani, 'SF Mono', monospace";
   ctx.fillStyle = "#9fb8c8";
   ctx.textAlign = "center";
-  ctx.fillText(`FLAPS ${Math.round(flapActualDeg)}\u00b0`,
+  ctx.fillText(`${Math.round(flapActualDeg)}\u00b0`,
     flapCenter, flapTop - 3.0);
   ctx.font = "bold 9px Rajdhani, 'SF Mono', monospace";
   for (let detent = 0; detent < 4; detent++) {
@@ -3156,8 +3171,15 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
     ? Math.max(0.0, Math.min(1.0, (rpm - idleRpm) / (maxRpm - idleRpm)))
     : 0.0;
   const barH = Math.max(10.0, Math.min(22.0, H * 0.30));
-  const barY = midY - barH / 2;
-  // warning lights above the throttle bar: climb, descend, spin left,
+  const lightH = Math.max(6.0, Math.min(10.0, H * 0.07));
+  const lightGapY = Math.max(3.0, H * 0.04);
+  const tickH = 3.0;
+  const sliderGap = Math.max(6.0, H * 0.08);
+  const stackH = lightH + lightGapY + barH + tickH + sliderGap;
+  const lightY = Math.max(3.0, (H - stackH) / 2.0);
+  const barY = lightY + lightH + lightGapY;
+  const sliderY = barY + barH + tickH + sliderGap;
+  // warning lights above the RPM bar: climb, descend, spin left,
   // stall, spin right — brightness follows the energy value
   const GREEN = [53, 208, 127] as const;
   const DESCEND_BLUE = [80, 160, 255] as const;
@@ -3173,8 +3195,6 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   ];
   const lightGap = 4.0;
   const lightW = Math.max(8.0, (rpmR - rpmL - 4 * lightGap) / 5);
-  const lightH = Math.max(6.0, Math.min(10.0, H * 0.07));
-  const lightY = Math.max(3.0, barY - lightH - 5.0);
   for (let i = 0; i < lights.length; i++) {
     const light = lights[i]!;
     const lx = rpmL + i * (lightW + lightGap);
@@ -3208,24 +3228,42 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   for (let tick = 500; tick < maxRpm; tick += 500) {
     const x = rpmR - (tick / maxRpm) * (rpmR - rpmL);
     ctx.moveTo(x, barY + barH);
-    ctx.lineTo(x, barY + barH + 3);
+    ctx.lineTo(x, barY + barH + tickH);
   }
   ctx.stroke();
-  // the number, bottom edge, under the bar's right end
+  // RPM text sits OVER the bar indicator (no throttle-percentage readout)
+  const rpmText = engineOn
+    ? `RPM ${rpm.toFixed(0)}`
+    : `RPM 0 \u00b7 ENGINE OFF`;
+  const barWidth = rpmR - rpmL;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
   ctx.font = "bold 12px Rajdhani, 'SF Mono', monospace";
+  const rpmTextWidth = ctx.measureText(rpmText).width;
+  const maxTextWidth = Math.max(20.0, barWidth - 6.0);
+  const rpmFontPx = rpmTextWidth > maxTextWidth
+    ? Math.max(6.0, 12.0 * maxTextWidth / rpmTextWidth) : 12.0;
+  ctx.font = `bold ${rpmFontPx}px Rajdhani, 'SF Mono', monospace`;
+  ctx.lineWidth = 3.0;
+  ctx.strokeStyle = "rgba(0,0,0,0.78)";
+  ctx.strokeText(rpmText, (rpmL + rpmR) / 2, barY + barH / 2);
   ctx.fillStyle = rpm > 2450 ? "#ff6a5a" : "#35d0ff";
-  ctx.fillText(engineOn
-    ? `RPM ${rpm.toFixed(0)} \u00b7 THR ${Math.round(inThr * 100)}%`
-    : `RPM 0 \u00b7 ENGINE OFF`,
-              (rpmL + rpmR) / 2, textY);
+  ctx.fillText(rpmText, (rpmL + rpmR) / 2, barY + barH / 2);
+  ctx.restore();
   ctx.font = "11px Rajdhani, 'SF Mono', monospace";
 
-  // --- the labels: every text rides the BOTTOM EDGE ------------------------
-  ctx.textAlign = "center";
-  ctx.fillStyle = "#3d5a70";
-  ctx.fillText("LEFT RUDDER", pl, textY);
-  ctx.fillText("YOKE", yk, textY);
-  ctx.fillText("RIGHT RUDDER", pr, textY);
+  // throttle auto-slider underneath the RPM bar, same right-to-left scale
+  // (idle at the right edge, full at the left) with a marker at inThr
+  ctx.strokeStyle = "#233045";
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.moveTo(rpmL, sliderY);
+  ctx.lineTo(rpmR, sliderY);
+  ctx.stroke();
+  const thrMarkerX = rpmR - inThr * (rpmR - rpmL);
+  ctx.fillStyle = inThr > 0.02 ? "#ffb84a" : "#3d5a70";
+  ctx.fillRect(thrMarkerX - 1.0, sliderY - 2.0, 2.0, 4.0);
 
   // THE HOUR'S GRADE: the instruments wear the mood's colour — under
   // the frozen alarm, which stays its own red whatever the hour
@@ -3237,6 +3275,8 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
     ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = s.sunk ? "#4aa8ff" : "#ff4a3a";
     ctx.font = "bold 13px Rajdhani, 'SF Mono', monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
     ctx.fillText(s.sunk ? "SUNK" : "CONTROLS FROZEN", W / 2, midY + H * 0.32);
   }
   ctx.restore();                 // the dashboard's shape ends here

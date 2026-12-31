@@ -46,12 +46,14 @@ export function simulationWallSeconds(nowMs: number,
 }
 
 /** Advance the fixed-step accumulator by one rendered frame's wall time:
- *  returns the number of physics steps to run and the leftover accumulator.
- *  Exceeding the per-frame step cap drops backlog instead of spiralling. */
+ *  returns the number of physics steps to run, the leftover accumulator and
+ *  whether the per-frame cap was exceeded (dropping backlog instead of
+ *  spiralling). */
 export function advancePhysics(wallSeconds: number, speed: number,
                                accumulator: number, dt: number,
                                maxSteps: number = MAX_PHYSICS_STEPS_PER_FRAME):
-    { steps: number; accumulator: number } {
+    { steps: number; accumulator: number;
+      overrun: boolean; droppedSteps: number } {
   const wall = Number.isFinite(wallSeconds) ? Math.max(0, wallSeconds) : 0;
   const rate = Number.isFinite(speed) ? Math.max(0, speed) : 0;
   const acc = Number.isFinite(accumulator) ? Math.max(0, accumulator) : 0;
@@ -64,7 +66,17 @@ export function advancePhysics(wallSeconds: number, speed: number,
   const limit = Number.isFinite(maxSteps) && maxSteps > 0
     ? Math.floor(maxSteps) : MAX_PHYSICS_STEPS_PER_FRAME;
   if (steps > limit) {
-    return { steps: limit, accumulator: 0 };
+    return {
+      steps: limit,
+      accumulator: 0,
+      overrun: true,
+      droppedSteps: steps - limit,
+    };
   }
-  return { steps, accumulator: Math.max(0, total - steps * step) };
+  return {
+    steps,
+    accumulator: Math.max(0, total - steps * step),
+    overrun: false,
+    droppedSteps: 0,
+  };
 }

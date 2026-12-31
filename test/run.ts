@@ -31,3 +31,11 @@ import "./lesson-switch-readiness.test.js";
 import "./physics-thread.test.js";
 
 import "./loop-bounds.test.js";
+
+import "./map-indicators.test.js";
+
+import "./map-terrain.test.js";
+
+import "./cockpit-controls.test.js";
+
+import "./plots-menu-errors.test.js";

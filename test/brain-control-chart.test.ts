@@ -148,7 +148,8 @@ section("Performance section: frame render time and sleep time");
     && trace.samples[2]!.renderMs === 0
     && trace.samples[2]!.sleepMs === 0);
   const face = frameTimingChartFace(trace.samples, 44, 0, 2);
-  const high = frameTimingChartFace([{ renderMs: 40, sleepMs: 20 }], 44);
+  const high = frameTimingChartFace(
+    [{ renderMs: 40, sleepMs: 20, errorCount: 0 }], 44);
   check("Performance plot maps render and sleep milliseconds on fixed 0..20 ms scale",
     PERFORMANCE_SECTION_HEADER === "Performance"
     && FRAME_RENDER_TIME_LABEL === "Frame Render Time"
@@ -172,9 +173,10 @@ section("Performance section: frame render time and sleep time");
     && main.includes("const targetRenderTime = RENDER_STATE.fpsCap > 0")
     && main.includes("const sleepTime = targetRenderTime > 0")
     && main.includes("Math.max(0, targetRenderTime - frameRenderTime)")
-    && main.includes("frameTiming.sample(frameRenderTime, sleepTime)")
+    && main.includes("state.physics?.physicsErrorCount ?? 0")
+    && main.includes("frameTiming.sample(frameRenderTime, sleepTime, physicsErrorCount)")
     && main.includes("function renderFrame(_ts: number): void")
-    && (main.match(/drawControlCharts\(els\.aiControlsChart, trace, frameTiming\)/g)
+    && (main.match(/drawControlCharts\(els\.aiControlsChart, trace, frameTiming,\s*plotVisibility\)/g)
       ?? []).length >= 2);
 }
 

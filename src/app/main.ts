@@ -41,7 +41,10 @@ import {
   PROJECTION_FOV, clampProjectionFov, focalForFov,
 } from "./windshield-projection.js";
 import type { FlightSchoolShow } from "./school-show.js";
-import { drawControlCharts } from "./control-chart.js";
+import {
+  PLOT_SECTION_OPTIONS, drawControlCharts, isPlotSectionVisible,
+  plotSelectionState, setAllPlotSections, type PlotVisibility,
+} from "./control-chart.js";
 import { FrameTimingTrace } from "./frame-timing.js";
 import { PlayRecorder } from "./play-recorder.js";
 import type { WavesShow } from "./waves-show.js";
@@ -95,6 +98,13 @@ import type { UnifiedNetworkSnapshot } from "../brain/learning/unified-network.j
 import { cloneUnifiedSnapshot } from "../brain/learning/unified-network.js";
 import type { Scene, SceneAircraft } from "./scene.js";
 import { LandUse } from "./land.js";
+import {
+  drawPeakTriangles, isMapMode, renderTerrainMap, terrainMapKey,
+  type MapMode, type TerrainMapFrame,
+} from "./map-terrain.js";
+import {
+  drawAirportOnMap, drawMapIndicators,
+} from "./map-indicators.js";
 import {
   DEFAULT_FEATURES, GpuWorldRenderer,
   type RenderFeatures, type TimeOfDay, type WgpuCanvasElement,
@@ -160,6 +170,7 @@ const els = {
   zoomIn: document.getElementById("zoomIn") as HTMLButtonElement,
   zoomOut: document.getElementById("zoomOut") as HTMLButtonElement,
   zoomReset: document.getElementById("zoomReset") as HTMLButtonElement,
+  mapMode: document.getElementById("mapMode") as HTMLSelectElement | null,
   zen: document.getElementById("zen") as HTMLButtonElement | null,
   fullscreen: document.getElementById("fullscreen") as HTMLButtonElement | null,
   fullscreenRestart: document.getElementById("fullscreenRestart") as
@@ -181,6 +192,9 @@ const els = {
   tabAi: document.getElementById("tabAi")!,
   stage: document.getElementById("stage") as HTMLElement,
   leftPanel: document.getElementById("leftPanel") as HTMLElement,
+  plotsMenuButton:
+    document.getElementById("plotsMenuButton") as HTMLButtonElement | null,
+  plotsMenu: document.getElementById("plotsMenu") as HTMLElement | null,
   aiControlPanel: document.getElementById("aiControlPanel") as HTMLElement,
   aiControlsChart: document.getElementById("aiControlsChart") as HTMLCanvasElement,
   aiTable: document.getElementById("aiTable")!,
@@ -654,6 +668,8 @@ let mapHidden = false;
 let plotsHidden = false;
 let plotsDataVisible = true;
 const frameTiming = new FrameTimingTrace();
+let plotVisibility: PlotVisibility = Object.fromEntries(
+  PLOT_SECTION_OPTIONS.map((section) => [section.id, true]));
 let fullscreenMode = false;
 let zenMode = false;
 
@@ -825,6 +841,71 @@ function drawDroneTriangle(ctx: CanvasRenderingContext2D, px: number, py: number
 
 // --- the sky -----------------------------------------------------------------------
 
+let mapMode: MapMode = "grid";
+let mapPeaksEnabled = true;
+const mapLand = new LandUse();
+let mapTerrainCache: {
+  key: string; canvas: HTMLCanvasElement; frame: TerrainMapFrame;
+} | null = null;
+
+/** Draw the map's background layer: grid, topographic or hypsometric. */
+function drawMapBackground(ctx: CanvasRenderingContext2D,
+                           W: number, H: number,
+                           cx: number, cy: number, span: number,
+                           sx: (y: number) => number,
+                           sy: (x: number) => number): void {
+  if (mapMode === "grid") {
+    const scale = W / span;
+    const halfY = H / 2 / scale;
+    ctx.strokeStyle = "#0c2334";
+    ctx.lineWidth = 1;
+    for (let gy = Math.floor((cy - span / 2) / 50) * 50;
+         gy <= cy + span / 2; gy += 50) {
+      ctx.beginPath();
+      ctx.moveTo(sx(gy), 0);
+      ctx.lineTo(sx(gy), H);
+      ctx.stroke();
+    }
+    for (let gx = Math.floor((cx - halfY) / 50) * 50;
+         gx <= cx + halfY; gx += 50) {
+      ctx.beginPath();
+      ctx.moveTo(0, sy(gx));
+      ctx.lineTo(W, sy(gx));
+      ctx.stroke();
+    }
+    return;
+  }
+  if (W <= 0 || H <= 0) {
+    return;
+  }
+  const maxPixels = 60000;
+  const rasterScale = Math.min(1,
+    Math.sqrt(maxPixels / Math.max(1, W * H)));
+  const view = {
+    width: W, height: H,
+    pixelWidth: Math.max(1, Math.round(W * rasterScale)),
+    pixelHeight: Math.max(1, Math.round(H * rasterScale)),
+    cameraX: cx, cameraY: cy, span,
+  };
+  const key = terrainMapKey(mapMode, view);
+  if (mapTerrainCache === null || mapTerrainCache.key !== key) {
+    const frame = renderTerrainMap(mapMode, mapLand, view,
+      { peaks: mapPeaksEnabled });
+    const canvas = mapTerrainCache?.canvas ?? document.createElement("canvas");
+    canvas.width = frame.width;
+    canvas.height = frame.height;
+    const octx = canvas.getContext("2d");
+    if (octx !== null) {
+      const image = octx.createImageData(frame.width, frame.height);
+      image.data.set(frame.pixels);
+      octx.putImageData(image, 0, 0);
+    }
+    mapTerrainCache = { key, canvas, frame };
+  }
+  ctx.drawImage(mapTerrainCache.canvas, 0, 0, W, H);
+  drawPeakTriangles(ctx, mapTerrainCache.frame.peaks, sx, sy);
+}
+
 function drawSky(): void {
   const ctx = fitCanvas(els.sky);
   const W = els.sky.clientWidth;
@@ -847,34 +928,28 @@ function drawSky(): void {
   const cy = state.camera.y;
   const span = state.span;                    // metres across the canvas (zoom)
   const scale = W / span;
-  const halfY = H / 2 / scale;
   // Right-handed FLU top-down projection: +X (forward) up, +Y (left) left.
   const sx = (y: number) => W / 2 - (y - cy) * scale;
   const sy = (x: number) => H / 2 - (x - cx) * scale;
 
-  // world grid, fixed to the ground
-  ctx.strokeStyle = "#0c2334";
-  ctx.lineWidth = 1;
-  for (let gy = Math.floor((cy - span / 2) / 50) * 50;
-       gy <= cy + span / 2; gy += 50) {
-    ctx.beginPath();
-    ctx.moveTo(sx(gy), 0);
-    ctx.lineTo(sx(gy), H);
-    ctx.stroke();
-  }
-  for (let gx = Math.floor((cx - halfY) / 50) * 50;
-       gx <= cx + halfY; gx += 50) {
-    ctx.beginPath();
-    ctx.moveTo(0, sy(gx));
-    ctx.lineTo(W, sy(gx));
-    ctx.stroke();
-  }
+  // map background: grid, topographic or hypsometric terrain
+  drawMapBackground(ctx, W, H, cx, cy, span, sx, sy);
 
+  // Airport footprint stays over the map background in every map mode.
+  drawAirportOnMap(ctx, sx, sy, scale);
   if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
     drawWavesSky(ctx, sx, sy, state.waves);
-    return;
+  } else {
+    drawSchoolSky(ctx, sx, sy);
   }
-  drawSchoolSky(ctx, sx, sy);
+  drawMapIndicators(ctx, {
+    width: W, height: H, sx, sy, scale,
+    cameraX: cx, cameraY: cy,
+    aircraft: focus === null ? null : {
+      x: focus.aircraft.body.position.x,
+      y: focus.aircraft.body.position.y,
+    },
+  });
 }
 
 /** The classroom's sky: the ONE aircraft's flight path. */
@@ -1426,7 +1501,8 @@ function renderTabs(): void {
     plotsDataVisible = trace !== null;
     syncPlotsVisibility();
     if (trace !== null) {
-      drawControlCharts(els.aiControlsChart, trace, frameTiming);
+      drawControlCharts(els.aiControlsChart, trace, frameTiming,
+        plotVisibility);
     }
     return;
   }
@@ -1467,7 +1543,8 @@ function renderTabs(): void {
   plotsDataVisible = trace !== null;
   syncPlotsVisibility();
   if (trace !== null) {
-    drawControlCharts(els.aiControlsChart, trace, frameTiming);
+    drawControlCharts(els.aiControlsChart, trace, frameTiming,
+      plotVisibility);
   }
   const bodyHtml = tabs.rows.length > 0
     ? `<table>${AI_TABLE_HEAD}<tbody>` +
@@ -1821,7 +1898,8 @@ function renderFrame(_ts: number): void {
     ? 1000 / RENDER_STATE.fpsCap : 0;
   const sleepTime = targetRenderTime > 0
     ? Math.max(0, targetRenderTime - frameRenderTime) : 0;
-  frameTiming.sample(frameRenderTime, sleepTime);
+  const physicsErrorCount = state.physics?.physicsErrorCount ?? 0;
+  frameTiming.sample(frameRenderTime, sleepTime, physicsErrorCount);
 }
 
 /** One frame preparation: request one rAF render. In capped mode the
@@ -2357,9 +2435,25 @@ els.sky.addEventListener("wheel", (event) => {
 }, { passive: false });
 els.zoomIn.addEventListener("click", () => {
   state.span = Math.max(60.0, state.span / 1.3);
-});els.zoomOut.addEventListener("click", () => {
+});
+els.zoomOut.addEventListener("click", () => {
   state.span = Math.min(4000.0, state.span * 1.3);
 });
+if (els.mapMode !== null) {
+  els.mapMode.value = mapMode;
+  els.mapMode.addEventListener("change", () => {
+    const value = els.mapMode!.value;
+    mapMode = isMapMode(value) ? value : "grid";
+  });
+}
+const peaksToggle = document.getElementById("cbPeaks") as HTMLInputElement | null;
+if (peaksToggle !== null) {
+  mapPeaksEnabled = peaksToggle.checked;
+  peaksToggle.addEventListener("change", () => {
+    mapPeaksEnabled = peaksToggle.checked;
+    mapTerrainCache = null;
+  });
+}
 
 // --- the resize grips --------------------------------------------------------
 // The bottom panel's height and the sidebar's width are the user's, by
@@ -2634,6 +2728,73 @@ els.fullscreen?.addEventListener("click", () => {
     enterFullscreen();
   }
 });
+/** The plots section menu: triangle button + per-section checkboxes. */
+function setPlotsMenuOpen(open: boolean): void {
+  if (els.plotsMenu === null || els.plotsMenuButton === null) {
+    return;
+  }
+  els.plotsMenu.hidden = !open;
+  els.plotsMenuButton.setAttribute("aria-expanded", String(open));
+}
+
+function initPlotsMenu(): void {
+  if (els.plotsMenu === null) {
+    return;
+  }
+  const selectAll = els.plotsMenu.querySelector<HTMLInputElement>(
+    "#plotsSelectAll");
+  const inputs = [...els.plotsMenu.querySelectorAll<HTMLInputElement>(
+    'input[type="checkbox"][data-plot-section]')];
+  const syncSelectAll = (): void => {
+    if (selectAll === null) {
+      return;
+    }
+    const state = plotSelectionState(plotVisibility);
+    selectAll.checked = state.checked;
+    selectAll.indeterminate = state.indeterminate;
+  };
+  for (const input of inputs) {
+    const id = input.dataset.plotSection ?? "";
+    input.checked = isPlotSectionVisible(plotVisibility, id);
+    input.addEventListener("change", () => {
+      plotVisibility = { ...plotVisibility, [id]: input.checked };
+      syncSelectAll();
+    });
+  }
+  selectAll?.addEventListener("change", () => {
+    const visible = selectAll.checked;
+    selectAll.indeterminate = false;
+    plotVisibility = setAllPlotSections(visible);
+    for (const input of inputs) {
+      input.checked = visible;
+    }
+    syncSelectAll();
+  });
+  syncSelectAll();
+  els.plotsMenuButton?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setPlotsMenuOpen(els.plotsMenu?.hidden ?? false);
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (els.plotsMenu === null || els.plotsMenu.hidden) {
+      return;
+    }
+    const target = event.target;
+    if (target instanceof Node
+        && (els.plotsMenu.contains(target)
+          || els.plotsMenuButton?.contains(target))) {
+      return;
+    }
+    setPlotsMenuOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      setPlotsMenuOpen(false);
+    }
+  });
+}
+initPlotsMenu();
+
 document.getElementById("plotsClose")?.addEventListener("click", () => {
   els.app.classList.add("plots-closed");
 });

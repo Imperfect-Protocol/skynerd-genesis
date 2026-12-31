@@ -46,6 +46,7 @@ const G = {
   wavesInstructorAtControls: 32,
   phaseIndex: 33,
   trailEpoch: 34,
+  physicsErrorCount: 35,
 } as const;
 
 const A = {
@@ -130,6 +131,7 @@ export interface RenderSnapshot {
   wavesInstructorAtControls: number;
   phaseIndex: number;
   trailEpoch: number;
+  physicsErrorCount: number;
   aircraft: SnapshotAircraftData[];
 }
 
@@ -143,7 +145,8 @@ export function emptySnapshot(): RenderSnapshot {
     obituaries: 0, flockSize: 0, simSeconds: 0, singularityGoal: 0,
     singularityRounds: 0, isWaves: 0, twinAsi: 0, twinAltitude: 0,
     twinVsi: 0, twinHeading: 0, twinPitch: 0, twinBank: 0, hasTwin: 0,
-    wavesInstructorAtControls: 0, phaseIndex: 0, trailEpoch: 0, aircraft: [],
+    wavesInstructorAtControls: 0, phaseIndex: 0, trailEpoch: 0,
+    physicsErrorCount: 0, aircraft: [],
   };
 }
 
@@ -203,6 +206,7 @@ export function writeSnapshot(f64: Float64Array, data: RenderSnapshot): void {
   f64[G.wavesInstructorAtControls] = data.wavesInstructorAtControls;
   f64[G.phaseIndex] = data.phaseIndex;
   f64[G.trailEpoch] = data.trailEpoch;
+  f64[G.physicsErrorCount] = data.physicsErrorCount;
   const count = Math.min(SNAPSHOT_MAX_AIRCRAFT, data.aircraft.length);
   for (let i = 0; i < count; i++) {
     const src = data.aircraft[i]!;
@@ -254,6 +258,8 @@ export function readSnapshot(f64: Float64Array, tick: number,
   out.wavesInstructorAtControls = Math.round(f64[G.wavesInstructorAtControls] ?? 0);
   out.phaseIndex = Math.round(f64[G.phaseIndex] ?? 0);
   out.trailEpoch = Math.round(f64[G.trailEpoch] ?? 0);
+  out.physicsErrorCount = Math.max(0,
+    Math.round(f64[G.physicsErrorCount] ?? 0));
   for (let i = 0; i < out.count; i++) {
     const base = SNAPSHOT_GLOBAL_FIELDS + i * SNAPSHOT_AIRCRAFT_FIELDS;
     const src = emptyAircraft();

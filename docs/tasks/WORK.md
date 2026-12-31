@@ -1323,3 +1323,43 @@
 - **Completed:** 2026-12-31
 - **Details:** [docs/tasks/zen-fullscreen-cockpit-title.md](zen-fullscreen-cockpit-title.md)
 - **Summary:** Added Zen mode (toolbar `#zen` button immediately before `#fullscreen` without otherwise changing toolbar order, `zenMode`, `#app.zen` CSS hiding panels/grips/cockpit text while preserving hidden-panel state and sizing the cockpit full), fixed fullscreen grid specificity for map/plots hidden combinations with hidden overlay suppression and RAF/ResizeObserver/native-change relayouts, removed the cockpit title markup/references/draw write, updated restart-check, and added T37 regression checks.
+
+
+## cockpit-trim-rpm-controls
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-31
+- **Status:** Done
+- **Completed:** 2026-12-31
+- **Details:** [docs/tasks/cockpit-trim-rpm-controls.md](cockpit-trim-rpm-controls.md)
+- **Summary:** Reworked `drawControlsView` in `src/app/cockpit.ts`: trim is now a vertical track + horizontal marker with D trimming nose-up and moving the slider down / E trimming nose-down and moving the slider up (trim physics sign aligned so positive trim pushes nose down), preserving range and numeric readout; removed `LEFT RUDDER`, `RIGHT RUDDER`, `YOKE`, `TRIM`, and `FLAPS` labels and reclaimed the bottom band; kept the flap selector underneath the AERT direction grid as before; the multi-bar indicator now shows `RPM <n>` / `RPM 0 · ENGINE OFF` over the bars (no `THR %`) with a horizontal throttle auto-slider underneath tracking throttle right-to-left with the RPM scale; warning lights, ticks, engine-off and dead/sunk overlays preserved. Added `test/cockpit-controls.test.ts` (registered in `test/run.ts`).
+
+
+## topographic-hypsometric-map
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-31
+- **Status:** Done
+- **Completed:** 2026-12-31
+- **Details:** [docs/tasks/topographic-hypsometric-map.md](topographic-hypsometric-map.md)
+- **Summary:** Added the map top bar with `+`/`−`/`reset` and Grid/Topographic/Hypsometric modes, pure terrain-map sampling/contour/peak helpers with cached raster rendering, peak triangle markers, and map DOM/wiring tests; preserved T39 airport/indicator overlays; 881 checks green, builds/docs:check/Wasmer build pass.
+
+
+## airport-map-indicators
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-31
+- **Status:** Done
+- **Completed:** 2026-12-31
+- **Details:** [docs/tasks/airport-map-indicators.md](airport-map-indicators.md)
+- **Summary:** Added `src/app/map-indicators.ts` with ray-to-edge diamond geometry, airfield visibility/ellipse intersection, airport footprint drawing (airfield ellipse, aprons/taxiways, runway strip, centreline, thresholds) and independent amber AP / cyan AC edge diamonds; wired airport before trails and indicators after trails in `drawSky()` for all map modes and both scenarios; added 25 map-indicator regression checks.
+
+
+## plots-section-menu-errors
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-31
+- **Status:** Done
+- **Completed:** 2026-12-31
+- **Details:** [docs/tasks/plots-section-menu-errors.md](plots-section-menu-errors.md)
+- **Summary:** Added the plots triangle menu (`#plotsMenuButton`/`#plotsMenu`) with checkboxes for Performance, Control Trace, Surface AoA and all 9 unified tensor groups, plus a top tri-state `Select All` checkbox that toggles all/none and overrides partial selections; `plotChartLayout` hides unchecked sections with zero reserved space and `drawControlCharts` draws only visible sections; added the red Performance Errors face (`errorChartFace`) with flat-zero baseline and latest count; `advancePhysics` now reports `overrun`/`droppedSteps`, the physics worker tracks monotonic `physicsErrorCount` (overrun/pump errors) through the snapshot ring and client getter into per-frame `FrameTimingTrace` samples; added T40 checks. Full suite green.

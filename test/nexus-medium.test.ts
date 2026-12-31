@@ -396,7 +396,7 @@ section("Second Seat Player overlay + downloadable corrections (T14)");
   input.setKey("KeyD", true);
   out = overlay.step(sighting, base);
   check("PlayerOverlay carries trim, flap and wheel-brake auxiliary inputs",
-    overlay.trim > 0 && overlay.auxiliaryTargets.flapSelector === 1
+    overlay.trim < 0 && overlay.auxiliaryTargets.flapSelector === 1
     && overlay.auxiliaryTargets.brakeLeft === 1
     && out[1]! > base[1]!);
   const clamped = overlay.step(sighting, [0.35, 0.35, 0.31, 0.98]);

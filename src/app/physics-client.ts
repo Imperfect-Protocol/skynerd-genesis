@@ -670,6 +670,11 @@ export class PhysicsClient {
     this.sendCommand({ type: "clearInput" });
   }
 
+  /** Latest monotonic physics error count carried by the snapshot ring. */
+  get physicsErrorCount(): number {
+    return this.lastSnapshot?.physicsErrorCount ?? 0;
+  }
+
   /** Render-thread snapshot read: newest eligible within the lag window. */
   consumeSnapshot(nowMs: number = commonNowMs(),
                   lagMs: number = RING_DEFAULT_LAG_MS): boolean {

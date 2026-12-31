@@ -9,7 +9,7 @@
  *   Z / X                rudder left / right
  *   Q / A                throttle up / down (A at idle + stopped on runway
  *                        shuts the engine off; Q restarts it)
- *   D / E                trim pull / push (persistent elevator bias)
+ *   D / E                trim nose-up / nose-down (negative / positive tab)
  *   F / G                flaps down / up (one detent per press)
  *   C / V                left / right wheel brake (held)
  *   H                    toggle landing/taxi headlights
@@ -121,7 +121,7 @@ export class PlayerPilot implements Pilot {
   private trimValue = 0.0;
   private throttleDownHeld = false;
 
-  /** Trim-tab deflection in radians (matches the cockpit gauge). */
+  /** Trim-tab deflection in radians (positive tab up = nose-down trim). */
   get trim(): number {
     return trimTabDeflectionRad(this.trimValue);
   }
@@ -160,9 +160,10 @@ export class PlayerPilot implements Pilot {
     const aileronDir = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
     const aileronTarget = Math.max(ailMin, Math.min(ailMax,
       yokeScale * surfaceDeflectionRad(0, aileronDir)));
+    // D trims nose-up (negative tab) and E trims nose-down (positive tab).
     this.trimValue = Math.max(-TRIM_LIMIT, Math.min(TRIM_LIMIT,
-      this.trimValue + ((this.input.trimPull ? 1 : 0)
-        - (this.input.trimPush ? 1 : 0)) * TRIM_RATE_PER_S * dt));
+      this.trimValue + ((this.input.trimPush ? 1 : 0)
+        - (this.input.trimPull ? 1 : 0)) * TRIM_RATE_PER_S * dt));
     const elevatorDir = (this.input.down ? 1 : 0) - (this.input.up ? 1 : 0);
     const elevatorTarget = Math.max(elevMin, Math.min(elevMax,
       yokeScale * surfaceDeflectionRad(1, elevatorDir)
@@ -232,7 +233,7 @@ export class PlayerOverlay {
   private readonly auxiliary = new PlayerAuxiliaryControls();
   private trimValue = 0.0;
 
-  /** Trim-tab deflection in radians (matches the cockpit gauge). */
+  /** Trim-tab deflection in radians (positive tab up = nose-down trim). */
   get trim(): number {
     return trimTabDeflectionRad(this.trimValue);
   }
@@ -267,8 +268,8 @@ export class PlayerOverlay {
     const [elevMin, elevMax] = SURFACE_LIMITS[1]!;
     const [rudMin, rudMax] = SURFACE_LIMITS[2]!;
     this.trimValue = Math.max(-TRIM_LIMIT, Math.min(TRIM_LIMIT,
-      this.trimValue + ((this.input.trimPull ? 1 : 0)
-        - (this.input.trimPush ? 1 : 0)) * TRIM_RATE_PER_S * dt));
+      this.trimValue + ((this.input.trimPush ? 1 : 0)
+        - (this.input.trimPull ? 1 : 0)) * TRIM_RATE_PER_S * dt));
     // Yoke offsets scale with the Shift modifier (half normally, full
     // with Shift held); rudder and throttle stay at full response.
     const yokeScale = this.input.yokeScale;

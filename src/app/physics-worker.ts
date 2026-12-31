@@ -101,6 +101,9 @@ let astraMonitor: AstraMonitor | null = null;
 let astraSubjectAircraft: object | null = null;
 let astraModel: UnifiedNetworkSnapshot | null = null;
 let lastAstraDecision = -1;
+/** Monotonic count of physics catch-up cap overruns (and guarded-loop
+ *  pump failures); carried in the snapshot ring for the Errors plot. */
+let physicsErrorCount = 0;
 
 function labelsOf(): string[] {
   if (activeScenario === WAVES_SCENARIO && waves !== null) {
@@ -263,6 +266,7 @@ function snapshotOf(): RenderSnapshot {
     out.wavesInstructorAtControls =
       waves.selectedInstructorAtControls ? 1 : 0;
   }
+  out.physicsErrorCount = physicsErrorCount;
   return out;
 }
 
@@ -397,6 +401,9 @@ function pump(): void {
     const advance = advancePhysics(wall, speed, accumulator, PHYSICS_DT,
      MAX_PHYSICS_STEPS_PER_FRAME);
     accumulator = advance.accumulator;
+    if (advance.overrun) {
+      physicsErrorCount += 1;
+    }
     for (let i = 0; i < advance.steps; i++) {
       stepOnce(commonNowMs());
     }
@@ -404,6 +411,7 @@ function pump(): void {
     console.log("Pump failed", error);
     if (!pumpFailed) {
       pumpFailed = true;
+      physicsErrorCount += 1;
       ctx.postMessage({
         type: "error",
         message: `Physics Thread pump failed: ${
