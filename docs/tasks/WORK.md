@@ -1313,3 +1313,13 @@
 - **Completed:** 2026-12-31
 - **Details:** [docs/tasks/default-fps-cap-100.md](default-fps-cap-100.md)
 - **Summary:** Changed the default FPS cap from 30 to 100 in `RENDER_STATE`, the toolbar select, frame-pacing tests, and timing documentation.
+
+
+## zen-fullscreen-cockpit-title
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-31
+- **Status:** Done
+- **Completed:** 2026-12-31
+- **Details:** [docs/tasks/zen-fullscreen-cockpit-title.md](zen-fullscreen-cockpit-title.md)
+- **Summary:** Added Zen mode (toolbar `#zen` button immediately before `#fullscreen` without otherwise changing toolbar order, `zenMode`, `#app.zen` CSS hiding panels/grips/cockpit text while preserving hidden-panel state and sizing the cockpit full), fixed fullscreen grid specificity for map/plots hidden combinations with hidden overlay suppression and RAF/ResizeObserver/native-change relayouts, removed the cockpit title markup/references/draw write, updated restart-check, and added T37 regression checks.

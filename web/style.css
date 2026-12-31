@@ -203,10 +203,55 @@ label select { text-transform: none; }
   grid-template-columns: 0px 7px minmax(0, 1fr) 7px 0px;
 }
 
+/* --- zen mode ---------------------------------------------------------------
+ * Hide every panel except the cockpit and the toolbar; the cockpit fills
+ * the app area below the toolbar. Existing map/plots/bottom hidden state
+ * is left untouched and restored when Zen exits. */
+#app.zen,
+#app.zen.map-hidden,
+#app.zen.plots-hidden,
+#app.zen.map-hidden.plots-hidden {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    "toolbar"
+    "sidebar";
+}
+#app.zen #stage,
+#app.zen #sideGrip,
+#app.zen #leftPanel,
+#app.zen #leftGrip,
+#app.zen #results,
+#app.zen #bottomGrip,
+#app.zen #cockpit-foot,
+#app.zen #narration,
+#app.zen #status {
+  display: none;
+}
+#app.zen #cockpit {
+  padding: 0;
+  gap: 0;
+  background: #000;
+}
+#app.zen #cockpit-view {
+  border: none;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+}
+#zen[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: #e4f6ff;
+  background: rgba(0, 183, 255, 0.16);
+}
+
 /* --- full screen mode -------------------------------------------------------
  * The 3D cockpit view owns the whole screen; the live plots layer over the
  * right 20% of it. Everything else (toolbar, map, bottom log, grips) hides. */
-#app.fullscreen {
+#app.fullscreen,
+#app.fullscreen.map-hidden,
+#app.fullscreen.plots-hidden,
+#app.fullscreen.map-hidden.plots-hidden {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   grid-template-areas: "sidebar";
@@ -217,19 +262,24 @@ label select { text-transform: none; }
 #app.fullscreen #leftGrip,
 #app.fullscreen #bottomGrip,
 #app.fullscreen #results,
-#app.fullscreen #cockpit .cockpit-head,
 #app.fullscreen #cockpit-foot,
 #app.fullscreen #narration,
 #app.fullscreen #status {
   display: none;
 }
 #app.fullscreen #cockpit {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
   padding: 0;
   gap: 0;
   background: #000;
 }
 #app.fullscreen #cockpit-view {
   border: none;
+  margin: 0;
+  width: 100%;
+  height: 100%;
 }
 #app.fullscreen #leftPanel {
   position: fixed;
@@ -243,7 +293,12 @@ label select { text-transform: none; }
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-#app.fullscreen.plots-closed #leftPanel,
+/* The plots overlay only exists while the plots panel is actually visible. */
+#app.fullscreen #leftPanel[hidden],
+#app.fullscreen.plots-hidden #leftPanel,
+#app.fullscreen.plots-closed #leftPanel {
+  display: none;
+}
 #app.fullscreen.plots-closed #fullscreenControls { display: none; }
 .plots-close { display: none; }
 #app.fullscreen #leftPanel .plots-close {
@@ -301,16 +356,6 @@ label select { text-transform: none; }
   background: rgba(6, 11, 19, 0.45);
   border-color: rgba(120, 220, 255, 0.32);
   color: #e4f6ff;
-}
-.cockpit-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-#cockpit-title {
-  color: var(--accent);
-  font: 400 9px var(--display);
-  letter-spacing: 2px;
 }
 /* the cockpit's canvas STACK: THE CURVED WINDSHIELD — one view area
  * split into three seamless world panes (left, centre, right — the

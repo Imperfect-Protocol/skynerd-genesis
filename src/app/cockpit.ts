@@ -2368,9 +2368,10 @@ function drawFlightPathMarker(ctx: CanvasRenderingContext2D, s: DroneView,
  * CPU path (the pixel-exact reference, and the only path the headless
  * harness ever sees) renders the world right here, as it always has.
  */
-export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
+export function drawCockpitView(canvas: HTMLCanvasElement,
+                                _title: string | undefined,
                                 view: DroneView, others: readonly DroneView[],
-                                foot: string, titleEl?: HTMLElement,
+                                foot: string, _titleEl?: HTMLElement,
                                 footEl?: HTMLElement,
                                 world?: WorldRenderer | null,
                                 lightCanvas?: HTMLCanvasElement | null,
@@ -2686,10 +2687,6 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
     ctx.textAlign = "left";
   }
 
-  if (titleEl !== undefined) {
-    titleEl.textContent = title;
-    titleEl.style.color = !s.alive ? (s.sunk ? "#4aa8ff" : "") : "";
-  }
   if (footEl !== undefined) {
     footEl.textContent = foot;
     footEl.style.color = !s.alive && s.sunk ? "#4aa8ff" : "";

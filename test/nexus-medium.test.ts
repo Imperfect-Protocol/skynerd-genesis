@@ -1269,6 +1269,59 @@ section("panel splitter collapse law + full-screen plots transparency");
     && mainSource.indexOf("requestNativeFullscreen();\n  setFullscreenMode(true);") > 0);
 }
 
+section("T37 zen mode, fullscreen hidden panels and cockpit title removal");
+{
+  const html = readFileSync(
+    new URL("../../index.html", import.meta.url).pathname, "utf8");
+  const css = readFileSync(
+    new URL("../../web/style.css", import.meta.url).pathname, "utf8");
+  const mainSource = readFileSync(
+    new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
+  const cockpitSource = readFileSync(
+    new URL("../../src/app/cockpit.ts", import.meta.url).pathname, "utf8");
+
+  check("zen button sits immediately left of full screen",
+    /<button id="zen"[^>]*>zen<\/button>\s*<button id="fullscreen"/.test(html)
+    && html.indexOf('id="zen"') < html.indexOf('id="fullscreen"'));
+  check("cockpit title markup and references are removed",
+    !html.includes("cockpit-head") && !html.includes("cockpit-title")
+    && !mainSource.includes("cockpitTitle")
+    && !mainSource.includes("cockpit-title")
+    && !mainSource.includes("const title =")
+    && !cockpitSource.includes("titleEl.textContent")
+    && !cockpitSource.includes("titleEl.style.color"));
+  check("zen hides panels, grips and cockpit text while keeping toolbar/cockpit",
+    css.includes("#app.zen,")
+    && css.includes("#app.zen #stage")
+    && css.includes("#app.zen #leftPanel")
+    && css.includes("#app.zen #results")
+    && css.includes("#app.zen #cockpit-foot")
+    && css.includes("#app.zen #narration")
+    && css.includes("#app.zen #status")
+    && css.includes("#zen[aria-pressed=\"true\"]")
+    && /#app\.zen[\s\S]*?grid-template-areas:\s*"toolbar"\s*"sidebar"/.test(css));
+  check("zen preserves panel state and treats zen like fullscreen for sizing",
+    mainSource.includes("zenMode")
+    && mainSource.includes("setZenMode")
+    && mainSource.includes("els.zen?.addEventListener")
+    && mainSource.includes("aria-pressed")
+    && mainSource.includes("fullscreenMode || zenMode")
+    && mainSource.includes("scheduleSidebarLayout"));
+  check("fullscreen grid rules beat every hidden-panel combination",
+    css.includes("#app.fullscreen.map-hidden,")
+    && css.includes("#app.fullscreen.plots-hidden,")
+    && css.includes("#app.fullscreen.map-hidden.plots-hidden")
+    && /#app\.fullscreen,\s*#app\.fullscreen\.map-hidden,[\s\S]*?grid-template-areas:\s*"sidebar"/.test(css)
+    && css.includes("#app.fullscreen #leftPanel[hidden]")
+    && css.includes("#app.fullscreen.plots-hidden #leftPanel"));
+  check("fullscreen relayouts on toggles, native changes and resize",
+    mainSource.includes("function scheduleSidebarLayout")
+    && mainSource.includes("requestAnimationFrame(() => {")
+    && mainSource.includes("ResizeObserver")
+    && mainSource.includes("window.addEventListener(\"resize\"")
+    && /function syncNativeFullscreen[\s\S]*?scheduleSidebarLayout\(\)/.test(mainSource));
+}
+
 section("scenario dropdown follows auto-advanced lesson");
 {
   const show = FlightSchoolShow.withFreshPolicy();

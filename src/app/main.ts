@@ -160,6 +160,7 @@ const els = {
   zoomIn: document.getElementById("zoomIn") as HTMLButtonElement,
   zoomOut: document.getElementById("zoomOut") as HTMLButtonElement,
   zoomReset: document.getElementById("zoomReset") as HTMLButtonElement,
+  zen: document.getElementById("zen") as HTMLButtonElement | null,
   fullscreen: document.getElementById("fullscreen") as HTMLButtonElement | null,
   fullscreenRestart: document.getElementById("fullscreenRestart") as
     HTMLButtonElement | null,
@@ -185,7 +186,6 @@ const els = {
   aiTable: document.getElementById("aiTable")!,
   results: document.getElementById("results") as HTMLElement,
   cockpit: document.getElementById("cockpit") as HTMLElement,
-  cockpitTitle: document.getElementById("cockpit-title")!,
   cockpitFoot: document.getElementById("cockpit-foot")!,
   cockpitView: document.getElementById("cockpit-view") as HTMLElement | null,
   worldCanvas: document.getElementById("worldCanvas") as HTMLCanvasElement | null,
@@ -655,6 +655,7 @@ let plotsHidden = false;
 let plotsDataVisible = true;
 const frameTiming = new FrameTimingTrace();
 let fullscreenMode = false;
+let zenMode = false;
 
 function layoutSidebar(): void {
   const aside = els.cockpit;
@@ -688,7 +689,7 @@ function layoutSidebar(): void {
   let viewW = Math.round(viewH * 16 / 9);
   // the grid gives the cockpit the middle flexible track; fill it
   const colW = Math.round(aside.clientWidth - padX);
-  if (fullscreenMode) {
+  if (fullscreenMode || zenMode) {
     viewW = Math.max(2.0, colW);
     viewH = Math.max(2.0, avail - used - gaps);
   } else if (colW > 0) {
@@ -968,9 +969,6 @@ function drawPanel(): void {
     return;
   }
   const view = droneViewOf(entry);
-  const title = `${entry.label.toUpperCase()} \u00b7 ` +
-    `${view.outOfBounds ? "OUT OF AREA"
-      : view.alive ? "AIRBORNE" : view.sunk ? "SUNK" : "DOWN"}`;
   const foot = view.outOfBounds
     ? "left mission area \u2014 the flight ended in bounds"
     : view.alive
@@ -1005,8 +1003,8 @@ function drawPanel(): void {
   // building up unbounded work while flying in fullscreen.
   const gpuDevice = gpuWorld?.gpuDevice ?? null;
   gpuDevice?.beginFrame();
-  drawCockpitView(els.cockpitCanvas, title, view, [], foot,
-                  els.cockpitTitle, els.cockpitFoot, gpuWorld,
+  drawCockpitView(els.cockpitCanvas, undefined, view, [], foot,
+                  undefined, els.cockpitFoot, gpuWorld,
                   els.lightCanvas, focal, els.glareCanvas,
                   els.objectsCanvas, centerY);
   const snapshot = astraSnapshotFor(aiSubject().subject);
@@ -2566,11 +2564,32 @@ function exitNativeFullscreen(): void {
   }
 }
 
+/** Relayout now and again after the browser has applied the new
+ *  fullscreen/zen box dimensions. */
+function scheduleSidebarLayout(): void {
+  layoutSidebar();
+  requestAnimationFrame(() => {
+    layoutSidebar();
+    requestAnimationFrame(() => layoutSidebar());
+  });
+}
+
 function setFullscreenMode(on: boolean): void {
   fullscreenMode = on;
   els.app.classList.toggle("fullscreen", on);
-  layoutSidebar();
+  scheduleSidebarLayout();
 }
+
+function setZenMode(on: boolean): void {
+  zenMode = on;
+  els.app.classList.toggle("zen", on);
+  els.zen?.setAttribute("aria-pressed", on ? "true" : "false");
+  scheduleSidebarLayout();
+}
+
+els.zen?.addEventListener("click", () => {
+  setZenMode(!zenMode);
+});
 
 function enterFullscreen(): void {
   els.app.classList.remove("plots-closed");
@@ -2591,6 +2610,11 @@ function exitFullscreen(): void {
 function syncNativeFullscreen(): void {
   if (nativeFullscreenElement() !== null) {
     nativeFullscreenActive = true;
+    if (!fullscreenMode) {
+      fullscreenMode = true;
+      els.app.classList.add("fullscreen");
+    }
+    scheduleSidebarLayout();
     return;
   }
   // Only a real native-fullscreen exit clears the CSS presentation; a
@@ -2638,7 +2662,16 @@ window.addEventListener("resize", () => {
   }
   applyPanelWidths();
   layoutBottom();
+  requestAnimationFrame(() => layoutSidebar());
 });
+if (typeof ResizeObserver !== "undefined") {
+  const sidebarObserver = new ResizeObserver(() => {
+    layoutSidebar();
+    layoutBottom();
+  });
+  sidebarObserver.observe(els.app);
+  sidebarObserver.observe(els.cockpit);
+}
 window.addEventListener("keydown", (event) => {
   if (!isEditableTarget(event.target) && event.code === "KeyH") {
     if (!event.repeat) {

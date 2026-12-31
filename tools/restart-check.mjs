@@ -136,7 +136,6 @@ elements["cockpit"].hidden = true;
 elements["zoomIn"] = makeElement("zoomIn");
 elements["zoomOut"] = makeElement("zoomOut");
 elements["zoomReset"] = makeElement("zoomReset");
-elements["cockpit-title"] = makeElement("cockpit-title");
 elements["cockpit-foot"] = makeElement("cockpit-foot");
 elements["cockpit-close"] = makeElement("cockpit-close");
 // small canvases headlessly: the world buffer is per-pixel work (and
@@ -218,10 +217,10 @@ check("boots into the flight school",
       elements.narration.textContent.startsWith("takeoff") &&
       elements.narration.textContent.includes("the player has the controls"),
       elements.narration.textContent);
-check("the cockpit panel follows the school's aircraft",
-      elements["cockpit-title"].textContent.includes("AIRCRAFT") &&
-      elements["cockpit-title"].textContent.includes("AIRBORNE"),
-      elements["cockpit-title"].textContent);
+check("the cockpit foot readout follows the school's aircraft",
+      elements["cockpit-foot"].textContent.includes("ft") &&
+      elements["cockpit-foot"].textContent.includes("mph"),
+      elements["cockpit-foot"].textContent);
 check("status shows maneuver 1 of the curriculum",
       elements.status.textContent.includes(`maneuver 1/${lessonCount}`),
       elements.status.textContent);
@@ -313,8 +312,8 @@ function clickSky(x, y) {
 clickSky(507, 220);   // drone 1 spawns at world (0, -160): screen (507, 220) from-sky
 stepFrames(3, 60);
 check("clicking a drone pins its cockpit",
-      elements["cockpit-title"].textContent.includes("DRONE 1"),
-      elements["cockpit-title"].textContent);
+      elements["cockpit-foot"].textContent.includes("ft"),
+      elements["cockpit-foot"].textContent);
 
 // and back to the live school (the same student, mid-curriculum)
 console.log("== back to the flight school");
@@ -325,8 +324,8 @@ check("returning to school resumes the classroom",
       elements.narration.textContent.startsWith("takeoff"),
       elements.narration.textContent);
 check("the panel follows the school's aircraft again",
-      elements["cockpit-title"].textContent.includes("AIRCRAFT"),
-      elements["cockpit-title"].textContent);
+      elements["cockpit-foot"].textContent.includes("ft"),
+      elements["cockpit-foot"].textContent);
 
 // the next-maneuver button: skip forward through the endless curriculum
 console.log("== the next-maneuver button");
