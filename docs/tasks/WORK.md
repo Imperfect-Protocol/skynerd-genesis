@@ -1303,3 +1303,13 @@
 - **Completed:** 2026-12-31
 - **Details:** [docs/tasks/loop-bounds.md](loop-bounds.md)
 - **Summary:** Added `src/core/loop-limits.ts` with all 24 named bounds; replaced unbounded physics/AI/collision/world/pretraining loops with explicit header guards; documented every constant (value, loop use, rationale) in `docs/documentation/02-flight-physics-of-skynerd.md` with cross-links from AI and brain architecture docs; added `test/loop-bounds.test.ts` source/documentation checks. Docs check, builds, and relevant tests pass.
+
+
+## default-fps-cap-100
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-31
+- **Status:** Done
+- **Completed:** 2026-12-31
+- **Details:** [docs/tasks/default-fps-cap-100.md](default-fps-cap-100.md)
+- **Summary:** Changed the default FPS cap from 30 to 100 in `RENDER_STATE`, the toolbar select, frame-pacing tests, and timing documentation.
