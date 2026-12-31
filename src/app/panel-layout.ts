@@ -46,6 +46,10 @@ export const MFD_ASPECT_RATIO = 1.4;
 export const MFD_BOTTOM_PX = 12;
 export const MFD_CONTROLS_GAP_PX = 8;
 export const MFD_SIDE_MARGIN_PX = 24;
+/** Top/bottom padding around the centered MFD inside the cockpit panel. */
+export const MFD_PANEL_PAD_PX = 34;
+/** Bezel chrome per side (7 px padding + 2 px border in CSS). */
+export const MFD_BEZEL_CHROME_PX = 9;
 
 /** The MFD display height for a cockpit content height, in CSS pixels. */
 export function mfdStripHeight(availableHeight: number): number {

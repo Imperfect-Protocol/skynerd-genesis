@@ -314,7 +314,7 @@ label select { text-transform: none; }
 #app.zen #cockpit {
   padding: 0;
   gap: 0;
-  background: #000;
+  background: #1b1f24;
 }
 /* Zen toolbar rule: keep only the first toolbar row visible (the row
  * holds the Zen exit button, scenario/seating and flight actions); hide
@@ -363,7 +363,7 @@ label select { text-transform: none; }
   min-height: 0;
   padding: 0;
   gap: 0;
-  background: #000;
+  background: #1b1f24;
 }
 #app.fullscreen #cockpit-view {
   border: none;
@@ -489,6 +489,7 @@ label select { text-transform: none; }
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72),
     inset 0 1px 0 rgba(210, 235, 255, 0.16),
     inset 0 0 0 2px #04080c;
+  overflow: hidden;
 }
 #mfdCanvas {
   display: block;

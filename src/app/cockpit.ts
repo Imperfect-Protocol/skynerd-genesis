@@ -2866,15 +2866,568 @@ export interface CockpitWarnings {
   readonly spinRight: number;
 }
 
+export type ZenMapMode = "grid" | "topographic" | "hypsometric";
+export interface ZenCockpitLayout {
+  readonly mfdWidth: number;
+  readonly mfdHeight: number;
+  readonly activeMapMode?: ZenMapMode;
+}
+
+export type ZenMfdButtonAction =
+  | "zoom-out" | "zoom-in" | "none"
+  | "map-grid" | "map-topographic" | "map-hypsometric";
+
+export const ZEN_MFD_LEFT_ACTIONS: readonly ZenMfdButtonAction[] = [
+  "zoom-out", "zoom-in", "none", "none",
+];
+export const ZEN_MFD_RIGHT_ACTIONS: readonly ZenMfdButtonAction[] = [
+  "none", "map-grid", "map-topographic", "map-hypsometric",
+];
+
+export interface ZenMfdButtonHit {
+  readonly action: ZenMfdButtonAction;
+  readonly cx: number;
+  readonly cy: number;
+  readonly radius: number;
+}
+
+interface ZenGeometry {
+  readonly mfdX: number;
+  readonly mfdY: number;
+  readonly mfdW: number;
+  readonly mfdH: number;
+  readonly btnW: number;
+  readonly btnGap: number;
+  readonly leftBtnX: number;
+  readonly rightBtnX: number;
+  readonly leftX: number;
+  readonly leftW: number;
+  readonly rightX: number;
+  readonly rightW: number;
+}
+
+function zenGeometry(W: number, H: number,
+                     layout: ZenCockpitLayout): ZenGeometry {
+  const mfdW = Math.max(40.0, Math.min(W - 40.0, layout.mfdWidth));
+  const mfdH = Math.max(40.0, Math.min(H - 16.0, layout.mfdHeight));
+  const mfdX = (W - mfdW) / 2;
+  const mfdY = (H - mfdH) / 2;
+  const btnW = Math.max(22.0, Math.min(44.0, W * 0.045));
+  const btnGap = 8.0;
+  const leftBtnX = mfdX - btnGap - btnW;
+  const rightBtnX = mfdX + mfdW + btnGap;
+  const padX = Math.max(12.0, W * 0.02);
+  const leftX = padX;
+  const leftW = Math.max(52.0, leftBtnX - btnGap - leftX);
+  const rightX = rightBtnX + btnW + btnGap;
+  const rightW = Math.max(52.0, W - padX - rightX);
+  return { mfdX, mfdY, mfdW, mfdH, btnW, btnGap,
+    leftBtnX, rightBtnX, leftX, leftW, rightX, rightW };
+}
+
+function zenMfdButtonRadius(btnW: number, mfdH: number, count: number): number {
+  const spacing = mfdH / Math.max(1, count);
+  return Math.max(3.0, Math.min(btnW * 0.34, spacing * 0.30));
+}
+
+/** Hit regions for the 4 left + 4 right MFD bezel buttons. */
+export function zenMfdButtonHits(W: number, H: number,
+                                 layout: ZenCockpitLayout): ZenMfdButtonHit[] {
+  if (W <= 0 || H <= 0) return [];
+  const geo = zenGeometry(W, H, layout);
+  const hits: ZenMfdButtonHit[] = [];
+  const leftRadius = zenMfdButtonRadius(geo.btnW, geo.mfdH,
+    ZEN_MFD_LEFT_ACTIONS.length);
+  const rightRadius = zenMfdButtonRadius(geo.btnW, geo.mfdH,
+    ZEN_MFD_RIGHT_ACTIONS.length);
+  const leftSpacing = geo.mfdH / ZEN_MFD_LEFT_ACTIONS.length;
+  const rightSpacing = geo.mfdH / ZEN_MFD_RIGHT_ACTIONS.length;
+  ZEN_MFD_LEFT_ACTIONS.forEach((action, i) => {
+    hits.push({
+      action,
+      cx: geo.leftBtnX + geo.btnW / 2,
+      cy: geo.mfdY + (i + 0.5) * leftSpacing,
+      radius: leftRadius,
+    });
+  });
+  ZEN_MFD_RIGHT_ACTIONS.forEach((action, i) => {
+    hits.push({
+      action,
+      cx: geo.rightBtnX + geo.btnW / 2,
+      cy: geo.mfdY + (i + 0.5) * rightSpacing,
+      radius: rightRadius,
+    });
+  });
+  return hits;
+}
+
+function mixRgb(a: readonly number[], b: readonly number[],
+                t: number): string {
+  const k = Math.max(0.0, Math.min(1.0, t));
+  const r = Math.round(a[0]! + (b[0]! - a[0]!) * k);
+  const g = Math.round(a[1]! + (b[1]! - a[1]!) * k);
+  const bl = Math.round(a[2]! + (b[2]! - a[2]!) * k);
+  return `rgb(${r},${g},${bl})`;
+}
+
+function drawZenButtonIcon(ctx: CanvasRenderingContext2D,
+                           action: ZenMfdButtonAction,
+                           cx: number, cy: number, radius: number): void {
+  const r = radius * 0.52;
+  ctx.lineWidth = 1.4;
+  if (action === "zoom-out" || action === "zoom-in") {
+    ctx.strokeStyle = "#9fb8c8";
+    ctx.beginPath();
+    ctx.moveTo(cx - r, cy);
+    ctx.lineTo(cx + r, cy);
+    if (action === "zoom-in") {
+      ctx.moveTo(cx, cy - r);
+      ctx.lineTo(cx, cy + r);
+    }
+    ctx.stroke();
+    return;
+  }
+  if (action === "map-grid") {
+    ctx.strokeStyle = "#8ce2ff";
+    const cell = r * 0.62;
+    for (const ox of [-cell * 0.55, cell * 0.55]) {
+      for (const oy of [-cell * 0.55, cell * 0.55]) {
+        ctx.strokeRect(cx + ox - cell * 0.45, cy + oy - cell * 0.45,
+          cell * 0.9, cell * 0.9);
+      }
+    }
+    return;
+  }
+  if (action === "map-topographic") {
+    ctx.strokeStyle = "#57d9a3";
+    for (const scale of [0.95, 0.58, 0.28]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * scale, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+    return;
+  }
+  if (action === "map-hypsometric") {
+    const band = r * 0.52;
+    ctx.fillStyle = "#57d9a3";
+    ctx.fillRect(cx - r, cy + band * 0.55, r * 2, band * 0.8);
+    ctx.fillStyle = "#c89a52";
+    ctx.fillRect(cx - r, cy - band * 0.25, r * 2, band * 0.8);
+    ctx.fillStyle = "#d8d4c8";
+    ctx.fillRect(cx - r, cy - band * 1.05, r * 2, band * 0.8);
+  }
+}
+
+/** Zen/Fullscreen MFD bezel buttons: 4 circular buttons on each side of
+ *  the MFD, with vector icons only (never any text). */
+function drawZenMfdButtons(ctx: CanvasRenderingContext2D,
+                           x: number, y: number, w: number, h: number,
+                           actions: readonly ZenMfdButtonAction[],
+                           activeMapMode?: ZenMapMode): void {
+  if (w <= 4 || h <= 4 || actions.length === 0) return;
+  const spacing = h / actions.length;
+  const radius = zenMfdButtonRadius(w, h, actions.length);
+  const cx = x + w / 2;
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i]!;
+    const cy = y + (i + 0.5) * spacing;
+    const active = (action === "map-grid" && activeMapMode === "grid")
+      || (action === "map-topographic" && activeMapMode === "topographic")
+      || (action === "map-hypsometric" && activeMapMode === "hypsometric");
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
+    ctx.fillStyle = active ? "#142a38" : "#0a1118";
+    ctx.fill();
+    ctx.lineWidth = active ? 1.8 : 1.2;
+    ctx.strokeStyle = active ? "#ffb84a" : "#2b3d4a";
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.42, 0, 2 * Math.PI);
+    ctx.fillStyle = active ? "#1d4254" : "#15222e";
+    ctx.fill();
+    if (action !== "none") {
+      drawZenButtonIcon(ctx, action, cx, cy, radius);
+    }
+  }
+}
+
+function drawZenFlaps(ctx: CanvasRenderingContext2D,
+                      x: number, w: number, topY: number,
+                      view: DroneView): void {
+  const flapDegrees = [0, 10, 20, 30] as const;
+  const selectedDetent = Math.max(0, Math.min(3,
+    Math.round(view.flapSelector)));
+  const flapActualDeg = Math.max(0.0, Math.min(30.0,
+    view.flapPositionDeg));
+  const boxW = 18.0;
+  const gap = 3.0;
+  const total = 4 * boxW + 3 * gap;
+  const left = x + (w - total) / 2;
+  const top = topY + 2.0;
+  ctx.font = "bold 8px Rajdhani, 'SF Mono', monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (let detent = 0; detent < 4; detent++) {
+    const fx = left + detent * (boxW + gap);
+    const selected = detent === selectedDetent;
+    const reached = flapActualDeg >= flapDegrees[detent]! - 1.0;
+    ctx.fillStyle = selected
+      ? (reached ? "#5a3410" : "#33230f") : "#0c1a26";
+    ctx.fillRect(fx, top, boxW, 12.0);
+    ctx.strokeStyle = selected ? "#ffb84a" : "#233045";
+    ctx.lineWidth = selected ? 1.5 : 1.0;
+    ctx.strokeRect(fx + 0.5, top + 0.5, boxW - 1, 11.0);
+    ctx.fillStyle = selected ? "#ffd58a"
+      : (reached ? "#9fb8c8" : "#3d5a70");
+    ctx.fillText(`${flapDegrees[detent]}\u00b0`, fx + boxW / 2,
+      top + 6.5);
+  }
+  ctx.font = "9px Rajdhani, 'SF Mono', monospace";
+  ctx.fillStyle = "#9fb8c8";
+  ctx.fillText(`${Math.round(flapActualDeg)}\u00b0`, left + total / 2,
+    top + 20.0);
+}
+
+function drawZenTrim(ctx: CanvasRenderingContext2D,
+                     x: number, w: number, mfdY: number, mfdH: number,
+                     view: DroneView): void {
+  const trim = view.trim;
+  const trimX = x + w * 0.16;
+  const midY = mfdY + mfdH * 0.52;
+  // Same maximum travel as the normal cockpit trim slider (44 px full).
+  const half = Math.max(10.0, Math.min(22.0, mfdH * 0.24));
+  ctx.strokeStyle = "#233045";
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.moveTo(trimX, midY - half);
+  ctx.lineTo(trimX, midY + half);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(trimX - 4, midY);
+  ctx.lineTo(trimX + 4, midY);
+  ctx.stroke();
+  const range = trim >= 0.0 ? TRIM_TAB_UP_RAD : TRIM_TAB_DOWN_RAD;
+  const markerY = midY - (trim / range) * half;
+  ctx.fillStyle = Math.abs(trim) < 1e-9 ? "#3d5a70" : "#ffb84a";
+  ctx.fillRect(trimX - 7, markerY - 1, 14, 2);
+  ctx.fillStyle = "#9fb8c8";
+  ctx.font = "9px Rajdhani, 'SF Mono', monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillText(`${(trim * 180 / Math.PI).toFixed(1)}\u00b0`,
+    trimX, midY + half + 8.0);
+}
+
+function drawZenRudderYoke(ctx: CanvasRenderingContext2D,
+                           x: number, w: number, mfdY: number, mfdH: number,
+                           view: DroneView): void {
+  const RUD_MAX = SURFACE_LIMITS[2][1];
+  const AIL_MAX = SURFACE_LIMITS[0][1];
+  const ELEV_MAX = SURFACE_LIMITS[1][1];
+  const yokeX = x + w * 0.62;
+  const yokeY = mfdY + mfdH * 0.42;
+  const rudderY = mfdY + mfdH * 0.82;
+  const pedalH = Math.max(22.0, Math.min(48.0, mfdH * 0.22));
+  const pedalW = 14.0;
+  const pedalGap = Math.max(22.0, Math.min(34.0, w * 0.18));
+  const rudderForce = Math.min(1.0, Math.abs(view.rud) / RUD_MAX);
+  const pedalLit = [
+    Math.round(0x14 + (0xff - 0x14) * rudderForce),
+    Math.round(0x28 + (0x8c - 0x28) * rudderForce),
+    0x3a,
+  ];
+  for (const side of [-1, 1]) {
+    const cx = yokeX + side * pedalGap;
+    const forward = (view.rud > 0 && side > 0)
+      || (view.rud < 0 && side < 0);
+    const disp = view.rud === 0 ? 0.0
+      : forward ? -mfdH * 0.045 : mfdH * 0.016;
+    ctx.strokeStyle = "#232b3d";
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(cx - 8, rudderY);
+    ctx.lineTo(cx + 8, rudderY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = forward
+      ? `rgb(${pedalLit[0]},${pedalLit[1]},${pedalLit[2]})`
+      : "#14283a";
+    const top = rudderY + disp - pedalH / 2;
+    ctx.fillRect(cx - pedalW / 2, top, pedalW, pedalH);
+    const brakePressure = Math.max(0.0, Math.min(1.0,
+      side < 0 ? view.brakeLeft : view.brakeRight));
+    if (brakePressure > 0.0) {
+      const brakeH = Math.round(pedalH * 0.55 * brakePressure);
+      ctx.fillStyle = "#ff8c3a";
+      ctx.fillRect(cx - 2.5, top + pedalH - 3 - brakeH, 5, brakeH);
+    }
+  }
+  const pull = (view.elev / ELEV_MAX) * mfdH * 0.04;
+  const wheelAngle = (view.ail / AIL_MAX) * 1.15;
+  const hw = Math.max(18.0, Math.min(30.0, w * 0.18));
+  const hornUp = Math.max(10.0, Math.min(18.0, mfdH * 0.08));
+  const dip = Math.max(5.0, Math.min(9.0, mfdH * 0.04));
+  ctx.save();
+  ctx.translate(yokeX, yokeY + pull);
+  ctx.rotate(wheelAngle);
+  ctx.strokeStyle = view.alive ? "#d0ecff" : "#3d5a70";
+  ctx.lineWidth = Math.max(3.0, Math.min(5.0, mfdH * 0.022));
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(-hw, 0);
+  ctx.lineTo(-hw, -hornUp);
+  ctx.moveTo(-hw * 0.55, 0);
+  ctx.lineTo(-hw * 0.55, dip);
+  ctx.lineTo(hw * 0.55, dip);
+  ctx.lineTo(hw * 0.55, 0);
+  ctx.moveTo(hw, 0);
+  ctx.lineTo(hw, -hornUp);
+  ctx.stroke();
+  ctx.fillStyle = view.alive ? "#35586b" : "#3d4658";
+  for (const hx of [-hw, hw]) {
+    ctx.beginPath();
+    ctx.arc(hx, -hornUp - 2, Math.max(3.5, Math.min(5.6, mfdH * 0.026)),
+      0, 2 * Math.PI);
+    ctx.fill();
+  }
+  ctx.fillStyle = "#ff8c3a";
+  ctx.beginPath();
+  ctx.arc(0, 0, 3.0, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.restore();
+  ctx.lineCap = "butt";
+}
+
+function drawZenRpm(ctx: CanvasRenderingContext2D,
+                    x: number, w: number, mfdY: number, mfdH: number,
+                    view: DroneView,
+                    warnings: CockpitWarnings | null): void {
+  const inThr = Math.max(0.0, Math.min(1.0, view.throttle));
+  const engineOn = view.engineOn !== false;
+  const rpm = rpmOf(inThr, engineOn);
+  const maxRpm = rpmOf(1.0);
+  const idleRpm = rpmOf(0.0);
+  const lightH = Math.max(5.0, Math.min(9.0, mfdH * 0.03));
+  // Same thickness as the normal cockpit RPM bar (up to 22 px).
+  const barH = Math.max(10.0, Math.min(22.0, mfdH * 0.30));
+  const top = mfdY;
+  const gap = 3.0;
+  const lightW = Math.max(6.0, (w - 4 * gap) / 5);
+  const value = (v: number | undefined): number =>
+    Math.max(0, Math.min(1, v ?? 0));
+  const lights = [
+    { value: value(warnings?.climb), rgb: [53, 208, 127] as const },
+    { value: value(warnings?.descend), rgb: [80, 160, 255] as const },
+    { value: value(warnings?.spinLeft), rgb: [255, 184, 74] as const },
+    { value: value(warnings?.stall), rgb: [255, 80, 57] as const },
+    { value: value(warnings?.spinRight), rgb: [255, 184, 74] as const },
+  ];
+  for (let i = 0; i < lights.length; i++) {
+    const light = lights[i]!;
+    const lx = x + i * (lightW + gap);
+    const strength = Math.max(0, Math.min(1, light.value));
+    ctx.fillStyle = "#0c1a26";
+    ctx.fillRect(lx, top, lightW, lightH);
+    ctx.fillStyle = mixRgb([0x14, 0x28, 0x3a], light.rgb, strength);
+    ctx.fillRect(lx + 1, top + 1, lightW - 2, lightH - 2);
+  }
+  const rpmL = x;
+  const rpmR = x + w;
+  const barY = top + lightH + 8.0;
+  const SEGS = 14;
+  const segW = (rpmR - rpmL) / SEGS;
+  const litCount = rpmBarLitCount(inThr, engineOn, SEGS);
+  for (let i = 0; i < SEGS; i++) {
+    const xR = rpmR - i * segW;
+    const t = i / (SEGS - 1);
+    const r = Math.round(70 + (255 - 70) * t);
+    const g = Math.round(210 + (70 - 210) * t);
+    const b = Math.round(90 + (60 - 90) * t);
+    ctx.fillStyle = i < litCount ? `rgb(${r},${g},${b})` : "#0c1a26";
+    ctx.fillRect(xR - segW + 1.0, barY, segW - 2.0, barH);
+  }
+  ctx.strokeStyle = "#14283a";
+  ctx.lineWidth = 1.0;
+  ctx.strokeRect(rpmL + 0.5, barY + 0.5, rpmR - rpmL - 1, barH - 1);
+  const rpmText = engineOn ? `RPM ${rpm.toFixed(0)}`
+    : "RPM 0 \u00b7 ENGINE OFF";
+  const barWidth = rpmR - rpmL;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const baseFont = Math.max(7.0, Math.min(11.0, barH * 0.72));
+  ctx.font = `bold ${baseFont}px Rajdhani, 'SF Mono', monospace`;
+  const textW = ctx.measureText(rpmText).width;
+  const fontPx = textW > barWidth - 4
+    ? Math.max(5.0, baseFont * (barWidth - 4) / textW) : baseFont;
+  ctx.font = `bold ${fontPx}px Rajdhani, 'SF Mono', monospace`;
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = "rgba(0,0,0,0.78)";
+  ctx.strokeText(rpmText, (rpmL + rpmR) / 2, barY + barH / 2);
+  ctx.fillStyle = rpm > 2450 ? "#ff6a5a" : "#35d0ff";
+  ctx.fillText(rpmText, (rpmL + rpmR) / 2, barY + barH / 2);
+  ctx.restore();
+  const sliderY = barY + barH + 10.0;
+  ctx.strokeStyle = "#233045";
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.moveTo(rpmL, sliderY);
+  ctx.lineTo(rpmR, sliderY);
+  ctx.stroke();
+  const markerX = rpmR - inThr * (rpmR - rpmL);
+  ctx.fillStyle = inThr > 0.02 ? "#ffb84a" : "#3d5a70";
+  ctx.fillRect(markerX - 1.0, sliderY - 2.0, 2.0, 4.0);
+}
+
+function drawZenAert(ctx: CanvasRenderingContext2D,
+                     x: number, w: number, mfdY: number, mfdH: number,
+                     view: DroneView): void {
+  const AIL_MAX = SURFACE_LIMITS[0][1];
+  const ELEV_MAX = SURFACE_LIMITS[1][1];
+  const RUD_MAX = SURFACE_LIMITS[2][1];
+  const inAil = view.ail;
+  const inElev = view.elev;
+  const inRud = view.rud;
+  const inThr = Math.max(0.0, Math.min(1.0, view.throttle));
+  const AMBER = [255, 184, 74] as const;
+  const ACTIONS = [
+    { channel: 2, dir: -1, glyph: "\u25cf", rgb: AMBER },
+    { channel: 1, dir: -1, glyph: "\u25b2", rgb: AMBER },
+    { channel: 2, dir: 1, glyph: "\u25cf", rgb: AMBER },
+    { channel: 3, dir: 1, glyph: "\u25a0", rgb: AMBER },
+    { channel: 0, dir: -1, glyph: "\u25c0", rgb: AMBER },
+    { channel: 1, dir: 1, glyph: "\u25bc", rgb: AMBER },
+    { channel: 0, dir: 1, glyph: "\u25b6", rgb: AMBER },
+    { channel: 3, dir: -1, glyph: "\u25a0", rgb: AMBER },
+  ] as const;
+  const force = [
+    Math.min(1.0, Math.abs(inAil) / AIL_MAX),
+    Math.min(1.0, Math.abs(inElev) / ELEV_MAX),
+    Math.min(1.0, Math.abs(inRud) / RUD_MAX),
+    inThr,
+  ];
+  const activeDir = [0, 0, 0, 0];
+  const playerDir = view.playerDirections;
+  const choice = view.handChoices;
+  if (playerDir !== null) {
+    for (let channel = 0; channel < 4; channel++) {
+      activeDir[channel] = playerDir[channel] ?? 0;
+    }
+  }
+  if (choice !== null) {
+    const now = [inAil, inElev, inRud, inThr];
+    for (let channel = 0; channel < 4; channel++) {
+      if (playerDir !== null && (playerDir[channel] ?? 0) !== 0) continue;
+      const level = choice[channel];
+      if (level >= 0) {
+        const nowLevel = levelOf(channel, now[channel]!);
+        activeDir[channel] = level > nowLevel ? 1
+          : level < nowLevel ? -1 : 0;
+      }
+    }
+  }
+  const areaTop = mfdY + mfdH * 0.52;
+  const areaH = mfdY + mfdH - areaTop;
+  const gap = 4.0;
+  const boxW = Math.max(12.0, Math.min(26.0, (w - 3 * gap) / 4));
+  const boxH = Math.max(10.0, Math.min(22.0, (areaH - gap) / 2));
+  const gridW = 4 * boxW + 3 * gap;
+  const gridH = 2 * boxH + gap;
+  const gridX = x + (w - gridW) / 2;
+  const gridY = areaTop + (areaH - gridH) / 2;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (let i = 0; i < ACTIONS.length; i++) {
+    const action = ACTIONS[i]!;
+    const row = i < 4 ? 0 : 1;
+    const col = i % 4;
+    const bx = gridX + col * (boxW + gap);
+    const by = gridY + row * (boxH + gap);
+    const active = activeDir[action.channel] === action.dir;
+    const playerActive = active && playerDir !== null
+      && (playerDir[action.channel] ?? 0) === action.dir;
+    const strength = active
+      ? (playerActive ? 1.0 : force[action.channel]!) : 0.0;
+    const colour = active
+      ? mixRgb([0x3d, 0x5a, 0x70], action.rgb, strength) : "#3d5a70";
+    ctx.lineWidth = active && strength > 0.05 ? 1.5 : 1;
+    ctx.strokeStyle = active
+      ? mixRgb([0x14, 0x28, 0x3a], action.rgb, strength) : "#14283a";
+    ctx.strokeRect(bx + 0.5, by + 0.5, boxW, boxH);
+    ctx.font = `bold ${Math.max(9, Math.round(boxH * 0.68))}px `
+      + "Rajdhani, 'SF Mono', monospace";
+    ctx.fillStyle = colour;
+    ctx.fillText(action.glyph, bx + boxW / 2, by + boxH / 2);
+  }
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+}
+
+/** Zen/Fullscreen cockpit organisation: rounded dashboard panel with the
+ *  centered MFD (drawn on its own DOM canvas above), MFD button strips,
+ *  flaps/trim/rudder/yoke on the left, RPM/throttle and AERT on the right. */
+function drawZenCockpit(ctx: CanvasRenderingContext2D, W: number, H: number,
+                        view: DroneView, warnings: CockpitWarnings | null,
+                        layout: ZenCockpitLayout): void {
+  dashboardPath(ctx, W, H);
+  ctx.save();
+  ctx.clip();
+  const body = ctx.createLinearGradient(0.0, 0.0, 0.0, H);
+  body.addColorStop(0.0, "#2a3038");
+  body.addColorStop(0.12, "#1b2026");
+  body.addColorStop(1.0, "#12151a");
+  ctx.fillStyle = body;
+  ctx.fillRect(0.0, 0.0, W, H);
+  const geo = zenGeometry(W, H, layout);
+  const { mfdY, mfdH, btnW, leftBtnX, rightBtnX,
+    leftX, leftW, rightX, rightW } = geo;
+  drawZenMfdButtons(ctx, leftBtnX, mfdY, btnW, mfdH,
+    ZEN_MFD_LEFT_ACTIONS, layout.activeMapMode);
+  drawZenMfdButtons(ctx, rightBtnX, mfdY, btnW, mfdH,
+    ZEN_MFD_RIGHT_ACTIONS, layout.activeMapMode);
+  drawZenFlaps(ctx, leftX, leftW, mfdY, view);
+  drawZenTrim(ctx, leftX, leftW, mfdY, mfdH, view);
+  drawZenRudderYoke(ctx, leftX, leftW, mfdY, mfdH, view);
+  drawZenRpm(ctx, rightX, rightW, mfdY, mfdH, view, warnings);
+  drawZenAert(ctx, rightX, rightW, mfdY, mfdH, view);
+  gradeControlsVeil(ctx, W, H);
+  if (!view.alive) {
+    ctx.fillStyle = view.sunk
+      ? "rgba(48,140,255,0.18)" : "rgba(255,58,48,0.16)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = view.sunk ? "#4aa8ff" : "#ff4a3a";
+    ctx.font = "bold 13px Rajdhani, 'SF Mono', monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(view.sunk ? "SUNK" : "CONTROLS FROZEN", W / 2, H * 0.5);
+  }
+  ctx.restore();
+  const r = shoulderOf(W, H);
+  ctx.beginPath();
+  ctx.moveTo(0.5, H);
+  ctx.lineTo(0.5, r);
+  ctx.quadraticCurveTo(0.5, 0.5, r, 0.5);
+  ctx.lineTo(W - r, 0.5);
+  ctx.quadraticCurveTo(W - 0.5, 0.5, W - 0.5, r);
+  ctx.lineTo(W - 0.5, H);
+  ctx.strokeStyle = "rgba(130,170,200,0.30)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.textAlign = "left";
+}
+
 export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
                                  warnings?: CockpitWarnings | null,
-                                 controlsHeight?: number): void {
+                                 zenLayout?: ZenCockpitLayout | null): void {
   const ctx = fitCanvas(canvas);
   const W = canvas.clientWidth;
   const H = canvas.clientHeight;
-  const CH = controlsHeight !== undefined && controlsHeight > 0
-    ? controlsHeight : H;
+  const CH = H;
   ctx.clearRect(0, 0, W, H);
+  if (zenLayout !== undefined && zenLayout !== null) {
+    drawZenCockpit(ctx, W, H, view, warnings ?? null, zenLayout);
+    return;
+  }
   // the panel's own body, clipped to the dashboard's shape: the
   // glareshield's lit lip at the top, the console's deep body below
   dashboardPath(ctx, W, H);

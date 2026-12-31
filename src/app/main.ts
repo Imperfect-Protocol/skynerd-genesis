@@ -35,7 +35,8 @@
 import { mphOf, vsHundredsOf, altFtOf, rpmOf } from "./units.js";
 import {
   HEADING_INDICATION_BOTTOM, drawCockpitView, drawControlsView,
-  drawPanelLensFlare, drawSideViewport, droneViewOf, type DroneView,
+  drawPanelLensFlare, drawSideViewport, droneViewOf, zenMfdButtonHits,
+  type DroneView,
 } from "./cockpit.js";
 import {
   PROJECTION_FOV, clampProjectionFov, focalForFov,
@@ -87,9 +88,10 @@ import {
   isFreeFlightScenario, scenarioOptions,
 } from "./scenario-options.js";
 import {
-  MFD_BOTTOM_PX, MFD_CONTROLS_GAP_PX, PANEL_HIDE_PX, dragPanelWidth,
+  MFD_BEZEL_CHROME_PX, MFD_PANEL_PAD_PX, PANEL_HIDE_PX, dragPanelWidth,
   mfdDisplaySize,
 } from "./panel-layout.js";
+import type { ZenCockpitLayout } from "./cockpit.js";
 import { syncLessonScenario } from "./scenario-sync.js";
 import {
   resolveSeatingDefaults, scenarioDefaultsFor,
@@ -677,7 +679,7 @@ let plotVisibility: PlotVisibility = Object.fromEntries(
   PLOT_SECTION_OPTIONS.map((section) => [section.id, true]));
 let fullscreenMode = false;
 let zenMode = false;
-let cockpitControlsHeight = 0;
+let cockpitZenLayout: ZenCockpitLayout | null = null;
 
 function layoutSidebar(): void {
   const aside = els.cockpit;
@@ -756,16 +758,13 @@ function layoutSidebar(): void {
     ? mfdDisplaySize(viewH, stripW)
     : { width: 0, height: 0 };
   const hasMfd = mfdVisible && mfdSize.width > 0 && mfdSize.height > 0;
-  // The whole cockpit overlay spans the original cockpit width; its top
-  // row is the controls/instruments and its bottom row is the MFD. The
-  // middle viewport stays above the overlay (never made taller); side
-  // viewports stay full cockpit height beside it.
+  // All three viewports keep the full cockpit height (no black bar above
+  // the cockpit; the middle is not taller than the sides). The whole
+  // cockpit overlay renders on top of them at the original cockpit width
+  // with rounded shoulders: controls around the centered MFD.
   const panelH = hasMfd
-    ? stripH + MFD_CONTROLS_GAP_PX + mfdSize.height + MFD_BOTTOM_PX
+    ? mfdSize.height + 2 * MFD_PANEL_PAD_PX
     : stripH;
-  const centerH = hasMfd
-    ? Math.max(2.0, viewH - panelH - MFD_CONTROLS_GAP_PX)
-    : viewH;
   if (thirds) {
     const wL = Math.floor(viewW / 3.0);
     const wR = Math.floor((viewW - wL) / 2.0);
@@ -773,11 +772,11 @@ function layoutSidebar(): void {
     placeCanvas(els.objectsCanvasL, 0, wL, viewH);
     placeCanvas(els.lightCanvasL, 0, wL, viewH);
     placeCanvas(els.glareCanvasL, 0, wL, viewH);
-    placeCanvas(els.worldCanvas, centerX, centreW, centerH);
-    placeCanvas(els.objectsCanvas, centerX, centreW, centerH);
-    placeCanvas(els.lightCanvas, centerX, centreW, centerH);
-    placeCanvas(els.cockpitCanvas, centerX, centreW, centerH);
-    placeCanvas(els.glareCanvas, centerX, centreW, centerH);
+    placeCanvas(els.worldCanvas, centerX, centreW, viewH);
+    placeCanvas(els.objectsCanvas, centerX, centreW, viewH);
+    placeCanvas(els.lightCanvas, centerX, centreW, viewH);
+    placeCanvas(els.cockpitCanvas, centerX, centreW, viewH);
+    placeCanvas(els.glareCanvas, centerX, centreW, viewH);
     placeCanvas(els.worldCanvasR, centerX + centreW, wR, viewH);
     placeCanvas(els.objectsCanvasR, centerX + centreW, wR, viewH);
     placeCanvas(els.lightCanvasR, centerX + centreW, wR, viewH);
@@ -792,38 +791,39 @@ function layoutSidebar(): void {
     hideCanvas(els.lightCanvasR);
     hideCanvas(els.glareCanvasL);
     hideCanvas(els.glareCanvasR);
-    placeCanvas(els.worldCanvas, 0, viewW, centerH);
-    placeCanvas(els.objectsCanvas, 0, viewW, centerH);
-    placeCanvas(els.lightCanvas, 0, viewW, centerH);
-    placeCanvas(els.cockpitCanvas, 0, viewW, centerH);
-    placeCanvas(els.glareCanvas, 0, viewW, centerH);
+    placeCanvas(els.worldCanvas, 0, viewW, viewH);
+    placeCanvas(els.objectsCanvas, 0, viewW, viewH);
+    placeCanvas(els.lightCanvas, 0, viewW, viewH);
+    placeCanvas(els.cockpitCanvas, 0, viewW, viewH);
+    placeCanvas(els.glareCanvas, 0, viewW, viewH);
     placeCanvas(els.flareCanvas, 0, viewW, viewH);
   }
-  // THE WHOLE COCKPIT OVERLAY: rendered on top of the views at the
-  // original cockpit width and rounded top shoulders. With the MFD its
-  // canvas spans controls (upper row) + gap + MFD (bottom row); the
-  // controls layout uses stripH while the opaque dashboard body fills
-  // the whole panel so no terrain shows underneath.
+  // THE WHOLE COCKPIT OVERLAY: original cockpit width, rounded shoulders,
+  // rendered on top of the views. In Zen/Fullscreen it holds the MFD
+  // bezel centered with button strips and controls around it.
   els.controlsCanvas.style.left = `${stripLeft}px`;
   els.controlsCanvas.style.width = `${Math.round(stripW)}px`;
   els.controlsCanvas.style.height = `${Math.round(panelH)}px`;
   els.controlsCanvas.style.bottom = "0px";
-  cockpitControlsHeight = stripH;
-  // THE BOTTOM COCKPIT MFD: a centered instrument bezel inside the
-  // cockpit overlay's bottom row; DPR-aware backing store.
+  const mfdPxW = Math.round(mfdSize.width);
+  const mfdPxH = Math.round(mfdSize.height);
+  cockpitZenLayout = hasMfd
+    ? { mfdWidth: mfdPxW, mfdHeight: mfdPxH, activeMapMode: mapMode }
+    : null;
   if (els.mfd !== null && els.mfdCanvas !== null) {
     if (hasMfd) {
-      const mfdPxW = Math.round(mfdSize.width);
-      const mfdPxH = Math.round(mfdSize.height);
       els.mfd.style.width = `${mfdPxW}px`;
       els.mfd.style.height = `${mfdPxH}px`;
       els.mfd.style.left = `${Math.round(stripLeft + (stripW - mfdPxW) / 2)}px`;
+      els.mfd.style.bottom = `${MFD_PANEL_PAD_PX}px`;
       els.mfd.style.transform = "none";
-      els.mfdCanvas.style.width = `${mfdPxW}px`;
-      els.mfdCanvas.style.height = `${mfdPxH}px`;
+      const innerW = Math.max(1, mfdPxW - 2 * MFD_BEZEL_CHROME_PX);
+      const innerH = Math.max(1, mfdPxH - 2 * MFD_BEZEL_CHROME_PX);
+      els.mfdCanvas.style.width = `${innerW}px`;
+      els.mfdCanvas.style.height = `${innerH}px`;
       const dpr = window.devicePixelRatio || 1;
-      const backingW = Math.max(1, Math.round(mfdPxW * dpr));
-      const backingH = Math.max(1, Math.round(mfdPxH * dpr));
+      const backingW = Math.max(1, Math.round(innerW * dpr));
+      const backingH = Math.max(1, Math.round(innerH * dpr));
       if (els.mfdCanvas.width !== backingW) {
         els.mfdCanvas.width = backingW;
       }
@@ -1152,10 +1152,10 @@ function drawPanel(): void {
     viewW, paneW);
   const viewH = els.cockpitCanvas.clientHeight;
   const stripH = els.controlsCanvas.clientHeight;
-  const mfdVisible = els.mfd !== null && !els.mfd.hidden;
-  const centerY = mfdVisible ? viewH * 0.5
-    : stripH > 0 && stripH < viewH
-      ? ((viewH - stripH) + HEADING_INDICATION_BOTTOM) * 0.5 : viewH * 0.5;
+  // HUD centre = midpoint between the bottom of the bearing indication
+  // (HEADING_INDICATION_BOTTOM) and the top edge of the cockpit panel.
+  const centerY = stripH > 0 && stripH < viewH
+    ? ((viewH - stripH) + HEADING_INDICATION_BOTTOM) * 0.5 : viewH * 0.5;
   // Shared-device frame gate: all three panes submit at most one frame
   // before waiting for the GPU, preventing Safari's WebGPU queue from
   // building up unbounded work while flying in fullscreen.
@@ -1172,7 +1172,7 @@ function drawPanel(): void {
     stall: snapshot.interoceptive.stall,
     spinLeft: snapshot.interoceptive.spinLeft,
     spinRight: snapshot.interoceptive.spinRight,
-  }, cockpitControlsHeight > 0 ? cockpitControlsHeight : undefined);
+  }, cockpitZenLayout);
   const sideProjection = RENDER_STATE.projection === "three-view"
     ? "three-view" : "partly-curved";
   drawSideViewport(els.worldCanvasL, els.lightCanvasL, view,
@@ -2530,6 +2530,51 @@ if (els.mapMode !== null) {
     mapMode = isMapMode(value) ? value : "grid";
   });
 }
+// Zen/Fullscreen MFD bezel buttons: zoom out/in on the left, map mode
+// selection (Grid/Topographic/Hypsometric) on the right.
+els.controlsCanvas.addEventListener("click", (event) => {
+  if (cockpitZenLayout === null) {
+    return;
+  }
+  const W = els.controlsCanvas.clientWidth;
+  const H = els.controlsCanvas.clientHeight;
+  if (W <= 0 || H <= 0) {
+    return;
+  }
+  const rect = els.controlsCanvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return;
+  }
+  const x = (event.clientX - rect.left) * W / rect.width;
+  const y = (event.clientY - rect.top) * H / rect.height;
+  const hit = zenMfdButtonHits(W, H, cockpitZenLayout).find((button) =>
+    Math.hypot(x - button.cx, y - button.cy) <= button.radius + 4);
+  if (hit === undefined) {
+    return;
+  }
+  switch (hit.action) {
+    case "zoom-out":
+      state.span = Math.min(4000.0, state.span * 1.3);
+      break;
+    case "zoom-in":
+      state.span = Math.max(60.0, state.span / 1.3);
+      break;
+    case "map-grid":
+      mapMode = "grid";
+      if (els.mapMode !== null) els.mapMode.value = "grid";
+      break;
+    case "map-topographic":
+      mapMode = "topographic";
+      if (els.mapMode !== null) els.mapMode.value = "topographic";
+      break;
+    case "map-hypsometric":
+      mapMode = "hypsometric";
+      if (els.mapMode !== null) els.mapMode.value = "hypsometric";
+      break;
+    default:
+      break;
+  }
+});
 const peaksToggle = document.getElementById("cbPeaks") as HTMLInputElement | null;
 if (peaksToggle !== null) {
   mapPeaksEnabled = peaksToggle.checked;
