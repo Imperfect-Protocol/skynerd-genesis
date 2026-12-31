@@ -155,7 +155,8 @@ import type { CollisionWorld } from "../physics/collision.js";
 import { NumpyPcg64 } from "../core/rng.js";
 import { RigidBody } from "../physics/rigid-body.js";
 import { SurfacesState, SURFACE_LIMITS } from "../physics/surfaces.js";
-import { AeroTables, RHO_SEA_LEVEL } from "../physics/aero.js";
+import { AeroTables } from "../physics/aero.js";
+import { densityAt } from "../physics/atmosphere.js";
 import { Aircraft } from "../physics/aircraft.js";
 import {
   CALM_WIND_SCENARIO, GustField, deriveGustSeed, type WindScenario,
@@ -305,7 +306,7 @@ export const SYLLABUS = {
                                    // (bigger bank turns longer to level)
   cruiseSpeedMps: LEVEL_FLIGHT_SPEED_MPS, // 80 mph — restored level speed
   steepSpeedMps: 48.0,             // 107 mph — the 2 g steep-turn equilibrium
-  steepClimbSpeedMps: 46.0,        // ~103 mph — C172 2 g steep-climb speed
+  steepClimbSpeedMps: 48.0,        // ~107 mph — C172 2 g steep-climb speed
   steepClimbVsMps: 2.8,            // positive climb target in the 60 deg turn
   steepClimbPitchRad: 20.0 * Math.PI / 180.0, // sustained 60 deg climb attitude
   climbSpeedMps: 36.0,             // ~80 mph — what the 15° climb holds at full power
@@ -343,9 +344,11 @@ export function pitchOf(body: RigidBody): number {
  */
 /** The level-flight trim angle of attack at a speed (default: the cruise
  *  the trim commands hold). */
-export function cruiseTrimAlpha(speed: number = TRIM_SPEED): number {
+export function cruiseTrimAlpha(speed: number = TRIM_SPEED,
+                                altitudeM: number = 0.0): number {
   const t = new AeroTables();
-  const cl = (2.0 * t.mass * 9.81) / (1.225 * speed * speed * t.wingArea);
+  const rho = densityAt(altitudeM);
+  const cl = (2.0 * t.mass * 9.81) / (rho * speed * speed * t.wingArea);
   return (cl - t.cl0) / t.clAlpha;
 }
 /** The airframe every school helper computes against. */
@@ -357,12 +360,14 @@ const SCHOOL_TABLES = new AeroTables();
  * "nose slightly above the horizon" the instructor holds to keep VSI at
  * 0 — the attitude rises as the turn loads the wing and as speed bleeds.
  */
-export function levelAttitudeRad(airspeed: number, bank: number): number {
+export function levelAttitudeRad(airspeed: number, bank: number,
+                                 altitudeM: number = 0.0): number {
   const t = SCHOOL_TABLES;
   const cosBank = Math.max(0.2, Math.cos(bank));
   const speed = Math.max(airspeed, 1.0);
+  const rho = densityAt(altitudeM);
   const cl = (2.0 * t.mass * 9.81)
-    / (RHO_SEA_LEVEL * speed * speed * t.wingArea * cosBank);
+    / (rho * speed * speed * t.wingArea * cosBank);
   const alpha = (cl - t.cl0) / t.clAlpha;
   return Math.max(0.0, Math.min(t.criticalAoa(speed), alpha));
 }
@@ -383,6 +388,10 @@ export function startCommandsFor(
 export interface PhaseReadings {
   airspeed: number;      // m/s
   altitudeM: number;
+  /** Terrain height under the aircraft, m (0 when no terrain is supplied). */
+  terrainM: number;
+  /** Height above terrain, m. */
+  aglM: number;
   /** Lateral position in world metres (+Y is left of the runway +X line). */
   y: number;
   /** World lateral ground velocity, m/s (+Y is left). */
@@ -512,8 +521,10 @@ export interface ElementLaw {
   readonly headingTo?: () => number;
   /** Hold vertical speed (m/s) with the elevator, if defined. */
   readonly vsTarget?: number;
-  /** Hold this altitude (m) with the elevator, if defined. */
+  /** Hold this altitude (m, absolute) with the elevator, if defined. */
   readonly altitudeTarget?: number;
+  /** Hold this height above ground (m) with the elevator, if defined. */
+  readonly altitudeTargetAgl?: number;
   /** Restored level-flight hold: stronger attitude/speed/turn control. */
   readonly levelHold?: boolean;
   /** Gentle pitch control for slow recovery pull-ups. */
@@ -638,7 +649,7 @@ export abstract class FlightElement {
   /** Attitude/energy part of restored level flight: steady trim pitch,
    *  BANK 0, ASI 80 mph, VSI 0, TURN 0. */
   attitudeLevel(r: PhaseReadings): boolean {
-    const levelPitch = levelAttitudeRad(r.airspeed, r.bank);
+    const levelPitch = levelAttitudeRad(r.airspeed, r.bank, r.altitudeM);
     return Math.abs(r.pitch - levelPitch) <= LEVEL_FLIGHT_TOLERANCES.pitchRad
       && Math.abs(r.rateQ) <= LEVEL_FLIGHT_TOLERANCES.pitchRateRadS
       && Math.abs(r.bank) <= LEVEL_FLIGHT_TOLERANCES.bankRad
@@ -651,6 +662,10 @@ export abstract class FlightElement {
   /** Constant-altitude part of restored level flight. Default: hold
    *  within the altitude band of the level-run anchor altitude. */
   levelAltitudeOk(r: PhaseReadings, anchorAltitudeM: number): boolean {
+    if (this.law.altitudeTargetAgl !== undefined) {
+      return Math.abs(r.aglM - this.law.altitudeTargetAgl)
+        <= LEVEL_FLIGHT_TOLERANCES.altitudeM;
+    }
     return Math.abs(r.altitudeM - anchorAltitudeM)
       <= LEVEL_FLIGHT_TOLERANCES.altitudeM;
   }
@@ -667,9 +682,10 @@ export abstract class FlightElement {
    *  plus vertical-speed/altitude feedback. */
   protected levelPitchTarget(r: PhaseReadings,
                              cursor: PhaseCursor): number {
-    const base = levelAttitudeRad(r.airspeed, r.bank);
+    const base = levelAttitudeRad(r.airspeed, r.bank, r.altitudeM);
     const altitudeTarget = this.law.altitudeTarget
-      ?? (this.law.levelHold === true ? cursor.phaseStartAltitudeM : undefined);
+      ?? (this.law.levelHold === true && this.law.altitudeTargetAgl === undefined
+        ? cursor.phaseStartAltitudeM : undefined);
     const steepBank = Math.abs(r.bank) > 0.75;
     const vsGain = steepBank ? 0.10 : 0.010;
     const vsClamp = steepBank ? 0.55 : 0.040;
@@ -682,8 +698,10 @@ export abstract class FlightElement {
     } else {
       cursor.vsIntegral *= 0.98;
     }
-    if (altitudeTarget !== undefined) {
-      const altitudeError = altitudeTarget - r.altitudeM;
+    const altitudeError = this.law.altitudeTargetAgl !== undefined
+      ? this.law.altitudeTargetAgl - r.aglM
+      : altitudeTarget !== undefined ? altitudeTarget - r.altitudeM : undefined;
+    if (altitudeError !== undefined) {
       let altitudeIntegralPitch = 0.0;
       if (this.law.levelHold === true && !steepBank) {
         cursor.altitudeIntegral = clamp(cursor.altitudeIntegral
@@ -755,7 +773,7 @@ export abstract class FlightElement {
       if (r.airspeed < 20.0 || Math.abs(r.alpha) > 0.25) {
         aileron = bankGain * (bankTarget - r.bank) - rateGain * r.rateP;
       } else {
-        const qDyn = 0.5 * RHO_SEA_LEVEL * r.airspeed * r.airspeed;
+        const qDyn = 0.5 * densityAt(r.altitudeM) * r.airspeed * r.airspeed;
         // Clp is negative in the DATCOM reference (roll-rate damping); the
         // feedforward needs its magnitude, so negate here, not in the table.
         const clpDamping = -SCHOOL_TABLES.clP;
@@ -785,7 +803,7 @@ export abstract class FlightElement {
     if (this.law.elevatorOverride !== undefined) {
       elevator = this.law.elevatorOverride;
     } else {
-      const levelPitch = levelAttitudeRad(r.airspeed, r.bank);
+      const levelPitch = levelAttitudeRad(r.airspeed, r.bank, r.altitudeM);
       const excess = r.pitch - levelPitch;
       const capture = this.law.pitchCapture === true && !cursor.captureDone;
       if (capture && Math.abs(excess) <= CAPTURE_DONE
@@ -959,7 +977,8 @@ export class PhaseCursor {
   levelAnchorAltitudeM = 0;
 
   constructor(readonly phases: readonly FlightElement[], body: RigidBody,
-              startIndex = 0) {
+              startIndex = 0,
+              private readonly terrainHeight?: (x: number, y: number) => number) {
     const [forward] = body.bodyAxes;
     this.lastHeading = Math.atan2(forward.y, forward.x);
     this.index = Math.min(startIndex, phases.length - 1);
@@ -1052,9 +1071,13 @@ export class PhaseCursor {
     const turnCoordinator = Math.max(-1.0, Math.min(1.0,
       (-body.rateR / Math.max(0.2, Math.cos(body.deckPitch)))
       / (3.0 * Math.PI / 60.0)));
+    const terrainM = this.terrainHeight === undefined
+      ? 0.0 : this.terrainHeight(body.position.x, body.position.y);
     return {
       airspeed: speed,
       altitudeM: body.position.z,
+      terrainM,
+      aglM: body.position.z - terrainM,
       y: body.position.y,
       lateralVelocity: body.velocity.y,
       bank: bankRadTargetOf(body),
@@ -1139,7 +1162,8 @@ export class Lesson {
     // maneuvers whose entry speed is higher (e.g. 60 deg steep turns must
     // enter above the 2 g stall speed ~87 mph).
     const speed = this.startSpeedMps ?? SYLLABUS.exerciseStartMps;
-    const trim = cruiseTrimAlpha(speed);
+    const altitude = this.startAltitudeM ?? SYLLABUS.stallAltM;
+    const trim = cruiseTrimAlpha(speed, altitude);
     const gusts = new GustField(this.gustSeed, this.windScenario);
     switch (this.startKind) {
       case "runway":
@@ -1147,8 +1171,7 @@ export class Lesson {
                               new Vec3(0.0, 0.0, 0.0),
                               0.0, 0.0, 0.0, null, gusts);
       default:
-        return new RigidBody(new Vec3(0.0, 0.0,
-                              this.startAltitudeM ?? SYLLABUS.stallAltM),
+        return new RigidBody(new Vec3(0.0, 0.0, altitude),
                               new Vec3(speed, 0.0, 0.0),
                               0.0, -trim, 0.0, null, gusts);
     }
@@ -2115,12 +2138,26 @@ export class FreeFlightElement extends FlightElement {
   }
 }
 
-/** The synthetic Free Flight lesson (not part of the curriculum map):
- *  starts on the runway at rest with a pinned, never-finishing phase. */
+/** The synthetic Free Flight: Runway lesson (not part of the curriculum
+ *  map): starts on the runway at rest with a pinned, never-finishing phase. */
 export function makeFreeFlightLesson(gustSeed = 0): Lesson {
   return new Lesson("free_flight", DESIRE_LEVEL, [0.0, 0.0, 0.0],
     [new FreeFlightElement()],
     { startKind: "runway", goalId: GOAL_FREE_FLIGHT, gustSeed });
+}
+
+/** The synthetic Free Flight: 1500ft lesson: starts airborne at 1500 ft
+ *  in trimmed cruise flight, then flies freely and lands to a stop. */
+export function makeFreeFlight1500Lesson(gustSeed = 0): Lesson {
+  return new Lesson("free_flight_1500", DESIRE_LEVEL, [0.0, 0.0, 0.0],
+    [new FreeFlightElement()],
+    {
+      startKind: "cruise3000",
+      startAltitudeM: SYLLABUS.climb1500M,
+      startSpeedMps: SYLLABUS.cruiseSpeedMps,
+      goalId: GOAL_FREE_FLIGHT,
+      gustSeed,
+    });
 }
 
 /**
@@ -2506,6 +2543,10 @@ export class SoloFlight extends ExamFlight {
             : examCapSeconds ?? school.demoSeconds(lesson) * 2.2 + 5.0,
           learnEnabled);
     this.freeFlight = freeFlight;
+    if (freeFlight && lesson.startKind !== "runway") {
+      this.freeFlightStateValue = "air-time";
+      this.freeFlightCheckpoint = true;
+    }
     this.timeEpoch = timeEpoch;
     this.mode = mode;
     this.twin = twin ?? new InstructorTwin(lesson);
@@ -2557,14 +2598,14 @@ export class SoloFlight extends ExamFlight {
 
   setPicBrain(patternBrain: PatternBrain | null): void {
     this.patternBrain = patternBrain;
-    this.patternBrain?.reset(this.commandsNow);
+    this.patternBrain?.reset(this.basePicControlsValue);
   }
 
   setSecondSeat(kind: "none" | "instructor" | "player" | "model",
                 studentBrain: PatternBrain | null): void {
     this.secondSeatKind = kind;
     this.studentBrain = kind === "model" ? studentBrain : null;
-    this.studentBrain?.reset(this.commandsNow);
+    this.studentBrain?.reset(this.basePicControlsValue);
     this.studentProposal = null;
     this.playerOverlay.reset();
     this.lastPlayerCorrection.fill(0);
@@ -2665,7 +2706,7 @@ export class SoloFlight extends ExamFlight {
   /** The AI's own proposed levers at this tick — the student's line of
    *  the 10 ms control trace, whether or not its hands fly. */
   get aiControls(): Float64Array {
-    if (this.mode === "player" || this.mode === "both-player") {
+    if (this.mode === "player") {
       return Float64Array.from(this.commandsNow);
     }
     return this.patternControls !== null
@@ -2697,7 +2738,7 @@ export class SoloFlight extends ExamFlight {
                brakeLeft: auxiliary.brakeLeft,
                brakeRight: auxiliary.brakeRight };
     }
-    if (this.mode === "both-player" || this.secondSeatKind === "player") {
+    if (this.secondSeatKind === "player") {
       const auxiliary = this.playerOverlay.auxiliaryTargets;
       return { choices: this.patternBrain?.choices ?? this.ai.choices,
                fresh: this.tick % DECISION_EVERY < DECISION_EVERY / 2,
@@ -2779,17 +2820,13 @@ export class SoloFlight extends ExamFlight {
     }
     this.basePicControlsValue = Float64Array.from(this.commandsNow);
     this.lastPlayerCorrection.fill(0);
-    if (this.mode === "both-player") {
-      this.commandsNow = this.playerOverlay.step(sighting, this.commandsNow);
-      this.lastPlayerCorrection = this.playerOverlay.correction;
-    } else if (this.secondSeatKind === "player" && this.mode !== "player") {
+    if (this.secondSeatKind === "player" && this.mode !== "player") {
       this.commandsNow = this.playerOverlay.step(sighting, this.commandsNow);
       this.lastPlayerCorrection = this.playerOverlay.correction;
     }
     if (this.mode === "player") {
       this.auxiliaryTargets = this.player.auxiliaryTargets;
-    } else if (this.mode === "both-player"
-               || this.secondSeatKind === "player") {
+    } else if (this.secondSeatKind === "player") {
       this.auxiliaryTargets = this.playerOverlay.auxiliaryTargets;
     } else {
       this.auxiliaryTargets = undefined;

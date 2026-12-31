@@ -12,7 +12,8 @@ import {
   seatingFromLegacy, seatingFromMode,
 } from "../src/app/seating.js";
 import {
-  FREE_FLIGHT_SCENARIO, WAVES_SCENARIO, scenarioOptions,
+  FREE_FLIGHT_1500_SCENARIO, FREE_FLIGHT_SCENARIO, WAVES_SCENARIO,
+  scenarioOptions,
 } from "../src/app/scenario-options.js";
 import { FlightSchoolShow } from "../src/app/school-show.js";
 import { WavesShow, droneSeatFor } from "../src/app/waves-show.js";
@@ -29,9 +30,19 @@ import {
 } from "../src/app/weights-store.js";
 import {
   FlightSchool, SoloFlight, RUNWAY, InstructorTwin,
+  type PatternBrain,
 } from "../src/learning/school.js";
-import { FlightInstruments } from "../src/learning/instruments.js";
-import { TRIM_SPEED } from "../src/learning/flight.js";
+import type { MissionFlight } from "../src/learning/mission.js";
+import type { SceneAircraft } from "../src/app/scene.js";
+import {
+  blocksPlayerKeys, isEditableTarget,
+} from "../src/app/keyboard-focus.js";
+import {
+  EpisodeOutcome, FlightInstruments, classifyOutcome,
+} from "../src/learning/instruments.js";
+import { LandscapeCollision } from "../src/app/landscape-collision.js";
+import { World } from "../src/core/world.js";
+import { TRIM_COMMAND, TRIM_SPEED } from "../src/learning/flight.js";
 import { Vec3 } from "../src/core/vec.js";
 import { NumpyPcg64 } from "../src/core/rng.js";
 import { RNG0_STATE, RNG0_INC, SYLLABUS } from "../src/learning/school.js";
@@ -49,8 +60,9 @@ import {
   PlayerInput, PlayerOverlay, PlayerPilot, playerInput,
 } from "../src/learning/player-pilot.js";
 import {
-  buildCorrectionExport, correctionsJson, correctionFilename, snapshotHash,
+  buildCorrectionExport, correctionFilename, correctionsCsv, snapshotHash,
 } from "../src/app/correction-recorder.js";
+import { parseCsv } from "./csv-helper.js";
 import { RigidBody } from "../src/physics/rigid-body.js";
 import { SurfacesState } from "../src/physics/surfaces.js";
 import { GustField, CALM_WIND_SCENARIO } from "../src/physics/gusts.js";
@@ -441,26 +453,44 @@ section("Second Seat Player overlay + downloadable corrections (T14)");
     pretraining: { checkpoint: "weights/unified-tensor-network.csv" },
     exportedAt: "2026-12-26T10:00:00Z",
   });
-  const parsed = JSON.parse(correctionsJson(exported));
-  check("JSON export is corrections/2 with all runs, Students and pristine AI metadata",
-    parsed.schemaVersion === "corrections/2"
-    && parsed.exportedAt === "2026-12-26T10:00:00Z"
-    && parsed.runs.length === 2
-    && parsed.runs[0].rows.length === 30
-    && parsed.runs[1].rows.length === 5
-    && parsed.students.length === 4
-    && parsed.students.every((entry: { id: number; order: number;
+  const csv = correctionsCsv(exported);
+  const parsed = parseCsv(csv);
+  const header = parsed[0] ?? [];
+  const dataRows = parsed.slice(1);
+  const snapshots = JSON.parse(
+    dataRows[0]![header.indexOf("studentSnapshots")] ?? "null");
+  const aiSnapshot = JSON.parse(
+    dataRows[0]![header.indexOf("aiSnapshot")] ?? "null");
+  const pretraining = JSON.parse(
+    dataRows[0]![header.indexOf("pretraining")] ?? "null");
+  check("CSV export flattens all runs with Students and pristine AI metadata",
+    csv.endsWith("\n")
+    && header.includes("runId") && header.includes("attemptId")
+    && header.includes("lesson") && header.includes("scenario")
+    && header.includes("picChoice") && header.includes("secondSeatChoice")
+    && header.includes("gustSeed") && header.includes("sampleRateHz")
+    && header.includes("startedAt") && header.includes("endedAt")
+    && header.includes("endReason")
+    && dataRows.length === 35
+    && dataRows[0]![header.indexOf("runId")] !==
+      dataRows[30]![header.indexOf("runId")]
+    && dataRows[30]![header.indexOf("attemptId")] ===
+      exported.runs[1]!.metadata.attemptId
+    && snapshots.length === 4
+    && snapshots.every((entry: { id: number; order: number;
       hash: string; snapshot: unknown }, index: number) =>
       entry.id === index + 1 && entry.order === index + 1
       && typeof entry.hash === "string" && entry.snapshot !== null)
-    && parsed.students[0].hash === snapshotHash(show.studentModels[0]!)
-    && parsed.ai.id === 0 && parsed.ai.pristine === true
-    && parsed.ai.referenceHash === snapshotHash(show.aiModel)
-    && parsed.pretraining.checkpoint === "weights/unified-tensor-network.csv"
+    && snapshots[0].hash === snapshotHash(show.studentModels[0]!)
+    && aiSnapshot.id === 0 && aiSnapshot.pristine === true
+    && aiSnapshot.referenceHash === snapshotHash(show.aiModel)
+    && pretraining.checkpoint === "weights/unified-tensor-network.csv"
+    && dataRows[1]![header.indexOf("studentSnapshots")] === ""
+    && dataRows[1]![header.indexOf("aiSnapshot")] === ""
     && show.correctionRecorder.count === countBeforeExport);
-  check("JSON filename is safe and timestamped",
+  check("CSV filename is safe and timestamped",
     correctionFilename("2026-12-26T10:00:00Z")
-      === "skynerd-corrections-2026-12-26T10-00-00Z.json");
+      === "skynerd-corrections-2026-12-26T10-00-00Z.csv");
 
   // PIC AI + Second Seat Player: corrections apply, AI instance 0 stays pristine.
   show.setPic("ai");
@@ -512,7 +542,7 @@ section("Second Seat Player overlay + downloadable corrections (T14)");
 
   const html = readFileSync(new URL("../../index.html", import.meta.url).pathname, "utf8");
   const mainSource = readFileSync(new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
-  check("toolbar and fullscreen expose one JSON correction download button",
+  check("toolbar and fullscreen expose one CSV correction download button",
     html.includes('id="downloadCorrections"')
     && html.includes('id="fullscreenDownloadCorrections"')
     && !html.includes('id="downloadCsv"')
@@ -521,7 +551,9 @@ section("Second Seat Player overlay + downloadable corrections (T14)");
     && !html.includes("passenger")
     && mainSource.includes("downloadCorrections")
     && mainSource.includes("buildCorrectionExport")
-    && mainSource.includes("correctionsJson")
+    && mainSource.includes("correctionsCsv")
+    && mainSource.includes("text/csv")
+    && !mainSource.includes("correctionsJson")
     && mainSource.includes("state.students")
     && mainSource.includes("state.brain")
     && mainSource.includes("URL.createObjectURL")
@@ -562,13 +594,15 @@ section("early-Done equivalence: PIC AI vs PIC Student 1 trajectories");
 section("scenario dropdown order and default PIC in the page");
 {
   const options = scenarioOptions(["takeoff", "level_cruise"]);
-  check("scenario order is lessons → Drone Attack → Free Flight",
+  check("scenario order is lessons → Drone Attack → Free Flight missions",
     options[0]!.value === "takeoff"
     && options[1]!.value === "level_cruise"
     && options[2]!.value === WAVES_SCENARIO
     && options[2]!.label === "Scenario 1: Drone Attack"
     && options[3]!.value === FREE_FLIGHT_SCENARIO
-    && options[3]!.label === "Scenario 2: Free Flight");
+    && options[3]!.label === "Scenario 2: Free Flight: Runway"
+    && options[4]!.value === FREE_FLIGHT_1500_SCENARIO
+    && options[4]!.label === "Scenario 3: Free Flight: 1500ft");
   const html = readFileSync(new URL("../../index.html", import.meta.url).pathname, "utf8");
   check("scenario defaults map every scenario to its mood and flare",
     SCENARIO_TIME_OF_DAY.takeoff === "dawn"
@@ -590,6 +624,7 @@ section("scenario dropdown order and default PIC in the page");
     && SCENARIO_TIME_OF_DAY.comprehensive === "noon"
     && SCENARIO_TIME_OF_DAY[WAVES_SCENARIO] === "dusk"
     && SCENARIO_TIME_OF_DAY[FREE_FLIGHT_SCENARIO] === "dawn"
+    && SCENARIO_TIME_OF_DAY[FREE_FLIGHT_1500_SCENARIO] === "noon"
     && MOOD_DEFAULT_FLARE.sunset === "michaelbay"
     && MOOD_DEFAULT_FLARE.sunrise === "michaelbay"
     && MOOD_DEFAULT_FLARE.dusk === "panavision"
@@ -600,7 +635,11 @@ section("scenario dropdown order and default PIC in the page");
     && scenarioDefaultsFor("takeoff").pic === DEFAULT_PIC
     && scenarioDefaultsFor("takeoff").secondSeat === DEFAULT_SECOND_SEAT
     && scenarioDefaultsFor(FREE_FLIGHT_SCENARIO).pic === "player"
-    && scenarioDefaultsFor(FREE_FLIGHT_SCENARIO).secondSeat === "none");
+    && scenarioDefaultsFor(FREE_FLIGHT_SCENARIO).secondSeat === "none"
+    && scenarioDefaultsFor(FREE_FLIGHT_1500_SCENARIO).pic === "player"
+    && scenarioDefaultsFor(FREE_FLIGHT_1500_SCENARIO).secondSeat === "none"
+    && scenarioDefaultsFor(FREE_FLIGHT_1500_SCENARIO).tod === "noon"
+    && scenarioDefaultsFor(FREE_FLIGHT_1500_SCENARIO).flare === "michaelbay");
   check("climb and descend lessons use 1000->1500 and 1500->1000 altitudes",
     options.length >= 2
     && scenarioOptions(["climb_to_5000", "descend_to_1000"])[0]!.label
@@ -614,8 +653,8 @@ section("scenario dropdown order and default PIC in the page");
     && /<option value="instructor" selected>Instructor<\/option>/.test(html));
   const mainSource = readFileSync(
     new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
-  check("the page opens on Lesson 1: Takeoff",
-    mainSource.includes('const DEFAULT_SCENARIO = "takeoff";'));
+  check("the page opens on Free Flight: 1500ft",
+    mainSource.includes('const DEFAULT_SCENARIO = FREE_FLIGHT_1500_SCENARIO;'));
   const freeDefaults = scenarioDefaultsFor(FREE_FLIGHT_SCENARIO);
   const lessonDefaults = scenarioDefaultsFor("takeoff");
   const untouched = resolveSeatingDefaults(freeDefaults,
@@ -731,6 +770,102 @@ section("Drone Attack: pairs, originals for first 3, copies after");
       === modelJson(waves.modelSnapshots[2]!)
     && markerOf(pair3[0]!.pilot.extract()) === 1
     && markerOf(pair3[1]!.pilot.extract()) === 2);
+}
+
+section("mid-air outcomes: no scripted stall death; OOB non-dead; sunk preserved");
+{
+  const landscape = new LandscapeCollision();
+  const world = new World({ halfExtent: 9000, collision: landscape });
+  const headings = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+  const starts: Array<[number, number]> = [
+    [-6000, -3000], [0, 0], [3000, -4000], [6000, 3000],
+  ];
+  let clean = true;
+  for (let i = 0; i < headings.length; i++) {
+    const heading = headings[i]!;
+    const [x, y] = starts[i]!;
+    const ground = landscape.heightAt(x, y);
+    const body = new RigidBody(
+      new Vec3(x, y, ground + 400),
+      new Vec3(Math.cos(heading) * 40, Math.sin(heading) * 40, 0));
+    const servos = new SurfacesState();
+    servos.command(Float64Array.of(0, 0, 0, 0.8), 0.01);
+    for (let tick = 0; tick < 200; tick++) {
+      const agl = body.position.z
+        - landscape.heightAt(body.position.x, body.position.y);
+      body.step(servos, 0.01, undefined, undefined, agl, undefined,
+        (px, py) => landscape.heightAt(px, py), landscape);
+      if (body.lastContactDiag.length > 0 || body.damage > 0
+          || body.crashed || body.sunk) {
+        clean = false;
+      }
+    }
+    if (classifyOutcome(body, world, 2.0) !== null) {
+      clean = false;
+    }
+  }
+  check("level flight across the landscape at altitude has zero damage/contacts/crashes",
+    clean);
+
+  const slow = new RigidBody(new Vec3(0, 0, 3000), new Vec3(1.0, 0, 0));
+  let slowOutcome: string | null = null;
+  for (let tick = 0; tick < 200; tick++) {
+    slowOutcome = classifyOutcome(slow, world, tick * 0.01);
+  }
+  check("slow mid-air aircraft is not killed by a scripted stall timer",
+    slowOutcome === null && !slow.crashed && !slow.sunk
+    && !("STALLED" in EpisodeOutcome));
+
+  const seed = {
+    state: "35399562948360463058890781895381311971",
+    inc: "87136372517582989555478159403783844777",
+  };
+  const waves = new WavesShow(seed, modelWithMarker(10),
+    [1, 2, 3, 4].map((n) => modelWithMarker(n)));
+  type Drone = {
+    flight: {
+      episodeOutcome: string | null;
+      willPhase: boolean;
+      cursor: { index: number };
+      aircraft: { body: RigidBody };
+    };
+    entry: {
+      dead: boolean;
+      sunk?: boolean;
+      outOfBounds?: boolean;
+      flying: boolean;
+    };
+  };
+  const drones = (waves as unknown as { drones: Drone[] }).drones;
+  const willDrone = drones[0]!;
+  willDrone.flight.willPhase = true;
+  willDrone.flight.aircraft.body.position = new Vec3(0, 0, 4000);
+  willDrone.flight.aircraft.body.velocity = new Vec3(1, 0, 0);
+  for (let tick = 0; tick < 200; tick++) waves.step();
+  check("slow mid-air Drone Attack drone stays alive (no scripted stall death)",
+    willDrone.flight.episodeOutcome === null
+    && willDrone.entry.dead === false
+    && willDrone.entry.flying === true);
+  willDrone.flight.aircraft.body.position = new Vec3(9500, 0, 4000);
+  willDrone.flight.aircraft.body.velocity = new Vec3(20, 0, 0);
+  waves.step();
+  check("out-of-bounds Drone Attack end is bounded and non-dead",
+    willDrone.flight.episodeOutcome === EpisodeOutcome.OUT_OF_BOUNDS
+    && willDrone.entry.dead === false
+    && willDrone.entry.flying === false
+    && willDrone.entry.sunk === false
+    && willDrone.entry.outOfBounds === true);
+
+  const sunkDrone = drones[1]!;
+  sunkDrone.flight.cursor.index = 3;
+  sunkDrone.flight.aircraft.body.position = new Vec3(0, 0, 3000);
+  sunkDrone.flight.aircraft.body.velocity = new Vec3(30, 0, 0);
+  sunkDrone.flight.aircraft.body.sunk = true;
+  waves.step();
+  check("chain-phase sunk outcome stays SUNK (blue), not CRASHED",
+    sunkDrone.flight.episodeOutcome === EpisodeOutcome.SUNK
+    && sunkDrone.entry.dead === true
+    && sunkDrone.entry.sunk === true);
 }
 
 section("Free Flight: state machine, bounds, ground tolerance");
@@ -854,6 +989,48 @@ section("Free Flight: state machine, bounds, ground tolerance");
 }
 
 
+section("Free Flight: 1500ft mission");
+{
+  const show = FlightSchoolShow.withFreshPolicy();
+  show.enterFreeFlight("1500");
+  const flightOf = (): SoloFlight =>
+    (show as unknown as { flight: SoloFlight }).flight;
+  let flight = flightOf();
+  let body = flight.aircraft.body;
+  check("Free Flight: 1500ft starts airborne at 1500 ft in cruise trim",
+    show.moment.lessonName === "free_flight_1500"
+    && show.moment.narration.includes("1500ft")
+    && flight.freeFlightState === "air-time"
+    && flight.freeFlightCheckpointReached === true
+    && Math.abs(body.position.z - SYLLABUS.climb1500M) < 1e-6
+    && Math.abs(body.velocity.x - SYLLABUS.cruiseSpeedMps) < 1e-6);
+  const clearBody = (x: number, y: number, z: number,
+                     vx: number, vy: number): void => {
+    body.position = new Vec3(x, y, z);
+    body.velocity = new Vec3(vx, vy, 0);
+  };
+  clearBody(100, 0, SYLLABUS.runwayM, 0, 0);
+  let landed = false;
+  for (let tick = 0; tick < 80; tick++) {
+    clearBody(100, 0, SYLLABUS.runwayM, 0, 0);
+    show.step();
+    if (show.moment.finished) {
+      landed = true;
+      break;
+    }
+  }
+  check("Free Flight: 1500ft lands to a full stop and restarts airborne",
+    landed && flight.freeFlightLanded === true
+    && flight.freeFlightFailed === false);
+  show.restartFreeFlight();
+  flight = flightOf();
+  body = flight.aircraft.body;
+  check("restart keeps the 1500ft mission kind",
+    flight.freeFlightState === "air-time"
+    && flight.freeFlightCheckpointReached === true
+    && Math.abs(body.position.z - SYLLABUS.climb1500M) < 1e-6);
+}
+
 section("panel splitter collapse law + full-screen plots transparency");
 {
   check("panels stay visible at 64 px and collapse below 64 px",
@@ -881,8 +1058,13 @@ section("panel splitter collapse law + full-screen plots transparency");
     mainSource.includes("nativeFullscreenActive")
     && mainSource.includes("requestNativeFullscreen")
     && mainSource.includes("webkitRequestFullscreen")
+    && mainSource.includes("mozRequestFullScreen")
+    && mainSource.includes("mozfullscreenchange")
+    && mainSource.includes("webkitCurrentFullScreenElement")
+    && mainSource.includes("webkitCancelFullScreen")
     && mainSource.includes("syncNativeFullscreen")
-    && mainSource.includes("document.addEventListener(\"webkitfullscreenchange\""));
+    && mainSource.includes("document.addEventListener(\"webkitfullscreenchange\"")
+    && mainSource.indexOf("requestNativeFullscreen();\n  setFullscreenMode(true);") > 0);
 }
 
 section("scenario dropdown follows auto-advanced lesson");
@@ -1325,7 +1507,7 @@ section("instructor procedures, idle RPM, stall and spin physics (T13)");
     let climbThrottleAfterLevel = false;
     let climbMaxThrottle = 0;
     let pushEndPitch = 0;
-    while (tick < 40000 && twin.flying) {
+    while (tick < 60000 && twin.flying) {
       twin.observe();
       const raw = twin.rawTargets!;
       const phaseBefore = twin.cursor.current.name;
@@ -1359,7 +1541,9 @@ section("instructor procedures, idle RPM, stall and spin physics (T13)");
         }
         antiTicks += 1;
         const actual = twin.aircraft.rudder;
-        if (antiTicks > 2
+        // Allow the actuator's bounded slew to cross neutral after the
+        // phase change before checking that the held rudder stays opposite.
+        if (antiTicks > 10
             && (spinSign < 0 ? actual < -1e-6 : actual > 1e-6)) {
           antiActualFlip = true;
         }
@@ -1977,17 +2161,212 @@ section("solid buildings and 3D control tower (T12)");
   const css = readFileSync(new URL("../../web/style.css", import.meta.url).pathname, "utf8");
   const cockpit = readFileSync(new URL("../../src/app/cockpit.ts", import.meta.url).pathname, "utf8");
   const main = readFileSync(new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
-  check("solid objects draw on normal-blend object layers in all panes",
+  check("GPU solid scenery is depth-tested; CPU fallback stays normal-blend",
     ["objectsCanvas", "objectsCanvasL", "objectsCanvasR"]
       .every((id) => html.includes(`id="${id}"`))
     && /#objectsCanvas, #objectsCanvasL, #objectsCanvasR \{[^}]*mix-blend-mode: normal;/s.test(css)
     && cockpit.includes('ctx.globalCompositeOperation = "source-over"')
-    && cockpit.includes("drawSolidObjects(solidTarget, cam, !gpuWorld)")
-    && cockpit.includes("drawCloudLayer(gpuWorld ? (lightCtx ?? ctx) : ctx, cam)")
-    && cockpit.includes("drawSolidObjects(objectCtx ?? ink, cam, false)")
+    && cockpit.includes("if (!gpuWorld) {\n    drawSolidObjects(ctx, cam, true);")
+    && cockpit.includes("const glowTarget = gpuWorld ? (lightCtx ?? ctx) : ctx;")
+    && cockpit.includes("drawCloudLayer(glowTarget, cam)")
+    && !cockpit.includes("drawSolidObjects(objectCtx ?? ink")
+    && !cockpit.includes("drawSolidObjects(solidTarget")
     && cockpit.includes("drawCloudLayer(ink, cam)")
     && ["objectsCanvas", "objectsCanvasL", "objectsCanvasR"]
       .every((name) => main.includes(`els.${name}`)));
+}
+
+section("T23 controls focus, trim, PIC/Second Seat invariants");
+{
+  check("only text-entry targets block player keys",
+    blocksPlayerKeys("INPUT", "text", false)
+    && blocksPlayerKeys("INPUT", "", false)
+    && blocksPlayerKeys("TEXTAREA", "", false)
+    && blocksPlayerKeys("DIV", "", true)
+    && !blocksPlayerKeys("SELECT", "", false)
+    && !blocksPlayerKeys("INPUT", "range", false)
+    && !blocksPlayerKeys("INPUT", "checkbox", false)
+    && !blocksPlayerKeys("BUTTON", "", false));
+  check("isEditableTarget ignores dropdowns and non-text inputs",
+    !isEditableTarget({ tagName: "SELECT", type: "select-one",
+      isContentEditable: false } as unknown as EventTarget)
+    && isEditableTarget({ tagName: "INPUT", type: "text",
+      isContentEditable: false } as unknown as EventTarget));
+  const mainSource = readFileSync(
+    new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
+  check("dropdown changes blur and player keys route past selects",
+    mainSource.includes("HTMLSelectElement")
+    && mainSource.includes(".blur()")
+    && mainSource.includes("isEditableTarget(event.target)")
+    && !mainSource.includes('target.tagName === "SELECT"')
+    && mainSource.includes("playerInput.setKey(event.code, true)")
+    && mainSource.includes("playerInput.setKey(event.code, false)")
+    && mainSource.includes("playerInput.clear()"));
+
+  // Free Flight 1500ft with PIC Player and no keys must hold trim.
+  const freeTrim = FlightSchoolShow.withFreshPolicy();
+  freeTrim.setSeating("player", "none");
+  freeTrim.enterFreeFlight("1500");
+  playerInput.clear();
+  for (let tick = 0; tick < 10; tick++) freeTrim.step();
+  const freeCommands = freeTrim.aircraftEntry.aircraft.handCommands;
+  check("Free Flight 1500 PIC Player holds trimmed cruise with no keys",
+    freeTrim.moment.controlsMode === "player"
+    && Math.abs(freeCommands[0]!) < 1e-6
+    && Math.abs(freeCommands[1]! - TRIM_COMMAND[1]!) < 1e-6
+    && Math.abs(freeCommands[2]!) < 1e-6
+    && Math.abs(freeCommands[3]! - TRIM_COMMAND[3]!) < 1e-6);
+
+  // Free Flight PIC x Second Seat invariant.
+  const picValues = ["player", "instructor", "ai", "student:1"];
+  const secondValues = ["none", "instructor", "player", "ai", "student:1"];
+  let freeInvariant = true;
+  for (const pic of picValues) {
+    for (const second of secondValues) {
+      const show = FlightSchoolShow.withFreshPolicy();
+      show.setSeating(pic, second);
+      show.enterFreeFlight("1500");
+      const flight = (show as unknown as { flight: SoloFlight }).flight;
+      const resolved = resolveSeating(pic, second);
+      if (flight.controlsMode !== resolved.mode
+          || flight.secondSeatIsPlayer !== (second === "player")) {
+        freeInvariant = false;
+      }
+    }
+  }
+  check("Free Flight PIC alone determines mode; Second Seat only selects overlay",
+    freeInvariant);
+
+  const freeOverlay = FlightSchoolShow.withFreshPolicy();
+  freeOverlay.setSeating("ai", "player");
+  freeOverlay.enterFreeFlight("1500");
+  playerInput.clear();
+  playerInput.setKey("ArrowRight", true);
+  for (let tick = 0; tick < 30; tick++) freeOverlay.step();
+  playerInput.clear();
+  const overlayFlight =
+    (freeOverlay as unknown as { flight: SoloFlight }).flight;
+  const overlayBase = overlayFlight.basePicControls;
+  const overlayCorrection = overlayFlight.playerCorrection;
+  const overlayFinal = freeOverlay.aircraftEntry.aircraft.handCommands;
+  check("Free Flight PIC AI + Second Seat Player overlays without moving PIC base",
+    overlayFlight.controlsMode === "ai"
+    && overlayFlight.secondSeatIsPlayer
+    && Math.abs(overlayCorrection[0]!) > 0.05
+    && Math.abs(overlayFinal[0]! - overlayBase[0]!
+      - overlayCorrection[0]!) < 1e-6);
+
+  // Brain resets use base PIC controls, never overlay-contaminated commands.
+  let resetInitial: number[] = [];
+  const fakeBrain = {
+    reset(initial?: ArrayLike<number>): void {
+      resetInitial = Array.from(initial ?? []);
+    },
+    predict: () => ({ controls: new Float64Array(4) }),
+    choices: null,
+  } as unknown as PatternBrain;
+  overlayFlight.setSecondSeat("model", fakeBrain);
+  const baseBeforeReset = Array.from(overlayFlight.basePicControls);
+  check("Second Seat brain reset uses base PIC controls",
+    resetInitial.length === 4
+    && resetInitial.every((value, index) =>
+      Math.abs(value - (baseBeforeReset[index] ?? 0)) < 1e-9));
+  resetInitial = [];
+  overlayFlight.setPicBrain(fakeBrain);
+  check("PIC brain reset uses base PIC controls",
+    resetInitial.length === 4
+    && resetInitial.every((value, index) =>
+      Math.abs(value - (baseBeforeReset[index] ?? 0)) < 1e-9));
+
+  // Drone Attack: per-drone sticky seating and PIC x Second Seat invariant.
+  const seed = {
+    state: "35399562948360463058890781895381311971",
+    inc: "87136372517582989555478159403783844777",
+  };
+  const baseline = modelWithMarker(10);
+  const students = [1, 2, 3, 4].map((n) => modelWithMarker(n));
+  type DroneView = {
+    pair: number;
+    flight: MissionFlight;
+    entry: SceneAircraft;
+  };
+  const waves = new WavesShow(seed, baseline, students);
+  const drones = (waves as unknown as { drones: DroneView[] }).drones;
+  let waveInvariant = true;
+  for (const pic of picValues) {
+    for (const second of secondValues) {
+      waves.setSeating(pic, second);
+      const resolved = resolveSeating(pic, second);
+      const flight = drones[0]!.flight;
+      if (flight.controlsMode !== resolved.mode
+          || flight.secondSeatKindValue !== resolved.secondSeatKind
+          || flight.secondSeatIsPlayer !== (second === "player")
+          || waves.selectedSeating?.pic !== pic
+          || waves.selectedSeating?.secondSeat !== second) {
+        waveInvariant = false;
+      }
+    }
+  }
+  check("Drone Attack PIC x Second Seat matches seating mapping",
+    waveInvariant);
+  waves.scene.select(drones[1]!.entry);
+  waves.setSeating("player", "none");
+  waves.scene.select(drones[0]!.entry);
+  check("Drone Attack seating is sticky per selected drone",
+    waves.selectedSeating?.pic === "student:1"
+    && waves.selectedSeating?.secondSeat === "student:1"
+    && drones[1]!.flight.controlsMode === "player"
+    && drones[1]!.flight.secondSeatIsPlayer === false);
+
+  const waveOverlay = new WavesShow(seed, baseline, students);
+  const waveDrones = (waveOverlay as unknown as {
+    drones: DroneView[];
+  }).drones;
+  waveOverlay.setSeating("ai", "player");
+  playerInput.clear();
+  playerInput.setKey("ArrowRight", true);
+  playerInput.setKey("KeyF", true);
+  playerInput.setKey("KeyV", true);
+  for (let tick = 0; tick < 30; tick++) waveOverlay.step();
+  playerInput.clear();
+  const waveFlight = waveDrones[0]!.flight;
+  check("Drone Attack PIC AI + Second Seat Player overlays controls and auxiliary",
+    waveFlight.controlsMode === "ai"
+    && waveFlight.secondSeatIsPlayer
+    && Math.abs(waveFlight.playerCorrection[0]!) > 0.05
+    && waveDrones[0]!.entry.hand.playerDirections?.[0] === 1
+    && waveDrones[0]!.entry.aircraft.flapSelector === 1
+    && waveDrones[0]!.entry.aircraft.brakeRight > 0.25);
+
+  const waveAiOnly = new WavesShow(seed, baseline, students);
+  const aiOnlyDrone = (waveAiOnly as unknown as {
+    drones: DroneView[];
+  }).drones[0]!;
+  waveAiOnly.setSeating("ai", "instructor");
+  playerInput.clear();
+  playerInput.setKey("ArrowRight", true);
+  for (let tick = 0; tick < 30; tick++) waveAiOnly.step();
+  playerInput.clear();
+  check("Drone Attack Second Seat non-Player leaves PIC alone in control",
+    aiOnlyDrone.flight.controlsMode === "ai"
+    && !aiOnlyDrone.flight.secondSeatIsPlayer
+    && aiOnlyDrone.flight.playerCorrection.every((value) => value === 0)
+    && aiOnlyDrone.entry.hand.playerDirections === undefined);
+
+  const waveNoDouble = (secondSeat: string): Float64Array => {
+    const w = new WavesShow(seed, baseline, students);
+    w.setSeating("player", secondSeat);
+    playerInput.clear();
+    playerInput.setKey("ArrowRight", true);
+    for (let tick = 0; tick < 25; tick++) w.step();
+    playerInput.clear();
+    const drone = (w as unknown as { drones: DroneView[] }).drones[0]!;
+    return Float64Array.from(drone.flight.aircraft.handCommands);
+  };
+  const waveSingle = waveNoDouble("none");
+  const waveDoubled = waveNoDouble("player");
+  check("Drone Attack PIC Player + Second Seat Player does not double-apply",
+    waveSingle.every((value, index) => value === waveDoubled[index]));
 }
 
 finish("nexus-medium.test");

@@ -5,7 +5,10 @@
  */
 import type { TimeOfDay } from "imperfect-graphics";
 import type { LensFlare } from "./render-state.js";
-import { FREE_FLIGHT_SCENARIO, WAVES_SCENARIO } from "./scenario-options.js";
+import {
+  FREE_FLIGHT_1500_SCENARIO, FREE_FLIGHT_SCENARIO, WAVES_SCENARIO,
+  isFreeFlightScenario,
+} from "./scenario-options.js";
 import { DEFAULT_PIC, DEFAULT_SECOND_SEAT } from "./seating.js";
 
 export const SCENARIO_TIME_OF_DAY: Readonly<Record<string, TimeOfDay>> = {
@@ -32,6 +35,7 @@ export const SCENARIO_TIME_OF_DAY: Readonly<Record<string, TimeOfDay>> = {
   comprehensive: "noon",
   [WAVES_SCENARIO]: "dusk",
   [FREE_FLIGHT_SCENARIO]: "dawn",
+  [FREE_FLIGHT_1500_SCENARIO]: "noon",
 };
 
 export const MOOD_DEFAULT_FLARE: Readonly<Record<TimeOfDay, LensFlare>> = {
@@ -43,6 +47,11 @@ export const MOOD_DEFAULT_FLARE: Readonly<Record<TimeOfDay, LensFlare>> = {
   night: "none",
 };
 
+/** Per-scenario flare overrides (otherwise the mood's default flare). */
+export const SCENARIO_FLARE: Readonly<Record<string, LensFlare>> = {
+  [FREE_FLIGHT_1500_SCENARIO]: "michaelbay",
+};
+
 export interface ScenarioDefaults {
   readonly tod: TimeOfDay;
   readonly flare: LensFlare;
@@ -52,10 +61,10 @@ export interface ScenarioDefaults {
 
 export function scenarioDefaultsFor(scenario: string): ScenarioDefaults {
   const tod = SCENARIO_TIME_OF_DAY[scenario] ?? "sunset";
-  const freeFlight = scenario === FREE_FLIGHT_SCENARIO;
+  const freeFlight = isFreeFlightScenario(scenario);
   return {
     tod,
-    flare: MOOD_DEFAULT_FLARE[tod],
+    flare: SCENARIO_FLARE[scenario] ?? MOOD_DEFAULT_FLARE[tod],
     pic: freeFlight ? "player" : DEFAULT_PIC,
     secondSeat: freeFlight ? "none" : DEFAULT_SECOND_SEAT,
   };

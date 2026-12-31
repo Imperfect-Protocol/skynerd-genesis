@@ -7,8 +7,9 @@
 import type { SkyMood } from "imperfect-graphics";
 
 export const groundRender = {
-  /** The biome checkerboard (the GPU uniform's extras.x). */
-  checker: false,
+  /** Render-range scale (the GPU uniform's extras.x): scales the CPU
+   *  ground's detail, fade and haze distances. */
+  renderRange: 2.4,
   /** Hill shadows via the cached corner-ray field (the GPU features.z). */
   sunShadows: false,
   /** The sun's glare veil (the GPU features.y toggle's CPU twin). */

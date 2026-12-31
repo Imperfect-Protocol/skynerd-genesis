@@ -644,3 +644,542 @@
 - **Completed:** 2026-12-26
 - **Details:** [docs/tasks/fix-fullscreen-toggle.md](fix-fullscreen-toggle.md)
 - **Summary:** Hardened full-screen toggling: CSS full-screen fallback now stays active when native Fullscreen API requests fail or are unavailable, native-fullscreen exit sync only clears after a real native entry, and vendor-prefixed request/exit paths are guarded. Added source regression check (634 checks green).
+
+
+## document-model-parameter-count
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/document-model-parameter-count.md](document-model-parameter-count.md)
+- **Summary:** Documented the canonical unified-network checkpoint's 214,932 trainable parameters (214,538 weights + 394 biases) with a full bank breakdown in the ML README and summaries in the overview/AI chapters; corrected skills phase-row dimensions to 88 active rows.
+
+
+## altitude-atmosphere-and-air-texture
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/altitude-atmosphere-and-air-texture.md](altitude-atmosphere-and-air-texture.md)
+- **Summary:** Added ISA standard-atmosphere pressure/density with altitude-dependent lift/drag and thrust lapse, altitude-aware instructor trim/level helpers, and logarithmic surface-layer wind/turbulence altitude profiles in the procedural air texture; updated C172 wind envelope to 20 kt, regenerated instructor ticks, added regression tests (637 green) and docs.
+
+
+## terrain-shore-bog-and-smooth-biomes
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/terrain-shore-bog-and-smooth-biomes.md](terrain-shore-bog-and-smooth-biomes.md)
+- **Summary:** Gated water shading to the flat water plane so shoreline walls render as terrain, widened and S-curve-smoothed land biome transitions to remove contour-like texture steps, and added a dark green/blue wet-bog palette around low shorelines and shallow water across the CPU and GPU renderers; 642 checks green.
+
+
+## bog-smooth-shore-elevation
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/bog-smooth-shore-elevation.md](bog-smooth-shore-elevation.md)
+- **Summary:** Fixed blocky bog patches by driving bog elevation/color from the smooth height channel (not the flat-water shelf mesh Z) and fading water weight smoothly before the shelf edge; added regression checks (643 green).
+
+
+## bog-mud-bottom-underlay
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/bog-mud-bottom-underlay.md](bog-mud-bottom-underlay.md)
+- **Summary:** Removed the floating bog top layer over water; bog and mud now form the shallow-water bottom underlay, with water transparent at the shore and progressively opaque with depth.
+
+
+## bog-terrain-texture-and-curved-side-terrain
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/bog-terrain-texture-and-curved-side-terrain.md](bog-terrain-texture-and-curved-side-terrain.md)
+- **Summary:** Made bog/mud real terrain biome textures (Biome.Bog, bog weight texture, <2 m shore bog-or-mud, inland bog patches, bog/mud bottom underlay) and fixed curved side viewports by exact ray-triangle terrain intersection; 643 checks green.
+
+
+## bog-swallows-aircraft
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/bog-swallows-aircraft.md](bog-swallows-aircraft.md)
+- **Summary:** Added bog weight to the collision world and a dense-mud bog contact solver: wheels/hull lose ground support on bog, the airframe sinks under viscous drag and mud buoyancy, and sinking in bog marks the aircraft SUNK; 646 checks green.
+
+
+## water-texels-stay-water
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/water-texels-stay-water.md](water-texels-stay-water.md)
+- **Summary:** Fixed water rendering broken by bog terrain weights leaking into river/shore water texels: Biome.Water texels now force water weight 1 and zero land/bog/mud weights, so bog only blends at actual land texels; added regression check.
+
+
+## restore-water-depth-opacity
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/restore-water-depth-opacity.md](restore-water-depth-opacity.md)
+- **Summary:** Restored the original water law: mud-only bottom underlay and depth opacity (opaque at >5 m bed depth, gradually transparent near shore), removed bog from the water bottom and removed the extra water material gate; bog remains a land terrain texture only. 648 checks green.
+
+
+## bog-underwater-terrain-texture
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/bog-underwater-terrain-texture.md](bog-underwater-terrain-texture.md)
+- **Summary:** Water bottom underlay is now a procedural mix of the mud and bog terrain textures through the depth opacity law; water remains opaque at >5 m bed depth and gradually transparent near shore.
+
+
+## restore-old-water
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/restore-old-water.md](restore-old-water.md)
+- **Summary:** Reverted water rendering to the original path: removed z-gate/material gate and exact curved-pane ray-triangle water reconstruction, restored smoothGroundColour(vec2f) and projective/curved depth reconstruction; kept procedural underwater mud/bog bottom mix and depth opacity law. 648 checks green.
+
+
+## continuous-terrain-waterline
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/continuous-terrain-waterline.md](continuous-terrain-waterline.md)
+- **Summary:** Removed the hard water-weight height snap from CPU/GPU heightAt and extended the river valley carve smoothly past the river cutoff, so terrain height is continuous through the waterline (max adjacent shore step ~10 m vs ~114 m); eliminates the vertical shoreline cliff. 650 checks green.
+
+
+## rivers-as-heightmap-subtraction
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/rivers-as-heightmap-subtraction.md](rivers-as-heightmap-subtraction.md)
+- **Summary:** Unified water around signed terrain height: base terrain is continuous above/below sea level and rivers are a pure heightmap subtraction (channel + shoulder). Water exists wherever height <= 0, water depth/opacity comes from -height, and no separate river/water hacks force water; terrain mesh clamps at sea level. 651 checks green.
+
+
+## firefox-fullscreen
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/firefox-fullscreen.md](firefox-fullscreen.md)
+- **Summary:** Fixed Firefox fullscreen: request native fullscreen before toggling CSS fullscreen (which hides the clicked button), added mozRequestFullScreen/mozFullScreenElement/mozCancelFullScreen and mozfullscreenchange fallbacks, and simplified native exit.
+
+
+## safari-fullscreen
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/safari-fullscreen.md](safari-fullscreen.md)
+- **Summary:** Restored Safari fullscreen alongside Firefox: prefer WebKit-prefixed request/exit methods, recognise webkitCurrentFullScreenElement, remove the early exit guard so exit always calls an available exit method, keep request-before-CSS ordering for Firefox.
+
+
+## free-flight-1500ft
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/free-flight-1500ft.md](free-flight-1500ft.md)
+- **Summary:** Renamed Scenario 2 to Free Flight: Runway and added Scenario 3 Free Flight: 1500ft (airborne 1500 ft trimmed cruise start, same free-flight landing/failure state machine, restart preserves mission kind); scenario defaults/options/tests updated. 654 checks green.
+
+
+## reference-texture-palettes
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/reference-texture-palettes.md](reference-texture-palettes.md)
+- **Summary:** Sampled reference/textures/*.jpg dominant colours and frequencies into weighted 4-5 stop palettes (grass, gravel/rock, forest, bog, tarmac roads/runway, tree canopy) shared by CPU and GPU rendering. 655 checks green.
+
+
+## darken-forest-10db
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/darken-forest-10db.md](darken-forest-10db.md)
+- **Summary:** Darkened the sampled forest.jpg terrain palette by -10 dB (linear gain 0.31623) in CPU and GPU palettes, including checker extremes and forest mottle dark.
+
+
+## denser-forest-3x
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/denser-forest-3x.md](denser-forest-3x.md)
+- **Summary:** Forest cells now plant 3 deterministic tree candidates per 20 m cell (3 strips) instead of 1, raising average forest tree density from ~0.85 to ~2.5 per cell (3x), in both CPU Flora and GPU flora kernel.
+
+
+## palette-forest-bog-grass-tune
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/palette-forest-bog-grass-tune.md](palette-forest-bog-grass-tune.md)
+- **Summary:** Forest palette +3 dB brighter (net -7 dB), bog palette -6 dB darker, grass palette +3 dB chroma saturation around luma; CPU/GPU palettes, checker extremes and tests updated.
+
+
+## fix-tree-flicker-buffer-cap
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/fix-tree-flicker-buffer-cap.md](fix-tree-flicker-buffer-cap.md)
+- **Summary:** Fixed dense-forest tree flickering: the index map had a hardcoded TREE_MAX=8192 while the flora generator used 32768, so only a random atomicAdd-ordered subset of 8192 trees got visibility flags each frame. Shared TREE_MAX=65536 in tile-index/flora, raised TILE_CAP to 128; 657 checks green.
+
+
+## saturate-gravel-bog-forest-3db
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/saturate-gravel-bog-forest-3db.md](saturate-gravel-bog-forest-3db.md)
+- **Summary:** Boosted gravel/rock, bog and forest palette saturation by +3 dB around Rec.709 luma in CPU/GPU palettes, checker extremes and tests.
+
+
+## distant-forest-canopy-blend
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/distant-forest-canopy-blend.md](distant-forest-canopy-blend.md)
+- **Summary:** Forest terrain texture is a direct weighted palette mix of forest ground and tree canopy colours (0.35 tree coverage mix), no circle pattern; CPU/GPU mirrored.
+
+
+## stitch-terrain-lod-seams
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/stitch-terrain-lod-seams.md](stitch-terrain-lod-seams.md)
+- **Summary:** Aligned far-field 160 m grid to the near-field boundary (far origin = near origin - NEAR_HALF), updated farMeshHeightAt to the same anchor, removed the near-field 2 cm lip so near/far edge vertices/edges meet exactly. 659 checks green.
+
+
+## overlap-terrain-lod-tiles
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/overlap-terrain-lod-tiles.md](overlap-terrain-lod-tiles.md)
+- **Summary:** Near/far grids share a near-centred lattice with 192 m far cells (16x near 12 m, 5 per NEAR_HALF); near boundary vertices snap onto far edge segments, and a one-cell 12 m near seam ring overlaps the far field to hide curved side-pane projection chord mismatch. 659 checks green.
+
+
+
+## sky-below-horizon-earth-backdrop
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/sky-below-horizon-earth-backdrop.md](sky-below-horizon-earth-backdrop.md)
+- **Summary:** Below the horizon, the sky backdrop now blends to an earth colour mixed equally from the mud, forest (with tree mix) and grass palette midpoints, graded/ambient-tinted like terrain and blended from fog over 3.4 degrees; CPU cockpit path mirrors it, so any residual terrain LOD crack shows earth instead of sky. 660 checks green.
+
+
+
+## safari-fullscreen-hang
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/safari-fullscreen-hang.md](safari-fullscreen-hang.md)
+- **Summary:** Added shared-device WebGPU frame backpressure (all panes submit at most one frame, gated by queue.onSubmittedWorkDone) so Safari cannot accumulate queued GPU work and lose the device/freeze, and capped the CPU fallback world ray march at 400 px longest side so fullscreen device-loss fallback cannot hang the main thread. 661 checks green.
+
+
+
+## fix-water-haze-and-backdrop-depth
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/fix-water-haze-and-backdrop-depth.md](fix-water-haze-and-backdrop-depth.md)
+- **Summary:** Terrain haze now uses the mood fog over water as well as land (removed deep-blue waterFog override), and the below-horizon earth backdrop applies the same distance-based haze law as terrain so grazing directions melt into fog and the earth colour sits below the haze band; CPU mirror updated. 662 checks green.
+
+
+
+## remove-checker-add-render-range
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/remove-checker-add-render-range.md](remove-checker-add-render-range.md)
+- **Summary:** Removed the biome checkerboard completely (UI checkbox, RenderFeatures/RENDER_STATE/groundRender flags, CPU checker/mip-pyramid code, WGSL checker law and groundColour), and added a render-range slider (0.5x-1.5x) that scales terrain near/far cell sizes and extents, texture-detail/biome/water/road/runway fade distances, haze distance and tree/boulder detail distances through a shared frame uniform (extras.x) with CPU ground mirror. 662 checks green.
+
+
+
+## fixed-haze-x4-range
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/fixed-haze-x4-range.md](fixed-haze-x4-range.md)
+- **Summary:** Haze distance now stays at the x1 distance regardless of the render-range slider (terrain, flora, boulders, sky backdrop and CPU haze), while terrain/texture detail distances still scale; raised slider maximum to x4. 662 checks green.
+
+
+
+## scale-detail-distances-not-tiles
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/scale-detail-distances-not-tiles.md](scale-detail-distances-not-tiles.md)
+- **Summary:** Reverted tile/cell geometry scaling so near/far grids and cells stay at fixed world metres; the range slider now scales only the continuous detail-distance attenuation thresholds (terrain high-frequency palette noise and far-colour blend, water detail/ripple bands, land mottle, road/runway paint fades and tree palette variation). Haze remains fixed at x1; slider stays up to x4. 662 checks green.
+
+
+
+## grid-resolution-follows-range
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/grid-resolution-follows-range.md](grid-resolution-follows-range.md)
+- **Summary:** Kept near 12 m and far 192 m tile cell sizes fixed; the near grid now grows/shrinks its active resolution/coverage with the range slider (quantized to 192 m far-cell steps for a seam-free LOD, up to 642x642 slots at x4) while texture-detail distances continue to scale and haze stays fixed at x1. 662 checks green.
+
+
+
+## haze-reference-x2-4
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/haze-reference-x2-4.md](haze-reference-x2-4.md)
+- **Summary:** Haze distance now equals the original x1 haze at slider 2.40 and scales proportionally with the slider (closer at x1, farther at x4) across terrain, flora, boulders, sky backdrop and CPU haze; the far grid also grows when needed (fixed 192 m cells) so x4 haze still melts before the far edge. 663 checks green.
+
+
+
+## defaults-1500-noon-range-2-4
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/defaults-1500-noon-range-2-4.md](defaults-1500-noon-range-2-4.md)
+- **Summary:** Set default render range to 2.40 (slider, render state, ground render, GPU renderer), default scenario to Free Flight: 1500ft, and Free Flight: 1500ft defaults to Noon + MichaelNerd flare (via per-scenario flare override); updated tests. 663 checks green.
+
+
+
+## scenario-switch-rendering-overlay
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/scenario-switch-rendering-overlay.md](scenario-switch-rendering-overlay.md)
+- **Summary:** Scenario switches (and manual time-of-day changes) now show the Rendering overlay before applying the switch, painting it over the synchronous switch and the next frame's GPU shadow-field regeneration, then releasing it after the first rendered frame. 663 checks green.
+
+
+
+## delayed-rendering-overlay
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-27
+- **Status:** Done
+- **Completed:** 2026-12-27
+- **Details:** [docs/tasks/delayed-rendering-overlay.md](delayed-rendering-overlay.md)
+- **Summary:** Scenario/time switches now reveal the Rendering overlay only after a 150 ms delay; if the next frame renders sooner the timer is cancelled and the overlay never flashes. 663 checks green.
+
+
+## fps-cap-frame-pacing
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/fps-cap-frame-pacing.md](fps-cap-frame-pacing.md)
+- **Summary:** Added toolbar + fullscreen FPS cap control with exactly Off/10/15/20/25/30/40/50/60/100/120 (default Off), pure frame-pacing helper (due gate, real wall time with catch-up cap, fixed-step accumulator), paced main frame loop keeping the existing fixed 100 Hz physics real-time at low FPS, and timing resets on visibility/blur/cap change. Added frame-pacing tests + DOM/wiring checks; 673 checks green.
+
+
+
+## document-simulation-tensor-timing
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/document-simulation-tensor-timing.md](document-simulation-tensor-timing.md)
+- **Summary:** Documented the 100 Hz physics clock, FPS-cap render pacing and tensor/recorder cadences (5 Hz decisions/learning/AstraMonitor updates, 2.5 Hz sensor pulses, 100 Hz prediction/sampling/recording, async GPU tensor queue) in docs/documentation/02-flight-physics-of-skynerd.md. Docs-check green.
+
+
+
+## default-fps-cap-30
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/default-fps-cap-30.md](default-fps-cap-30.md)
+- **Summary:** Defaulted the FPS cap control and render state to 30 FPS (index.html selected option, RENDER_STATE.fpsCap, tests/docs). 673 checks green.
+
+
+
+## toolbar-control-order
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/toolbar-control-order.md](toolbar-control-order.md)
+- **Summary:** Reordered toolbar controls into the requested three rows (scenario/aircraft/PIC/Second Seat/Time/Brightness/Fullscreen; map controls/FPS/Projection/FOV/Speed/Pause/Next/Restart/Train/Download; Flare/Glare/Range/Haze/Relief/Shadows) and fixed the duplicated Noon time option. 673 checks green.
+
+
+## corrections-csv-row-major-recorder
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/corrections-csv-row-major-recorder.md](corrections-csv-row-major-recorder.md)
+- **Summary:** Correction download is CSV-only (`skynerd-corrections-<timestamp>.csv`): all runs flattened with run metadata + fixed row columns and first-row `studentSnapshots`/`aiSnapshot`/`pretraining` JSON columns (RFC-4180 escaped, download does not clear). CorrectionRecorder now stores fixed-size 71-cell Float64Array rows in per-run rings with O(1) active metadata (`activeRunMetadata` used by the 100 Hz hot path) and materializes rows only on export/tests. 684 checks green.
+
+
+
+## taxiways-aprons-airport-lights
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/taxiways-aprons-airport-lights.md](taxiways-aprons-airport-lights.md)
+- **Summary:** Added shared TAXIWAYS/APRONS geometry and isOnTaxiway/isOnApron/isOnPaved helpers, Flora/paved exclusions, CPU+GPU tarmac/markings (yellow centrelines/edges, hold-short bars, apron stand markings), deterministic airport lights (blue taxi edges, green centrelines, runway lights, apron floodlight poles/pools) visible night/dusk/dawn and off at noon, and aircraft H headlights with RigidBody/Aircraft/DroneView state, cockpit beam + LIGHTS ON indicator, main key handling and player help text. 695 checks green.
+
+
+## fix-taxiway-wgsl-reserved-keyword
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/fix-taxiway-wgsl-reserved-keyword.md](fix-taxiway-wgsl-reserved-keyword.md)
+- **Summary:** Renamed the WGSL local `patch` (reserved keyword) to `paving` in the taxiway/apron shaders, fixing the invalid terrain pipeline that blanked the WebGPU world while 2D HUD/clouds/lights remained visible. 695 checks green.
+
+
+
+## fix-headlight-h-visibility
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/fix-headlight-h-visibility.md](fix-headlight-h-visibility.md)
+- **Summary:** Made H headlights visibly toggle in the default Noon mission: aircraft headlights now keep a subtle noon level, beam/pool/lamp alpha boosted, LIGHTS ON indicator moved above the controls strip, and H toggle falls back to the school's flying entry if scene selection is empty. 695 checks green.
+
+
+
+## headlight-ground-spot
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/headlight-ground-spot.md](headlight-ground-spot.md)
+- **Summary:** Headlights now cast a downward spot-light cone with a terrain-intersection helper (`headlightSpot`) and render a projected concentric-ring ground spot (plus soft cone/nose glow) instead of a fixed pool; tests cover spot projection/range. 695 checks green.
+
+
+
+## c172-headlight-mounting
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/c172-headlight-mounting.md](c172-headlight-mounting.md)
+- **Summary:** Mounted the dual headlights per C172S POH Section 7 in the left wing leading edge (WS 100–118; landing inboard, taxi outboard) using aircraft body axes in DroneView; each lamp has its own down-tilt/range/spot radius (landing farther/narrower, taxi shorter/wider). 697 checks green.
+
+
+
+## dynamic-headlight-texel-lighting
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-28
+- **Status:** Done
+- **Completed:** 2026-12-28
+- **Details:** [docs/tasks/dynamic-headlight-texel-lighting.md](dynamic-headlight-texel-lighting.md)
+- **Summary:** Removed the fake 2D headlight circles/cone overlay and implemented real dynamic spot lighting in the terrain fragment shader: two C172 POH left-wing leading-edge spot lights (landing inboard, taxi outboard) passed via Frame uniform rows, evaluated per terrain texel with cone/range/falloff and added to texel colour (CPU ground path mirrors). 698 checks green.
+
+
+## mid-air-outcome-accounting
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-29
+- **Status:** Done
+- **Completed:** 2026-12-29
+- **Details:** [docs/tasks/mid-air-outcome-accounting.md](mid-air-outcome-accounting.md)
+- **Summary:** Removed the scripted `STALLED` outcome/timer (`classifyOutcome` now ends only on physics crashed/sunk or bounds), preserved `SUNK` in Drone Attack chain-phase outcomes, made `OUT_OF_BOUNDS` a bounded non-dead mission end with `OUT OF AREA` panel text/no red crash X, and added deterministic mid-air/OOB/sunk regression tests. 703 checks green.
+
+
+## scenery-lights-occlusion
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-29
+- **Status:** Done
+- **Completed:** 2026-12-29
+- **Details:** [docs/tasks/scenery-lights-occlusion.md](scenery-lights-occlusion.md)
+- **Summary:** Added depth-tested GPU structure clump (tower boxes/glazing, house walls + ridge roofs, lit floodlight poles/lamp heads), removed GPU-path 2D solid/shadows painter draws, added CPU fallback terrain-ray face/object/shadow occlusion, matched WGSL flora exclusion to CPU airfield ellipse + paved surfaces + roads with deterministic parity tests, and feathered airport light glows/pools through terrain + object collider masks (19 new scenery/occlusion checks green).
+
+
+## controls-focus-trim-pic-invariant
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-29
+- **Status:** Done
+- **Completed:** 2026-12-29
+- **Details:** [docs/tasks/controls-focus-trim-pic-invariant.md](controls-focus-trim-pic-invariant.md)
+- **Summary:** Added text-entry-only keyboard focus policy (`keyboard-focus.ts`) with select blur on change so dropdowns no longer trap flight keys; `PlayerPilot.reseat()` recovers trim from current elevator bias and the cockpit trim gauge shows physical trim-tab radians; wired per-drone sticky PIC/Second Seat through Drone Attack (`WavesShow.setSeating`, `MissionFlight` secondSeatKind/PlayerOverlay/auxiliary/handInputs/control trace) with no double-apply and selected-drone dropdown sync; `SoloFlight` brain resets use base PIC controls; removed active `both-*` overlay/controller paths while keeping compatibility facades; added keyboard/trim/Free Flight/Drone Attack PIC × Second Seat regression tests.
+
+
+## c172-physics-hacks-cleanup
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-29
+- **Status:** Done
+- **Completed:** 2026-12-29
+- **Details:** [docs/tasks/c172-physics-hacks-cleanup.md](c172-physics-hacks-cleanup.md)
+- **Summary:** Removed the rate-scaled aileron-to-wing incidence injection and global p/r separated-damping scale; aileron deflection now acts through its deflected panel plus a thin-airfoil wing-section lift scale, rudder is a hinged flap on the fin, and separated-flow rate damping is applied per surface from local stall state. Trim maps the tab through calibrated effective elevator authority (`0.25`) with inverse reseat and trim-speed coverage. Contact/damage/water/bog closure constants and submergence thresholds are documented and tested (tree damage floor removed). Drone Attack climb/level/attack altitudes are terrain-relative AGL. Regenerated `reference/c172-physics-frozen.json` and `weights/instructor-phase-ticks.json`. 747 checks green.
+
+
+## black-world-shader-fix
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-29
+- **Status:** Done
+- **Completed:** 2026-12-29
+- **Details:** [docs/tasks/black-world-shader-fix.md](black-world-shader-fix.md)
+- **Summary:** Added the missing `@fragment` stage attribute to `solidFs`, added a WGSL pipeline entry-point stage audit test, wrapped `GpuWorldRenderer.create` pipeline construction in a WebGPU validation error scope with clear console logging and CPU fallback, pinned `imperfect-graphics` at commit `5091a7f`, rebuilt node/web/dist/wasmer, and verified the built app in the embedded browser with no WebGPU validation errors (terrain, tower/structures, airport glows/lights, flare and centre/side panes rendered at noon, night, dusk and sunset).

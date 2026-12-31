@@ -18,12 +18,10 @@
  * canvas) stays FIXED; every world point, direction and object is
  * transformed INTO it by the same perspective projection. The ground is a
  * per-pixel TEXTURE, not polygons: one ray per pixel intersects the
- * z = 0 plane and samples an infinite world-fixed checkerboard, full
+ * z = 0 plane and samples the infinite world-fixed terrain texture, full
  * resolution, through a MANUALLY DEFINED mip pyramid (4 levels, each
- * level the same checker at twice the cell size and brighter — the
- * fractal effect: the higher the aircraft, the brighter and bigger the
- * squares read), trilinear + anisotropically filtered, faded to
- * atmospheric haze. The ground itself is the Ground class
+ * level the same pattern at twice the cell size and brighter),
+ * trilinearly + anisotropically filtered, faded to atmospheric haze. The ground itself is the Ground class
  * (src/app/ground.ts) — flat today, a height field with mountains and
  * valleys tomorrow.
  */
@@ -36,10 +34,16 @@ import { Flora, hash01, SUN_DIR,
          type BoulderSpot } from "./land.js";
 import type { SceneAircraft } from "./scene.js";
 import { levelOf } from "../learning/instruments.js";
-import { SURFACE_LIMITS } from "../physics/surfaces.js";
-import type { WorldRenderer } from "imperfect-graphics";
+import {
+  SURFACE_LIMITS, TRIM_TAB_DOWN_RAD, TRIM_TAB_UP_RAD,
+} from "../physics/surfaces.js";
+import type { AircraftSpotLight, WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
-import { RENDER_STATE } from "./render-state.js";
+import { HAZE_REFERENCE_RANGE, RENDER_STATE } from "./render-state.js";
+import {
+  AIRPORT_FLOOD_POLES, AIRPORT_LIGHTS, aircraftHeadlightLevel,
+  airportLightLevel, c172HeadlightSpots, headlightIllumination,
+} from "./airport-lights.js";
 import {
   ExposureEma, FLARE_VERTICAL_SQUASH, FlareVisibilityEma,
   flareRayExposureGain, flareRayStrength, flareTintFor, lensFlareGeometry,
@@ -51,6 +55,17 @@ import {
   type EyeAxes, type PanelProjectionLayout,
 } from "./windshield-projection.js";
 import { groundRender } from "./ground-render.js";
+import { structureInstancesOf } from "./solid-scene.js";
+import {
+  occludedMaskOf, segmentBlockedByCollider, segmentTerrainOccluded,
+  type SightRayBlocked, type SightVec3,
+} from "./light-occlusion.js";
+import {
+  boxObstacle, cylinderObstacle, sphereObstacle, type ObstacleCollider,
+} from "../physics/collision.js";
+import {
+  SKY_GROUND_COLOUR, TREE_PALETTE, samplePalette,
+} from "./texture-palettes.js";
 
 /** One aircraft's instantaneous reading, for the cockpit and controls. */
 export interface DroneView {
@@ -59,6 +74,14 @@ export interface DroneView {
   z: number;
   fwdX: number;
   fwdY: number;
+  fwdZ: number;
+  /** Aircraft body axes in world space (FLU: forward, left, up). */
+  leftX: number;
+  leftY: number;
+  leftZ: number;
+  upX: number;
+  upY: number;
+  upZ: number;
   velX: number;     // velocity components, m/s — drive the flight path marker
   velY: number;
   pitch: number;    // rad, positive nose up
@@ -67,12 +90,16 @@ export interface DroneView {
   vs: number;       // m/s, vertical speed
   throttle: number; // commanded 0..1
   engineOn: boolean; // false = engine shut off (0 RPM, 0 bars)
+  /** Landing/taxi headlights (visual only; toggled with H). */
+  headlightsOn: boolean;
   ail: number;      // physical surface positions, rad
   elev: number;
   rud: number;
   alive: boolean;
   /** True when the airframe sank in water (blue `sunk` postmortem). */
   sunk: boolean;
+  /** True when the flight ended by leaving the mission area (non-dead). */
+  outOfBounds: boolean;
   /**
    * THE PILOT'S DECISIONS — the overlay on top of the machine's state:
    *  - handChoices: the student's last per-channel decision, the
@@ -107,11 +134,13 @@ export interface DroneView {
 export function droneViewOf(entry: SceneAircraft): DroneView {
   const machine = entry.aircraft;
   const body = machine.body;
-  const [fwdX, fwdY] = machine.forward;
+  const [fwd, left, up] = body.bodyAxes;
   const choices = entry.hand.choices;
   return {
     x: body.position.x, y: body.position.y, z: body.position.z,
-    fwdX, fwdY,
+    fwdX: fwd.x, fwdY: fwd.y, fwdZ: fwd.z,
+    leftX: left.x, leftY: left.y, leftZ: left.z,
+    upX: up.x, upY: up.y, upZ: up.z,
     pitch: machine.pitch, bank: machine.bank,
     speed: machine.asi, vs: machine.vsi,
     velX: body.velocity.x, velY: body.velocity.y,
@@ -120,6 +149,7 @@ export function droneViewOf(entry: SceneAircraft): DroneView {
     // selected aircraft actually holds them.
     throttle: machine.throttle,
     engineOn: machine.engineOn,
+    headlightsOn: machine.headlightsOn,
     ail: machine.aileron, elev: machine.elevator, rud: machine.rudder,
     handChoices: choices === null
       ? null : [choices[0], choices[1], choices[2], choices[3]],
@@ -132,6 +162,7 @@ export function droneViewOf(entry: SceneAircraft): DroneView {
     brakeRight: machine.brakeRight,
     alive: !entry.dead,
     sunk: entry.sunk === true,
+    outOfBounds: entry.outOfBounds === true,
   };
 }
 
@@ -359,13 +390,15 @@ let worldBuf: {
   h: number;
   hitU: Float32Array;    // per-pixel ground hits, u (world x)
   hitV: Float32Array;    // per-pixel ground hits, v (world y)
+  hitZ: Float32Array;    // per-pixel ground hits, z (world height)
   hitT: Float32Array;    // per-pixel ground distances; -1 = sky
 } | null = null;
 
 function worldBuffer(w: number, h: number): {
   canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D;
   img: ImageData; w: number; h: number;
-  hitU: Float32Array; hitV: Float32Array; hitT: Float32Array;
+  hitU: Float32Array; hitV: Float32Array; hitZ: Float32Array;
+  hitT: Float32Array;
 } {
   if (worldBuf !== null && worldBuf.w === w && worldBuf.h === h) {
     return worldBuf;
@@ -381,6 +414,7 @@ function worldBuffer(w: number, h: number): {
     canvas, ctx: bufCtx, img: bufCtx.createImageData(w, h), w, h,
     hitU: new Float32Array(w * h),
     hitV: new Float32Array(w * h),
+    hitZ: new Float32Array(w * h),
     hitT: new Float32Array(w * h),
   };
   return worldBuf;
@@ -390,24 +424,33 @@ function worldBuffer(w: number, h: number): {
  * Render the world — sky above, the ground's textured squares below —
  * through the camera, one ray per pixel, in two passes: the ground HITS
  * first, then the filtered texture — each pixel samples the Ground with
- * its footprint (the neighbour-stepped parallelogram), so the checker is
- * mipmapped, trilinearly filtered and anisotropically tapped: exact by
+ * its footprint (the neighbour-stepped parallelogram), so the texture is
+ * filtered and anisotropically tapped: exact by
  * construction, no polygon shearing anywhere, at any attitude — the
  * spin's nose-down view included. Cells render only within the ground's
  * K distance; beyond, haze fades the far earth into the sky.
  */
-function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
-  const w = Math.max(2, Math.ceil(cam.W / WORLD_SCALE));
-  const h = Math.max(2, Math.ceil(cam.H / WORLD_SCALE));
+function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera,
+                   lights: readonly AircraftSpotLight[] = []): void {
+  // CPU fallback is capped at 400 px on its longest side so a fullscreen
+  // Safari window (or a lost GPU device) can never freeze the main thread
+  // in the per-pixel ray march; the result is scaled to the canvas.
+  const step = Math.max(WORLD_SCALE,
+    Math.ceil(Math.max(cam.W, cam.H) / 400));
+  const w = Math.max(2, Math.ceil(cam.W / step));
+  const h = Math.max(2, Math.ceil(cam.H / step));
   const buf = worldBuffer(w, h);
   const data = buf.img.data;
+  const range = Math.max(0.05, groundRender.renderRange);
   const K = ground.drawDistance;
-  const hazeFrom = K * 0.45;
-  const hazeSpan = K * 0.5;
-  const step = WORLD_SCALE;
+  // Haze matches the GPU law: at range 2.4 it is the original distance;
+  // below/above it scales proportionally.
+  const hazeScale = range / HAZE_REFERENCE_RANGE;
+  const hazeFrom = K * 0.45 * hazeScale;
+  const hazeSpan = K * 0.5 * hazeScale;
   const nowSeconds = (globalThis.performance?.now?.() ?? Date.now())
     / 1000.0;
-  const { hitU, hitV, hitT } = buf;
+  const { hitU, hitV, hitZ, hitT } = buf;
   // the mood's colours (the GPU uniform's twin): the classic look IS
   // the noon row, so the default renders exactly as before
   const mood = RENDER_STATE.mood;
@@ -446,6 +489,7 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
       if (t !== null && t <= K) {
         hitU[i] = cam.px + dx * t;
         hitV[i] = cam.py + dy * t;
+        hitZ[i] = cam.pz + dz * t;
         hitT[i] = t;
       } else {
         hitT[i] = -1.0;                      // sky
@@ -455,7 +499,7 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
 
   // PASS 2 — the filtered texture: each pixel's ground footprint is the
   // parallelogram spanned by its right and down neighbour steps, and the
-  // Ground sample mips/trilinear-filters/aniso-taps the checker over it.
+  // Ground sample filters and aniso-taps the terrain texture over it.
   for (let py = 0; py < h; py++) {
     const row = py * w;
     const b = (cam.cy - (py + 0.5) * step) / cam.f;   // the ray's up component
@@ -490,13 +534,24 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
           stepYV = 1e6;
         }
         const c = ground.sample(hitU[i], hitV[i], stepXU, stepXV,
-                                stepYU, stepYV, hitT[i],
+                                stepYU, stepYV, hitT[i] / range,
                                 cam.pz - ground.heightAt(cam.px, cam.py),
-                                [cam.px, cam.py, cam.pz], nowSeconds);
+                                [cam.px, cam.py, cam.pz], nowSeconds,
+                                hitZ[i]);
+        let cr = c[0] * gradeR;
+        let cg = c[1] * gradeG;
+        let cb = c[2] * gradeB;
+        if (lights.length > 0) {
+          const lit = headlightIllumination(lights,
+            hitU[i], hitV[i], hitZ[i]) * 0.55 * 255.0;
+          cr += lit;
+          cg += lit * 0.93;
+          cb += lit * 0.76;
+        }
         const mix = Math.min(1.0, Math.max(0.0, (hitT[i] - hazeFrom) / hazeSpan));
-        r = (c[0] * gradeR + (fog[0] - c[0] * gradeR) * mix);
-        g = (c[1] * gradeG + (fog[1] - c[1] * gradeG) * mix);
-        bl = (c[2] * gradeB + (fog[2] - c[2] * gradeB) * mix);
+        r = cr + (fog[0] - cr) * mix;
+        g = cg + (fog[1] - cg) * mix;
+        bl = cb + (fog[2] - cb) * mix;
       } else {
         // the sky's gradient: fog at the horizon, deepening with
         // elevation — the mood's own colours (the GPU uniform's twin)
@@ -518,6 +573,26 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera): void {
           r = fog[0] + (zenith[0] - fog[0]) * t;
           g = fog[1] + (zenith[1] - fog[1]) * t;
           bl = fog[2] + (zenith[2] - fog[2]) * t;
+          // below the horizon: blended mud/forest/grass earth backdrop
+          // (the GPU skyFs twin), so terrain LOD gaps never show sky
+          if (dz < 0.0) {
+            const below = Math.min(1.0, Math.max(0.0, -dz / 0.06));
+            const s = below * below * (3.0 - 2.0 * below);
+            // Same haze law as the CPU terrain: distant grazing backdrop
+            // melts into fog, so earth sits below the haze band.
+            const dist = Math.max(0.0, cam.pz) / Math.max(-dz, 0.001);
+            const haze = Math.min(1.0, Math.max(0.0,
+              (dist - hazeFrom) / hazeSpan));
+            const er = SKY_GROUND_COLOUR[0] * gradeR
+              + (fog[0] - SKY_GROUND_COLOUR[0] * gradeR) * haze;
+            const eg = SKY_GROUND_COLOUR[1] * gradeG
+              + (fog[1] - SKY_GROUND_COLOUR[1] * gradeG) * haze;
+            const eb = SKY_GROUND_COLOUR[2] * gradeB
+              + (fog[2] - SKY_GROUND_COLOUR[2] * gradeB) * haze;
+            r = r + (er - r) * s;
+            g = g + (eg - g) * s;
+            bl = bl + (eb - bl) * s;
+          }
         }
       }
       const o = i * 4;
@@ -566,6 +641,8 @@ export interface TowerFace {
   readonly kind: "wall" | "glass" | "roof" | "metal";
   readonly pts: readonly [number, number][];
   readonly colour: string;
+  /** World-space face centroid, for terrain occlusion tests. */
+  readonly world: readonly [number, number, number];
 }
 
 type TowerVec = readonly [number, number, number];
@@ -624,6 +701,7 @@ export function buildControlTowerFaces(cam: Camera): TowerFace[] {
     faces.push({
       depth: towerDot(towerSub(centre, eye), forward),
       part, kind, pts: projected, colour: shadeOf(base, light),
+      world: centre,
     });
   };
   const addWalls = (part: TowerPart, x0: number, x1: number,
@@ -777,6 +855,16 @@ export function buildControlTowerFaces(cam: Camera): TowerFace[] {
   return sortTowerFaces(faces);
 }
 
+/** True when terrain lies between the camera and a world point — the
+ *  CPU fallback's per-face/per-object terrain occlusion test. */
+function terrainOccludesPoint(cam: Camera, x: number, y: number,
+                              z: number): boolean {
+  return segmentTerrainOccluded(
+    [cam.px, cam.py, cam.pz], [x, y, z],
+    (ox, oy, oz, dx, dy, dz) =>
+      ground.intersectRay(ox, oy, oz, dx, dy, dz));
+}
+
 /** The control tower object: planted beside the runway, projected corner
  *  by corner through the camera and depth-sorted. */
 function pushTower(objects: WorldObject[], cam: Camera): void {
@@ -787,7 +875,8 @@ function pushTower(objects: WorldObject[], cam: Camera): void {
   if (centreDepth < 30.0 || centreDepth > 2000.0) {
     return;
   }
-  const faces = buildControlTowerFaces(cam);
+  const faces = buildControlTowerFaces(cam).filter((face) =>
+    !terrainOccludesPoint(cam, face.world[0], face.world[1], face.world[2]));
   if (faces.length === 0) return;
   objects.push({
     depth: centreDepth,
@@ -847,16 +936,25 @@ function pushTree(objects: WorldObject[], cam: Camera, t: TreeSpot): void {
   const baseY = pB[1] + (pT[1] - pB[1]) * 0.3;
   const treeStrength = Math.max(0, Math.min(1, (2000 - depth) / 1800));
   const treeShade = 1 + (t.shade - 1) * treeStrength;
-  const treeR = Math.round(4 + (16 - 4) * treeShade);
-  const treeG = Math.round(5 + (23 - 5) * treeShade);
-  const treeB = Math.round(0 + (3 - 0) * treeShade);
-  const green = `rgb(${treeR},${treeG},${treeB})`;
+  const treeColour = samplePalette(TREE_PALETTE, treeShade);
+  const green = `rgb(${Math.round(treeColour[0])},` +
+    `${Math.round(treeColour[1])},${Math.round(treeColour[2])})`;
+  const baseVisible = !terrainOccludesPoint(cam, t.x, t.y, bz + 0.4);
+  const canopyVisible = !terrainOccludesPoint(cam, t.x, t.y,
+    bz + t.h * 0.7);
+  if (!baseVisible && !canopyVisible) {
+    return;
+  }
   objects.push({
     depth,
     shadow: (ctx, cam2) => {
       const sx = t.x + t.h * 0.6;
       const sy = t.y + t.h * 0.15;
-      const pS = projectPoint(cam2, sx, sy, ground.heightAt(sx, sy));
+      const shz = ground.heightAt(sx, sy);
+      if (terrainOccludesPoint(cam2, sx, sy, shz + 0.1)) {
+        return;
+      }
+      const pS = projectPoint(cam2, sx, sy, shz);
       if (pS === null) {
         return;
       }
@@ -866,12 +964,17 @@ function pushTree(objects: WorldObject[], cam: Camera, t: TreeSpot): void {
       ctx.fill();
     },
     draw: (ctx) => {
-      ctx.strokeStyle = "#4a3626";            // the trunk
-      ctx.lineWidth = Math.max(0.8, cr * 0.22);
-      ctx.beginPath();
-      ctx.moveTo(pB[0], pB[1]);
-      ctx.lineTo(trunkTopX, trunkTopY);
-      ctx.stroke();
+      if (baseVisible) {
+        ctx.strokeStyle = "#4a3626";          // the trunk
+        ctx.lineWidth = Math.max(0.8, cr * 0.22);
+        ctx.beginPath();
+        ctx.moveTo(pB[0], pB[1]);
+        ctx.lineTo(trunkTopX, trunkTopY);
+        ctx.stroke();
+      }
+      if (!canopyVisible) {
+        return;
+      }
       ctx.fillStyle = green;                  // the canopy
       ctx.beginPath();
       if (t.conifer) {
@@ -915,11 +1018,19 @@ function pushBoulder(objects: WorldObject[], cam: Camera, b: BoulderSpot): void 
   const bl = Math.round((35 + (100 - 35) * b.shade) * shade);
   const colour = `rgb(${r},${g},${bl})`;
   const phase = b.kind * Math.PI * 2;
+  if (terrainOccludesPoint(cam, b.x, b.y, bz + b.h * 0.5)) {
+    return;
+  }
   objects.push({
     depth,
     shadow: (ctx, cam2) => {
-      const pS = projectPoint(cam2, b.x + b.h * 0.4, b.y + b.h * 0.15,
-                              ground.heightAt(b.x + b.h * 0.4, b.y + b.h * 0.15));
+      const sx = b.x + b.h * 0.4;
+      const sy = b.y + b.h * 0.15;
+      const shz = ground.heightAt(sx, sy);
+      if (terrainOccludesPoint(cam2, sx, sy, shz + 0.1)) {
+        return;
+      }
+      const pS = projectPoint(cam2, sx, sy, shz);
       if (pS === null) {
         return;
       }
@@ -952,7 +1063,8 @@ const shadeOf = (base: readonly [number, number, number], f: number): string =>
 
 /** One house: an axis-aligned box with a ridge roof, every face projected
  *  and shaded by its orientation, drawn far face first (painter's
- *  algorithm within the object). */
+ *  algorithm within the object). Faces behind intervening terrain are
+ *  rejected so the CPU fallback cannot paint a house over a hill. */
 function pushHouse(objects: WorldObject[], cam: Camera, h: HouseSpot): void {
   const x0 = h.x - h.w / 2, x1 = h.x + h.w / 2;
   const y0 = h.y - h.d / 2, y1 = h.y + h.d / 2;
@@ -985,40 +1097,52 @@ function pushHouse(objects: WorldObject[], cam: Camera, h: HouseSpot): void {
                                  p(x0, y1, gz[3] + h.wallH)];
   const faceDepth = (x: number, y: number, z: number): number =>
     (x - cam.px) * cam.fx + (y - cam.py) * cam.fy + (z - cam.pz) * cam.fz;
-  interface Face { depth: number; pts: [number, number][]; colour: string; }
+  interface Face {
+    depth: number;
+    pts: [number, number][];
+    colour: string;
+    world: [number, number, number];
+  }
   const faces: Face[] = [];
+  const addFace = (pts: [number, number][], colour: string,
+                   world: [number, number, number]): void => {
+    if (terrainOccludesPoint(cam, world[0], world[1], world[2])) {
+      return;
+    }
+    faces.push({ depth: faceDepth(world[0], world[1], world[2]),
+      pts, colour, world });
+  };
   // walls (up to the eaves), shaded by orientation (sun from the -x side)
-  faces.push({ depth: faceDepth(x0, h.y, h.wallH / 2),
-               pts: [g[0], g[3], e[3], e[0]], colour: shadeOf(WALL, 1.0) });
-  faces.push({ depth: faceDepth(x1, h.y, h.wallH / 2),
-               pts: [g[1], g[2], e[2], e[1]], colour: shadeOf(WALL, 0.72) });
-  faces.push({ depth: faceDepth(h.x, y0, h.wallH / 2),
-               pts: [g[0], g[1], e[1], e[0]], colour: shadeOf(WALL, 0.9) });
-  faces.push({ depth: faceDepth(h.x, y1, h.wallH / 2),
-               pts: [g[3], g[2], e[2], e[3]], colour: shadeOf(WALL, 0.8) });
+  addFace([g[0], g[3], e[3], e[0]], shadeOf(WALL, 1.0),
+    [x0, h.y, bz + h.wallH / 2]);
+  addFace([g[1], g[2], e[2], e[1]], shadeOf(WALL, 0.72),
+    [x1, h.y, bz + h.wallH / 2]);
+  addFace([g[0], g[1], e[1], e[0]], shadeOf(WALL, 0.9),
+    [h.x, y0, bz + h.wallH / 2]);
+  addFace([g[3], g[2], e[2], e[3]], shadeOf(WALL, 0.8),
+    [h.x, y1, bz + h.wallH / 2]);
   const ridgeZ = bz + h.wallH + h.roofH;   // the ridge axis, for sorting
   if (h.along === "x") {
     const r0 = p(x0, h.y, ground.heightAt(x0, h.y) + h.wallH + h.roofH);
     const r1 = p(x1, h.y, ground.heightAt(x1, h.y) + h.wallH + h.roofH);
-    faces.push({ depth: faceDepth(h.x, y0, ridgeZ),
-                 pts: [e[0], e[1], r1, r0], colour: shadeOf(ROOF, 1.0) });
-    faces.push({ depth: faceDepth(h.x, y1, ridgeZ),
-                 pts: [e[3], e[2], r1, r0], colour: shadeOf(ROOF, 0.72) });
-    faces.push({ depth: faceDepth(x0, h.y, ridgeZ),
-                 pts: [e[0], e[3], r0], colour: shadeOf(WALL, 1.0) });
-    faces.push({ depth: faceDepth(x1, h.y, ridgeZ),
-                 pts: [e[1], e[2], r1], colour: shadeOf(WALL, 0.72) });
+    addFace([e[0], e[1], r1, r0], shadeOf(ROOF, 1.0),
+      [h.x, y0, ridgeZ]);
+    addFace([e[3], e[2], r1, r0], shadeOf(ROOF, 0.72),
+      [h.x, y1, ridgeZ]);
+    addFace([e[0], e[3], r0], shadeOf(WALL, 1.0), [x0, h.y, ridgeZ]);
+    addFace([e[1], e[2], r1], shadeOf(WALL, 0.72), [x1, h.y, ridgeZ]);
   } else {
     const r0 = p(h.x, y0, ground.heightAt(h.x, y0) + h.wallH + h.roofH);
     const r1 = p(h.x, y1, ground.heightAt(h.x, y1) + h.wallH + h.roofH);
-    faces.push({ depth: faceDepth(x0, h.y, ridgeZ),
-                 pts: [e[0], e[3], r1, r0], colour: shadeOf(ROOF, 1.0) });
-    faces.push({ depth: faceDepth(x1, h.y, ridgeZ),
-                 pts: [e[1], e[2], r1, r0], colour: shadeOf(ROOF, 0.72) });
-    faces.push({ depth: faceDepth(h.x, y0, ridgeZ),
-                 pts: [e[0], e[1], r0], colour: shadeOf(WALL, 0.9) });
-    faces.push({ depth: faceDepth(h.x, y1, ridgeZ),
-                 pts: [e[3], e[2], r1], colour: shadeOf(WALL, 0.8) });
+    addFace([e[0], e[3], r1, r0], shadeOf(ROOF, 1.0),
+      [x0, h.y, ridgeZ]);
+    addFace([e[1], e[2], r1, r0], shadeOf(ROOF, 0.72),
+      [x1, h.y, ridgeZ]);
+    addFace([e[0], e[1], r0], shadeOf(WALL, 0.9), [h.x, y0, ridgeZ]);
+    addFace([e[3], e[2], r1], shadeOf(WALL, 0.8), [h.x, y1, ridgeZ]);
+  }
+  if (faces.length === 0) {
+    return;
   }
   faces.sort((a, b) => b.depth - a.depth);
   objects.push({
@@ -1822,6 +1946,204 @@ function drawCloudLayer(ctx: CanvasRenderingContext2D, cam: Camera): void {
   }
 }
 
+/** Tower collision boxes for the light/occlusion corridor queries. */
+let towerColliderCache: ObstacleCollider[] | null = null;
+function towerObstacleColliders(): ObstacleCollider[] {
+  if (towerColliderCache === null) {
+    const towerZ = ground.heightAt(CONTROL_TOWER_POSITION.x,
+                                   CONTROL_TOWER_POSITION.y);
+    towerColliderCache = CONTROL_TOWER_BOXES.map((box) =>
+      boxObstacle(`tower_${box.id}`, "tower", box.x, box.y,
+        towerZ + box.baseZ, box.width, box.depth, box.height));
+  }
+  return towerColliderCache;
+}
+
+/** Gather the solid colliders along the eye-to-target sight corridor:
+ *  the tower boxes plus deterministic trees, boulders and houses sampled
+ *  in small boxes along the segment. Deduplicated per sight line. */
+function blockersAlongSight(cam: Camera,
+                            target: SightVec3): ObstacleCollider[] {
+  const out: ObstacleCollider[] = [...towerObstacleColliders()];
+  const length = Math.hypot(target[0] - cam.px, target[1] - cam.py);
+  const steps = Math.max(1, Math.ceil(length / 48.0));
+  const seen = new Set<string>();
+  const trees: TreeSpot[] = [];
+  const boulders: BoulderSpot[] = [];
+  const houses: HouseSpot[] = [];
+  const pad = 18.0;
+  for (let i = 0; i <= steps; i++) {
+    const f = i / steps;
+    const sx = cam.px + (target[0] - cam.px) * f;
+    const sy = cam.py + (target[1] - cam.py) * f;
+    trees.length = 0;
+    flora.treesNear(sx - pad, sy - pad, sx + pad, sy + pad, trees);
+    for (const tree of trees) {
+      const key = `t:${tree.x.toFixed(2)}:${tree.y.toFixed(2)}`;
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      const baseZ = ground.heightAt(tree.x, tree.y);
+      const trunkRadius = Math.max(0.35, Math.min(0.8, tree.r * 0.16));
+      out.push(cylinderObstacle(`${key}_trunk`, "tree", tree.x, tree.y,
+        baseZ, trunkRadius, tree.h * 0.65));
+      out.push(sphereObstacle(`${key}_canopy`, "tree", tree.x, tree.y,
+        baseZ + tree.h * 0.68, tree.r * 0.85));
+    }
+    boulders.length = 0;
+    flora.bouldersNear(sx - pad, sy - pad, sx + pad, sy + pad, boulders);
+    for (const boulder of boulders) {
+      const key = `b:${boulder.x.toFixed(2)}:${boulder.y.toFixed(2)}`;
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      const baseZ = ground.heightAt(boulder.x, boulder.y);
+      out.push(sphereObstacle(key, "boulder", boulder.x, boulder.y,
+        baseZ + boulder.h * 0.5,
+        Math.max(0.6, Math.min(boulder.r, boulder.h))));
+    }
+    houses.length = 0;
+    flora.housesNear(sx - pad, sy - pad, sx + pad, sy + pad, houses);
+    for (const house of houses) {
+      const key = `h:${Math.round(house.x)}:${Math.round(house.y)}`;
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      const baseZ = ground.heightAt(house.x, house.y);
+      out.push(boxObstacle(key, "house", house.x, house.y, baseZ,
+        house.w, house.d, house.wallH + house.roofH));
+    }
+  }
+  return out;
+}
+
+/** Terrain + solid-object ray blocker for one sight corridor. */
+function airportSightBlocked(blockers: readonly ObstacleCollider[]):
+    SightRayBlocked {
+  return (origin, direction, maxDistance) => {
+    const hit = ground.intersectRay(origin[0], origin[1], origin[2],
+      direction[0], direction[1], direction[2]);
+    if (hit !== null && hit > 0.05 && hit < maxDistance) {
+      return true;
+    }
+    for (const collider of blockers) {
+      if (segmentBlockedByCollider(origin[0], origin[1], origin[2],
+        direction[0], direction[1], direction[2], maxDistance, collider)) {
+        return true;
+      }
+    }
+    return false;
+  };
+}
+
+/** Airport night/dusk/dawn lighting: blue taxiway edges, green taxiway
+ *  centrelines, runway edge/threshold/end lights and apron floodlight
+ *  pools. Only glows/pools are additive post-effects; poles are solid
+ *  geometry (GPU structure clump, or CPU source-over strokes here) and
+ *  every light effect is feathered by terrain + object occlusion. */
+function drawAirportLights(ctx: CanvasRenderingContext2D, cam: Camera,
+                           drawPoles = true): void {
+  const level = airportLightLevel(RENDER_STATE.tod);
+  if (level <= 0.001) {
+    return;
+  }
+  const eye: SightVec3 = [cam.px, cam.py, cam.pz];
+  if (drawPoles) {
+    ctx.save();
+    ctx.globalCompositeOperation = "source-over";
+    for (const pole of AIRPORT_FLOOD_POLES) {
+      const baseZ = ground.heightAt(pole.x, pole.y);
+      const base = projectPoint(cam, pole.x, pole.y, baseZ);
+      const top = projectPoint(cam, pole.x, pole.y, baseZ + pole.height);
+      if (base === null || top === null) {
+        continue;
+      }
+      const depth = (pole.x - cam.px) * cam.fx
+        + (pole.y - cam.py) * cam.fy + (baseZ - cam.pz) * cam.fz;
+      if (depth < 2.0) {
+        continue;
+      }
+      const target: SightVec3 = [pole.x, pole.y,
+        baseZ + pole.height * 0.5];
+      const mask = occludedMaskFor(eye, target, 1.2,
+        blockersAlongSight(cam, target));
+      if (mask <= 0.001) {
+        continue;
+      }
+      ctx.strokeStyle =
+        `rgba(150,158,166,${(0.55 * level * mask).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.0, Math.min(3.0, cam.f * 0.28 / depth));
+      ctx.beginPath();
+      ctx.moveTo(base[0], base[1]);
+      ctx.lineTo(top[0], top[1]);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  for (const light of AIRPORT_LIGHTS) {
+    const p = projectPoint(cam, light.x, light.y, light.z);
+    if (p === null) {
+      continue;
+    }
+    const [sx, sy] = p;
+    if (sx < -120 || sx > cam.W + 120 || sy < -120 || sy > cam.H + 120) {
+      continue;
+    }
+    const depth = (light.x - cam.px) * cam.fx
+      + (light.y - cam.py) * cam.fy + (light.z - cam.pz) * cam.fz;
+    if (depth < 2.0) {
+      continue;
+    }
+    const target: SightVec3 = [light.x, light.y, light.z];
+    const sightRadius = light.radius !== undefined ? light.radius : 4.8;
+    const mask = occludedMaskFor(eye, target, sightRadius,
+      blockersAlongSight(cam, target));
+    if (mask <= 0.001) {
+      continue;
+    }
+    const [r, g, b] = light.color;
+    if (light.radius !== undefined) {
+      const rpx = Math.max(4.0, Math.min(400.0,
+        cam.f * light.radius / depth));
+      const grad = ctx.createRadialGradient(sx, sy, 0.0, sx, sy, rpx);
+      grad.addColorStop(0.0,
+        `rgba(${r},${g},${b},${(0.24 * level * mask).toFixed(3)})`);
+      grad.addColorStop(1.0, `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(sx - rpx, sy - rpx, rpx * 2.0, rpx * 2.0);
+      continue;
+    }
+    const radius = Math.max(1.2, Math.min(7.0, cam.f * 1.5 / depth));
+    const halo = radius * 3.2;
+    const grad = ctx.createRadialGradient(sx, sy, 0.0, sx, sy, halo);
+    grad.addColorStop(0.0,
+      `rgba(${r},${g},${b},${(0.85 * level * mask).toFixed(3)})`);
+    grad.addColorStop(0.35,
+      `rgba(${r},${g},${b},${(0.35 * level * mask).toFixed(3)})`);
+    grad.addColorStop(1.0, `rgba(${r},${g},${b},0)`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(sx - halo, sy - halo, halo * 2.0, halo * 2.0);
+    ctx.fillStyle =
+      `rgba(255,255,255,${(0.65 * level * mask).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, Math.max(0.8, radius * 0.45), 0, 2.0 * Math.PI);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** One sight-corridor occlusion mask: terrain + colliders, feathered. */
+function occludedMaskFor(eye: SightVec3, target: SightVec3, radius: number,
+                         blockers: readonly ObstacleCollider[]): number {
+  return occludedMaskOf(eye, target, radius,
+    airportSightBlocked(blockers));
+}
+
 /** Legacy combined helper: solid objects then clouds on one context. */
 function drawWorldObjects(ctx: CanvasRenderingContext2D, cam: Camera,
                           withTrees: boolean): void {
@@ -2112,6 +2434,13 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   // march, sky, sun and all — fills the WHOLE square right here
   const gpuWorld = world !== null && world !== undefined
                    && world.ready;
+  const aircraftLights = s.headlightsOn ? c172HeadlightSpots({
+    x: s.x, y: s.y, z: s.z,
+    fwdX: s.fwdX, fwdY: s.fwdY, fwdZ: s.fwdZ,
+    leftX: s.leftX, leftY: s.leftY, leftZ: s.leftZ,
+    upX: s.upX, upY: s.upY, upZ: s.upZ,
+    pitch: s.pitch,
+  }, aircraftHeadlightLevel(RENDER_STATE.tod), true) : [];
   // THE HUD GLASS: additive only when the world lives on its own
   // canvas below (GPU path) — then the HUD ink ADDS to the world.
   // On the CPU path THIS canvas holds the opaque world itself, so it
@@ -2124,6 +2453,9 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
     world!.setFlareCenter(visibility.center);
     world!.setGlare(glareAmount(cam, world!.featuresOf.glare));
     world!.setExposure(dynamicExposureFactor(cam, world!.featuresOf.glare));
+    world!.setAircraftLights(aircraftLights);
+    world!.setStructures(structureInstancesOf(flora, ground,
+      cam.px, cam.py, RENDER_STATE.tod));
     world!.renderFrame(cam, eyeHeight);    // the sun and glare veil: light ink on the additive layer
     // — the sky's own glow family, ADDED to the world's own glare.
     // The 2D lens flare is drawn once on the whole-panel flareCanvas
@@ -2140,7 +2472,7 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
       ctx.globalCompositeOperation = "source-over";
     }
   } else {
-    drawWorld(ctx, cam);
+    drawWorld(ctx, cam, aircraftLights);
     // the CPU reference path: the sun, flare and glare add onto the
     // world painted in THIS canvas (their own lighter composite)
     drawSun(ctx, cam, visibility.scale, visibility.center);
@@ -2207,12 +2539,15 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
     ctx.stroke();
     ctx.fillText(String(d), midX + ux * (half + 4), midY + uy * (half + 4) + 3);
   }
-  // solid objects go on the normal-blend object layer (CPU fallback draws
-  // them on its normal cockpit canvas so HUD ordering is preserved);
-  // clouds stay on the additive light/HUD layer.
-  const solidTarget = gpuWorld && objectCtx !== null ? objectCtx : ctx;
-  drawSolidObjects(solidTarget, cam, !gpuWorld);
-  drawCloudLayer(gpuWorld ? (lightCtx ?? ctx) : ctx, cam);
+  // Solid scenery is depth-tested in the GPU world pass; only the CPU
+  // fallback paints it as 2D polygons, with terrain-ray occlusion.
+  // Clouds and airport light effects stay on the additive light layer.
+  if (!gpuWorld) {
+    drawSolidObjects(ctx, cam, true);
+  }
+  const glowTarget = gpuWorld ? (lightCtx ?? ctx) : ctx;
+  drawCloudLayer(glowTarget, cam);
+  drawAirportLights(glowTarget, cam, !gpuWorld);
   // traffic: other drones in the forward view
   ctx.font = "10px Rajdhani, 'SF Mono', monospace";
   for (const other of others) {
@@ -2246,6 +2581,11 @@ export function drawCockpitView(canvas: HTMLCanvasElement, title: string,
   // flight path marker: rides the world, not the frame
   drawFlightPathMarker(ctx, s, cam);
   ctx.restore();                              // un-clip
+  if (s.headlightsOn) {
+    ctx.fillStyle = "#ffd98a";
+    ctx.font = "600 10px Rajdhani, 'SF Mono', monospace";
+    ctx.fillText("LIGHTS ON", 10, 18);
+  }
 
   // the fixed HUD: painted on the glass, not in the world
   const cx = W / 2;
@@ -2442,6 +2782,15 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
   world.setGlare(glareAmount(cam, world.featuresOf.glare));
   world.setExposure(dynamicExposureFactor(cam, world.featuresOf.glare));
   const eyeHeight = cam.pz - ground.heightAt(cam.px, cam.py);
+  world.setAircraftLights(view.headlightsOn ? c172HeadlightSpots({
+    x: view.x, y: view.y, z: view.z,
+    fwdX: view.fwdX, fwdY: view.fwdY, fwdZ: view.fwdZ,
+    leftX: view.leftX, leftY: view.leftY, leftZ: view.leftZ,
+    upX: view.upX, upY: view.upY, upZ: view.upZ,
+    pitch: view.pitch,
+  }, aircraftHeadlightLevel(RENDER_STATE.tod), true) : []);
+  world.setStructures(structureInstancesOf(flora, ground,
+    cam.px, cam.py, RENDER_STATE.tod));
   world.renderFrame(cam, eyeHeight);
   // THE PANE'S INK: one additive layer above the pane's world canvas,
   // carrying the centre pane's own light — the shade parity law
@@ -2450,16 +2799,17 @@ export function drawSideViewport(canvas: HTMLCanvasElement | null,
   }
   const ink = fitCanvas(inkCanvas);
   ink.clearRect(0, 0, inkCanvas.clientWidth, inkCanvas.clientHeight);
-  // Solid objects (tower, houses) draw on the pane's normal-blend
-  // object layer; clouds stay on the additive ink layer.
+  // Solid scenery lives in the GPU world pass (depth-tested); the
+  // object canvas stays blank, while clouds and airport light effects
+  // stay on the additive ink layer.
   const objectCtx = objectsCanvas !== null && objectsCanvas !== undefined
     ? fitCanvas(objectsCanvas) : null;
   if (objectCtx !== null) {
     objectCtx.clearRect(0, 0, objectsCanvas!.clientWidth,
                         objectsCanvas!.clientHeight);
   }
-  drawSolidObjects(objectCtx ?? ink, cam, false);
   drawCloudLayer(ink, cam);
+  drawAirportLights(ink, cam, false);
   // THE PANE'S GLARE: its own top layer, separate from the light ink.
   if (glareCanvas !== null && glareCanvas !== undefined) {
     const glare = fitCanvas(glareCanvas);
@@ -2651,7 +3001,8 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   ctx.moveTo(trimX - 20, trimY);
   ctx.lineTo(trimX + 20, trimY);
   ctx.stroke();
-  const trimMarker = trimX + (trim / 0.10) * 20;
+  const trimRange = trim >= 0.0 ? TRIM_TAB_UP_RAD : TRIM_TAB_DOWN_RAD;
+  const trimMarker = trimX + (trim / trimRange) * 20;
   ctx.fillStyle = Math.abs(trim) < 1e-9 ? "#3d5a70" : "#ffb84a";
   ctx.fillRect(trimMarker - 1, trimY - 4, 2, 8);
   ctx.fillStyle = "#9fb8c8";

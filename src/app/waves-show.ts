@@ -59,6 +59,7 @@ import { ControlTrace, surfaceAoAsFromDiag } from "./control-trace.js";
 import { AstraMonitor } from "./astra-monitor.js";
 import { DEFAULT_PROFILE } from "../brain/config/profile.js";
 import { LandscapeCollision } from "./landscape-collision.js";
+import { resolveSeating, studentValue } from "./seating.js";
 
 /** The sky holds at most this many living drones: a new pair lifts off
  * only when the sky has room for both of its seats (40 alive —
@@ -99,6 +100,9 @@ interface ConveyorDrone {
   readonly modelSnapshot: UnifiedNetworkSnapshot | null;
   /** This drone's own working whole-model copy. */
   workingModel: UnifiedNetworkSnapshot | null;
+  /** Sticky PIC / Second Seat dropdown choices for this drone. */
+  picChoice: string;
+  secondSeatChoice: string;
 }
 
 /** The swarm's connections right now: every live pair within range. */
@@ -274,32 +278,58 @@ export class WavesShow {
     };
   }
 
-  /** THE CONTROLS DROPDOWN — whose hands fly the SELECTED drone. The
-   *  choice is STICKY per drone: switching the aircraft dropdown to
-   *  another drone leaves this one flying under whoever was chosen
-   *  for it (and its own mode shows when it is selected again). */
-  setControlsMode(mode: ControlMode): void {
+  private selectedLiveDrone(): ConveyorDrone | null {
     const current = this.scene.current;
     if (current === null) {
+      return null;
+    }
+    return this.drones.find((d) => d.entry === current
+      && d.flight.episodeOutcome === null) ?? null;
+  }
+
+  /** The PIC / Second Seat dropdowns for the SELECTED drone. Both are
+   *  STICKY per drone: switching aircraft leaves each drone flying with
+   *  the seats chosen for it, and its own seats show when selected again. */
+  setSeating(pic: string, secondSeat: string): void {
+    const drone = this.selectedLiveDrone();
+    if (drone === null) {
       return;
     }
-    const drone = this.drones.find((d) => d.entry === current
-                                    && d.flight.episodeOutcome === null);
-    if (drone !== undefined) {
-      drone.flight.setControlsMode(mode);
+    const resolved = resolveSeating(pic, secondSeat);
+    drone.picChoice = pic;
+    drone.secondSeatChoice = secondSeat;
+    drone.flight.setSeating(resolved.mode, resolved.secondSeatKind);
+  }
+
+  /** The selected drone's sticky seating (null when not a flying drone). */
+  get selectedSeating(): { pic: string; secondSeat: string } | null {
+    const drone = this.selectedLiveDrone();
+    return drone === null ? null
+      : { pic: drone.picChoice, secondSeat: drone.secondSeatChoice };
+  }
+
+  /** Legacy controls-mode facade: maps onto the two-seat selection. */
+  setControlsMode(mode: ControlMode): void {
+    const drone = this.selectedLiveDrone();
+    if (drone === null) {
+      return;
+    }
+    if (mode === "both-player") {
+      this.setSeating("ai", "player");
+    } else if (mode === "both-suggest") {
+      this.setSeating("instructor", "none");
+    } else if (mode === "both-guarded") {
+      this.setSeating("ai", "none");
+    } else {
+      this.setSeating(mode, drone.secondSeatChoice);
     }
   }
 
   /** The selected drone's controls mode (null when it is not a flying
    *  drone — the dropdown shows nothing to change). */
   get selectedControlsMode(): ControlMode | null {
-    const current = this.scene.current;
-    if (current === null) {
-      return null;
-    }
-    const drone = this.drones.find((d) => d.entry === current
-                                    && d.flight.episodeOutcome === null);
-    return drone === undefined ? null : drone.flight.controlsMode;
+    const drone = this.selectedLiveDrone();
+    return drone === null ? null : drone.flight.controlsMode;
   }
 
   /** Whether the instructor's hand is on the selected drone's levers
@@ -485,6 +515,11 @@ export class WavesShow {
       const pilot = MissionFlight.pilot(new NumpyPcg64(state, inc));
       const seat = droneSeatFor(pair, flankSign,
         this.studentSnapshots.length);
+      const picChoice = seat.pilot === "instructor" ? "instructor"
+        : seat.pilot === "student" && seat.studentNumber !== null
+          ? studentValue(seat.studentNumber) : "ai";
+      const secondSeatChoice = "none";
+      const resolved = resolveSeating(picChoice, secondSeatChoice);
       const storedSource = seat.pilot === "ai" ? this.aiSnapshot
         : seat.pilot === "student"
           ? this.studentSnapshots[(seat.studentNumber ?? 1) - 1]
@@ -530,7 +565,8 @@ export class WavesShow {
         flankSign,
         startPosition: position,
         epsilonOverride: PAIR_EPSILON,
-        mode: seat.controlsMode ?? this.defaultControlsMode,
+        mode: resolved.mode,
+        secondSeatKind: resolved.secondSeatKind,
         worldHalfExtent: MISSION_AREA_M,
         collision: this.collision,
         gustSeed: deriveGustSeed(pair + 1,
@@ -547,6 +583,7 @@ export class WavesShow {
       });
       this.drones.push({
         pair, pilot, flight, entry, modelSnapshot, workingModel,
+        picChoice, secondSeatChoice,
       });
     }
   }
@@ -558,6 +595,7 @@ export class WavesShow {
     drone.entry.flying = false;
     drone.entry.dead = outcome !== null && died(outcome);
     drone.entry.sunk = outcome === EpisodeOutcome.SUNK;
+    drone.entry.outOfBounds = outcome === EpisodeOutcome.OUT_OF_BOUNDS;
     if (drone.entry.dead) {
       this.flock.reap(drone.pilot);
       this.flock.broadcastObituary(drone.pilot, this.rng);
@@ -612,12 +650,11 @@ export class WavesShow {
   }
 }
 
-/** The outcomes that end a drone dead. */
+/** The outcomes that end a drone dead: physical contact/water/bog only.
+ *  Out-of-bounds is a bounded mission end, not a crash. */
 function died(outcome: string): boolean {
   return outcome === EpisodeOutcome.CRASHED
-    || outcome === EpisodeOutcome.SUNK
-    || outcome === EpisodeOutcome.STALLED
-    || outcome === EpisodeOutcome.OUT_OF_BOUNDS;
+    || outcome === EpisodeOutcome.SUNK;
 }
 
 /** Two drones are connected when they sit within the range. */

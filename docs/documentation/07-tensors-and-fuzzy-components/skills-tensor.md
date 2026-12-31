@@ -18,8 +18,8 @@ Per-manoeuvre and per-phase lookup of normal element weights, expected-anomaly f
 
 ## T10 taxonomy
 
-- **PARAMETERS:** (manoeuvreIndex, phaseIndex) lookup selection (1×1 indices; up to 8 phases per manoeuvre)
-- **STORES:** normal element weights (21×1), expected-anomaly flag (1×1), emergency element weights (21×1) per selected manoeuvre/phase; stored tables skillsElements (21×4×21), skillsExpectedAnomaly (21×4), skillsEmergency (21×21)
+- **PARAMETERS:** (manoeuvreIndex, phaseIndex) lookup selection (1×1 indices; up to 9 phases per manoeuvre)
+- **STORES:** normal element weights (21×1), expected-anomaly flag (1×1), emergency element weights (21×1) per selected manoeuvre/phase; stored tables skillsElements (88 phase rows × 21 elements = 1,848), skillsExpectedAnomaly (88), skillsEmergency (21×21 = 441)
 - **TRAINING:** Learned/evolved weights + deterministic lookup — stored skillsElements/skillsExpectedAnomaly/skillsEmergency tables are GA-evolved; (manoeuvreIndex, phaseIndex) table selection is deterministic.
 
 ## Deterministic or learned status

@@ -201,15 +201,16 @@ export function controllerFor(aircraft: Aircraft, mode: ControlMode,
     instructor.reseat(reseat.commands, reseat.body);
     player?.reseat(reseat.commands);
   }
+  // Legacy both-* values stay as compatibility facades but never activate
+  // a pair/guardian path: PIC alone selects the one controller.
   switch (mode) {
-    case "ai": return new SoloController(aircraft, ai);
-    case "instructor": return new SoloController(aircraft, instructor);
+    case "instructor":
+    case "both-suggest":
+      return new SoloController(aircraft, instructor);
     case "player":
       return new SoloController(aircraft, player ?? new PlayerPilot());
-    case "both-suggest":
-      return new PairController(aircraft, ai, instructor, false);
+    case "ai":
     case "both-guarded":
-      return new PairController(aircraft, ai, instructor, true);
     case "both-player":
       return new SoloController(aircraft, ai);
   }

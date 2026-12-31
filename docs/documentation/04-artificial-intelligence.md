@@ -49,6 +49,10 @@ Caption: perception and control data flow through the unified tensor network. Di
 5. **SkillsTensor:** per-manoeuvre/phase lookup provides normal element weights, expected anomaly and emergency weights.
 6. **ExecutiveTensor:** maps the `546×1` Temporal plus Manoeuvre input to `4×1` normalized lever demands; gentle guard and impulse servo enforce fixed limits.
 
+### Checkpoint size
+
+The canonical `weights/unified-tensor-network.csv` checkpoint contains **214,932 trainable scalar parameters** — **214,538 weights + 394 biases** — across the Interoceptive, Manoeuvre, Skills, Intuition and Executive banks. The ExecutiveTensor is the bulk of the model: 200,928 weights + 368 biases in 92 active sparse manoeuvre/element banks (out of 441 possible slots). See [Machine learning: checkpoint parameter count](08-machine-learning/README.md#checkpoint-parameter-count) for the full breakdown.
+
 ## Online versus offline learning
 
 - **Online SGD:** `UnifiedManoeuvreBrain.learnFromInstructor` calls `UnifiedTensorNetwork.learnExecutive`, updating sparse executive banks from instructor targets with default learning rate `0.02`.
@@ -64,7 +68,7 @@ Caption: perception and control data flow through the unified tensor network. Di
 - **Second Seat** options are `None`, `Instructor`, `Player`, `AI` and `Student 1..4`.
   - `None`: no orange trace and no learning.
   - `Instructor`: deterministic instructor hand plotted as comparison.
-  - `Player`: bounded keyboard corrections overlaid on PIC's base levers (trim/flaps/brakes included); never learns and never double-applies when PIC is also Player. Corrections and all Student whole-model snapshots download together as one multi-run JSON (`corrections/2`).
+  - `Player`: bounded keyboard corrections overlaid on PIC's base levers (trim/flaps/brakes included); never learns and never double-applies when PIC is also Player. Corrections and all Student whole-model snapshots download together as one multi-run CSV (`skynerd-corrections-<timestamp>.csv`): run metadata and fixed row columns flattened across runs, with `studentSnapshots`, `aiSnapshot` and `pretraining` JSON columns on the first data row.
   - `AI`: pristine instance zero proposals for comparison only; never learns.
   - `Student i`: learns continuously from PIC's actual lever commands and persists in `students[i - 1]` without taking the levers.
 - **PIC = AI** always flies pristine instance zero. **PIC = Student i** flies student copy `i`.

@@ -37,6 +37,61 @@ export function isOnRunway(x: number, y: number): boolean {
     && Math.abs(y) <= RUNWAY.half;
 }
 
+/** A rectangular paved taxiway in world metres (axis-aligned). Both
+ *  connect a runway edge to an apron pad. */
+export interface Taxiway {
+  readonly id: "threshold" | "midfield";
+  readonly x0: number;
+  readonly x1: number;
+  readonly y0: number;
+  readonly y1: number;
+  /** The long axis along which the centreline runs. */
+  readonly axis: "x" | "y";
+}
+
+/** Two shared taxiways: one at the threshold end (north side, x -40..-16,
+ *  y 15..95) and one midfield (south side, x 768..792, y -100..-15). */
+export const TAXIWAYS: readonly Taxiway[] = [
+  { id: "threshold", x0: -40.0, x1: -16.0, y0: 15.0, y1: 95.0, axis: "y" },
+  { id: "midfield", x0: 768.0, x1: 792.0, y0: -100.0, y1: -15.0, axis: "y" },
+];
+
+/** A rectangular paved apron parking pad in world metres. */
+export interface Apron {
+  readonly id: "threshold" | "midfield";
+  readonly x0: number;
+  readonly x1: number;
+  readonly y0: number;
+  readonly y1: number;
+}
+
+/** Two aprons: one north of the threshold taxiway (x -120..80,
+ *  y 95..185) and one south of the midfield taxiway (x 700..860,
+ *  y -185..-100). Both sit clear of the control tower at (260, -95). */
+export const APRONS: readonly Apron[] = [
+  { id: "threshold", x0: -120.0, x1: 80.0, y0: 95.0, y1: 185.0 },
+  { id: "midfield", x0: 700.0, x1: 860.0, y0: -185.0, y1: -100.0 },
+];
+
+function inRect(x: number, y: number, r: {
+  x0: number; x1: number; y0: number; y1: number;
+}): boolean {
+  return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
+}
+
+export function isOnTaxiway(x: number, y: number): boolean {
+  return TAXIWAYS.some((taxiway) => inRect(x, y, taxiway));
+}
+
+export function isOnApron(x: number, y: number): boolean {
+  return APRONS.some((apron) => inRect(x, y, apron));
+}
+
+/** Any paved surface: runway, taxiway or apron. */
+export function isOnPaved(x: number, y: number): boolean {
+  return isOnRunway(x, y) || isOnTaxiway(x, y) || isOnApron(x, y);
+}
+
 /** A smooth hill: height * exp(-d^2 / (2 sigma^2)) around (centerX, centerY). */
 export class Hill {
   readonly centerX: number;
@@ -128,6 +183,12 @@ export class World {
   waterDepthAt(x: number, y: number): number {
     return this.collision === null ? 0.0
       : this.collision.waterDepthAt(x, y);
+  }
+
+  /** Bog weight 0..1 at (x, y) (0 on dry ground / legacy world). */
+  bogWeightAt(x: number, y: number): number {
+    return this.collision === null ? 0.0
+      : this.collision.bogWeightAt?.(x, y) ?? 0.0;
   }
 
   collidersNear(x0: number, y0: number, x1: number, y1: number,

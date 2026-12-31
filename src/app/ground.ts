@@ -1,40 +1,24 @@
 /**
  * The world's ground, for the cockpit's 3D pipeline.
  *
- * The ground is an INFINITE STREAM of textured squares: a world-fixed
- * CHECKERBOARD sampled PER PIXEL (never filled as polygons), streaming
- * under the aircraft as it flies. Cells render only within K distance
- * (drawDistance) of the camera; beyond K the world fades into sky haze.
+ * The ground is an INFINITE STREAM of textured terrain sampled PER PIXEL
+ * (never filled as polygons), streaming under the aircraft as it flies.
+ * Cells render only within K distance (drawDistance, scaled by the render
+ * range slider) of the camera; beyond K the world fades into sky haze.
  *
- * THE MIP PYRAMID is defined MANUALLY: 6 levels, each level literally a
- * COPY of the base map, brightened a bit (x1.12 per level — gentle
- * steps) — same pattern, and each level's cells are twice the size, so
- * one square at the top level covers a bigger world area than one at
- * the bottom.
- *
- * THE LEVEL IS CHOSEN BY ALTITUDE — one map per doubling of eye height,
- * the base rung at ~125 ft. On the ground the aircraft sees the dark
- * base map; climbing cross-fades to the brighter copies, and TRILINEAR
- * blends the two bracketing maps, so mid-climb the smaller checker is
- * seen blended with the bigger brighter one. Because the cells double
- * with the rungs, the checker HOLDS ITS APPARENT SIZE as the aircraft
- * climbs — same size, brighter. NO level is ever an averaged blur: each
- * map is sampled crisp with EDGE ANTIALIASING ONLY (the box filter
- * never exceeds one cell), so the pattern never dissolves into a flat
- * colour — the pixel footprint drives only the edge antialiasing and
- * the ANISOTROPIC taps (up to 16 along the footprint's major axis,
- * each filtered at the minor width).
+ * The terrain colour is the continuous blend of the sampled biome
+ * palettes (grass, dry mud, rocky gravel, forest with tree-canopy mix,
+ * bog and water) with procedural noise, filtered anisotropically (up to
+ * 16 taps along the footprint's major axis, each filtered at the minor
+ * width), plus the road and runway paint.
  *
  * THE LANDSCAPE: the LandUse layer (src/app/land.ts) plans the world —
  * a procedural 512x512 land-use texture (16 m texels, tiling every 8 km)
- * that decides what each square IS: grass, dry, rock, forest, or WATER
- * (lakes and rivers). Each biome owns its own base palette pair (cloned
- * up the pyramid with the same x1.12 brightening), the FOREST and ROCK
- * texels carry a mottled detail overlay (the canopy and scree texture)
- * that fades out with the pixel footprint, the ROADS are painted as
- * asphalt strips along the map's grid lines (ending at every shore),
- * and the runway is painted over everything with its markings, slab
- * edges box-filtered by coverage.
+ * that decides what each point IS: grass, dry, rock, forest, bog, or
+ * WATER (lakes and rivers). Each biome owns its sampled palette; the
+ * ROADS are painted as asphalt strips along the map's grid lines
+ * (ending at every shore), and the runway is painted over everything
+ * with its markings, slab edges box-filtered by coverage.
  *
  * Flat for now: the surface is the z = 0 plane, so the ray intersection
  * is analytic. The query surface — heightAt, intersectRay, sample — is
@@ -42,57 +26,22 @@
  * as a height field (heightAt) with a marching intersectRay, and the
  * cockpit pipeline does not change.
  */
-import { Biome, FIELD, FIELD_ELEV, LandUse, MAXMIP_LEVELS, RUNWAY, SUN_DIR, TERRAIN_MAX, hash01 } from "./land.js";
+import { APRONS, Biome, FIELD, FIELD_ELEV, LandUse, MAXMIP_LEVELS, RUNWAY, SUN_DIR, TAXIWAYS, TERRAIN_MAX, hash01, type Apron, type Taxiway } from "./land.js";
 import { groundRender } from "./ground-render.js";
+import {
+  FOREST_TREE_MIX, TARMAC_PALETTE, TEXTURE_PALETTES, TREE_PALETTE,
+  samplePalette, type RGB,
+} from "./texture-palettes.js";
 
-type RGB = readonly [number, number, number];
+/** The roads: tarmac.jpg sampled colours along the land-use grid lines,
+ *  with faint length patches and a white centre dash that fades out. */
+/** Shadow-field altitude levels: one cached field per doubling of eye
+ *  height above ~125 ft. */
+const SHADOW_LEVELS = 6;
+const SHADOW_ALT_PER_LEVEL = 125.0 * 0.3048;
 
-/** The base checker pair per biome — SUBTLE contrasts around each biome's
- *  mean: the grassy green default, the dry yellow-brown, the grey rock,
- *  the deep forest, the lake water. */
-const PAIRS: Readonly<Record<Biome, readonly [RGB, RGB]>> = {
-  [Biome.Grass]: [[32, 43, 0], [135, 145, 0]],
-  [Biome.Dry]: [[38, 35, 9], [110, 78, 25]],
-  [Biome.Rocky]: [[80, 73, 35], [158, 136, 100]],
-  [Biome.Forest]: [[4, 5, 0], [16, 23, 3]],
-  [Biome.Water]: [[30, 62, 92], [42, 84, 122]],
-};
-
-const GRASS_STOPS: readonly RGB[] = [
-  [32, 43, 0],    // #202b00
-  [64, 83, 0],    // #405300
-  [91, 73, 0],    // #5b4900
-  [135, 145, 0],  // #879100
-];
-
-/** The manual mip pyramid: 6 levels, each a copy of the base map,
- *  brightened a bit per level (x1.12) — gentle steps. */
-const MIP_LEVELS = 6;
-const MIP_BRIGHTEN = 1.12;
-
-/** The altitude rung for level 1, metres (~125 ft): one map per doubling
- *  of eye height above this. On the ground and below it: the base map. */
-const ALT_PER_LEVEL = 125.0 * 0.3048;
-
-/** One checkerboard cell at level 0, metres. */
-const CELL = 12.0;
-
-/** The mottled detail overlay on the FOREST (canopy) and ROCKY (scree)
- *  tiles: a second, finer checker that only DARKENS, fading out as the
- *  pixel footprint grows (the texture detail from altitude). */
-const MOTTLE_CELL = 15.0;
-const MOTTLE_AMOUNT = 0.45;
-const MOTTLE_FADE_NEAR = 8.0;      // footprint, m — full detail below
-const MOTTLE_FADE_FAR = 58.0;      // footprint, m — fully faded beyond
-const MOTTLE_DARK: Readonly<Partial<Record<Biome, RGB>>> = {
-  [Biome.Forest]: [3, 5, 2],
-  [Biome.Rocky]: [78, 78, 74],
-};
-
-/** The roads: asphalt strips along the land-use grid lines, with faint
- *  length patches and a white centre dash that fades with distance. */
-const ROAD_COLOUR: RGB = [74, 78, 84];
-const ROAD_PATCH: RGB = [78, 82, 88];
+const ROAD_COLOUR: RGB = TARMAC_PALETTE[1]!.colour;
+const ROAD_PATCH: RGB = TARMAC_PALETTE[2]!.colour;
 const ROAD_DASH: RGB = [200, 205, 214];
 const ROAD_DASH_HALF = 0.35;       // centre dash halfwidth, m
 const ROAD_DASH_LEN = 3.0;         // dash, m
@@ -100,6 +49,11 @@ const ROAD_GAP_LEN = 4.0;          // gap, m
 const ROAD_PATCH_LEN = 40.0;       // length patches, m
 const ROAD_FADE_NEAR = 300.0;      // dash fully painted below, m
 const ROAD_FADE_FAR = 800.0;       // dash fully faded beyond, m
+
+/** Taxiway/apron tarmac and markings (mirrored in WGSL_GROUND). */
+const TAXI_YELLOW: RGB = [232, 197, 71];
+const TAXI_EDGE: RGB = [225, 225, 210];
+const APRON_WHITE: RGB = [220, 224, 220];
 
 /** Runway markings fade out with distance (they are thin paint). */
 const MARK_FADE_NEAR = 1000.0;
@@ -119,42 +73,6 @@ const ANISO_MAX = 16;
 const SHADE_AMBIENT = 0.78;
 const SHADE_SUN = 0.22;
 const SHADE_FLAT = SHADE_AMBIENT + SHADE_SUN * SUN_DIR[2];
-
-/** One mip level's palette: the same checker, at its own scale and
- *  brightness. */
-interface MipLevel {
-  cell: number;                    // cell side, metres
-  dark: RGB;
-  bright: RGB;
-  mean: RGB;
-}
-
-/** Clone one biome's base pair up the pyramid: each level is the same
- *  map at twice the cells, brightened a bit. */
-function pyramidFor(dark: RGB, bright: RGB): readonly MipLevel[] {
-  return Array.from({ length: MIP_LEVELS }, (_, level) => {
-    const gain = MIP_BRIGHTEN ** level;
-    const d: RGB = [Math.min(255, dark[0] * gain),
-                    Math.min(255, dark[1] * gain),
-                    Math.min(255, dark[2] * gain)];
-    const b: RGB = [Math.min(255, bright[0] * gain),
-                    Math.min(255, bright[1] * gain),
-                    Math.min(255, bright[2] * gain)];
-    return {
-      cell: CELL * 2 ** level,
-      dark: d, bright: b,
-      mean: [(d[0] + b[0]) / 2, (d[1] + b[1]) / 2, (d[2] + b[2]) / 2],
-    };
-  });
-}
-
-const PYRAMIDS: Readonly<Record<Biome, readonly MipLevel[]>> = {
-  [Biome.Grass]: pyramidFor(PAIRS[Biome.Grass][0], PAIRS[Biome.Grass][1]),
-  [Biome.Dry]: pyramidFor(PAIRS[Biome.Dry][0], PAIRS[Biome.Dry][1]),
-  [Biome.Rocky]: pyramidFor(PAIRS[Biome.Rocky][0], PAIRS[Biome.Rocky][1]),
-  [Biome.Forest]: pyramidFor(PAIRS[Biome.Forest][0], PAIRS[Biome.Forest][1]),
-  [Biome.Water]: pyramidFor(PAIRS[Biome.Water][0], PAIRS[Biome.Water][1]),
-};
 
 /** The world's ground surface: the land-use map's height field, walked
  *  by a marching ray — water and the airfield plain at level 0, hills
@@ -322,114 +240,16 @@ export class Ground {
     }
   }
 
-  /** The mip level for an eye height: one map per doubling above the
-   *  base rung, clamped to the pyramid's ends. */
-  private static levelOf(eyeHeight: number): number {
-    return Math.max(0.0, Math.min(MIP_LEVELS - 1.0,
-      Math.log2(Math.max(eyeHeight, 1e-6) / ALT_PER_LEVEL)));
+  /** Shadow-field altitude level for an eye height: one cached field
+   *  per doubling above the base rung, clamped to the pyramid's ends. */
+  private static shadowLevelOf(eyeHeight: number): number {
+    return Math.max(0.0, Math.min(SHADOW_LEVELS - 1.0,
+      Math.log2(Math.max(eyeHeight, 1e-6) / SHADOW_ALT_PER_LEVEL)));
   }
 
-  /** The unit square wave's triangle-wave antiderivative, period 2·cell. */
-  private static ramp(x: number, cell: number): number {
-    const period = 2.0 * cell;
-    const r = x - period * Math.floor(x / period);
-    return r <= cell ? r : period - r;
-  }
-
-  /** The square wave's mean over [a, b], in [-1, 1]. */
-  private static squareMean(a: number, b: number, cell: number): number {
-    const w = b - a;
-    if (w < 1e-9) {
-      return 0.0;
-    }
-    return (Ground.ramp(b, cell) - Ground.ramp(a, cell)) / w;
-  }
-
-  /** One map's EXACT box filter: the checker (the product of two unit
-   *  square waves) filtered over an axis-aligned square footprint of
-   *  side w, centred at (u, v). Returns the filtered value in [-1, 1]:
-   *  +1 deep inside a bright cell, -1 inside a dark one, 0 dissolved. */
-  private static checkerMip(u: number, v: number, w: number,
-                            cell: number): number {
-    const half = Math.max(w, 1e-6) / 2.0;
-    return Ground.squareMean(u - half, u + half, cell)
-         * Ground.squareMean(v - half, v + half, cell);
-  }
-
-  /** One level's colour for a filtered checker value. */
-  private static levelColour(level: MipLevel, value: number): RGB {
-    return [
-      level.mean[0] + value * (level.bright[0] - level.mean[0]),
-      level.mean[1] + value * (level.bright[1] - level.mean[1]),
-      level.mean[2] + value * (level.bright[2] - level.mean[2]),
-    ];
-  }
-
-  /** One TRILINEAR tap of the manual pyramid at a fixed level, in the
-   *  biome's palette: both bracketing maps are sampled and blended by
-   *  the fractional level. Each map is a LITERAL COPY of the base
-   *  checker — the box filter is CLAMPED at one cell of the map (edge
-   *  antialiasing only), so the squares stay full contrast at any
-   *  distance and altitude: the pattern NEVER averages into a flat
-   *  colour. */
-  private checkerTap(u: number, v: number, w: number, level: number,
-                     biome: Biome): RGB {
-    const pyramid = PYRAMIDS[biome];
-    const lo = Math.min(Math.floor(level), MIP_LEVELS - 2);
-    const frac = level - lo;
-    // the checker's OFF state (the toolbar toggle): each level's flat
-    // mean — the same pyramid, no phase; the GPU uniform's extras.x
-    const value = (wU: number, cell: number): number =>
-      groundRender.checker
-        ? Ground.checkerMip(u, v, Math.min(wU, cell), cell)
-        : 0.5;
-    const a = Ground.levelColour(pyramid[lo],
-      value(w, pyramid[lo].cell));
-    if (frac <= 0.0) {
-      return a;
-    }
-    const hi = pyramid[lo + 1];
-    const b = Ground.levelColour(hi, value(w, hi.cell));
-    return [
-      a[0] + (b[0] - a[0]) * frac,
-      a[1] + (b[1] - a[1]) * frac,
-      a[2] + (b[2] - a[2]) * frac,
-    ];
-  }
-
-  /** The mottled detail overlay (forest canopy, rocky scree): the
-   *  finer checker only DARKENS, and fades out as the pixel footprint
-   *  grows — full detail beside the aircraft, the mean texture from
-   *  altitude. */
-  private mottleOver(colour: RGB, u: number, v: number, w: number,
-                     biome: Biome): RGB {
-    const dark = MOTTLE_DARK[biome];
-    if (dark === undefined) {
-      return colour;
-    }
-    const fade = (w - MOTTLE_FADE_NEAR) / (MOTTLE_FADE_FAR - MOTTLE_FADE_NEAR);
-    if (fade >= 1.0) {
-      return colour;                        // fully faded: the plain checker
-    }
-    const m = Ground.checkerMip(u, v, Math.min(w, MOTTLE_CELL), MOTTLE_CELL);
-    if (m >= 0.0) {
-      return colour;                        // only the dark mottling
-    }
-    const amount = -m * MOTTLE_AMOUNT * (1.0 - Math.max(0.0, fade));
-    if (amount <= 0.0) {
-      return colour;
-    }
-    return [
-      colour[0] + (dark[0] - colour[0]) * amount,
-      colour[1] + (dark[1] - colour[1]) * amount,
-      colour[2] + (dark[2] - colour[2]) * amount,
-    ];
-  }
-
-  /** Noise-picked terrain colour within the biome's range. */
+  /** Noise-picked terrain colour within the biome's weighted palette. */
   private static biomeColour(u: number, v: number, biome: Biome,
                              dist: number): RGB {
-    const pair = PAIRS[biome];
     const qx = u / 19.0 + biome * 3;
     const qy = v / 19.0 + biome * 5;
     const mul = biome === Biome.Forest ? 1 : 10;
@@ -441,39 +261,34 @@ export class Ground {
     const noiseT = Math.max(0, Math.min(1, (m - 0.2) / 0.6));
     const strength = Math.max(0, Math.min(1, (2000 - dist) / 1800));
     const t = 1 + (noiseT - 1) * strength;
-    if (biome === Biome.Grass) {
-      const x = Math.max(0, Math.min(1, t)) * 3;
-      const i = Math.min(Math.floor(x), 2);
-      const f = x - i;
-      const lo = GRASS_STOPS[i]!;
-      const hi = GRASS_STOPS[i + 1]!;
+    const base = samplePalette(TEXTURE_PALETTES[biome], t);
+    if (biome === Biome.Forest) {
+      const tree = samplePalette(TREE_PALETTE, t);
       return [
-        lo[0] + (hi[0] - lo[0]) * f,
-        lo[1] + (hi[1] - lo[1]) * f,
-        lo[2] + (hi[2] - lo[2]) * f,
+        base[0] + (tree[0] - base[0]) * FOREST_TREE_MIX,
+        base[1] + (tree[1] - base[1]) * FOREST_TREE_MIX,
+        base[2] + (tree[2] - base[2]) * FOREST_TREE_MIX,
       ];
     }
-    return [
-      pair[0][0] + (pair[1][0] - pair[0][0]) * t,
-      pair[0][1] + (pair[1][1] - pair[0][1]) * t,
-      pair[0][2] + (pair[1][2] - pair[0][2]) * t,
-    ];
+    return base;
   }
 
   /** One smooth-colour tap: blend the biome palettes by the continuous
    *  render weights (the GPU smoothTex law). */
-  private smoothTap(u: number, v: number, w: number,
-                    level: number, timeSeconds: number,
+  private smoothTap(u: number, v: number, timeSeconds: number,
                     distance: number, footprint: number): RGB {
     const weights = this.land.smoothWeightsAt(u, v);
     const wWater = weights[0];
     const wDry = weights[1];
     const wRocky = weights[2];
     const wForest = weights[3];
-    const wGrass = Math.max(0, 1 - wWater - wDry - wRocky - wForest);
+    const wBog = weights[4];
+    const wGrass = Math.max(0,
+      1 - wWater - wDry - wRocky - wForest - wBog);
     const list: readonly (readonly [Biome, number])[] = [
       [Biome.Grass, wGrass], [Biome.Dry, wDry],
       [Biome.Rocky, wRocky], [Biome.Forest, wForest],
+      [Biome.Bog, wBog],
     ];
     let r = 0.0, g = 0.0, b = 0.0;
     for (const [biome, weight] of list) {
@@ -485,30 +300,39 @@ export class Ground {
       g += tap[1] * weight;
       b += tap[2] * weight;
     }
+    const landWeight = wGrass + wDry + wRocky + wForest + wBog;
+    const depthNorm = this.land.waterDepthAt(u, v);
+    const depthM = depthNorm * 10.0;
     // Terrain colour bands up to 1 km; beyond 4 km a single colour
     // (the blend of all biome colours); interpolate between.
-    const landWeight = 1 - wWater;
     const farBlend = Math.max(0, Math.min(1, (1000 - distance) / 3000));
     r += (70.125 * landWeight - r) * farBlend;
     g += (63.25 * landWeight - g) * farBlend;
     b += (21.5 * landWeight - b) * farBlend;
     if (wWater > 0.0001) {
-      const depthM = this.land.waterDepthAt(u, v) * 10.0;
       const tap = Ground.waterColour(u, v, timeSeconds,
         depthM, distance, footprint);
       const opacity = Math.max(0.0, Math.min(1.0, depthM / 5.0));
-      const mud = Ground.biomeColour(u, v, Biome.Dry, distance);
-      const under = [
-        (mud[0] / 255.0) * tap[0],
-        (mud[1] / 255.0) * tap[1],
-        (mud[2] / 255.0) * tap[2],
+      const mudBase = Ground.biomeColour(u, v, Biome.Dry, distance);
+      const bogBase = Ground.biomeColour(u, v, Biome.Bog, distance);
+      const bottomMix = Math.max(0, Math.min(1,
+        this.land.bogTextureAt(u, v)));
+      const bottom: RGB = [
+        mudBase[0] + (bogBase[0] - mudBase[0]) * bottomMix,
+        mudBase[1] + (bogBase[1] - mudBase[1]) * bottomMix,
+        mudBase[2] + (bogBase[2] - mudBase[2]) * bottomMix,
       ];
-      const wr = under[0]! + (tap[0] - under[0]!) * opacity;
-      const wg = under[1]! + (tap[1] - under[1]!) * opacity;
-      const wb = under[2]! + (tap[2] - under[2]!) * opacity;
-      r += wr * wWater;
-      g += wg * wWater;
-      b += wb * wWater;
+      const under = [
+        (bottom[0] / 255.0) * tap[0],
+        (bottom[1] / 255.0) * tap[1],
+        (bottom[2] / 255.0) * tap[2],
+      ];
+      const waterR = under[0]! + (tap[0] - under[0]!) * opacity;
+      const waterG = under[1]! + (tap[1] - under[1]!) * opacity;
+      const waterB = under[2]! + (tap[2] - under[2]!) * opacity;
+      r += waterR * wWater;
+      g += waterG * wWater;
+      b += waterB * wWater;
     }
     return [r, g, b];
   }
@@ -520,14 +344,13 @@ export class Ground {
    *  boundaries stay smooth at the tap scale. */
   private fieldTaps(u: number, v: number, stepXU: number, stepXV: number,
                     stepYU: number, stepYV: number,
-                    level: number, timeSeconds: number,
-                    distance: number): RGB {
+                    timeSeconds: number, distance: number): RGB {
     const ex = Math.hypot(stepXU, stepXV);
     const ey = Math.hypot(stepYU, stepYV);
     if (!Number.isFinite(ex) || !Number.isFinite(ey) || ex < 1e-9 || ey < 1e-9) {
       // the horizon rim: no footprint — the current map, crisp
-      return this.smoothTap(u, v, CELL * 2 ** (MIP_LEVELS - 1), level,
-        timeSeconds, distance, Math.max(ex, ey));
+      return this.smoothTap(u, v, timeSeconds, distance,
+        Math.max(ex, ey));
     }
     let dirU: number;
     let dirV: number;
@@ -548,7 +371,7 @@ export class Ground {
       const off = ((j + 0.5) / aniso - 0.5) * major;
       const tu = u + dirU * off;
       const tv = v + dirV * off;
-      const tap = this.smoothTap(tu, tv, minor, level, timeSeconds,
+      const tap = this.smoothTap(tu, tv, timeSeconds,
         distance, Math.max(ex, ey));
       r += tap[0];
       g += tap[1];
@@ -605,7 +428,7 @@ export class Ground {
     ];
   }
 
-  /** Bilinear corner-ray shadow field for one displayed checker level,
+  /** Bilinear corner-ray shadow field for one altitude shadow level,
    *  matching the GPU compute pass: ray-trace every grid vertex to the
    *  sun once, cache per level/sun, and sample bilinearly. */
   private shadowVisibility(x: number, y: number,
@@ -878,9 +701,9 @@ export class Ground {
   sample(u: number, v: number, stepXU: number, stepXV: number,
          stepYU: number, stepYV: number, distance: number,
          eyeHeight: number, camPos?: readonly [number, number, number],
-         timeSeconds?: number): RGB {
-    const level = Ground.levelOf(eyeHeight);
-    let colour = this.fieldTaps(u, v, stepXU, stepXV, stepYU, stepYV, level,
+         timeSeconds?: number, surfaceZ?: number): RGB {
+    void surfaceZ;
+    let colour = this.fieldTaps(u, v, stepXU, stepXV, stepYU, stepYV,
       timeSeconds ?? 0.0, distance);
     colour = this.roadOverlay(u, v, Math.hypot(stepXU, stepXV),
                               Math.hypot(stepYU, stepYV), colour, distance);
@@ -899,7 +722,7 @@ export class Ground {
               Math.min(255.0, colour[1] * f),
               Math.min(255.0, colour[2] * f)];
     if (groundRender.sunShadows) {
-      const shadowLevel = Math.max(0, Math.min(5, level));
+      const shadowLevel = Ground.shadowLevelOf(eyeHeight);
       const low = Math.floor(shadowLevel);
       const high = Math.min(5, low + 1);
       const blend = shadowLevel - low;
@@ -983,11 +806,36 @@ export class Ground {
     colour = [colour[0] * ambientScale,
               colour[1] * ambientScale,
               colour[2] * ambientScale];
-    // the runway's footprint coverage: soft slab edges in both axes
+    // Paved overlays: taxiways and aprons first, then the runway.
     const wU = Math.min(Math.hypot(stepXU, stepXV), RUNWAY_FILTER_MAX);
     const wV = Math.min(Math.hypot(stepYU, stepYV), RUNWAY_FILTER_MAX);
-    const cov = Ground.coverage(u - wU / 2, u + wU / 2, RUNWAY.near, RUNWAY.far)
-                * Ground.coverage(v - wV / 2, v + wV / 2, -RUNWAY.half, RUNWAY.half);
+    const coverRect = (x0: number, x1: number, y0: number, y1: number): number =>
+      Ground.coverage(u - wU / 2, u + wU / 2, x0, x1)
+      * Ground.coverage(v - wV / 2, v + wV / 2, y0, y1);
+    for (const taxiway of TAXIWAYS) {
+      const covT = coverRect(taxiway.x0, taxiway.x1,
+        taxiway.y0, taxiway.y1);
+      if (covT > 0.0) {
+        const tc = Ground.taxiwayShade(taxiway, u, v, distance);
+        colour = [
+          tc[0] + (colour[0] - tc[0]) * (1.0 - covT),
+          tc[1] + (colour[1] - tc[1]) * (1.0 - covT),
+          tc[2] + (colour[2] - tc[2]) * (1.0 - covT),
+        ];
+      }
+    }
+    for (const apron of APRONS) {
+      const covA = coverRect(apron.x0, apron.x1, apron.y0, apron.y1);
+      if (covA > 0.0) {
+        const ac = Ground.apronShade(apron, u, v, distance);
+        colour = [
+          ac[0] + (colour[0] - ac[0]) * (1.0 - covA),
+          ac[1] + (colour[1] - ac[1]) * (1.0 - covA),
+          ac[2] + (colour[2] - ac[2]) * (1.0 - covA),
+        ];
+      }
+    }
+    const cov = coverRect(RUNWAY.near, RUNWAY.far, -RUNWAY.half, RUNWAY.half);
     if (cov <= 0.0) {
       return colour;
     }
@@ -1011,6 +859,69 @@ export class Ground {
     return Math.min(1.0, inside / (b - a));
   }
 
+  /** Taxiway tarmac + yellow centreline/edge/hold-short markings. */
+  private static taxiwayShade(taxiway: Taxiway, x: number, y: number,
+                              distance: number): RGB {
+    const patch = Math.floor((x + y) / 30.0) & 1;
+    const base: RGB = patch === 0
+      ? TARMAC_PALETTE[2]!.colour : TARMAC_PALETTE[1]!.colour;
+    let colour: RGB = base;
+    const centreX = (taxiway.x0 + taxiway.x1) * 0.5;
+    const nearY = taxiway.x0 < 0.0 ? taxiway.y0 : taxiway.y1;
+    const dy = Math.abs(y - nearY);
+    if (Math.abs(x - centreX) <= 0.45) {
+      colour = TAXI_YELLOW;
+    } else if (Math.abs(x - (taxiway.x0 + 0.6)) <= 0.3
+        || Math.abs(x - (taxiway.x1 - 0.6)) <= 0.3) {
+      colour = TAXI_EDGE;
+    } else if ((dy >= 8.0 && dy <= 9.2) || (dy >= 11.0 && dy <= 12.2)) {
+      colour = TAXI_YELLOW;
+    }
+    const paint = distance <= MARK_FADE_NEAR ? 1.0
+      : distance >= MARK_FADE_FAR ? 0.0
+        : (MARK_FADE_FAR - distance) / (MARK_FADE_FAR - MARK_FADE_NEAR);
+    return [
+      base[0] + (colour[0] - base[0]) * paint,
+      base[1] + (colour[1] - base[1]) * paint,
+      base[2] + (colour[2] - base[2]) * paint,
+    ];
+  }
+
+  /** Apron tarmac + yellow lead-in and stand/parking bay markings. */
+  private static apronShade(apron: Apron, x: number, y: number,
+                            distance: number): RGB {
+    const patch = Math.floor((x + y) / 30.0) & 1;
+    const base: RGB = patch === 0
+      ? TARMAC_PALETTE[2]!.colour : TARMAC_PALETTE[1]!.colour;
+    let colour: RGB = base;
+    const junctionY = apron.y1 > 0.0 ? apron.y0 : apron.y1;
+    const junctionX = apron.x0 < 0.0 ? -28.0 : 780.0;
+    const width = apron.x1 - apron.x0;
+    const inY = y >= apron.y0 + 10.0 && y <= apron.y1 - 10.0;
+    const stand0 = apron.x0 + width * 0.25;
+    const stand1 = apron.x0 + width * 0.75;
+    const bay0 = apron.x0 + width * 0.375;
+    const bay1 = apron.x0 + width * 0.625;
+    if (Math.abs(x - junctionX) <= 0.45
+        && Math.abs(y - junctionY) <= 25.0) {
+      colour = TAXI_YELLOW;
+    } else if (inY && (Math.abs(x - stand0) <= 0.3
+        || Math.abs(x - stand1) <= 0.3)) {
+      colour = APRON_WHITE;
+    } else if (inY && (Math.abs(x - bay0) <= 0.25
+        || Math.abs(x - bay1) <= 0.25)) {
+      colour = TAXI_YELLOW;
+    }
+    const paint = distance <= MARK_FADE_NEAR ? 1.0
+      : distance >= MARK_FADE_FAR ? 0.0
+        : (MARK_FADE_FAR - distance) / (MARK_FADE_FAR - MARK_FADE_NEAR);
+    return [
+      base[0] + (colour[0] - base[0]) * paint,
+      base[1] + (colour[1] - base[1]) * paint,
+      base[2] + (colour[2] - base[2]) * paint,
+    ];
+  }
+
   /** The runway's texture at a ground point on the slab, with the paint
    *  faded by distance. */
   private runwayShade(x: number, y: number,
@@ -1019,9 +930,10 @@ export class Ground {
     const paint = distance <= MARK_FADE_NEAR ? 1.0
       : distance >= MARK_FADE_FAR ? 0.0
         : (MARK_FADE_FAR - distance) / (MARK_FADE_FAR - MARK_FADE_NEAR);
-    // asphalt with alternating repair patches (110 m patches never alias)
+    // tarmac with alternating repair patches (110 m patches never alias)
     const patch = Math.floor(along / RUNWAY.patch) & 1;
-    const base: RGB = patch === 0 ? [77, 85, 95] : [96, 104, 114];
+    const base: RGB = patch === 0
+      ? TARMAC_PALETTE[3]!.colour : TARMAC_PALETTE[1]!.colour;
     let colour: RGB = base;
     // threshold stripes: 8 bars across the first 24 m, centre gap kept clear
     if (along <= RUNWAY.threshold) {

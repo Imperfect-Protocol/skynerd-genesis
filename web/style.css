@@ -1143,6 +1143,21 @@ input[type="range"] {
   font: 600 10px var(--mono);
   letter-spacing: 0.06em;
 }
+.range-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.range-wrap input[type="range"] {
+  width: 90px;
+  accent-color: var(--accent);
+}
+#renderRangeOut {
+  min-width: 44px;
+  color: var(--accent);
+  font: 600 10px var(--mono);
+  letter-spacing: 0.06em;
+}
 .brightness-wrap {
   position: relative;
 }

@@ -34,8 +34,10 @@ export function gustDisturbanceOf(body: RigidBody): GustDisturbance {
       body.position
         .add(left.scale(side * 2.4))
         .add(up.scale(0.1));
-    const leftAir = gusts.localAir(wingPos(1), body.simulationTime, "left_wing");
-    const rightAir = gusts.localAir(wingPos(-1), body.simulationTime, "right_wing");
+    const leftAir = gusts.localAir(wingPos(1), body.simulationTime,
+      "left_wing", body.lastAgl);
+    const rightAir = gusts.localAir(wingPos(-1), body.simulationTime,
+      "right_wing", body.lastAgl);
     wingRoll = leftAir.wind.dot(up) - rightAir.wind.dot(up);
     wingAlphaRoll = leftAir.alphaBias - rightAir.alphaBias;
   }

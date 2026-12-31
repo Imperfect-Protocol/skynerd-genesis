@@ -14,9 +14,14 @@ import "./pretrain-orchestrator.test.js";
 import "./nexus-medium.test.js";
 import "./terrain-collision.test.js";
 import "./flight-readiness.test.js";
+import "./frame-pacing.test.js";
+import "./correction-recorder.test.js";
+import "./taxiways-aprons.test.js";
 import "./brain-control-chart.test.js";
 import "./brain-delta.test.js";
 import "./brain-tensor-map.test.js";
 import "./brain-impulse-servo.test.js";
 import "./brain-gpu.test.js";
 import "./brain-unified-network.test.js";
+
+import "./scenery-occlusion.test.js";

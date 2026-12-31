@@ -57,7 +57,7 @@ export class EmergencyLatch {
     if (airspeed !== null && vsi !== null && bank !== null
         && pitch !== null && rateQ !== null && turn !== null
         && altitude !== null) {
-      const levelPitch = levelAttitudeRad(airspeed, bank);
+      const levelPitch = levelAttitudeRad(airspeed, bank, altitude);
       const attitudeLevel =
         Math.abs(pitch - levelPitch) <= LEVEL_FLIGHT_TOLERANCES.pitchRad
         && Math.abs(rateQ) <= LEVEL_FLIGHT_TOLERANCES.pitchRateRadS

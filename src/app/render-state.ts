@@ -13,6 +13,18 @@ export type LensFlare = "none" | "panavision" | "michaelbay";
 /** The cockpit projection modes (the Projection dropdown). */
 export type ProjectionMode = "flat" | "three-view" | "partly-curved";
 
+/** The render-range value at which haze equals the original x1 haze. */
+export const HAZE_REFERENCE_RANGE = 2.4;
+
+/** FPS cap choices: 0 = Off (uncapped), otherwise frames/second. */
+export const FPS_OPTIONS = [0, 10, 15, 20, 25, 30, 40, 50, 60, 100, 120] as const;
+export type FpsCap = (typeof FPS_OPTIONS)[number];
+
+export function parseFpsCap(value: string | number | null | undefined): FpsCap {
+  const numeric = typeof value === "string" ? Number(value) : value;
+  return FPS_OPTIONS.find((option) => option === numeric) ?? 0;
+}
+
 export const RENDER_STATE = {
   /** The sky mood the world wears (uniform on GPU, constants on CPU). */
   tod: DEFAULT_TIME_OF_DAY as TimeOfDay,
@@ -25,8 +37,11 @@ export const RENDER_STATE = {
   projection: "partly-curved" as ProjectionMode,
   /** Whole-view horizontal field of view in degrees. */
   fov: 120,
-  /** The biome checkerboard (the GPU uniform's extras.x). */
-  checker: false,
+  /** Render-range scale (the GPU uniform's extras.x): scales the
+   *  high-detail terrain, texture-detail and haze distances. */
+  renderRange: 2.4,
+  /** Main-loop FPS cap: 0 = Off (uncapped), otherwise frames/second. */
+  fpsCap: 30 as FpsCap,
   /** HDR brightness multiplier (toolbar slider, default -3 dB). */
   brightness: 10 ** (-3 / 20),
 };
