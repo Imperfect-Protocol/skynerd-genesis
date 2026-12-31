@@ -8,17 +8,21 @@ title.
 
 ## Toolbar constraint
 
-The toolbar keeps its exact previous order. The only toolbar change is adding
-the `#zen` button immediately before `#fullscreen` (after `#zoomReset`).
+The toolbar keeps its exact existing row/control order; `#zen` stays
+immediately left of `#fullscreen` in the first row so it remains reachable.
+No controls are moved between rows.
 
 ## Changes
 
-- Added `#zen` toolbar button immediately left of `#fullscreen`; `zenMode` in
-  `src/app/main.ts` toggles `#app.zen`, `aria-pressed`, and relayouts the
-  sidebar. Zen hides `#stage`/`#sideGrip`, `#leftPanel`/`#leftGrip`,
-  `#results`/`#bottomGrip`, and `#cockpit-foot`/`#narration`/`#status` while
-  keeping `#bar` and `#cockpit` visible. Existing `mapHidden`/`plotsHidden`/
-  `bottomHidden` state is untouched and restored on exit.
+- `#zen` stays immediately left of `#fullscreen` in the first toolbar row;
+  later `.bar-row` rows are hidden by
+  `#app.zen #bar .bar-row:not(:first-child)`, and Escape also exits Zen.
+  `zenMode` in `src/app/main.ts` toggles `#app.zen`, `aria-pressed`, and
+  relayouts the sidebar. Zen hides `#stage`/`#sideGrip`,
+  `#leftPanel`/`#leftGrip`, `#results`/`#bottomGrip`, and
+  `#cockpit-foot`/`#narration`/`#status` while keeping the first toolbar row
+  and `#cockpit` visible. Existing `mapHidden`/`plotsHidden`/`bottomHidden`
+  state is untouched and restored on exit.
 - `layoutSidebar()` treats Zen like fullscreen (`fullscreenMode || zenMode`):
   the cockpit view fills the available cockpit area rather than using 16:9.
 - Fullscreen CSS has high-specificity rules for normal, `map-hidden`,

@@ -1322,7 +1322,7 @@
 - **Status:** Done
 - **Completed:** 2026-12-31
 - **Details:** [docs/tasks/zen-fullscreen-cockpit-title.md](zen-fullscreen-cockpit-title.md)
-- **Summary:** Added Zen mode (toolbar `#zen` button immediately before `#fullscreen` without otherwise changing toolbar order, `zenMode`, `#app.zen` CSS hiding panels/grips/cockpit text while preserving hidden-panel state and sizing the cockpit full), fixed fullscreen grid specificity for map/plots hidden combinations with hidden overlay suppression and RAF/ResizeObserver/native-change relayouts, removed the cockpit title markup/references/draw write, updated restart-check, and added T37 regression checks.
+- **Summary:** Added Zen mode (toolbar order unchanged with `#zen` left of `#fullscreen` in first row; later `.bar-row` rows hidden via `#app.zen #bar .bar-row:not(:first-child)`, Escape exits Zen, `#app.zen` CSS hides panels/grips/cockpit text while preserving hidden-panel state and sizing the cockpit full), fixed fullscreen grid specificity for map/plots hidden combinations with hidden overlay suppression and RAF/ResizeObserver/native-change relayouts, removed the cockpit title markup/references/draw write, updated restart-check, and added T37 regression checks.
 
 
 ## cockpit-trim-rpm-controls
@@ -1363,3 +1363,13 @@
 - **Completed:** 2026-12-31
 - **Details:** [docs/tasks/plots-section-menu-errors.md](plots-section-menu-errors.md)
 - **Summary:** Added the plots triangle menu (`#plotsMenuButton`/`#plotsMenu`) with checkboxes for Performance, Control Trace, Surface AoA and all 9 unified tensor groups, plus a top tri-state `Select All` checkbox that toggles all/none and overrides partial selections; `plotChartLayout` hides unchecked sections with zero reserved space and `drawControlCharts` draws only visible sections; added the red Performance Errors face (`errorChartFace`) with flat-zero baseline and latest count; `advancePhysics` now reports `overrun`/`droppedSteps`, the physics worker tracks monotonic `physicsErrorCount` (overrun/pump errors) through the snapshot ring and client getter into per-frame `FrameTimingTrace` samples; added T40 checks. Full suite green.
+
+
+## mfd-map-zen-fullscreen
+
+- **Who:** Nexus Auto
+- **Started:** 2026-12-31
+- **Status:** Done
+- **Completed:** 2026-12-31
+- **Details:** [docs/tasks/mfd-map-zen-fullscreen.md](mfd-map-zen-fullscreen.md)
+- **Summary:** Added `#mfd`/`#mfdCanvas` visible only in Zen/Fullscreen; left/right viewports stay full height and middle viewport stays reduced (`centerH`); the whole cockpit overlay keeps original width and rounded dashboard shoulders, renders on top of the views with controls in the upper row and centered bezel MFD in the bottom row (`panelH` opaque body so no terrain underneath); `drawControlsView` accepts `controlsHeight` so controls layout stays in the upper strip while the panel body spans both rows; shared `drawMapCanvas()` feeds both map panel and live MFD; added T42 checks.

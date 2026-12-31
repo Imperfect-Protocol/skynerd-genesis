@@ -2867,10 +2867,13 @@ export interface CockpitWarnings {
 }
 
 export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
-                                 warnings?: CockpitWarnings | null): void {
+                                 warnings?: CockpitWarnings | null,
+                                 controlsHeight?: number): void {
   const ctx = fitCanvas(canvas);
   const W = canvas.clientWidth;
   const H = canvas.clientHeight;
+  const CH = controlsHeight !== undefined && controlsHeight > 0
+    ? controlsHeight : H;
   ctx.clearRect(0, 0, W, H);
   // the panel's own body, clipped to the dashboard's shape: the
   // glareshield's lit lip at the top, the console's deep body below
@@ -2898,7 +2901,7 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   // THE STRIP: left rudder pedal, yoke, right rudder pedal, vertical
   // trim slider, direction grid, flap selector, and the RPM/throttle
   // column — all centred on the strip (no bottom label band).
-  const midY = H * 0.5;             // the content row's centre
+  const midY = CH * 0.5;             // the content row's centre
   const pl = W * 0.08;              // the left pedal's centre
   const yk = W * 0.21;              // the yoke's centre
   const pr = W * 0.355;             // the right pedal's centre
@@ -2908,8 +2911,8 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   ctx.font = "11px Rajdhani, 'SF Mono', monospace";
 
   // --- the rudder pedals: left of the yoke, right of the yoke --------------
-  const press = Math.abs(inRud / RUD_MAX) * H * 0.10;   // one forward, one back
-  const pedalH = H * 0.34;
+  const press = Math.abs(inRud / RUD_MAX) * CH * 0.10;   // one forward, one back
+  const pedalH = CH * 0.34;
   // the active pedal's brightness follows the rudder force, not just on/off
   const rudderForce = Math.min(1.0, Math.abs(inRud) / RUD_MAX);
   const pedalLit = [
@@ -2947,11 +2950,11 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   }
 
   // --- the yoke: aileron rotates the wheel, elevator pushes/pulls it ------
-  const pull = (inElev / ELEV_MAX) * H * 0.08;    // nose up = pull = toward pilot
+  const pull = (inElev / ELEV_MAX) * CH * 0.08;    // nose up = pull = toward pilot
   const wheelAngle = (inAil / AIL_MAX) * 1.15;   // rad of visual rotation
-  const hw = Math.min(30.0, H * 0.26);            // the horn half-spacing
-  const hornUp = Math.min(18.0, H * 0.16);
-  const dip = Math.min(9.0, H * 0.08);           // the lower bar's depth
+  const hw = Math.min(30.0, CH * 0.26);            // the horn half-spacing
+  const hornUp = Math.min(18.0, CH * 0.16);
+  const dip = Math.min(9.0, CH * 0.08);           // the lower bar's depth
 
   // the neutral cross reference
   ctx.strokeStyle = "#232b3d";
@@ -2969,7 +2972,7 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   ctx.rotate(wheelAngle);
   // the W: two horns, the shallow bar between them
   ctx.strokeStyle = s.alive ? "#d0ecff" : "#3d5a70";
-  ctx.lineWidth = Math.max(3.0, H * 0.045);
+  ctx.lineWidth = Math.max(3.0, CH * 0.045);
   ctx.lineCap = "round";
   ctx.beginPath();
   ctx.moveTo(-hw, 0);
@@ -2984,7 +2987,7 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   ctx.fillStyle = s.alive ? "#35586b" : "#3d4658";   // the horn grips
   for (const hx of [-hw, hw]) {
     ctx.beginPath();
-    ctx.arc(hx, -hornUp - 2, Math.max(3.5, H * 0.04), 0, 2 * Math.PI);
+    ctx.arc(hx, -hornUp - 2, Math.max(3.5, CH * 0.04), 0, 2 * Math.PI);
     ctx.fill();
   }
   ctx.fillStyle = "#ff8c3a";                         // the centre hub
@@ -2997,7 +3000,7 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   // --- trim: a vertical trim slider + numeric readout -----------------------
   const trim = s.trim;
   const trimX = W * 0.385;
-  const trimHalf = Math.max(10.0, Math.min(22.0, H * 0.24));
+  const trimHalf = Math.max(10.0, Math.min(22.0, CH * 0.24));
   const trimTop = midY - trimHalf;
   const trimBottom = midY + trimHalf;
   ctx.strokeStyle = "#233045";
@@ -3020,7 +3023,7 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   ctx.fillStyle = "#9fb8c8";
   ctx.font = "10px Rajdhani, 'SF Mono', monospace";
   ctx.textAlign = "center";
-  const trimReadoutY = Math.min(H - 2.0, trimBottom + 11.0);
+  const trimReadoutY = Math.min(CH - 2.0, trimBottom + 11.0);
   ctx.fillText(`${(trim * 180 / Math.PI).toFixed(1)}°`, trimX, trimReadoutY);
 
   // --- flap selector: four-detent centre-pedestal quadrant ------------------
@@ -3034,7 +3037,7 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   const flapCenter = W * 0.57;
   // Keep the flap quadrant underneath the AERT direction grid (and drawn
   // before it, as before).
-  const flapTop = H - 34.0;
+  const flapTop = CH - 34.0;
   const flapLeft = flapCenter - flapTotalW / 2;
   ctx.font = "9px Rajdhani, 'SF Mono', monospace";
   ctx.fillStyle = "#9fb8c8";
@@ -3097,8 +3100,8 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
     Math.min(1.0, Math.abs(inRud) / RUD_MAX),
     inThr,
   ];
-  const BOX_W = Math.max(22.0, Math.min(28.0, H * 0.22));
-  const BOX_H = Math.max(18.0, Math.min(24.0, H * 0.18));
+  const BOX_W = Math.max(22.0, Math.min(28.0, CH * 0.22));
+  const BOX_H = Math.max(18.0, Math.min(24.0, CH * 0.18));
   const COL_GAP = 5.0;
   const ROW_GAP = 4.0;
   const gridW = 4 * BOX_W + 3 * COL_GAP;
@@ -3170,13 +3173,13 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
   const revs = engineOn
     ? Math.max(0.0, Math.min(1.0, (rpm - idleRpm) / (maxRpm - idleRpm)))
     : 0.0;
-  const barH = Math.max(10.0, Math.min(22.0, H * 0.30));
-  const lightH = Math.max(6.0, Math.min(10.0, H * 0.07));
-  const lightGapY = Math.max(3.0, H * 0.04);
+  const barH = Math.max(10.0, Math.min(22.0, CH * 0.30));
+  const lightH = Math.max(6.0, Math.min(10.0, CH * 0.07));
+  const lightGapY = Math.max(3.0, CH * 0.04);
   const tickH = 3.0;
-  const sliderGap = Math.max(6.0, H * 0.08);
+  const sliderGap = Math.max(6.0, CH * 0.08);
   const stackH = lightH + lightGapY + barH + tickH + sliderGap;
-  const lightY = Math.max(3.0, (H - stackH) / 2.0);
+  const lightY = Math.max(3.0, (CH - stackH) / 2.0);
   const barY = lightY + lightH + lightGapY;
   const sliderY = barY + barH + tickH + sliderGap;
   // warning lights above the RPM bar: climb, descend, spin left,
@@ -3277,7 +3280,7 @@ export function drawControlsView(canvas: HTMLCanvasElement, view: DroneView,
     ctx.font = "bold 13px Rajdhani, 'SF Mono', monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
-    ctx.fillText(s.sunk ? "SUNK" : "CONTROLS FROZEN", W / 2, midY + H * 0.32);
+    ctx.fillText(s.sunk ? "SUNK" : "CONTROLS FROZEN", W / 2, midY + CH * 0.32);
   }
   ctx.restore();                 // the dashboard's shape ends here
   // the console's lit edge: the highlight rides the sill's TOP and

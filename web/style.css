@@ -316,11 +316,18 @@ label select { text-transform: none; }
   gap: 0;
   background: #000;
 }
+/* Zen toolbar rule: keep only the first toolbar row visible (the row
+ * holds the Zen exit button, scenario/seating and flight actions); hide
+ * every later row of playback/display/environment controls. */
+#app.zen #bar .bar-row:not(:first-child) {
+  display: none;
+}
 #app.zen #cockpit-view {
   border: none;
   margin: 0;
   width: 100%;
   height: 100%;
+  flex: 0 0 auto;
 }
 #zen[aria-pressed="true"] {
   border-color: var(--accent);
@@ -363,6 +370,7 @@ label select { text-transform: none; }
   margin: 0;
   width: 100%;
   height: 100%;
+  flex: 0 0 auto;
 }
 #app.fullscreen #leftPanel {
   position: fixed;
@@ -460,6 +468,44 @@ label select { text-transform: none; }
   position: absolute;
   display: block;
   /* left/top/width/height in px by layoutSidebar() */
+}
+/* THE MFD MAP: a cockpit instrument display in the lower centre of the
+ * dashboard, visible only in Zen and Fullscreen. It sits above the
+ * controls strip (layoutSidebar raises the controls above it) and never
+ * resizes or covers the side viewports, whose full-height canvases stay
+ * untouched behind the centred bezel. */
+#mfd {
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 6;
+  box-sizing: border-box;
+  padding: 7px;
+  background: linear-gradient(145deg, #1b2630 0%, #0b1117 48%, #17222b 100%);
+  border: 2px solid #2c3d49;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(210, 235, 255, 0.16),
+    inset 0 0 0 2px #04080c;
+}
+#mfdCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #070b12;
+  border: 1px solid #020407;
+  border-radius: 2px;
+  box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.75);
+}
+#app.zen #mfd,
+#app.fullscreen #mfd {
+  display: block;
+}
+#app.zen #mfd[hidden],
+#app.fullscreen #mfd[hidden] {
+  display: none;
 }
 /* THE LIGHT LAYER: flare + glare ride between the world and the HUD,
  * composited plus-lighter — true ADDITIVE (screen family), so their

@@ -1298,6 +1298,7 @@ section("T37 zen mode, fullscreen hidden panels and cockpit title removal");
     && css.includes("#app.zen #cockpit-foot")
     && css.includes("#app.zen #narration")
     && css.includes("#app.zen #status")
+    && css.includes("#app.zen #bar .bar-row:not(:first-child)")
     && css.includes("#zen[aria-pressed=\"true\"]")
     && /#app\.zen[\s\S]*?grid-template-areas:\s*"toolbar"\s*"sidebar"/.test(css));
   check("zen preserves panel state and treats zen like fullscreen for sizing",
@@ -1306,7 +1307,9 @@ section("T37 zen mode, fullscreen hidden panels and cockpit title removal");
     && mainSource.includes("els.zen?.addEventListener")
     && mainSource.includes("aria-pressed")
     && mainSource.includes("fullscreenMode || zenMode")
-    && mainSource.includes("scheduleSidebarLayout"));
+    && mainSource.includes("scheduleSidebarLayout")
+    && mainSource.includes('event.key === "Escape" && zenMode')
+    && mainSource.includes("setZenMode(false)"));
   check("fullscreen grid rules beat every hidden-panel combination",
     css.includes("#app.fullscreen.map-hidden,")
     && css.includes("#app.fullscreen.plots-hidden,")

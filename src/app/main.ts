@@ -86,7 +86,10 @@ import {
   FREE_FLIGHT_1500_SCENARIO, FREE_FLIGHT_SCENARIO, WAVES_SCENARIO,
   isFreeFlightScenario, scenarioOptions,
 } from "./scenario-options.js";
-import { PANEL_HIDE_PX, dragPanelWidth } from "./panel-layout.js";
+import {
+  MFD_BOTTOM_PX, MFD_CONTROLS_GAP_PX, PANEL_HIDE_PX, dragPanelWidth,
+  mfdDisplaySize,
+} from "./panel-layout.js";
 import { syncLessonScenario } from "./scenario-sync.js";
 import {
   resolveSeatingDefaults, scenarioDefaultsFor,
@@ -202,6 +205,8 @@ const els = {
   cockpit: document.getElementById("cockpit") as HTMLElement,
   cockpitFoot: document.getElementById("cockpit-foot")!,
   cockpitView: document.getElementById("cockpit-view") as HTMLElement | null,
+  mfd: document.getElementById("mfd") as HTMLElement | null,
+  mfdCanvas: document.getElementById("mfdCanvas") as HTMLCanvasElement | null,
   worldCanvas: document.getElementById("worldCanvas") as HTMLCanvasElement | null,
   objectsCanvas: document.getElementById("objectsCanvas") as HTMLCanvasElement | null,
   lightCanvas: document.getElementById("lightCanvas") as HTMLCanvasElement | null,
@@ -672,20 +677,27 @@ let plotVisibility: PlotVisibility = Object.fromEntries(
   PLOT_SECTION_OPTIONS.map((section) => [section.id, true]));
 let fullscreenMode = false;
 let zenMode = false;
+let cockpitControlsHeight = 0;
 
 function layoutSidebar(): void {
   const aside = els.cockpit;
+  const mfdVisible = fullscreenMode || zenMode;
+  if (els.mfd !== null) {
+    els.mfd.hidden = !mfdVisible;
+  }
   const style = getComputedStyle(aside);
   const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
   const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
   const gap = parseFloat(style.rowGap) || 8.0;
   // The flow children that are not the view: the title head and the
   // foot readout. The controls strip FLOATS on the view now — it is
-  // not a row, so the view takes every metre the column has.
+  // not a row, so the view takes every metre the column has. The MFD is
+  // sized explicitly as its own bottom strip, never double-counted here.
   const others = [...aside.children].filter(
     (child): child is HTMLElement =>
       child instanceof HTMLElement
       && !(child instanceof HTMLCanvasElement) && child !== els.cockpitView
+      && child !== els.mfd
       && child.offsetHeight > 0);
   const used = others.reduce((sum, child) => sum + child.offsetHeight, 0.0);
   const gaps = gap * others.length;   // head|view and view|foot
@@ -707,6 +719,8 @@ function layoutSidebar(): void {
   const colW = Math.round(aside.clientWidth - padX);
   if (fullscreenMode || zenMode) {
     viewW = Math.max(2.0, colW);
+    // The MFD is a centered instrument bezel over the lower dashboard;
+    // the cockpit view and all side viewports keep their full height.
     viewH = Math.max(2.0, avail - used - gaps);
   } else if (colW > 0) {
     if (colW < viewW) {
@@ -720,10 +734,7 @@ function layoutSidebar(): void {
     && gpuWorld !== null && gpuWorld.ready
     && sideWorlds.length === 2 && sideWorlds.every((w) => w.ready);
   let centreW = viewW;
-  if (els.cockpitView !== null) {
-    els.cockpitView.style.width = `${Math.round(viewW)}px`;
-    els.cockpitView.style.height = `${Math.round(viewH)}px`;
-  }
+  let centerX = 0;
   if (thirds) {
     // the three panes tile the view exactly — widths rounded so they
     // SUM to the view (no subpixel seams), the centre keeps the rest
@@ -731,19 +742,46 @@ function layoutSidebar(): void {
     const wR = Math.floor((viewW - wL) / 2.0);
     const wC = Math.round(viewW - wL - wR);
     centreW = wC;
+    centerX = wL;
+  }
+  if (els.cockpitView !== null) {
+    els.cockpitView.style.width = `${Math.round(viewW)}px`;
+    els.cockpitView.style.height = `${Math.round(viewH)}px`;
+  }
+  const stripH = Math.max(48.0,
+    Math.min(140.0, Math.round(viewH * 0.22)));
+  const stripW = Math.min(viewW, Math.round(centreW * 1.5));
+  const stripLeft = Math.round((viewW - stripW) / 2);
+  const mfdSize = mfdVisible
+    ? mfdDisplaySize(viewH, stripW)
+    : { width: 0, height: 0 };
+  const hasMfd = mfdVisible && mfdSize.width > 0 && mfdSize.height > 0;
+  // The whole cockpit overlay spans the original cockpit width; its top
+  // row is the controls/instruments and its bottom row is the MFD. The
+  // middle viewport stays above the overlay (never made taller); side
+  // viewports stay full cockpit height beside it.
+  const panelH = hasMfd
+    ? stripH + MFD_CONTROLS_GAP_PX + mfdSize.height + MFD_BOTTOM_PX
+    : stripH;
+  const centerH = hasMfd
+    ? Math.max(2.0, viewH - panelH - MFD_CONTROLS_GAP_PX)
+    : viewH;
+  if (thirds) {
+    const wL = Math.floor(viewW / 3.0);
+    const wR = Math.floor((viewW - wL) / 2.0);
     placeCanvas(els.worldCanvasL, 0, wL, viewH);
     placeCanvas(els.objectsCanvasL, 0, wL, viewH);
     placeCanvas(els.lightCanvasL, 0, wL, viewH);
     placeCanvas(els.glareCanvasL, 0, wL, viewH);
-    placeCanvas(els.worldCanvas, wL, wC, viewH);
-    placeCanvas(els.objectsCanvas, wL, wC, viewH);
-    placeCanvas(els.lightCanvas, wL, wC, viewH);
-    placeCanvas(els.cockpitCanvas, wL, wC, viewH);
-    placeCanvas(els.glareCanvas, wL, wC, viewH);
-    placeCanvas(els.worldCanvasR, wL + wC, wR, viewH);
-    placeCanvas(els.objectsCanvasR, wL + wC, wR, viewH);
-    placeCanvas(els.lightCanvasR, wL + wC, wR, viewH);
-    placeCanvas(els.glareCanvasR, wL + wC, wR, viewH);
+    placeCanvas(els.worldCanvas, centerX, centreW, centerH);
+    placeCanvas(els.objectsCanvas, centerX, centreW, centerH);
+    placeCanvas(els.lightCanvas, centerX, centreW, centerH);
+    placeCanvas(els.cockpitCanvas, centerX, centreW, centerH);
+    placeCanvas(els.glareCanvas, centerX, centreW, centerH);
+    placeCanvas(els.worldCanvasR, centerX + centreW, wR, viewH);
+    placeCanvas(els.objectsCanvasR, centerX + centreW, wR, viewH);
+    placeCanvas(els.lightCanvasR, centerX + centreW, wR, viewH);
+    placeCanvas(els.glareCanvasR, centerX + centreW, wR, viewH);
     placeCanvas(els.flareCanvas, 0, viewW, viewH);
   } else {
     hideCanvas(els.worldCanvasL);
@@ -754,23 +792,49 @@ function layoutSidebar(): void {
     hideCanvas(els.lightCanvasR);
     hideCanvas(els.glareCanvasL);
     hideCanvas(els.glareCanvasR);
-    placeCanvas(els.worldCanvas, 0, viewW, viewH);
-    placeCanvas(els.objectsCanvas, 0, viewW, viewH);
-    placeCanvas(els.lightCanvas, 0, viewW, viewH);
-    placeCanvas(els.cockpitCanvas, 0, viewW, viewH);
-    placeCanvas(els.glareCanvas, 0, viewW, viewH);
+    placeCanvas(els.worldCanvas, 0, viewW, centerH);
+    placeCanvas(els.objectsCanvas, 0, viewW, centerH);
+    placeCanvas(els.lightCanvas, 0, viewW, centerH);
+    placeCanvas(els.cockpitCanvas, 0, viewW, centerH);
+    placeCanvas(els.glareCanvas, 0, viewW, centerH);
     placeCanvas(els.flareCanvas, 0, viewW, viewH);
   }
-  // THE FLOATING CONTROLS: the console slab over the view's bottom —
-  // WIDER than the centre pane (it reaches half-way across each side
-  // pane), centred on the windshield, its own height law
-  const stripW = Math.min(viewW, Math.round(centreW * 1.5));
-  const stripH = Math.max(48.0,
-    Math.min(140.0, Math.round(viewH * 0.22)));
-  els.controlsCanvas.style.left =
-    `${Math.round((viewW - stripW) / 2)}px`;
+  // THE WHOLE COCKPIT OVERLAY: rendered on top of the views at the
+  // original cockpit width and rounded top shoulders. With the MFD its
+  // canvas spans controls (upper row) + gap + MFD (bottom row); the
+  // controls layout uses stripH while the opaque dashboard body fills
+  // the whole panel so no terrain shows underneath.
+  els.controlsCanvas.style.left = `${stripLeft}px`;
   els.controlsCanvas.style.width = `${Math.round(stripW)}px`;
-  els.controlsCanvas.style.height = `${Math.round(stripH)}px`;
+  els.controlsCanvas.style.height = `${Math.round(panelH)}px`;
+  els.controlsCanvas.style.bottom = "0px";
+  cockpitControlsHeight = stripH;
+  // THE BOTTOM COCKPIT MFD: a centered instrument bezel inside the
+  // cockpit overlay's bottom row; DPR-aware backing store.
+  if (els.mfd !== null && els.mfdCanvas !== null) {
+    if (hasMfd) {
+      const mfdPxW = Math.round(mfdSize.width);
+      const mfdPxH = Math.round(mfdSize.height);
+      els.mfd.style.width = `${mfdPxW}px`;
+      els.mfd.style.height = `${mfdPxH}px`;
+      els.mfd.style.left = `${Math.round(stripLeft + (stripW - mfdPxW) / 2)}px`;
+      els.mfd.style.transform = "none";
+      els.mfdCanvas.style.width = `${mfdPxW}px`;
+      els.mfdCanvas.style.height = `${mfdPxH}px`;
+      const dpr = window.devicePixelRatio || 1;
+      const backingW = Math.max(1, Math.round(mfdPxW * dpr));
+      const backingH = Math.max(1, Math.round(mfdPxH * dpr));
+      if (els.mfdCanvas.width !== backingW) {
+        els.mfdCanvas.width = backingW;
+      }
+      if (els.mfdCanvas.height !== backingH) {
+        els.mfdCanvas.height = backingH;
+      }
+    } else {
+      els.mfd.style.width = "0px";
+      els.mfd.style.height = "0px";
+    }
+  }
 }
 
 /** Place one pane canvas inside the view (guarded: an unchanged
@@ -906,14 +970,18 @@ function drawMapBackground(ctx: CanvasRenderingContext2D,
   drawPeakTriangles(ctx, mapTerrainCache.frame.peaks, sx, sy);
 }
 
-function drawSky(): void {
-  const ctx = fitCanvas(els.sky);
-  const W = els.sky.clientWidth;
-  const H = els.sky.clientHeight;
+/** One reusable live map renderer: the main map panel and the Zen/
+ *  Fullscreen MFD both draw through this exact function, sharing the map
+ *  mode, camera centre/span, terrain cache, airport, indicators, trails
+ *  and swarm links. */
+function drawMapCanvas(canvas: HTMLCanvasElement): void {
+  const ctx = fitCanvas(canvas);
+  const W = canvas.clientWidth;
+  const H = canvas.clientHeight;
   ctx.clearRect(0, 0, W, H);
   const world = scene();
   const focus = followTarget() ?? world?.current ?? null;
-  if (world === null) {
+  if (world === null || W <= 0 || H <= 0) {
     return;
   }
   // follow camera: the selected aircraft stays centred. FROM-SKY top view:
@@ -950,6 +1018,19 @@ function drawSky(): void {
       y: focus.aircraft.body.position.y,
     },
   });
+}
+
+function drawSky(): void {
+  drawMapCanvas(els.sky);
+}
+
+/** The MFD map (Zen / Fullscreen): same renderer and camera centre/span
+ *  as the map panel, drawn live into the cockpit's bottom strip. */
+function drawMfd(): void {
+  if (els.mfd === null || els.mfdCanvas === null || els.mfd.hidden) {
+    return;
+  }
+  drawMapCanvas(els.mfdCanvas);
 }
 
 /** The classroom's sky: the ONE aircraft's flight path. */
@@ -1071,8 +1152,10 @@ function drawPanel(): void {
     viewW, paneW);
   const viewH = els.cockpitCanvas.clientHeight;
   const stripH = els.controlsCanvas.clientHeight;
-  const centerY = stripH > 0 && stripH < viewH
-    ? ((viewH - stripH) + HEADING_INDICATION_BOTTOM) * 0.5 : viewH * 0.5;
+  const mfdVisible = els.mfd !== null && !els.mfd.hidden;
+  const centerY = mfdVisible ? viewH * 0.5
+    : stripH > 0 && stripH < viewH
+      ? ((viewH - stripH) + HEADING_INDICATION_BOTTOM) * 0.5 : viewH * 0.5;
   // Shared-device frame gate: all three panes submit at most one frame
   // before waiting for the GPU, preventing Safari's WebGPU queue from
   // building up unbounded work while flying in fullscreen.
@@ -1089,7 +1172,7 @@ function drawPanel(): void {
     stall: snapshot.interoceptive.stall,
     spinLeft: snapshot.interoceptive.spinLeft,
     spinRight: snapshot.interoceptive.spinRight,
-  });
+  }, cockpitControlsHeight > 0 ? cockpitControlsHeight : undefined);
   const sideProjection = RENDER_STATE.projection === "three-view"
     ? "three-view" : "partly-curved";
   drawSideViewport(els.worldCanvasL, els.lightCanvasL, view,
@@ -1877,6 +1960,7 @@ function renderFrame(_ts: number): void {
   layoutSidebar();
   layoutBottom();
   drawSky();
+  drawMfd();
   drawPanel();
   finishDelayedFlightLoading();
   renderNarration();
@@ -2852,6 +2936,9 @@ window.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && fullscreenMode) {
     event.preventDefault();
     exitFullscreen();
+  } else if (event.key === "Escape" && zenMode) {
+    event.preventDefault();
+    setZenMode(false);
   } else if (event.code === "Space") {
     event.preventDefault();
     els.play.click();
