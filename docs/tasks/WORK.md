@@ -1403,3 +1403,33 @@
 - **Completed:** 2027-01-02
 - **Details:** [docs/tasks/secondary-heightmap.md](secondary-heightmap.md)
 - **Summary:** Added `erosion` checkbox between `hex` and `peaks` without changing toolbar layout, wiring CPU (`setErosionEnabled`/`groundRender.erosion`) and GPU (`RenderFeatures.erosion`, frame flag plus 128×128 storage-buffer vector field) runtime toggle; smoothed rocky height jitter and rock weights along road corridors so roads are driveable.
+
+
+## erosion-resolution-steepness
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/erosion-resolution-steepness.md](erosion-resolution-steepness.md)
+- **Summary:** Increased the secondary erosion vector field from 128×128 to 256×256 (32 m texels) on CPU and GPU, and scaled erosion displacement by a smoothstep of base-heightmap slope (`0.15`–`0.55`) so steep walls erode fully while gentle slopes erode next to none; added regression checks. 951 checks green.
+
+
+## erosion-quad-scale
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/erosion-quad-scale.md](erosion-quad-scale.md)
+- **Summary:** Set erosion displacement scale `k = 24 m` (two 12 m near-field terrain quads) on CPU and GPU so a unit vector's maximum displacement spans two mesh quads; updated regression checks. 952 checks green.
+
+
+## erosion-push-lift
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/erosion-push-lift.md](erosion-push-lift.md)
+- **Summary:** Added quadratic strong-push elevation lift (`EROSION_LIFT_M = 2.0 m * weight²`) after the heightmap blend on CPU and GPU, leaving gentle slopes and the flat airfield unchanged; added regression checks. 953 checks green.

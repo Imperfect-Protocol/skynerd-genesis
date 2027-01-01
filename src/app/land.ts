@@ -37,10 +37,13 @@
 
 import { AIRFIELD, RUNWAY, TAXIWAYS, APRONS } from "../core/world.js";
 import {
-  EROSION_K, SECONDARY_TEX, erosionSamplePoint, sampleSecondaryGrid,
-  type SecondaryVector,
+  EROSION_K, SECONDARY_TEX, erosionLift, erosionSamplePoint,
+  sampleSecondaryGrid, steepnessWeight, type SecondaryVector,
 } from "./secondary-heightmap.js";
-export { EROSION_K, SECONDARY_TEX } from "./secondary-heightmap.js";
+export {
+  EROSION_K, EROSION_LIFT_M, EROSION_SLOPE_MAX, EROSION_SLOPE_MIN,
+  SECONDARY_TEX, erosionLift, steepnessWeight,
+} from "./secondary-heightmap.js";
 export { RUNWAY, TAXIWAYS, APRONS, isOnRunway, isOnTaxiway, isOnApron, isOnPaved } from "../core/world.js";
 export type { Apron, Taxiway } from "../core/world.js";
 
@@ -204,7 +207,7 @@ function landHeight(u: number, v: number): number {
        + 0.17 * vnoise(u, v, 27, 23);
 }
 
-/** Low-resolution 128×128 secondary heightmap: a world-space 2D vector
+/** Low-resolution 256×256 secondary heightmap: a world-space 2D vector
  *  field (vx, vy), mostly southward (-X) with east/west deviations. */
 export const SECONDARY_TEXEL = PERIOD / SECONDARY_TEX;
 const SECONDARY_VECTOR: Float32Array =
@@ -612,7 +615,7 @@ export class LandUse {
     return WATER_DEPTH;
   }
 
-  /** Low-resolution 128×128 secondary heightmap: interleaved (vx, vy)
+  /** Low-resolution 256×256 secondary heightmap: interleaved (vx, vy)
    *  world-space vector field, mostly southward with east/west deviations. */
   secondaryHeightmapOf(): Float32Array {
     return SECONDARY_VECTOR;
@@ -879,16 +882,29 @@ export class LandUse {
    *  grid faceting), seamlessly tileable with the map. Terrain stays
    *  continuous through the waterline; water is rendered on top where
    *  the terrain is at/below the sea plane, never by snapping height. */
+  /** Un-eroded base heightmap slope magnitude (rise/run) at a world point. */
+  private static baseSlopeAt(x: number, y: number): number {
+    const hx = LandUse.sampleHeightMap(HEIGHT, x + TEXEL, y)
+      - LandUse.sampleHeightMap(HEIGHT, x - TEXEL, y);
+    const hy = LandUse.sampleHeightMap(HEIGHT, x, y + TEXEL)
+      - LandUse.sampleHeightMap(HEIGHT, x, y - TEXEL);
+    return Math.hypot(hx, hy) / (2.0 * TEXEL);
+  }
+
   heightAt(x: number, y: number, nearWeight: number = 0): number {
     // Erosion samples the heightmap at a shifted point along the secondary
-    // vector field: (x1, y1) = (x - k*vx, y - k*vy), k = EROSION_K.
+    // vector field: (x1, y1) = (x - k*vx, y - k*vy), k = EROSION_K scaled
+    // by the local wall steepness (steep walls erode, gentle slopes barely).
+    const weight = steepnessWeight(LandUse.baseSlopeAt(x, y));
+    const lift = erosionEnabled ? erosionLift(weight) : 0.0;
     const sample = erosionEnabled
-      ? erosionSamplePoint(x, y, sampleSecondaryVectorAt(x, y), EROSION_K)
+      ? erosionSamplePoint(x, y, sampleSecondaryVectorAt(x, y),
+          EROSION_K * weight)
       : { x, y };
     const base = LandUse.sampleHeightMap(HEIGHT, sample.x, sample.y);
     const n = Math.max(0, Math.min(1, nearWeight));
     if (n <= 0) {
-      return base;
+      return base + lift;
     }
     const wx = wrapWorld(sample.x);
     const wy = wrapWorld(sample.y);
@@ -896,7 +912,7 @@ export class LandUse {
     const p120 = LandUse.rotateLocal(wx, wy, 2 * Math.PI / 3);
     const h60 = LandUse.sampleRotatedHeight(HEIGHT_60, p60[0], p60[1]);
     const h120 = LandUse.sampleRotatedHeight(HEIGHT_120, p120[0], p120[1]);
-    return base * (1 - 2 * n / 3) + (h60 + h120) * (n / 3);
+    return base * (1 - 2 * n / 3) + (h60 + h120) * (n / 3) + lift;
   }
 
   /** The terrain's surface normal at a world point (unit length) —

@@ -1,14 +1,17 @@
 /**
- * Low-resolution secondary heightmap (128×128 vector field) and erosion
- * sampling: EROSION=ON samples the heightmap at (x-k*vx, y-k*vy) with k=3;
- * the base and rotated height maps are unchanged.
+ * Low-resolution secondary heightmap (256×256 vector field) and erosion
+ * sampling: EROSION=ON samples the heightmap at
+ * (x-k*weight(slope)*vx, y-k*weight(slope)*vy) with k=24 (two 12 m quads);
+ * steep walls erode fully, gentle slopes next to none; baked height maps
+ * are unchanged.
  */
 import { readFileSync } from "node:fs";
 import { check, section, finish } from "./harness.js";
 import { AIRFIELD, RUNWAY } from "../src/core/world.js";
 import {
-  EROSION_K, FIELD_ELEV, LandUse, SECONDARY_TEX, SECONDARY_TEXEL,
-  erosionEnabledOf, setErosionEnabled,
+  EROSION_K, EROSION_LIFT_M, EROSION_SLOPE_MAX, EROSION_SLOPE_MIN,
+  FIELD_ELEV, LandUse, SECONDARY_TEX, SECONDARY_TEXEL, erosionEnabledOf,
+  erosionLift, setErosionEnabled, steepnessWeight,
 } from "../src/app/land.js";
 import {
   erosionSamplePoint, sampleSecondaryGrid,
@@ -18,18 +21,31 @@ function source(rel: string): string {
   return readFileSync(new URL(rel, import.meta.url).pathname, "utf8");
 }
 
-section("Secondary heightmap: 128×128 world-space vector field");
+section("Secondary heightmap: 256×256 world-space vector field");
 {
   const land = new LandUse();
   const field = land.secondaryHeightmapOf();
   const other = new LandUse();
   const otherField = other.secondaryHeightmapOf();
-  check("secondary map is a low-resolution 128×128 2D vector field",
-    SECONDARY_TEX === 128
-    && SECONDARY_TEXEL === 64
-    && EROSION_K === 3.0
-    && field.length === 128 * 128 * 2
+  check("secondary map is a low-resolution 256×256 2D vector field",
+    SECONDARY_TEX === 256
+    && SECONDARY_TEXEL === 32
+    && EROSION_K === 24.0
+    && field.length === 256 * 256 * 2
     && land.secondaryMapOf() === field);
+  check("steepness weight is 0 on gentle ground and 1 on steep walls",
+    steepnessWeight(0.0) === 0
+    && steepnessWeight(EROSION_SLOPE_MIN) === 0
+    && steepnessWeight(EROSION_SLOPE_MAX) === 1
+    && steepnessWeight(2.0) === 1
+    && steepnessWeight((EROSION_SLOPE_MIN + EROSION_SLOPE_MAX) / 2) > 0.4
+    && steepnessWeight((EROSION_SLOPE_MIN + EROSION_SLOPE_MAX) / 2) < 0.6);
+  check("strong erosion push lifts elevation quadratically",
+    EROSION_LIFT_M === 2.0
+    && erosionLift(0) === 0
+    && erosionLift(0.5) === 0.5
+    && erosionLift(1) === 2.0
+    && erosionLift(1) > erosionLift(0.75) * 1.5);
   let deterministic = true;
   for (let i = 0; i < field.length; i++) {
     if (field[i] !== otherField[i]) {
@@ -78,9 +94,9 @@ section("Secondary heightmap: 128×128 world-space vector field");
     && Math.abs(sampled.vx - field[storedIndex]!) < 1e-6
     && Math.abs(sampled.vy - field[storedIndex + 1]!) < 1e-6);
 
-  const shifted = erosionSamplePoint(10, 20, { vx: -1, vy: 0.5 }, 3);
-  check("erosion sample point is (x - k*vx, y - k*vy) with k=3",
-    shifted.x === 13 && shifted.y === 18.5);
+  const shifted = erosionSamplePoint(10, 20, { vx: -1, vy: 0.5 });
+  check("erosion sample point is (x - k*vx, y - k*vy) with k=24",
+    shifted.x === 34 && shifted.y === 8);
 }
 
 section("Erosion sampling shift and runtime toggle");
@@ -135,13 +151,58 @@ section("Erosion sampling shift and runtime toggle");
   check("erosion sampling leaves baked height maps unchanged",
     before60 === after60 && before120 === after120);
 
-  // Both single-map and hex near-field sampling use the shifted point.
-  setErosionEnabled(false);
-  const singleOff = land.heightAt(1200, 700, 0);
-  const hexOff = land.heightAt(1200, 700, 1);
+  // Steepness weighting: gentle ground is untouched, steep walls shift.
+  const slopeAt = (x: number, y: number): number => {
+    setErosionEnabled(false);
+    const hx = land.heightAt(x + 16, y, 0) - land.heightAt(x - 16, y, 0);
+    const hy = land.heightAt(x, y + 16, 0) - land.heightAt(x, y - 16, 0);
+    return Math.hypot(hx, hy) / 32;
+  };
+  let gentlePoint: [number, number] | null = null;
+  let steepPoint: [number, number] | null = null;
+  for (let y = -3000; y <= 3000 && (gentlePoint === null || steepPoint === null);
+       y += 64) {
+    for (let x = -3000; x <= 3000; x += 64) {
+      const slope = slopeAt(x, y);
+      if (gentlePoint === null && slope <= EROSION_SLOPE_MIN * 0.8) {
+        gentlePoint = [x, y];
+      }
+      if (steepPoint === null && slope >= EROSION_SLOPE_MAX) {
+        steepPoint = [x, y];
+      }
+      if (gentlePoint !== null && steepPoint !== null) break;
+    }
+  }
+  let gentleDiff = 0;
+  let steepDiff = 0;
+  if (gentlePoint !== null) {
+    setErosionEnabled(true);
+    const on = land.heightAt(gentlePoint[0], gentlePoint[1], 0);
+    setErosionEnabled(false);
+    const off = land.heightAt(gentlePoint[0], gentlePoint[1], 0);
+    gentleDiff = Math.abs(on - off);
+  }
+  if (steepPoint !== null) {
+    setErosionEnabled(true);
+    const on = land.heightAt(steepPoint[0], steepPoint[1], 0);
+    setErosionEnabled(false);
+    const off = land.heightAt(steepPoint[0], steepPoint[1], 0);
+    steepDiff = Math.abs(on - off);
+  }
   setErosionEnabled(true);
-  const singleOn = land.heightAt(1200, 700, 0);
-  const hexOn = land.heightAt(1200, 700, 1);
+  check("erosion displacement is weighted by wall steepness",
+    gentlePoint !== null && steepPoint !== null
+    && gentleDiff < 1e-9 && steepDiff > 0.05);
+
+  // Both single-map and hex near-field sampling use the shifted point.
+  const probeX = steepPoint !== null ? steepPoint[0] : 1200;
+  const probeY = steepPoint !== null ? steepPoint[1] : 700;
+  setErosionEnabled(false);
+  const singleOff = land.heightAt(probeX, probeY, 0);
+  const hexOff = land.heightAt(probeX, probeY, 1);
+  setErosionEnabled(true);
+  const singleOn = land.heightAt(probeX, probeY, 0);
+  const hexOn = land.heightAt(probeX, probeY, 1);
   check("erosion applies with HEX off (single map) and HEX on (3 maps)",
     Math.abs(singleOn - singleOff) > 1e-5
     && Math.abs(hexOn - hexOff) > 1e-5
@@ -185,16 +246,32 @@ section("Erosion toolbar checkbox and GPU sampling wiring");
     && rendererSource.includes("setErosion(this.features.erosion)")
     && queueSource.includes("setErosion(enabled: boolean)")
     && wgslSource.includes("@binding(16) var<storage, read> erosionField")
-    && wgslSource.includes("const EROSION_K : f32 = 3.0")
-    && wgslSource.includes("q = p - EROSION_K * erosionVectorAt(p)")
+    && wgslSource.includes("const EROSION_TEX : i32 = 256")
+    && wgslSource.includes("const EROSION_TEXEL : f32 = 32.0")
+    && wgslSource.includes("const EROSION_K : f32 = 24.0")
+    && wgslSource.includes("const EROSION_SLOPE_MIN : f32 = 0.15")
+    && wgslSource.includes("const EROSION_SLOPE_MAX : f32 = 0.55")
+    && wgslSource.includes("const EROSION_LIFT_M : f32 = 2.0")
+    && wgslSource.includes("fn erosionSteepnessAt(p : vec2f) -> f32")
+    && wgslSource.includes("fn erosionLift(weight : f32) -> f32")
+    && wgslSource.includes("let weight = erosionSteepnessAt(p)")
+    && wgslSource.includes("let k = EROSION_K * weight")
+    && wgslSource.includes("q = p - k * erosionVectorAt(p)")
+    && wgslSource.includes("lift = erosionLift(weight)")
+    && wgslSource.includes("return base + lift")
+    && wgslSource.includes("(n / 3.0) + lift")
     && !rendererSource.includes("binding: 17"));
 
   const landSource = source("../../src/app/land.ts");
   check("heightmap generation is unchanged (no baked wall pushing)",
     !landSource.includes("relocateWallsInPlace")
+    && landSource.includes("const weight = steepnessWeight(LandUse.baseSlopeAt(x, y))")
+    && landSource.includes("const lift = erosionEnabled ? erosionLift(weight) : 0.0")
     && landSource.includes("const sample = erosionEnabled")
-    && landSource.includes("erosionSamplePoint(x, y, sampleSecondaryVectorAt(x, y), EROSION_K)")
-    && landSource.includes("sampleHeightMap(HEIGHT, sample.x, sample.y)"));
+    && landSource.includes("EROSION_K * weight")
+    && landSource.includes("sampleHeightMap(HEIGHT, sample.x, sample.y)")
+    && landSource.includes("return base + lift")
+    && landSource.includes("(n / 3) + lift"));
 }
 
 section("Road corridor smooths rocky terrain");

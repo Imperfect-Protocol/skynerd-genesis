@@ -1,16 +1,35 @@
 /**
- * Secondary (low-resolution) heightmap: a 128×128 2D vector field (vx, vy),
+ * Secondary (low-resolution) heightmap: a 256×256 2D vector field (vx, vy),
  * mostly southward (-X) with east/west deviations.
  *
  * The erosion toggle uses the field only when sampling the heightmap:
- *   (x1, y1) = (x - k * vx, y - k * vy)
+ *   (x1, y1) = (x - k * weight(slope) * vx, y - k * weight(slope) * vy)
  * and samples the heightmap at that shifted point instead of pushing mesh
- * vertices or modifying the baked height arrays.
+ * vertices or modifying the baked height arrays. Steep walls erode fully;
+ * gentle slopes erode next to none.
  */
 
-export const SECONDARY_TEX = 128;
-/** Erosion sample-coordinate offset k. */
-export const EROSION_K = 3.0;
+export const SECONDARY_TEX = 256;
+/** Erosion sample-coordinate offset k: two near-field terrain quads
+ *  (NEAR_CELL = 12 m), so a unit vector displaces by 24 m. */
+export const EROSION_K = 24.0;
+/** Slope (rise/run) where erosion starts / reaches full displacement. */
+export const EROSION_SLOPE_MIN = 0.15;
+export const EROSION_SLOPE_MAX = 0.55;
+/** Elevation gain (m) at full erosion push. */
+export const EROSION_LIFT_M = 2.0;
+
+/** Smoothstep steepness weight: 0 on gentle ground, 1 on steep walls. */
+export function steepnessWeight(slope: number): number {
+  const t = Math.max(0.0, Math.min(1.0,
+    (slope - EROSION_SLOPE_MIN) / (EROSION_SLOPE_MAX - EROSION_SLOPE_MIN)));
+  return t * t * (3.0 - 2.0 * t);
+}
+
+/** Strong pushes lift elevation; quadratic so gentle slopes get none. */
+export function erosionLift(weight: number): number {
+  return EROSION_LIFT_M * weight * weight;
+}
 
 export interface SecondaryVector {
   readonly vx: number;
