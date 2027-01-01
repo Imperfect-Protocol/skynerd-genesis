@@ -91,8 +91,8 @@ export class Ground {
 
   /** Surface height at a world point — the land-use map's height
    *  channel: water and the airfield at level 0, hills to TERRAIN_MAX. */
-  heightAt(x: number, y: number): number {
-    return this.land.heightAt(x, y);
+  heightAt(x: number, y: number, nearWeight: number = 0): number {
+    return this.land.heightAt(x, y, nearWeight);
   }
 
   /** The first intersection of the ray (origin, direction) with the
@@ -147,7 +147,8 @@ export class Ground {
     let prev = t;
     for (let guard = 0; guard < MAX_GROUND_RAY_MARCH_STEPS; guard++) {
       const z = oz + dz * t;
-      const h = this.land.heightAt(ox + dx * t, oy + dy * t);
+      const h = this.land.heightAt(ox + dx * t, oy + dy * t,
+        this.land.nearWeightAtDistance(t));
       if (z <= h) {
         // crossed into the hill: refine the crossing between prev..t
         // by FALSE POSITION — the gap to the surface is near-linear,
@@ -157,12 +158,14 @@ export class Ground {
         }
         let lo = prev;
         let hi = t;
-        let flo = (oz + dz * lo) - this.land.heightAt(ox + dx * lo, oy + dy * lo);
+        let flo = (oz + dz * lo) - this.land.heightAt(ox + dx * lo,
+          oy + dy * lo, this.land.nearWeightAtDistance(lo));
         let fhi = z - h;
         const close = Math.max(0.25, 0.001 * t);
         for (let i = 0; i < 6 && hi - lo > close; i++) {
           const mid = lo + (hi - lo) * (flo / (flo - fhi));
-          const fm = (oz + dz * mid) - this.land.heightAt(ox + dx * mid, oy + dy * mid);
+          const fm = (oz + dz * mid) - this.land.heightAt(ox + dx * mid,
+            oy + dy * mid, this.land.nearWeightAtDistance(mid));
           if (fm <= 0.0) {
             hi = mid;
             fhi = fm;
@@ -290,7 +293,8 @@ export class Ground {
    *  render weights (the GPU smoothTex law). */
   private smoothTap(u: number, v: number, timeSeconds: number,
                     distance: number, footprint: number): RGB {
-    const weights = this.land.smoothWeightsAt(u, v);
+    const nearWeight = this.land.nearWeightAtDistance(distance);
+    const weights = this.land.smoothWeightsAt(u, v, nearWeight);
     const wWater = weights[0];
     const wDry = weights[1];
     const wRocky = weights[2];
@@ -314,7 +318,7 @@ export class Ground {
       b += tap[2] * weight;
     }
     const landWeight = wGrass + wDry + wRocky + wForest + wBog;
-    const depthNorm = this.land.waterDepthAt(u, v);
+    const depthNorm = this.land.waterDepthAt(u, v, nearWeight);
     const depthM = depthNorm * 10.0;
     // Terrain colour bands up to 1 km; beyond 4 km a single colour
     // (the blend of all biome colours); interpolate between.
@@ -329,7 +333,7 @@ export class Ground {
       const mudBase = Ground.biomeColour(u, v, Biome.Dry, distance);
       const bogBase = Ground.biomeColour(u, v, Biome.Bog, distance);
       const bottomMix = Math.max(0, Math.min(1,
-        this.land.bogTextureAt(u, v)));
+        this.land.bogTextureAt(u, v, nearWeight)));
       const bottom: RGB = [
         mudBase[0] + (bogBase[0] - mudBase[0]) * bottomMix,
         mudBase[1] + (bogBase[1] - mudBase[1]) * bottomMix,
@@ -729,7 +733,8 @@ export class Ground {
     const sun = mood === null ? SUN_DIR : mood.sunDir;
     const ambientScale = mood === null ? 1.0 : mood.ambient;
     const flat = SHADE_AMBIENT + SHADE_SUN * sun[2];
-    const n = this.land.normalAt(u, v);
+    const nearWeight = this.land.nearWeightAtDistance(distance);
+    const n = this.land.normalAt(u, v, nearWeight);
     const ndl = Math.max(0.0, n[0] * sun[0] + n[1] * sun[1]
                                 + n[2] * sun[2]);
     const f = (SHADE_AMBIENT + SHADE_SUN * ndl) / flat;
@@ -749,11 +754,11 @@ export class Ground {
     }
     // WATER: procedural wavy normal shading + sun specular + sky sheen
     const waterMix = Math.max(0, Math.min(1,
-      this.land.smoothWeightsAt(u, v)[0]));
+      this.land.smoothWeightsAt(u, v, nearWeight)[0]));
     const waterDetail = waterMix
       * Math.max(0, Math.min(1, (1400.0 - distance) / 140.0));
     if (waterMix > 0.001) {
-      const waterDepthM = this.land.waterDepthAt(u, v) * 10.0;
+      const waterDepthM = this.land.waterDepthAt(u, v, nearWeight) * 10.0;
       const footprint = Math.max(Math.hypot(stepXU, stepXV),
         Math.hypot(stepYU, stepYV));
       const wn = Ground.waterNormal(u, v, timeSeconds ?? 0.0,
@@ -764,7 +769,7 @@ export class Ground {
       const shade = 1.0 + (waterShade - 1.0) * waterDetail;
       colour = [colour[0] * shade, colour[1] * shade, colour[2] * shade];
       if (camPos !== undefined) {
-        const gz = this.land.heightAt(u, v);
+        const gz = this.land.heightAt(u, v, nearWeight);
         let vx = camPos[0] - u, vy = camPos[1] - v, vz = camPos[2] - gz;
         const vl = Math.hypot(vx, vy, vz) || 1.0;
         vx /= vl; vy /= vl; vz /= vl;

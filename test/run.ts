@@ -41,3 +41,5 @@ import "./cockpit-controls.test.js";
 import "./plots-menu-errors.test.js";
 
 import "./mfd-map.test.js";
+
+import "./hex-terrain.test.js";

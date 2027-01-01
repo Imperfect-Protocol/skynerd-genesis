@@ -267,6 +267,14 @@ let sideWorldsUnavailable = false;
     smooth: world.smoothWeightsOf(),
     bogs: world.bogsOf(),
     depths: world.waterDepthsOf(),
+    smooth60: world.smoothWeights60Of(),
+    smooth120: world.smoothWeights120Of(),
+    bogs60: world.bogs60Of(),
+    bogs120: world.bogs120Of(),
+    depths60: world.waterDepths60Of(),
+    depths120: world.waterDepths120Of(),
+    heights60: world.heights60Of(),
+    heights120: world.heights120Of(),
   };
   void GpuWorldRenderer.create(gpuCanvas(els.worldCanvas), textures)
     .then(async (renderer) => {

@@ -1373,3 +1373,13 @@
 - **Completed:** 2026-12-31
 - **Details:** [docs/tasks/mfd-map-zen-fullscreen.md](mfd-map-zen-fullscreen.md)
 - **Summary:** Added `#mfd`/`#mfdCanvas` visible only in Zen/Fullscreen; all three viewports keep full height (no black bar above cockpit), and the whole cockpit overlay keeps original width and rounded dashboard shoulders on top of the views; Zen/Fullscreen cockpit layout has 4+4 MFD bezel buttons (left zoom out/zoom in/none/none; right none/Grid/Topographic/Hypsometric; vector icons only, clickable), flaps/trim/rudder-yoke left, RPM/throttle + AERT right around the centered live MFD, while normal mode cockpit drawing stays unchanged; shared `drawMapCanvas()` feeds both map panel and live MFD; added T42 checks.
+
+
+## hexagonal-terrain
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-01
+- **Status:** Done
+- **Completed:** 2027-01-01
+- **Details:** [docs/tasks/hexagonal-terrain.md](hexagonal-terrain.md)
+- **Summary:** Added deterministic 60°/120° rotated near-field terrain maps generated from the continuous field, CPU/GPU near-field blending with 960–1280 m crossfade, rotated texture uploads/bindings, normalised weights and consistency across colour/depth/height, plus docs and `hex-terrain.test.ts`; verified in embedded browser with no WebGPU errors.
