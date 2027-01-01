@@ -334,6 +334,7 @@ const FEATURE_CHECKS: readonly (readonly [string,
   ["cbGlare", "glare"],
   ["cbHaze", "haze"],
   ["cbSunShadows", "sunShadows"],
+  ["cbHexTerrain", "hexTerrain"],
 ];
 /** The toolbar's choices reach EVERY pane: the windshield and the two
  *  side strips — one features object, fanned out. */
@@ -394,6 +395,9 @@ for (const [id, key] of FEATURE_CHECKS) {
   if (key === "glare") {
     groundRender.glare = el.checked;
   }
+  if (key === "hexTerrain") {
+    groundRender.hexTerrain = el.checked;
+  }
   el.addEventListener("change", () => {
     renderFeatures[key] = el.checked;
     if (key === "sunShadows") {
@@ -401,6 +405,9 @@ for (const [id, key] of FEATURE_CHECKS) {
     }
     if (key === "glare") {
       groundRender.glare = el.checked;
+    }
+    if (key === "hexTerrain") {
+      groundRender.hexTerrain = el.checked;
     }
     applyFeatures();
   });

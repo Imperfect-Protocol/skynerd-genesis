@@ -6,6 +6,10 @@ import { check, section, finish } from "./harness.js";
 import {
   HEX_FAR_FADE_M, HEX_NEAR_RADIUS_M, LandUse, ROT_TEX,
 } from "../src/app/land.js";
+import { DEFAULT_FEATURES } from "imperfect-graphics";
+import { FrameRecord } from "imperfect-graphics/core/kernel-queue";
+import { Ground } from "../src/app/ground.js";
+import { groundRender } from "../src/app/ground-render.js";
 
 function source(rel: string): string {
   return readFileSync(new URL(rel, import.meta.url).pathname, "utf8");
@@ -154,6 +158,47 @@ section("T43 GPU uploads, shader blending and CPU parity wiring");
     && ground.includes("waterDepthAt(u, v, nearWeight)")
     && main.includes("smooth60: world.smoothWeights60Of()")
     && main.includes("heights120: world.heights120Of()"));
+}
+
+section("T43 hex terrain feature toggle");
+{
+  const html = source("../../index.html");
+  const main = source("../../src/app/main.ts");
+  const wgsl = source("../../imperfect-graphics/src/core/wgsl.ts");
+  const renderer = source(
+    "../../imperfect-graphics/src/renderer/gpu-world-renderer.ts");
+  const shadowsAt = html.indexOf('id="cbSunShadows"');
+  const hexAt = html.indexOf('id="cbHexTerrain"');
+  const peaksAt = html.indexOf('id="cbPeaks"');
+  check("toolbar hex checkbox sits between shadows and peaks",
+    shadowsAt >= 0 && hexAt > shadowsAt && peaksAt > hexAt
+    && html.includes('id="cbHexTerrain" checked>hex')
+    && DEFAULT_FEATURES.hexTerrain === true);
+  check("main wires cbHexTerrain to renderFeatures and groundRender",
+    main.includes('["cbHexTerrain", "hexTerrain"]')
+    && main.includes("groundRender.hexTerrain = el.checked")
+    && groundRender.hexTerrain === true);
+  const frame = new FrameRecord();
+  frame.setHexTerrain(true);
+  const enabled = frame.data[116];
+  frame.setHexTerrain(false);
+  const disabled = frame.data[116];
+  check("FrameRecord is 480 bytes with a hex terrain setter",
+    FrameRecord.BYTES === 480 && frame.data.length === 120
+    && enabled === 1 && disabled === 0
+    && wgsl.includes("if (frame.hexTerrain.x < 0.5)")
+    && renderer.includes("this.record.setHexTerrain(this.features.hexTerrain)"));
+  const ground = new Ground();
+  const helper = (ground as unknown as {
+    nearWeightAt(distance: number): number;
+  }).nearWeightAt.bind(ground);
+  groundRender.hexTerrain = true;
+  const on = helper(100);
+  groundRender.hexTerrain = false;
+  const off = helper(100);
+  groundRender.hexTerrain = true;
+  check("CPU Ground near-weight helper disables hex blending when off",
+    on === 1 && off === 0);
 }
 
 finish("hex-terrain.test");

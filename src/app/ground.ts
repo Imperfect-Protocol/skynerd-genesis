@@ -95,6 +95,13 @@ export class Ground {
     return this.land.heightAt(x, y, nearWeight);
   }
 
+  /** CPU near-field hex weight, honoring the toolbar feature flag. */
+  private nearWeightAt(distance: number): number {
+    return groundRender.hexTerrain
+      ? this.land.nearWeightAtDistance(distance)
+      : 0;
+  }
+
   /** The first intersection of the ray (origin, direction) with the
    *  terrain, as distance along the (unit) direction, or null when the
    *  ray departs. THE MARCHING RAY: the terrain lives in the band
@@ -148,7 +155,7 @@ export class Ground {
     for (let guard = 0; guard < MAX_GROUND_RAY_MARCH_STEPS; guard++) {
       const z = oz + dz * t;
       const h = this.land.heightAt(ox + dx * t, oy + dy * t,
-        this.land.nearWeightAtDistance(t));
+        this.nearWeightAt(t));
       if (z <= h) {
         // crossed into the hill: refine the crossing between prev..t
         // by FALSE POSITION — the gap to the surface is near-linear,
@@ -159,13 +166,13 @@ export class Ground {
         let lo = prev;
         let hi = t;
         let flo = (oz + dz * lo) - this.land.heightAt(ox + dx * lo,
-          oy + dy * lo, this.land.nearWeightAtDistance(lo));
+          oy + dy * lo, this.nearWeightAt(lo));
         let fhi = z - h;
         const close = Math.max(0.25, 0.001 * t);
         for (let i = 0; i < 6 && hi - lo > close; i++) {
           const mid = lo + (hi - lo) * (flo / (flo - fhi));
           const fm = (oz + dz * mid) - this.land.heightAt(ox + dx * mid,
-            oy + dy * mid, this.land.nearWeightAtDistance(mid));
+            oy + dy * mid, this.nearWeightAt(mid));
           if (fm <= 0.0) {
             hi = mid;
             fhi = fm;
@@ -293,7 +300,7 @@ export class Ground {
    *  render weights (the GPU smoothTex law). */
   private smoothTap(u: number, v: number, timeSeconds: number,
                     distance: number, footprint: number): RGB {
-    const nearWeight = this.land.nearWeightAtDistance(distance);
+    const nearWeight = this.nearWeightAt(distance);
     const weights = this.land.smoothWeightsAt(u, v, nearWeight);
     const wWater = weights[0];
     const wDry = weights[1];
@@ -733,7 +740,7 @@ export class Ground {
     const sun = mood === null ? SUN_DIR : mood.sunDir;
     const ambientScale = mood === null ? 1.0 : mood.ambient;
     const flat = SHADE_AMBIENT + SHADE_SUN * sun[2];
-    const nearWeight = this.land.nearWeightAtDistance(distance);
+    const nearWeight = this.nearWeightAt(distance);
     const n = this.land.normalAt(u, v, nearWeight);
     const ndl = Math.max(0.0, n[0] * sun[0] + n[1] * sun[1]
                                 + n[2] * sun[2]);

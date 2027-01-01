@@ -143,3 +143,10 @@ Every variable-length, retry, drain or collision-grid loop in the physics, AI, c
 - Rotated maps are generated as 768×768 centred on the global origin (0, 0), canonicalising each rotated world point modulo the 8192 m period before evaluating the continuous field and base-lattice jag indices.
 - Sampling wraps world coordinates into the fundamental period first, rotates around the global origin and reads centred rotated maps without square-torus wrapping; GPU uploads use 768×768 with correct row strides.
 - Tests now verify near-field rotated sampling aligns with the base field across the world, corners and period boundaries, and verify periodic consistency.
+
+
+## Feature toggle
+
+- Added toolbar `hex` checkbox (`#cbHexTerrain`) between shadows and peaks, checked by default.
+- `RenderFeatures.hexTerrain` / `groundRender.hexTerrain` default true; `main.ts` syncs both.
+- Frame uniform carries `hexTerrain : vec4f` (FrameRecord 480 bytes, setter) and WGSL `hexNearWeight` returns 0 when disabled, falling back to the single 0° base texture; CPU `Ground.nearWeightAt` does the same.
