@@ -102,7 +102,7 @@ import {
 import type { UnifiedNetworkSnapshot } from "../brain/learning/unified-network.js";
 import { cloneUnifiedSnapshot } from "../brain/learning/unified-network.js";
 import type { Scene, SceneAircraft } from "./scene.js";
-import { LandUse } from "./land.js";
+import { LandUse, setErosionEnabled } from "./land.js";
 import {
   drawPeakTriangles, isMapMode, renderTerrainMap, terrainMapKey,
   type MapMode, type TerrainMapFrame,
@@ -275,6 +275,7 @@ let sideWorldsUnavailable = false;
     depths120: world.waterDepths120Of(),
     heights60: world.heights60Of(),
     heights120: world.heights120Of(),
+    erosionMap: world.secondaryHeightmapOf(),
   };
   void GpuWorldRenderer.create(gpuCanvas(els.worldCanvas), textures)
     .then(async (renderer) => {
@@ -335,6 +336,7 @@ const FEATURE_CHECKS: readonly (readonly [string,
   ["cbHaze", "haze"],
   ["cbSunShadows", "sunShadows"],
   ["cbHexTerrain", "hexTerrain"],
+  ["cbErosion", "erosion"],
 ];
 /** The toolbar's choices reach EVERY pane: the windshield and the two
  *  side strips — one features object, fanned out. */
@@ -398,6 +400,10 @@ for (const [id, key] of FEATURE_CHECKS) {
   if (key === "hexTerrain") {
     groundRender.hexTerrain = el.checked;
   }
+  if (key === "erosion") {
+    groundRender.erosion = el.checked;
+    setErosionEnabled(el.checked);
+  }
   el.addEventListener("change", () => {
     renderFeatures[key] = el.checked;
     if (key === "sunShadows") {
@@ -408,6 +414,10 @@ for (const [id, key] of FEATURE_CHECKS) {
     }
     if (key === "hexTerrain") {
       groundRender.hexTerrain = el.checked;
+    }
+    if (key === "erosion") {
+      groundRender.erosion = el.checked;
+      setErosionEnabled(el.checked);
     }
     applyFeatures();
   });

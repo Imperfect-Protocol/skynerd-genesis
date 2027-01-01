@@ -16,6 +16,8 @@ export const groundRender = {
   glare: true,
   /** T43 hexagonal near-field terrain supersampling (CPU twin). */
   hexTerrain: true,
+  /** Secondary-heightmap wall erosion toggle (GPU renderer feature). */
+  erosion: true,
   /** The mood the relief's sun and the ambient follow. */
   mood: null as SkyMood | null,
 

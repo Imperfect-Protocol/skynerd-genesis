@@ -36,6 +36,11 @@
  */
 
 import { AIRFIELD, RUNWAY, TAXIWAYS, APRONS } from "../core/world.js";
+import {
+  EROSION_K, SECONDARY_TEX, erosionSamplePoint, sampleSecondaryGrid,
+  type SecondaryVector,
+} from "./secondary-heightmap.js";
+export { EROSION_K, SECONDARY_TEX } from "./secondary-heightmap.js";
 export { RUNWAY, TAXIWAYS, APRONS, isOnRunway, isOnTaxiway, isOnApron, isOnPaved } from "../core/world.js";
 export type { Apron, Taxiway } from "../core/world.js";
 
@@ -199,6 +204,37 @@ function landHeight(u: number, v: number): number {
        + 0.17 * vnoise(u, v, 27, 23);
 }
 
+/** Low-resolution 128×128 secondary heightmap: a world-space 2D vector
+ *  field (vx, vy), mostly southward (-X) with east/west deviations. */
+export const SECONDARY_TEXEL = PERIOD / SECONDARY_TEX;
+const SECONDARY_VECTOR: Float32Array =
+  new Float32Array(SECONDARY_TEX * SECONDARY_TEX * 2);
+
+function secondaryFieldAt(wxRaw: number, wyRaw: number): SecondaryVector {
+  const u = wxRaw / PERIOD;
+  const v = wyRaw / PERIOD;
+  const deviation = Math.max(-0.75, Math.min(0.75,
+    (vnoise(u, v, 2, 61) - 0.5) * 1.2
+    + (vnoise(u, v, 4, 62) - 0.5) * 0.45));
+  return { vx: -Math.cos(deviation), vy: Math.sin(deviation) };
+}
+
+for (let ty = 0; ty < SECONDARY_TEX; ty++) {
+  for (let tx = 0; tx < SECONDARY_TEX; tx++) {
+    const wx = (tx + 0.5) * SECONDARY_TEXEL;
+    const wy = (ty + 0.5) * SECONDARY_TEXEL;
+    const vector = secondaryFieldAt(wx, wy);
+    const si = (ty * SECONDARY_TEX + tx) * 2;
+    SECONDARY_VECTOR[si] = vector.vx;
+    SECONDARY_VECTOR[si + 1] = vector.vy;
+  }
+}
+
+function sampleSecondaryVectorAt(x: number, y: number): SecondaryVector {
+  return sampleSecondaryGrid(
+    SECONDARY_VECTOR, SECONDARY_TEX, SECONDARY_TEXEL, x, y);
+}
+
 /** The world's tileable ground plan, one Biome per texel. */
 const MAP: Uint8Array = new Uint8Array(TEX * TEX);
 /** The same map's HEIGHT channel, metres above level 0. */
@@ -226,6 +262,16 @@ const WATER_DEPTH_60: Uint8Array = new Uint8Array(ROT_TEX * ROT_TEX);
 const WATER_DEPTH_120: Uint8Array = new Uint8Array(ROT_TEX * ROT_TEX);
 const HEIGHT_60: Float32Array = new Float32Array(ROT_TEX * ROT_TEX);
 const HEIGHT_120: Float32Array = new Float32Array(ROT_TEX * ROT_TEX);
+let erosionEnabled = true;
+
+/** Runtime toggle for secondary-heightmap wall erosion. */
+export function setErosionEnabled(enabled: boolean): void {
+  erosionEnabled = enabled;
+}
+
+export function erosionEnabledOf(): boolean {
+  return erosionEnabled;
+}
 
 /** Near-field hex sampling window (world metres from the camera). */
 export const HEX_NEAR_RADIUS_M = 960.0;
@@ -233,6 +279,25 @@ export const HEX_FAR_FADE_M = 1280.0;
 
 function wrapWorld(value: number): number {
   return value - Math.floor((value + PERIOD / 2) / PERIOD) * PERIOD;
+}
+
+const ROAD_SPACING_M = 4096.0;
+const ROAD_LINE_M = 2560.0;
+const ROAD_HALF_M = 4.0;
+const ROAD_SMOOTH_SHOULDER_M = 64.0;
+
+function foldRoadDistance(value: number): number {
+  const d = value - ROAD_SPACING_M * Math.floor(value / ROAD_SPACING_M);
+  return d > ROAD_SPACING_M / 2 ? d - ROAD_SPACING_M : d;
+}
+
+/** 1 on a road carriageway, fading smoothly to 0 at the shoulder. */
+function roadSmoothMask(wx: number, wy: number): number {
+  const dx = Math.abs(foldRoadDistance(wx - ROAD_LINE_M));
+  const dy = Math.abs(foldRoadDistance(wy - ROAD_LINE_M));
+  const distance = Math.min(dx, dy);
+  return 1.0 - smoothstep(ROAD_HALF_M,
+    ROAD_HALF_M + ROAD_SMOOTH_SHOULDER_M, distance);
 }
 
 interface FieldSample {
@@ -275,6 +340,7 @@ function fieldAt(wxRaw: number, wyRaw: number,
       : m < DRY_M && h > DRY_H ? Biome.Dry
       : Biome.Grass;
   }
+  const roadMask = roadSmoothMask(wx, wy);
   const rockMask = smoothstep(ROCK_LEVEL - 0.03, ROCK_LEVEL + 0.07, h);
   if (rockMask > 0.0 && elev > 0.0) {
     const r1 = 1.0 - Math.abs(2.0 * vnoise(u, v, 47, 31) - 1.0);
@@ -283,7 +349,7 @@ function fieldAt(wxRaw: number, wyRaw: number,
     const r4 = 1.0 - Math.abs(2.0 * vnoise(u, v, 197, 34) - 1.0);
     const r5 = vnoise(u, v, 251, 35);
     const jag = hash01(jagX, jagY, 36) - 0.5;
-    const peakWeight = rockMask * (0.4 + 0.6 * t);
+    const peakWeight = rockMask * (0.4 + 0.6 * t) * (1.0 - roadMask);
     elev += peakWeight * (18.0 * (r1 - 0.5) + 10.0 * (r2 - 0.5)
                         + 5.0 * (r3 - 0.5) + 8.0 * (r4 - 0.5)
                         + 22.0 * r1 * r1 + 18.0 * r5 * r5
@@ -330,7 +396,8 @@ function fieldAt(wxRaw: number, wyRaw: number,
   const wWater = waterTexel ? 1.0 : waterH;
   const land = 1.0 - wWater;
   const wRock = smoothstep(ROCK_LEVEL - ROCK_BLEND,
-                           ROCK_LEVEL + ROCK_BLEND, h) * land;
+                           ROCK_LEVEL + ROCK_BLEND, h) * land
+    * (1.0 - roadMask);
   const rem = land * (1.0 - wRock);
   const wBog = rem * bogFraction;
   const wMud = rem * mudFraction;
@@ -543,6 +610,22 @@ export class LandUse {
   /** Normalized water-depth map, raw (0 shallow, 1 deep). */
   waterDepthsOf(): Uint8Array {
     return WATER_DEPTH;
+  }
+
+  /** Low-resolution 128×128 secondary heightmap: interleaved (vx, vy)
+   *  world-space vector field, mostly southward with east/west deviations. */
+  secondaryHeightmapOf(): Float32Array {
+    return SECONDARY_VECTOR;
+  }
+
+  /** Alias for secondaryHeightmapOf(). */
+  secondaryMapOf(): Float32Array {
+    return SECONDARY_VECTOR;
+  }
+
+  /** Bilinear secondary vector at a world point. */
+  secondaryHeightmapAt(x: number, y: number): SecondaryVector {
+    return sampleSecondaryVectorAt(x, y);
   }
 
   smoothWeights60Of(): Uint8Array { return SMOOTH_60; }
@@ -797,13 +880,18 @@ export class LandUse {
    *  continuous through the waterline; water is rendered on top where
    *  the terrain is at/below the sea plane, never by snapping height. */
   heightAt(x: number, y: number, nearWeight: number = 0): number {
-    const base = LandUse.sampleHeightMap(HEIGHT, x, y);
+    // Erosion samples the heightmap at a shifted point along the secondary
+    // vector field: (x1, y1) = (x - k*vx, y - k*vy), k = EROSION_K.
+    const sample = erosionEnabled
+      ? erosionSamplePoint(x, y, sampleSecondaryVectorAt(x, y), EROSION_K)
+      : { x, y };
+    const base = LandUse.sampleHeightMap(HEIGHT, sample.x, sample.y);
     const n = Math.max(0, Math.min(1, nearWeight));
     if (n <= 0) {
       return base;
     }
-    const wx = wrapWorld(x);
-    const wy = wrapWorld(y);
+    const wx = wrapWorld(sample.x);
+    const wy = wrapWorld(sample.y);
     const p60 = LandUse.rotateLocal(wx, wy, Math.PI / 3);
     const p120 = LandUse.rotateLocal(wx, wy, 2 * Math.PI / 3);
     const h60 = LandUse.sampleRotatedHeight(HEIGHT_60, p60[0], p60[1]);

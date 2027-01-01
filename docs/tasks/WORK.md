@@ -1383,3 +1383,23 @@
 - **Completed:** 2027-01-01
 - **Details:** [docs/tasks/hexagonal-terrain.md](hexagonal-terrain.md)
 - **Summary:** Added deterministic 60°/120° rotated near-field terrain maps generated from the continuous field, CPU/GPU near-field blending with 960–1280 m crossfade, rotated texture uploads/bindings, normalised weights and consistency across colour/depth/height, plus docs and `hex-terrain.test.ts`; verified in embedded browser with no WebGPU errors.
+
+
+## secondary-heightmap
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-01
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/secondary-heightmap.md](secondary-heightmap.md)
+- **Summary:** Added deterministic 128×128 world-space secondary vector heightmap (unit vectors mostly south/-X with east/west deviations) and erosion sampling at `(x - k*vx, y - k*vy)` with `k = 3` for both single-map and hex near-field sampling without modifying baked height maps; added 15 regression checks. 949 checks green.
+
+
+## erosion-checkbox-and-road-rock-smoothing
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-01
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/secondary-heightmap.md](secondary-heightmap.md)
+- **Summary:** Added `erosion` checkbox between `hex` and `peaks` without changing toolbar layout, wiring CPU (`setErosionEnabled`/`groundRender.erosion`) and GPU (`RenderFeatures.erosion`, frame flag plus 128×128 storage-buffer vector field) runtime toggle; smoothed rocky height jitter and rock weights along road corridors so roads are driveable.
