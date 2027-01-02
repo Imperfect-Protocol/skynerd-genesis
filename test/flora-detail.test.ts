@@ -62,10 +62,10 @@ section("T44 deterministic seed and exponential LOD laws");
     && floraDetailSource.includes("quantised world")
     && floraDetailSource.includes("terrain weight"));
   check("tree LOD is exponential and switches to cone at half-patch",
-    TREE_MAX_DEPTH === 10
+    TREE_MAX_DEPTH === 7
     && TREE_LSYSTEM_RADIUS_M === 640
     && TREE_BRANCH_RADIUS_M > 400 && TREE_BRANCH_RADIUS_M < 500
-    && treeLodDepth(0) === 10
+    && treeLodDepth(0) === 7
     && treeLodDepth(20) > treeLodDepth(120)
     && treeLodDepth(120) >= treeLodDepth(200)
     && treeLodDepth(200) > treeLodDepth(300)
@@ -399,8 +399,8 @@ section("T44 L-Systems Worker cache and off-thread synthesis");
       }
     }
   }
-  check("seed maps to 11 buckets with 10 cached tree levels",
-    TREE_SEED_VALUES === 11 && TREE_MAX_DEPTH === 10
+  check("seed maps to 11 buckets with 7 cached tree levels",
+    TREE_SEED_VALUES === 11 && TREE_MAX_DEPTH === 7
     && treeSeedBucket(0) === 0
     && treeSeedBucket(0.5) === 5
     && treeSeedBucket(0.999) === 10
