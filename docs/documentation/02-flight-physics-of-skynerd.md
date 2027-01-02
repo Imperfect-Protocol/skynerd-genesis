@@ -66,6 +66,13 @@ The default synthetic battle-C172 model is defined in `src/brain/config/profile.
 - Landing completion requires the 1000 ft checkpoint, touchdown and full stop below `0.5 m/s` for `50` ticks; the stopped state latches on actual ground contact without zeroing momentum.
 - The mission is capped at `30 minutes` (`1800 s`); out-of-bounds ends the mission without marking the aircraft dead.
 
+## Hexagonal near-field terrain
+
+Terrain sampling uses three orientations of the same continuous land-use field (0°, 60°, 120°) within the near field (full blend out to `960 m`, smooth fade to the canonical 0° map by `1280 m`). Rotated copies of `SMOOTH`, `BOG`, `WATER_DEPTH` and `HEIGHT` are generated once at world creation from the continuous field at rotated texture-cell centres; the shader blends the three samples with normalised biome weights and keeps the far field on the single 0° texture.
+
+- **Cost/memory:** rotated 768×768 maps add about 12 MB of texture data and up to 3× near-field smooth/bog/depth/height samples; far-field sampling remains single-sample. Generation is deterministic and happens once at world creation, never per frame.
+- **CPU parity:** `LandUse` exposes near-weight sampling on smooth weights, bog, water depth, height and normals; `Ground` passes camera-distance near weight through the CPU ground path.
+
 ## Loop bounds and safety limits
 
 Every variable-length, retry, drain or collision-grid loop in the physics, AI, collision, world and pretraining paths carries an explicit upper bound directly in its loop header. The shared ceilings live in `src/core/loop-limits.ts`; the table below documents each constant, its value, the loop(s) that use it, and why that value was chosen.

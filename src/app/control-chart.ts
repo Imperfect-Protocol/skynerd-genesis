@@ -43,6 +43,21 @@ export const FRAME_SLEEP_COLOR = "#3c4a54";
 export const ERRORS_LABEL = "Errors";
 export const ERRORS_COLOR = "#ff5a4a";
 export const ERRORS_FACE_HEIGHT = 36;
+export const PHYSICS_RENDER_TIME_LABEL = "Physics Render Time";
+export const WATER_RENDER_TIME_LABEL = "Water Render Time";
+export const LSYSTEMS_RENDER_TIME_LABEL = "L-systems Render Time";
+export const LENS_RENDER_TIME_LABEL = "Lens Render Time";
+export const WORKER_PUMP_FACE_HEIGHT = 36;
+export const PHYSICS_PUMP_COLOR = "#3c82ff";
+export const WATER_PUMP_COLOR = "#ffb84a";
+export const LSYSTEMS_PUMP_COLOR = "#b48cff";
+export const LENS_PUMP_COLOR = "#ff6fb5";
+
+export interface WorkerPumpChartFace {
+  readonly points: readonly ChartPoint[];
+  readonly maxMs: number;
+  readonly latestMs: number;
+}
 
 export interface FrameTimingChartFace {
   readonly render: readonly ChartPoint[];
@@ -178,6 +193,10 @@ export function plotChartLayout(
     sectionGap();
     performanceTop = y;
     y += CHART_GROUP_HEADER_HEIGHT + FRAME_RENDER_FACE_HEIGHT
+      + CHART_FACE_GAP + WORKER_PUMP_FACE_HEIGHT
+      + CHART_FACE_GAP + WORKER_PUMP_FACE_HEIGHT
+      + CHART_FACE_GAP + WORKER_PUMP_FACE_HEIGHT
+      + CHART_FACE_GAP + WORKER_PUMP_FACE_HEIGHT
       + CHART_FACE_GAP + ERRORS_FACE_HEIGHT;
   }
   if (isPlotSectionVisible(visibility, PLOT_SECTION_CONTROL_TRACE)) {
@@ -248,6 +267,41 @@ export function frameTimingChartFace(
     maxMs,
     latestRenderMs: latest?.renderMs ?? 0,
     latestSleepMs: latest?.sleepMs ?? 0,
+  };
+}
+
+/** Map one worker's per-pump render time onto a plot face. */
+export function workerPumpChartFace(
+  samples: readonly FrameTimingSample[],
+  height: number,
+  kind: "physics" | "water" | "lsystems" | "lens",
+  startIndex: number = 0,
+  endIndex: number = samples.length - 1,
+): WorkerPumpChartFace {
+  const start = samples.length === 0 ? 0
+    : Math.max(0, Math.min(samples.length - 1, startIndex));
+  const end = samples.length === 0 ? -1
+    : Math.max(start - 1, Math.min(samples.length - 1, endIndex));
+  const maxMs = FRAME_RENDER_CHART_MAX_MS;
+  const valueOf = (sample: FrameTimingSample | undefined): number => {
+    if (sample === undefined) return 0;
+    if (kind === "physics") return sample.physicsPumpMs ?? 0;
+    if (kind === "water") return sample.waterPumpMs ?? 0;
+    if (kind === "lsystems") return sample.lsystemsPumpMs ?? 0;
+    return sample.lensPumpMs ?? 0;
+  };
+  const points: ChartPoint[] = [];
+  for (let index = start; index <= end; index++) {
+    const value = valueOf(samples[index]);
+    points.push({
+      x: (index - start) * CHART_SAMPLE_SPACING,
+      y: height * (1 - Math.min(1, value / maxMs)),
+    });
+  }
+  return {
+    points,
+    maxMs,
+    latestMs: valueOf(samples[samples.length - 1]),
   };
 }
 
@@ -571,7 +625,43 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
       `R ${timingFace.latestRenderMs.toFixed(1)} \u00b7 S ${timingFace.latestSleepMs.toFixed(1)} ms`,
       contentWidth - 4, timingTop + 3);
     ctx.textAlign = "left";
-    const errorsTop = timingTop + FRAME_RENDER_FACE_HEIGHT + gap;
+    const pumpFaces: readonly {
+      kind: "physics" | "water" | "lsystems" | "lens";
+      label: string; color: string;
+    }[] = [
+      { kind: "physics", label: PHYSICS_RENDER_TIME_LABEL,
+        color: PHYSICS_PUMP_COLOR },
+      { kind: "water", label: WATER_RENDER_TIME_LABEL,
+        color: WATER_PUMP_COLOR },
+      { kind: "lsystems", label: LSYSTEMS_RENDER_TIME_LABEL,
+        color: LSYSTEMS_PUMP_COLOR },
+      { kind: "lens", label: LENS_RENDER_TIME_LABEL,
+        color: LENS_PUMP_COLOR },
+    ];
+    let pumpTop = timingTop + FRAME_RENDER_FACE_HEIGHT + gap;
+    for (const pump of pumpFaces) {
+      const face = workerPumpChartFace(timingSamples,
+        WORKER_PUMP_FACE_HEIGHT, pump.kind, timingStart, timingEnd);
+      ctx.fillStyle = "#02060a";
+      ctx.fillRect(0, pumpTop, contentWidth, WORKER_PUMP_FACE_HEIGHT);
+      ctx.strokeStyle = "rgba(53, 200, 255, 0.10)";
+      ctx.beginPath();
+      ctx.moveTo(0, pumpTop + WORKER_PUMP_FACE_HEIGHT / 2);
+      ctx.lineTo(contentWidth, pumpTop + WORKER_PUMP_FACE_HEIGHT / 2);
+      ctx.stroke();
+      strokeLine(face.points, pumpTop, pump.color);
+      ctx.fillStyle = "#c9e4f2";
+      ctx.font = "9px monospace";
+      ctx.textBaseline = "top";
+      ctx.fillText(pump.label, 6, pumpTop + 3);
+      ctx.fillStyle = "#45606e";
+      ctx.textAlign = "right";
+      ctx.fillText(`${face.latestMs.toFixed(2)} ms`,
+        contentWidth - 4, pumpTop + 3);
+      ctx.textAlign = "left";
+      pumpTop += WORKER_PUMP_FACE_HEIGHT + gap;
+    }
+    const errorsTop = pumpTop;
     ctx.fillStyle = "#02060a";
     ctx.fillRect(0, errorsTop, contentWidth, ERRORS_FACE_HEIGHT);
     ctx.strokeStyle = "rgba(53, 200, 255, 0.10)";

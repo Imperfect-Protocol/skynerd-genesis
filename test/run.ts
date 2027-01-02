@@ -41,3 +41,10 @@ import "./cockpit-controls.test.js";
 import "./plots-menu-errors.test.js";
 
 import "./mfd-map.test.js";
+
+import "./hex-terrain.test.js";
+
+import "./secondary-heightmap.test.js";
+import "./flora-detail.test.js";
+import "./water-cfd-tile-simulation.test.js";
+import "./flare-worker.test.js";

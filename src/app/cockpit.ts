@@ -41,7 +41,9 @@ import {
 } from "../physics/surfaces.js";
 import type { AircraftSpotLight, WorldRenderer } from "imperfect-graphics";
 import { CRASH_FLOOR_EYE_M, GROUND_GRADE } from "imperfect-graphics";
-import { HAZE_REFERENCE_RANGE, RENDER_STATE } from "./render-state.js";
+import {
+  HAZE_REFERENCE_RANGE, RENDER_STATE, type LensFlare,
+} from "./render-state.js";
 import {
   AIRPORT_FLOOD_POLES, AIRPORT_LIGHTS, aircraftHeadlightLevel,
   airportLightLevel, c172HeadlightSpots, headlightIllumination,
@@ -58,6 +60,7 @@ import {
 } from "./windshield-projection.js";
 import { groundRender } from "./ground-render.js";
 import { structureInstancesOf } from "./solid-scene.js";
+import type { FlareRenderParams } from "./flare-types.js";
 import {
   occludedMaskOf, segmentBlockedByCollider, segmentTerrainOccluded,
   type SightRayBlocked, type SightVec3,
@@ -486,7 +489,8 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera,
       const dx = (cam.fx + a * cam.rx + b * cam.ux) * invL;
       const dy = (cam.fy + a * cam.ry + b * cam.uy) * invL;
       const dz = (cam.fz + a * cam.rz + b * cam.uz) * invL;
-      const t = ground.intersectRay(cam.px, cam.py, cam.pz, dx, dy, dz);
+      const t = ground.intersectRay(cam.px, cam.py, cam.pz, dx, dy, dz,
+        nowSeconds);
       const i = row + px;
       if (t !== null && t <= K) {
         hitU[i] = cam.px + dx * t;
@@ -1769,6 +1773,125 @@ function drawFlareGeometry(ctx: CanvasRenderingContext2D,
   }
 }
 
+export interface PanelLensFlareSpec {
+  readonly mode: LensFlare;
+  readonly width: number;
+  readonly height: number;
+  readonly sunX: number;
+  readonly sunY: number;
+  readonly strength: number;
+  readonly sizeScale: number;
+  readonly focal: number;
+  readonly centerY: number;
+  readonly rollRad: number;
+  readonly tint: readonly [number, number, number];
+}
+
+/** CPU flare-worker request: camera/sun/layout inputs for worker raytrace. */
+export function panelFlareWorkerRequest(view: DroneView,
+                                        layout: PanelProjectionLayout):
+                                        FlareRenderParams | null {
+  const mood = RENDER_STATE.mood;
+  if (mood.brightness <= 0.001 || RENDER_STATE.flare === "none") {
+    return null;
+  }
+  const cam = cameraOf(view, layout.centreWidth, layout.viewHeight,
+    layout.centerY);
+  if (layout.focal > 0) {
+    cam.f = layout.focal;
+  }
+  const eye = cameraEyeAxes(cam);
+  const sunTint: FlareVec3 = [
+    mood.disc[0] / 255.0, mood.disc[1] / 255.0, mood.disc[2] / 255.0,
+  ];
+  return {
+    active: true,
+    mode: RENDER_STATE.flare,
+    layout,
+    eye: [cam.px, cam.py, cam.pz],
+    eyeAxes: {
+      forward: eye.forward,
+      right: eye.right,
+      up: eye.up,
+    },
+    sunDir: mood.sunDir,
+    discSize: mood.discSize,
+    brightness: RENDER_STATE.brightness,
+    exposure: dynamicExposureFactor(cam, false),
+    boost: GLARE_BOOST,
+    sunTint: [sunTint[0], sunTint[1], sunTint[2]],
+    rollRad: view.bank / 3.0,
+  };
+}
+
+/** Projected sun centre on the whole cockpit panel (render-target px). */
+export function panelSunTarget(view: DroneView,
+                                layout: PanelProjectionLayout):
+                                { readonly x: number; readonly y: number } | null {
+  const cam = cameraOf(view, layout.centreWidth, layout.viewHeight,
+    layout.centerY);
+  if (layout.focal > 0) {
+    cam.f = layout.focal;
+  }
+  const eye = cameraEyeAxes(cam);
+  const dirEye = worldToEye(eye, RENDER_STATE.mood.sunDir);
+  const panel = projectDirectionToPanel(dirEye, layout);
+  return panel === null ? null : { x: panel[0], y: panel[1] };
+}
+
+/** Current whole-panel lens flare parameters for the Flare Renderer Worker. */
+export function panelLensFlareSpec(view: DroneView,
+                                   layout: PanelProjectionLayout):
+                                   PanelLensFlareSpec | null {
+  const mood = RENDER_STATE.mood;
+  const visibility = flareVisibility;
+  if (mood.brightness <= 0.001 || RENDER_STATE.flare === "none"
+      || visibility === null || visibility.scale <= 0.0) {
+    return null;
+  }
+  if (!visibility.centerHit) {
+    return null;
+  }
+  const cam = cameraOf(view, layout.centreWidth, layout.viewHeight,
+    layout.centerY);
+  if (layout.focal > 0) {
+    cam.f = layout.focal;
+  }
+  const align = sunAlign(cam);
+  if (align <= 0.05) {
+    return null;
+  }
+  const strength = lensFlareStrengthSafe(align, mood.discSize, cam)
+    * flareRayStrength(visibility.centerHit, visibility.edgeHits);
+  if (strength <= 0.0) {
+    return null;
+  }
+  const eye = cameraEyeAxes(cam);
+  const sunDir = mood.sunDir;
+  const dirEye = worldToEye(eye, sunDir);
+  const panel = projectDirectionToPanel(dirEye, layout);
+  if (panel === null) {
+    return null;
+  }
+  const sunTint: FlareVec3 = [
+    mood.disc[0] / 255.0, mood.disc[1] / 255.0, mood.disc[2] / 255.0,
+  ];
+  const tint = flareTintFor(RENDER_STATE.flare, sunTint);
+  return {
+    mode: RENDER_STATE.flare,
+    width: layout.viewWidth,
+    height: layout.viewHeight,
+    sunX: panel[0],
+    sunY: panel[1],
+    strength,
+    sizeScale: visibility.scale,
+    focal: layout.focal,
+    centerY: layout.viewHeight * 0.5,
+    rollRad: view.bank / 3.0,
+    tint: [tint[0], tint[1], tint[2]],
+  };
+}
+
 /** Draw the whole-panel 2D lens flare at its projected camera-space X,Y. */
 export function drawPanelLensFlare(canvas: HTMLCanvasElement | null,
                                    view: DroneView,
@@ -1780,14 +1903,14 @@ export function drawPanelLensFlare(canvas: HTMLCanvasElement | null,
   const W = canvas.clientWidth;
   const H = canvas.clientHeight;
   ctx.clearRect(0, 0, W, H);
-  const mood = RENDER_STATE.mood;
-  const visibility = flareVisibility;
-  if (mood.brightness <= 0.001 || RENDER_STATE.flare === "none"
-      || visibility === null || visibility.scale <= 0.0) {
+  const spec = panelLensFlareSpec(view, layout);
+  if (spec === null) {
     return;
   }
-  // Show the flare only when the central sun ray is unoccluded.
-  if (!visibility.centerHit) {
+  const geometry = lensFlareGeometry(spec.mode,
+    spec.sunX, spec.sunY, W, H, 1.0, spec.sizeScale, spec.focal,
+    H * 0.5, view.bank / 3.0);
+  if (geometry === null) {
     return;
   }
   const cam = cameraOf(view, layout.centreWidth, layout.viewHeight,
@@ -1795,37 +1918,11 @@ export function drawPanelLensFlare(canvas: HTMLCanvasElement | null,
   if (layout.focal > 0) {
     cam.f = layout.focal;
   }
-  const align = sunAlign(cam);
-  if (align <= 0.05) {
-    return;
-  }
-  const rayStrength = flareRayStrength(visibility.centerHit,
-    visibility.edgeHits);
-  const strength = lensFlareStrengthSafe(align, mood.discSize, cam)
-    * rayStrength;
-  if (strength <= 0.0) {
-    return;
-  }
-  const eye = cameraEyeAxes(cam);
-  const sunDir = mood.sunDir;
-  const dirEye = worldToEye(eye, sunDir);
-  const panel = projectDirectionToPanel(dirEye, layout);
-  if (panel === null) {
-    return;
-  }
-  const geometry = lensFlareGeometry(RENDER_STATE.flare,
-    panel[0], panel[1], W, H, 1.0, visibility.scale, layout.focal,
-    H * 0.5, view.bank / 3.0);
-  if (geometry === null) {
-    return;
-  }
-  const sunTint: FlareVec3 = [
-    mood.disc[0] / 255.0, mood.disc[1] / 255.0, mood.disc[2] / 255.0,
-  ];
-  const tint = flareTintFor(RENDER_STATE.flare, sunTint);
+  const sunDir = RENDER_STATE.mood.sunDir;
+  const tint: FlareVec3 = [spec.tint[0], spec.tint[1], spec.tint[2]];
   const prev = ctx.globalCompositeOperation;
   ctx.globalCompositeOperation = "lighter";
-  drawFlareGeometry(ctx, geometry, tint, strength, cam, sunDir);
+  drawFlareGeometry(ctx, geometry, tint, spec.strength, cam, sunDir);
   ctx.globalCompositeOperation = prev;
 }
 
@@ -1893,7 +1990,10 @@ function pushCloud(objects: WorldObject[], cam: Camera, c: CloudSpot): void {
 
 /** Draw solid landscape objects on the normal-blend object layer:
  *  tower, painter trees/boulders (CPU path) and hamlet houses, with
- *  ground shadows first and far-to-near painter sorting. */
+ *  ground shadows first and far-to-near painter sorting. The CPU
+ *  fallback stays a 2D painter; the near-field L-system seed/LOD laws
+ *  are mirrored through Flora.detailSeed/treeLodDepth/grassLodLeaves/
+ *  boulderLodLevel (no CPU 3D branch geometry). */
 function drawSolidObjects(ctx: CanvasRenderingContext2D, cam: Camera,
                           withTrees: boolean): void {
   ctx.save();

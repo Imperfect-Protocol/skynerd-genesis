@@ -9,11 +9,15 @@ import {
   AOA_FACE_HEIGHT, AOA_FACES, CHART_FACE_GAP, CHART_FACE_HEIGHT,
   CHART_GROUP_GAP, CHART_GROUP_HEADER_HEIGHT, CHART_SECTION_GAP,
   ERRORS_COLOR, ERRORS_FACE_HEIGHT, ERRORS_LABEL,
-  FRAME_RENDER_FACE_HEIGHT, PLOT_SECTION_CONTROL_TRACE,
+  FRAME_RENDER_FACE_HEIGHT, LSYSTEMS_PUMP_COLOR,
+  LSYSTEMS_RENDER_TIME_LABEL, PHYSICS_RENDER_TIME_LABEL,
+  PLOT_SECTION_CONTROL_TRACE,
   PLOT_SECTION_OPTIONS, PLOT_SECTION_PERFORMANCE,
   PLOT_SECTION_SURFACE_AOA, PLOT_TENSOR_ORDER, TENSOR_FACE_HEIGHT,
+  WATER_PUMP_COLOR, WATER_RENDER_TIME_LABEL, WORKER_PUMP_FACE_HEIGHT,
   errorChartFace, isPlotSectionVisible, plotChartLayout,
   plotSelectionState, setAllPlotSections, tensorPlotSectionId,
+  workerPumpChartFace,
 } from "../src/app/control-chart.js";
 import {
   FRAME_TIMING_CAPACITY, FrameTimingTrace,
@@ -61,12 +65,16 @@ section("T40 plots section options and visible-only layout");
     && PLOT_SECTION_OPTIONS.every((section) =>
       !isPlotSectionVisible(setAllPlotSections(false), section.id)));
 
+  const performanceBlock = CHART_GROUP_HEADER_HEIGHT
+    + FRAME_RENDER_FACE_HEIGHT + CHART_FACE_GAP
+    + WORKER_PUMP_FACE_HEIGHT + CHART_FACE_GAP
+    + WORKER_PUMP_FACE_HEIGHT + CHART_FACE_GAP
+    + WORKER_PUMP_FACE_HEIGHT + CHART_FACE_GAP
+    + WORKER_PUMP_FACE_HEIGHT + CHART_FACE_GAP + ERRORS_FACE_HEIGHT;
   const allVisible = plotChartLayout(null, PLOT_TENSOR_ORDER);
   check("default layout places all sections in order with positive height",
     allVisible.performanceTop === 0
-    && allVisible.controlTop === CHART_GROUP_HEADER_HEIGHT
-      + FRAME_RENDER_FACE_HEIGHT + CHART_FACE_GAP + ERRORS_FACE_HEIGHT
-      + CHART_SECTION_GAP
+    && allVisible.controlTop === performanceBlock + CHART_SECTION_GAP
     && allVisible.aoaTop !== null && allVisible.controlTop !== null
     && allVisible.aoaTop > allVisible.controlTop
     && allVisible.tensorTops.length === 9
@@ -76,8 +84,6 @@ section("T40 plots section options and visible-only layout");
   const hiddenPerformance = plotChartLayout({
     [PLOT_SECTION_PERFORMANCE]: false,
   }, PLOT_TENSOR_ORDER);
-  const performanceBlock = CHART_GROUP_HEADER_HEIGHT
-    + FRAME_RENDER_FACE_HEIGHT + CHART_FACE_GAP + ERRORS_FACE_HEIGHT;
   check("hiding Performance reserves no space and shifts later sections up",
     hiddenPerformance.performanceTop === null
     && hiddenPerformance.controlTop === 0
@@ -152,6 +158,32 @@ section("T40 Errors face and frame timing history");
     { renderMs: 1, sleepMs: 1, errorCount: 2 },
     { renderMs: 1, sleepMs: 1, errorCount: 1 },
   ], height);
+  const pumpSamples = [
+    { renderMs: 1, sleepMs: 1, errorCount: 0,
+      physicsPumpMs: 2, waterPumpMs: 4, lsystemsPumpMs: 6 },
+    { renderMs: 1, sleepMs: 1, errorCount: 0,
+      physicsPumpMs: 8, waterPumpMs: 12, lsystemsPumpMs: 16 },
+  ];
+  const physicsFace = workerPumpChartFace(pumpSamples, 36, "physics");
+  const waterFace = workerPumpChartFace(pumpSamples, 36, "water");
+  const lsystemsFace = workerPumpChartFace(pumpSamples, 36, "lsystems");
+  check("Physics/Water/L-systems pump faces map per-tick ms and labels exist",
+    PHYSICS_RENDER_TIME_LABEL === "Physics Render Time"
+    && WATER_RENDER_TIME_LABEL === "Water Render Time"
+    && LSYSTEMS_RENDER_TIME_LABEL === "L-systems Render Time"
+    && WORKER_PUMP_FACE_HEIGHT > 0
+    && physicsFace.points.length === 2
+    && waterFace.points.length === 2
+    && lsystemsFace.points.length === 2
+    && physicsFace.maxMs === 20
+    && physicsFace.points[0]!.y > physicsFace.points[1]!.y
+    && waterFace.points[0]!.y > waterFace.points[1]!.y
+    && lsystemsFace.points[0]!.y > lsystemsFace.points[1]!.y
+    && physicsFace.latestMs === 8
+    && waterFace.latestMs === 12
+    && lsystemsFace.latestMs === 16
+    && (LSYSTEMS_PUMP_COLOR as string) !== (WATER_PUMP_COLOR as string));
+
   check("Errors plot scales 0..max count and reports the latest count",
     rising.points.length === 3
     && rising.points[0]!.y === height
@@ -189,12 +221,15 @@ section("T40 physics overrun count propagation");
 
   const snapshot = emptySnapshot();
   snapshot.physicsErrorCount = 7;
+  snapshot.physicsPumpMs = 1.25;
   const f64 = new Float64Array(SNAPSHOT_FLOATS);
   writeSnapshot(f64, snapshot);
   const read = readSnapshot(f64, 12, 34);
-  check("snapshot ring carries physicsErrorCount to the render thread",
+  check("snapshot ring carries physicsErrorCount and pump time to the render thread",
     emptySnapshot().physicsErrorCount === 0
+    && emptySnapshot().physicsPumpMs === 0
     && read.physicsErrorCount === 7
+    && read.physicsPumpMs === 1.25
     && read.tick === 12 && read.timeMs === 34);
   const worker = readFileSync(
     new URL("../../src/app/physics-worker.ts", import.meta.url).pathname,
@@ -210,6 +245,33 @@ section("T40 physics overrun count propagation");
     && worker.includes("Physics Thread pump failed")
     && client.includes("get physicsErrorCount(): number")
     && client.includes("this.lastSnapshot?.physicsErrorCount ?? 0"));
+  check("Physics Thread measures pump duration and publishes it in the ring",
+    worker.includes("let physicsPumpMs = 0")
+    && worker.includes("const pumpStart = pumpNowMs()")
+    && worker.includes("physicsPumpMs = Math.max(0, pumpNowMs() - pumpStart)")
+    && worker.includes("out.physicsPumpMs = physicsPumpMs")
+    && client.includes("get physicsPumpMs(): number")
+    && client.includes("this.lastSnapshot?.physicsPumpMs ?? 0"));
+  const lsystemsWorker = readFileSync(
+    new URL("../../src/app/lsystems-worker.ts", import.meta.url).pathname,
+    "utf8");
+  const lsystemsClient = readFileSync(
+    new URL("../../src/app/lsystems-client.ts", import.meta.url).pathname,
+    "utf8");
+  const frameTimingSource = readFileSync(
+    new URL("../../src/app/frame-timing.ts", import.meta.url).pathname,
+    "utf8");
+  const mainSource = readFileSync(
+    new URL("../../src/app/main.ts", import.meta.url).pathname, "utf8");
+  check("L-Systems Worker measures generate time and feeds the chart",
+    lsystemsWorker.includes("const start = pumpNowMs()")
+    && lsystemsWorker.includes("const renderMs = Math.max(0, pumpNowMs() - start)")
+    && lsystemsWorker.includes("renderMs,")
+    && lsystemsClient.includes("get renderMs(): number")
+    && lsystemsClient.includes("this.lastRenderMs = Number.isFinite(message.renderMs)")
+    && frameTimingSource.includes("lsystemsPumpMs?: number")
+    && frameTimingSource.includes("lsystemsPumpMs: this.lsystemsPumpMs")
+    && mainSource.includes("lsystems?.renderMs ?? 0"));
 }
 
 section("T40 plots menu DOM, styles and main wiring");
@@ -273,6 +335,10 @@ section("T40 plots menu DOM, styles and main wiring");
     && chart.includes("layout.controlTop")
     && chart.includes("layout.aoaTop")
     && chart.includes("layout.tensorTops")
+    && chart.includes("export function workerPumpChartFace")
+    && chart.includes("PHYSICS_RENDER_TIME_LABEL")
+    && chart.includes("WATER_RENDER_TIME_LABEL")
+    && chart.includes("LSYSTEMS_RENDER_TIME_LABEL")
     && chart.includes("errorFace = errorChartFace")
     && chart.includes("ERRORS_LABEL")
     && chart.includes("ERRORS_COLOR")

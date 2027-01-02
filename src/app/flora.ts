@@ -10,11 +10,32 @@ import {
   type BoulderSpot, type CloudSpot, type HouseSpot, type LandUse,
   type TreeSpot,
 } from "./land.js";
+import {
+  boulderLodLevel, floraSeed, grassLodLeaves, treeLodDepth,
+} from "../../imperfect-graphics/src/index.js";
 
 /** The landscape's plants, buildings and clouds, deterministic from
  *  the world. */
 export class Flora {
   constructor(readonly land: LandUse) {}
+
+  /** CPU parity mirrors of the GPU near-field flora seed and LOD laws. */
+  static detailSeed(terrainWeight: number, x: number, y: number,
+                    height: number, size: number): number {
+    return floraSeed(terrainWeight, x, y, height, size);
+  }
+
+  static treeLodDepth(distanceM: number): number {
+    return treeLodDepth(distanceM);
+  }
+
+  static grassLodLeaves(distanceM: number): number {
+    return grassLodLeaves(distanceM);
+  }
+
+  static boulderLodLevel(distanceM: number): number {
+    return boulderLodLevel(distanceM);
+  }
 
   /** Tree density per biome: forest dense, grass and dry lone specimens,
    *  rock and water bare. */

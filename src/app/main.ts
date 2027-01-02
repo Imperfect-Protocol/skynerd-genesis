@@ -35,7 +35,8 @@
 import { mphOf, vsHundredsOf, altFtOf, rpmOf } from "./units.js";
 import {
   HEADING_INDICATION_BOTTOM, drawCockpitView, drawControlsView,
-  drawPanelLensFlare, drawSideViewport, droneViewOf, zenMfdButtonHits,
+  drawPanelLensFlare, drawSideViewport, droneViewOf,
+  panelFlareWorkerRequest, panelSunTarget, zenMfdButtonHits,
   type DroneView,
 } from "./cockpit.js";
 import {
@@ -50,6 +51,11 @@ import { FrameTimingTrace } from "./frame-timing.js";
 import { PlayRecorder } from "./play-recorder.js";
 import type { WavesShow } from "./waves-show.js";
 import { PhysicsClient } from "./physics-client.js";
+import { WaterClient } from "./water-client.js";
+import { FlareClient } from "./flare-client.js";
+import { LSystemsClient } from "./lsystems-client.js";
+import { nearHalfForRenderRange }
+  from "imperfect-graphics/kernels/terrain-quads.js";
 import {
   AstraMonitor, type AstraSnapshot, type AstraTensorView,
 } from "./astra-monitor.js";
@@ -102,7 +108,7 @@ import {
 import type { UnifiedNetworkSnapshot } from "../brain/learning/unified-network.js";
 import { cloneUnifiedSnapshot } from "../brain/learning/unified-network.js";
 import type { Scene, SceneAircraft } from "./scene.js";
-import { LandUse } from "./land.js";
+import { LandUse, setErosionEnabled } from "./land.js";
 import {
   drawPeakTriangles, isMapMode, renderTerrainMap, terrainMapKey,
   type MapMode, type TerrainMapFrame,
@@ -112,7 +118,8 @@ import {
 } from "./map-indicators.js";
 import {
   DEFAULT_FEATURES, GpuWorldRenderer,
-  type RenderFeatures, type TimeOfDay, type WgpuCanvasElement,
+  type FloraDetailBuffers, type RenderFeatures, type TimeOfDay,
+  type WgpuCanvasElement,
 } from "imperfect-graphics";
 import {
   GpuTensorEngine, type WgpuDeviceLike,
@@ -125,7 +132,7 @@ function gpuCanvas(canvas: HTMLCanvasElement | null):
   return canvas as unknown as WgpuCanvasElement | null;
 }
 import {
-  FPS_OPTIONS, RENDER_STATE, parseFpsCap, setTimeOfDay,
+  FPS_OPTIONS, RENDER_STATE, parseFpsCap, setTimeOfDay, workerRateHz,
   type FpsCap, type LensFlare, type ProjectionMode,
 } from "./render-state.js";
 import { MAX_BOOT_TRAINING_ITERATIONS } from "../core/loop-limits.js";
@@ -249,6 +256,36 @@ const DEFAULT_SCENARIO = FREE_FLIGHT_1500_SCENARIO;
 // (the cockpit falls back to its CPU path per frame otherwise) --------
 const renderFeatures: RenderFeatures = { ...DEFAULT_FEATURES };
 let gpuWorld: GpuWorldRenderer | null = null;
+/** The separate Water CFD Thread client (heightmap ring buffer). */
+let waterCfd: WaterClient | null = null;
+let wavesEnabled = true;
+/** Dedicated CPU-side L-Systems Worker (cached tree templates + detail). */
+let lsystems: LSystemsClient | null = null;
+let latestFloraDetail: FloraDetailBuffers | null = null;
+/** Dedicated Flare Renderer Worker (CPU geometry + GPU components). */
+let flareCfd: FlareClient | null = null;
+let flareWorkerFailed = false;
+let flareImageSunX = 0;
+let flareImageSunY = 0;
+
+function applyFloraDetail(buffers: FloraDetailBuffers | null): void {
+  latestFloraDetail = buffers;
+  gpuWorld?.setFloraDetail(buffers);
+  for (const side of sideWorlds) {
+    side.setFloraDetail(buffers);
+  }
+}
+
+function applyWavesEnabled(enabled: boolean): void {
+  wavesEnabled = enabled;
+  waterCfd?.setEnabled(enabled);
+  if (!enabled) {
+    gpuWorld?.clearWaterMap();
+    for (const side of sideWorlds) {
+      side.clearWaterMap();
+    }
+  }
+}
 /** Queued GPU tensor inference on the same device as the renderer. */
 let gpuTensorEngine: GpuTensorEngine | null = null;
 /** The side viewport panes' own renderers — created on the MAIN
@@ -267,6 +304,20 @@ let sideWorldsUnavailable = false;
     smooth: world.smoothWeightsOf(),
     bogs: world.bogsOf(),
     depths: world.waterDepthsOf(),
+    smooth60: world.smoothWeights60Of(),
+    smooth120: world.smoothWeights120Of(),
+    bogs60: world.bogs60Of(),
+    bogs120: world.bogs120Of(),
+    depths60: world.waterDepths60Of(),
+    depths120: world.waterDepths120Of(),
+    heights60: world.heights60Of(),
+    heights120: world.heights120Of(),
+    erosionMap: world.secondaryHeightmapOf(),
+    heightAt: (x: number, y: number, distance: number): number => {
+      const nearWeight = renderFeatures.hexTerrain
+        ? world.nearWeightAtDistance(distance) : 0;
+      return world.heightAt(x, y, nearWeight);
+    },
   };
   void GpuWorldRenderer.create(gpuCanvas(els.worldCanvas), textures)
     .then(async (renderer) => {
@@ -276,6 +327,43 @@ let sideWorldsUnavailable = false;
         sideWorldsUnavailable = true;
         return;
       }
+      waterCfd = new WaterClient({
+        heights: textures.heights,
+        smooth: textures.smooth,
+        depths: textures.depths,
+        size: 512,
+        texel: world.texel,
+        rateHz: workerRateHz(RENDER_STATE.fpsCap),
+      });
+      waterCfd.setEnabled(wavesEnabled);
+      (window as unknown as { __skynerdWater?: () => unknown })
+        .__skynerdWater = () => waterCfd?.status ?? null;
+      lsystems = new LSystemsClient({
+        data: {
+          biomes: textures.biomes,
+          heights: textures.heights,
+          smooth: textures.smooth,
+          bogs: textures.bogs,
+          heights60: textures.heights60,
+          heights120: textures.heights120,
+          erosionMap: textures.erosionMap,
+        },
+        onDetail: (buffers) => applyFloraDetail(buffers),
+        onError: () => applyFloraDetail(null),
+      });
+      lsystems.setEnabled(renderFeatures.lsystems);
+      (window as unknown as { __skynerdLSystems?: () => unknown })
+        .__skynerdLSystems = () => lsystems?.status ?? null;
+      flareWorkerFailed = false;
+      flareCfd = new FlareClient({
+        heights: textures.heights,
+        size: 512,
+        texel: world.texel,
+        rateHz: workerRateHz(RENDER_STATE.fpsCap),
+        onError: () => { flareWorkerFailed = true; },
+      });
+      (window as unknown as { __skynerdFlare?: () => unknown })
+        .__skynerdFlare = () => flareCfd?.status ?? null;
       if (!NO_AI) {
         setBrainGpuDevice(gpuWorld.gpuDevice);
         gpuTensorEngine = new GpuTensorEngine({
@@ -303,6 +391,9 @@ let sideWorldsUnavailable = false;
           side.setBrightness(RENDER_STATE.brightness);
           side.setRenderRange(RENDER_STATE.renderRange);
           side.setFlare(GPU_FLARE_MODE);
+          if (latestFloraDetail !== null) {
+            side.setFloraDetail(latestFloraDetail);
+          }
           sideWorlds.push(side);
         }
       }
@@ -311,6 +402,13 @@ let sideWorldsUnavailable = false;
       sideWorldsUnavailable = !sideWorldsReady;
     })
     .catch(() => {
+      waterCfd?.terminate();
+      waterCfd = null;
+      lsystems?.terminate();
+      lsystems = null;
+      flareCfd?.terminate();
+      flareCfd = null;
+      flareWorkerFailed = true;
       gpuWorld = null;
       gpuWorldUnavailable = true;
       sideWorldsReady = false;
@@ -326,7 +424,18 @@ const FEATURE_CHECKS: readonly (readonly [string,
   ["cbGlare", "glare"],
   ["cbHaze", "haze"],
   ["cbSunShadows", "sunShadows"],
+  ["cbHexTerrain", "hexTerrain"],
+  ["cbErosion", "erosion"],
+  ["cbLSystems", "lsystems"],
 ];
+
+const cbWaves = document.getElementById("cbWaves") as HTMLInputElement | null;
+if (cbWaves !== null) {
+  wavesEnabled = cbWaves.checked;
+  cbWaves.addEventListener("change", () => {
+    applyWavesEnabled(cbWaves.checked);
+  });
+}
 /** The toolbar's choices reach EVERY pane: the windshield and the two
  *  side strips — one features object, fanned out. */
 function applyFeatures(): void {
@@ -336,6 +445,7 @@ function applyFeatures(): void {
   for (const side of sideWorlds) {
     side.setFeatures(renderFeatures);
   }
+  lsystems?.setEnabled(renderFeatures.lsystems);
 }
 
 /** The hour reaches every pane too. */
@@ -386,6 +496,13 @@ for (const [id, key] of FEATURE_CHECKS) {
   if (key === "glare") {
     groundRender.glare = el.checked;
   }
+  if (key === "hexTerrain") {
+    groundRender.hexTerrain = el.checked;
+  }
+  if (key === "erosion") {
+    groundRender.erosion = el.checked;
+    setErosionEnabled(el.checked);
+  }
   el.addEventListener("change", () => {
     renderFeatures[key] = el.checked;
     if (key === "sunShadows") {
@@ -393,6 +510,13 @@ for (const [id, key] of FEATURE_CHECKS) {
     }
     if (key === "glare") {
       groundRender.glare = el.checked;
+    }
+    if (key === "hexTerrain") {
+      groundRender.hexTerrain = el.checked;
+    }
+    if (key === "erosion") {
+      groundRender.erosion = el.checked;
+      setErosionEnabled(el.checked);
     }
     applyFeatures();
   });
@@ -416,6 +540,9 @@ function applyRenderRange(): void {
 els.renderRange?.addEventListener("input", applyRenderRange);
 applyRenderRange();
 
+/** Main thread picks the next water map at the worker rate. */
+let waterPickMs = 1000 / workerRateHz(RENDER_STATE.fpsCap);
+
 // the FPS cap control: 0 = Off (uncapped); any change resets the frame clock
 function applyFpsCap(value?: string | number): void {
   const raw = value !== undefined ? value
@@ -428,6 +555,10 @@ function applyFpsCap(value?: string | number): void {
   if (els.fullscreenFps !== null) {
     els.fullscreenFps.value = String(cap);
   }
+  const rateHz = workerRateHz(cap);
+  waterPickMs = 1000 / rateHz;
+  flareCfd?.setRateHz(rateHz);
+  waterCfd?.setRateHz(rateHz);
   resetFrameClock();
 }
 
@@ -1159,6 +1290,53 @@ function drawPanel(): void {
   // Shared-device frame gate: all three panes submit at most one frame
   // before waiting for the GPU, preventing Safari's WebGPU queue from
   // building up unbounded work while flying in fullscreen.
+  const threePane = RENDER_STATE.projection !== "flat"
+    && gpuWorld !== null && gpuWorld.ready
+    && sideWorlds.length === 2 && sideWorlds.every((w) => w.ready);
+  const leftW = threePane
+    ? (els.worldCanvasL?.clientWidth ?? 0) : 0;
+  const rightW = threePane
+    ? (els.worldCanvasR?.clientWidth ?? 0) : 0;
+  const panelCentreW = threePane ? centreW : viewW;
+  const layout = {
+    projection: (threePane ? RENDER_STATE.projection : "flat") as
+      "flat" | "three-view" | "partly-curved",
+    viewWidth: viewW,
+    viewHeight: viewH,
+    centerY,
+    focal,
+    leftWidth: leftW,
+    centreWidth: panelCentreW,
+    rightWidth: rightW,
+  };
+  if (flareCfd !== null && !flareWorkerFailed) {
+    const flare = flareCfd.consume();
+    if (flare !== null && flareCfd.fresh) {
+      flareImageSunX = flare.sunX;
+      flareImageSunY = flare.sunY;
+      gpuWorld?.setFlareComponents(flare.bytes, flare.count);
+      for (const side of sideWorlds) {
+        side.setFlareComponents(flare.bytes, flare.count);
+      }
+    }
+  }
+  if (viewW > 0) {
+    const target = panelSunTarget(view, layout);
+    const deltaX = target === null ? 0 : target.x - flareImageSunX;
+    const deltaY = target === null ? 0 : target.y - flareImageSunY;
+    const setPane = (renderer: GpuWorldRenderer | null | undefined,
+                     paneX: number, paneW: number): void => {
+      renderer?.setFlarePane(paneX, 0, paneW, viewH);
+      renderer?.setFlareDelta(deltaX, deltaY);
+    };
+    setPane(gpuWorld, threePane ? leftW : 0, panelCentreW);
+    setPane(sideWorlds[0], 0, threePane ? leftW : viewW);
+    setPane(sideWorlds[1], threePane ? leftW + panelCentreW : 0,
+      threePane ? rightW : viewW);
+  }
+  // Shared-device frame gate: all three panes submit at most one frame
+  // before waiting for the GPU, preventing Safari's WebGPU queue from
+  // building up unbounded work while flying in fullscreen.
   const gpuDevice = gpuWorld?.gpuDevice ?? null;
   gpuDevice?.beginFrame();
   drawCockpitView(els.cockpitCanvas, undefined, view, [], foot,
@@ -1184,21 +1362,24 @@ function drawPanel(): void {
                    els.glareCanvasR, els.objectsCanvasR, sideProjection,
                    centerY);
   gpuDevice?.endFrame();
-  const threePane = RENDER_STATE.projection !== "flat"
-    && gpuWorld !== null && gpuWorld.ready
-    && sideWorlds.length === 2 && sideWorlds.every((w) => w.ready);
-  drawPanelLensFlare(els.flareCanvas, view, {
-    projection: threePane ? RENDER_STATE.projection : "flat",
-    viewWidth: viewW,
-    viewHeight: viewH,
-    centerY,
-    focal,
-    leftWidth: threePane
-      ? (els.worldCanvasL?.clientWidth ?? 0) : 0,
-    centreWidth: threePane ? centreW : viewW,
-    rightWidth: threePane
-      ? (els.worldCanvasR?.clientWidth ?? 0) : 0,
-  });
+  if (flareCfd !== null && !flareWorkerFailed) {
+    flareCfd.setFlare(panelFlareWorkerRequest(view, layout));
+    clearFlareCanvas(els.flareCanvas);
+  } else {
+    drawPanelLensFlare(els.flareCanvas, view, layout);
+  }
+}
+
+function clearFlareCanvas(canvas: HTMLCanvasElement | null): void {
+  if (canvas === null) {
+    return;
+  }
+  const ctx = canvas.getContext("2d");
+  if (ctx === null) {
+    return;
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
 
 // --- narration + status ------------------------------------------------------------
@@ -1945,6 +2126,7 @@ let frameIntervalId: ReturnType<typeof setInterval> | null = null;
 let frameLoopGeneration = 0;
 let rafPending = false;
 let lastPhysicsSpeed = Number.NaN;
+let lastWaterMapPickMs = -Infinity;
 
 /** Render only: snapshot decode + drawing/UI/panels. Physics and AI run
  *  in the dedicated Physics Thread worker. */
@@ -1956,6 +2138,29 @@ function renderFrame(_ts: number): void {
     state.physics?.sendCommand({ type: "speed", value: speed });
   }
   state.physics?.consumeSnapshot();
+  if (lsystems !== null && renderFeatures.lsystems) {
+    const target = followTarget();
+    const camX = target?.aircraft.body.position.x ?? state.camera.x;
+    const camY = target?.aircraft.body.position.y ?? state.camera.y;
+    lsystems.setCamera(camX, camY, renderFeatures.hexTerrain,
+      renderFeatures.erosion);
+  }
+  if (waterCfd !== null && wavesEnabled
+      && startTime - lastWaterMapPickMs >= waterPickMs) {
+    lastWaterMapPickMs = startTime;
+    const target = followTarget();
+    const camX = target?.aircraft.body.position.x ?? state.camera.x;
+    const camY = target?.aircraft.body.position.y ?? state.camera.y;
+    waterCfd.setCamera(camX, camY,
+      nearHalfForRenderRange(RENDER_STATE.renderRange));
+    const waterMap = waterCfd.consume();
+    if (waterMap !== null && waterCfd.fresh) {
+      gpuWorld?.setWaterMap(waterMap);
+      for (const side of sideWorlds) {
+        side.setWaterMap(waterMap);
+      }
+    }
+  }
   autoSelect();
   layoutSidebar();
   layoutBottom();
@@ -1983,6 +2188,11 @@ function renderFrame(_ts: number): void {
   const sleepTime = targetRenderTime > 0
     ? Math.max(0, targetRenderTime - frameRenderTime) : 0;
   const physicsErrorCount = state.physics?.physicsErrorCount ?? 0;
+  frameTiming.setWorkerTimings(
+    state.physics?.physicsPumpMs ?? 0,
+    waterCfd?.pumpMs ?? 0,
+    lsystems?.renderMs ?? 0,
+    flareCfd?.pumpMs ?? 0);
   frameTiming.sample(frameRenderTime, sleepTime, physicsErrorCount);
 }
 

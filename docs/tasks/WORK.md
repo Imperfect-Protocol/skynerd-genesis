@@ -1373,3 +1373,160 @@
 - **Completed:** 2026-12-31
 - **Details:** [docs/tasks/mfd-map-zen-fullscreen.md](mfd-map-zen-fullscreen.md)
 - **Summary:** Added `#mfd`/`#mfdCanvas` visible only in Zen/Fullscreen; all three viewports keep full height (no black bar above cockpit), and the whole cockpit overlay keeps original width and rounded dashboard shoulders on top of the views; Zen/Fullscreen cockpit layout has 4+4 MFD bezel buttons (left zoom out/zoom in/none/none; right none/Grid/Topographic/Hypsometric; vector icons only, clickable), flaps/trim/rudder-yoke left, RPM/throttle + AERT right around the centered live MFD, while normal mode cockpit drawing stays unchanged; shared `drawMapCanvas()` feeds both map panel and live MFD; added T42 checks.
+
+
+## hexagonal-terrain
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-01
+- **Status:** Done
+- **Completed:** 2027-01-01
+- **Details:** [docs/tasks/hexagonal-terrain.md](hexagonal-terrain.md)
+- **Summary:** Added deterministic 60°/120° rotated near-field terrain maps generated from the continuous field, CPU/GPU near-field blending with 960–1280 m crossfade, rotated texture uploads/bindings, normalised weights and consistency across colour/depth/height, plus docs and `hex-terrain.test.ts`; verified in embedded browser with no WebGPU errors.
+
+
+## water-relief
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-01
+- **Status:** Done
+- **Completed:** 2027-01-01
+- **Details:** [docs/tasks/water-relief.md](water-relief.md)
+- **Summary:** Restored the previous procedural water normal/colour parameters and foam formula, added animated long-swell water mesh height displacement, and combined the old procedural normal map with the animated mesh wave slope for effective normals on GPU and CPU; verified tests, builds and browser rendering with no WebGPU errors.
+
+
+
+## secondary-heightmap
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-01
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/secondary-heightmap.md](secondary-heightmap.md)
+- **Summary:** Added deterministic 128×128 world-space secondary vector heightmap (unit vectors mostly south/-X with east/west deviations) and erosion sampling at `(x - k*vx, y - k*vy)` with `k = 3` for both single-map and hex near-field sampling without modifying baked height maps; added 15 regression checks. 949 checks green.
+
+
+## erosion-checkbox-and-road-rock-smoothing
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-01
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/secondary-heightmap.md](secondary-heightmap.md)
+- **Summary:** Added `erosion` checkbox between `hex` and `peaks` without changing toolbar layout, wiring CPU (`setErosionEnabled`/`groundRender.erosion`) and GPU (`RenderFeatures.erosion`, frame flag plus 128×128 storage-buffer vector field) runtime toggle; smoothed rocky height jitter and rock weights along road corridors so roads are driveable.
+
+
+## erosion-resolution-steepness
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/erosion-resolution-steepness.md](erosion-resolution-steepness.md)
+- **Summary:** Increased the secondary erosion vector field from 128×128 to 256×256 (32 m texels) on CPU and GPU, and scaled erosion displacement by a smoothstep of base-heightmap slope (`0.15`–`0.55`) so steep walls erode fully while gentle slopes erode next to none; added regression checks. 951 checks green.
+
+
+## erosion-quad-scale
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/erosion-quad-scale.md](erosion-quad-scale.md)
+- **Summary:** Set erosion displacement scale `k = 24 m` (two 12 m near-field terrain quads) on CPU and GPU so a unit vector's maximum displacement spans two mesh quads; updated regression checks. 952 checks green.
+
+
+## erosion-push-lift
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/erosion-push-lift.md](erosion-push-lift.md)
+- **Summary:** Added quadratic strong-push elevation lift (`EROSION_LIFT_M = 2.0 m * weight²`) after the heightmap blend on CPU and GPU, leaving gentle slopes and the flat airfield unchanged; added regression checks. 953 checks green.
+
+## lsystem-near-field-flora
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/lsystem-near-field-flora.md](lsystem-near-field-flora.md)
+- **Summary:** Added deterministic near-field L-system trees, grass blade tufts and dented boulder hierarchies with seeded terrain-texture inputs, exponential distance LOD, existing cone/low-poly fallbacks, tile-index culling, CPU parity mirrors and regression checks; follow-up made branches substantial eight-sided flared geometry with forest-textured trunks, added randomly mapped tree-textured ball foliage on terminal branches at every LOD level with per-level ball growth compensating branch reduction, and doubled all near-field falloff distances (trees 640 m, grass 112 m, boulders 240 m, child rocks 80 m), made the last tree LOD level a trunk-plus-cone canopy, added per-tree detail caching, wired object/flora placement to the final terrain height after erosion and hex near-field transforms, added an L-systems toolbar checkbox before Water to toggle the near-field detail back to the old cone/boulder rendering, and moved the CPU L-system synthesis into a dedicated L-Systems Worker with an 11-seed-bucket x 7-level nested tree template cache with bounded branching and per-level falloff/growth scaling.
+
+
+## water-cfd-tile-simulation
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/water-cfd-tile-simulation.md](water-cfd-tile-simulation.md)
+- **Summary:** Added a deterministic visual-only water tile simulation: immutable per-tile static interaction fields (push-away, contact reflection, depth damping/shoaling, procedural seeds/impulses), lazy 192 m water-tile state with near-field + 192 m neighbour-ring seeding, retention, discard and re-seeding, fixed-step fake-CFD wave updates with superposition/reflection, GPU storage-buffer packing and WGSL close-range height/slope sampling fading to the existing analytic water; physics/collision untouched. 988 checks green.
+
+
+## water-cfd-animation
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/water-cfd-animation.md](water-cfd-animation.md)
+- **Summary:** Added precomputed wave amplitude/phase vector field with time-varying forcing so water waves keep animating, then moved the whole simulation to a dedicated 10 fps Water CFD Thread worker publishing a separate 4-slot heightmap ring buffer; main thread picks the next map sequentially at ~10 fps and uploads it to the GPU storage buffer (`array<f32>`) while rendering everything else at full fps; the existing procedural water path stays and the CFD heightmap is added on top at 3x amplitude (`WATER_SEED_AMP_M = 4.95`) with much stronger shore shoaling/contact/reflection; the Water CFD Worker seeds its initial state from the original procedural field (all four long-swell frequencies), discards the procedural forcing, and simulates forward with low damping/shore interactions, outputting its full simulated height + normal map; the render side supplies the mid/high-frequency procedural normal (0.5–7 m) and combines it with the CFD normal map, with no procedural low-frequency mixing in the active region. Physics/collision untouched. 1003 checks green.
+
+
+## waves-worker-toggle
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/waves-worker-toggle.md](waves-worker-toggle.md)
+- **Summary:** Added a `waves` checkbox between `erosion` and `peaks` without changing the rest of the toolbar layout; toggling it starts/stops/terminates the Water CFD Worker, resets its ring, and clears/restores the GPU CFD water map so unchecked rendering falls back to the procedural water only. Physics Thread untouched. Water/secondary tests, builds and browser toggle check passed.
+
+
+## worker-performance-plots
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/worker-performance-plots.md](worker-performance-plots.md)
+- **Summary:** Added Physics Render Time, Water Render Time and L-systems Render Time per-pump performance charts under Frame Render Time, measuring physics pump duration in the Physics Worker snapshot ring, Water CFD pump duration in the water ring header, and L-Systems generate duration in its detail message; updated frame timing trace, chart layout/drawing and tests. Browser verified live values with no console errors.
+
+
+## flare-renderer-worker
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/flare-renderer-worker.md](flare-renderer-worker.md)
+- **Summary:** Implemented hybrid CPU+GPU flare rendering: the 50 Hz Flare Renderer Worker ray-traces terrain for sun occlusion and computes component positions/strength, streaming half-float component records (discs, hollow discs, rings, streaks) through its own ring; the main thread uploads the half-float vertex buffer, applies the DeltaX/DeltaY sun-alignment offset from worker sun metadata to current target sun, and GPU renders instanced additive component quads in panel/pane coordinates, with the 2D canvas flare retained as fallback. Added the Lens Render Time performance chart. Builds and browser load passed.
+
+## nonblocking-worker-rings
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/nonblocking-worker-rings.md](nonblocking-worker-rings.md)
+- **Summary:** Made all main-thread worker data reads non-blocking with explicit last-data reuse: water and flare clients cache their last payloads and expose `fresh`, lsystems retains its latest detail buffers, physics retains its last snapshot, main only uploads fresh payloads, enlarged ring capacities (physics 256, water 8, flare 16) with overwrite-never-wait producers, and regression checks assert no `Atomics.wait`/`waitAsync` in the ring paths.
+
+## water-procedural-poke
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/water-procedural-poke.md](water-procedural-poke.md)
+- **Summary:** Kept the procedural four-wave phase field as a continuous moving forcing in the Water CFD Worker so the simulated surface keeps being poked and does not calm, and extended the active simulation radius from `nearHalf + 192 m` to `nearHalf + 576 m`. Builds passed.
+
+## worker-rate-min-100
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/worker-rate-min-100.md](worker-rate-min-100.md)
+- **Summary:** Set Lens Flare Renderer Worker and Water CFD Worker default rates to `max(100 Hz, selected FPS cap)` with dynamic rate updates from the FPS selector, self-timed flare publishing, and water fixed-step dt matching the configured rate. Builds passed; browser verified rates at selected FPS 100, 120, and 60.

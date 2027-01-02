@@ -104,6 +104,12 @@ let lastAstraDecision = -1;
 /** Monotonic count of physics catch-up cap overruns (and guarded-loop
  *  pump failures); carried in the snapshot ring for the Errors plot. */
 let physicsErrorCount = 0;
+/** Duration of the last physics pump, milliseconds (Performance plot). */
+let physicsPumpMs = 0;
+
+function pumpNowMs(): number {
+  return globalThis.performance?.now?.() ?? Date.now();
+}
 
 function labelsOf(): string[] {
   if (activeScenario === WAVES_SCENARIO && waves !== null) {
@@ -267,6 +273,7 @@ function snapshotOf(): RenderSnapshot {
       waves.selectedInstructorAtControls ? 1 : 0;
   }
   out.physicsErrorCount = physicsErrorCount;
+  out.physicsPumpMs = physicsPumpMs;
   return out;
 }
 
@@ -391,6 +398,7 @@ function stepOnce(nowMs: number): void {
 let pumpFailed = false;
 
 function pump(): void {
+  const pumpStart = pumpNowMs();
   try {
     const now = commonNowMs();
     const wall = simulationWallSeconds(now, lastTimeMs);
@@ -418,6 +426,8 @@ function pump(): void {
           error instanceof Error ? error.stack ?? error.message : String(error)}`,
       });
     }
+  } finally {
+    physicsPumpMs = Math.max(0, pumpNowMs() - pumpStart);
   }
 }
 
