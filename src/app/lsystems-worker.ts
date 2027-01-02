@@ -3,7 +3,7 @@
  * near-field flora synthesis (trees, grass, boulders) off the render thread.
  *
  * On init it builds the deterministic tree template cache:
- *   seed bucket (0..10) -> 4 LOD levels (depth 1..4)
+ *   seed bucket (0..10) -> 10 LOD levels (depth 1..10)
  * so trees share one of 11 cached shapes instead of growing a fresh
  * L-system per tree. Requests carry the camera position and terrain
  * feature flags; replies transfer packed instance buffers ready for GPU

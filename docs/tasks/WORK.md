@@ -1452,7 +1452,7 @@
 - **Status:** Done
 - **Completed:** 2027-01-02
 - **Details:** [docs/tasks/lsystem-near-field-flora.md](lsystem-near-field-flora.md)
-- **Summary:** Added deterministic near-field L-system trees, grass blade tufts and dented boulder hierarchies with seeded terrain-texture inputs, exponential distance LOD, existing cone/low-poly fallbacks, tile-index culling, CPU parity mirrors and regression checks; follow-up made branches substantial eight-sided flared geometry with forest-textured trunks, added randomly mapped tree-textured ball foliage on terminal branches at every LOD level with per-level ball growth compensating branch reduction, and doubled all near-field falloff distances (trees 640 m, grass 112 m, boulders 240 m, child rocks 80 m), made the last tree LOD level a trunk-plus-cone canopy, added per-tree detail caching, wired object/flora placement to the final terrain height after erosion and hex near-field transforms, added an L-systems toolbar checkbox before Water to toggle the near-field detail back to the old cone/boulder rendering, and moved the CPU L-system synthesis into a dedicated L-Systems Worker with an 11-seed-bucket x 4-level tree template cache.
+- **Summary:** Added deterministic near-field L-system trees, grass blade tufts and dented boulder hierarchies with seeded terrain-texture inputs, exponential distance LOD, existing cone/low-poly fallbacks, tile-index culling, CPU parity mirrors and regression checks; follow-up made branches substantial eight-sided flared geometry with forest-textured trunks, added randomly mapped tree-textured ball foliage on terminal branches at every LOD level with per-level ball growth compensating branch reduction, and doubled all near-field falloff distances (trees 640 m, grass 112 m, boulders 240 m, child rocks 80 m), made the last tree LOD level a trunk-plus-cone canopy, added per-tree detail caching, wired object/flora placement to the final terrain height after erosion and hex near-field transforms, added an L-systems toolbar checkbox before Water to toggle the near-field detail back to the old cone/boulder rendering, and moved the CPU L-system synthesis into a dedicated L-Systems Worker with an 11-seed-bucket x 10-level nested tree template cache with bounded branching and per-level falloff/growth scaling.
 
 
 ## water-cfd-tile-simulation
@@ -1493,3 +1493,22 @@
 - **Completed:** 2027-01-02
 - **Details:** [docs/tasks/worker-performance-plots.md](worker-performance-plots.md)
 - **Summary:** Added Physics Render Time, Water Render Time and L-systems Render Time per-pump performance charts under Frame Render Time, measuring physics pump duration in the Physics Worker snapshot ring, Water CFD pump duration in the water ring header, and L-Systems generate duration in its detail message; updated frame timing trace, chart layout/drawing and tests. Browser verified live values with no console errors.
+
+
+## flare-renderer-worker
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/flare-renderer-worker.md](flare-renderer-worker.md)
+- **Summary:** Implemented hybrid CPU+GPU flare rendering: the 50 Hz Flare Renderer Worker ray-traces terrain for sun occlusion and computes component positions/strength, streaming half-float component records (discs, hollow discs, rings, streaks) through its own ring; the main thread uploads the half-float vertex buffer, applies the DeltaX/DeltaY sun-alignment offset from worker sun metadata to current target sun, and GPU renders instanced additive component quads in panel/pane coordinates, with the 2D canvas flare retained as fallback. Added the Lens Render Time performance chart. Builds and browser load passed.
+
+## nonblocking-worker-rings
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/nonblocking-worker-rings.md](nonblocking-worker-rings.md)
+- **Summary:** Made all main-thread worker data reads non-blocking with explicit last-data reuse: water and flare clients cache their last payloads and expose `fresh`, lsystems retains its latest detail buffers, physics retains its last snapshot, main only uploads fresh payloads, enlarged ring capacities (physics 256, water 8, flare 16) with overwrite-never-wait producers, and regression checks assert no `Atomics.wait`/`waitAsync` in the ring paths.

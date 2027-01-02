@@ -5,7 +5,8 @@
  */
 import { Scene, type SceneAircraft, type SceneSample } from "./scene.js";
 import {
-  SharedSnapshotRing, RING_DEFAULT_LAG_MS, commonNowMs,
+  SharedSnapshotRing, RING_DEFAULT_CAPACITY, RING_DEFAULT_LAG_MS,
+  commonNowMs,
 } from "./shared-ring.js";
 import {
   SharedControlTraceRing, SharedControlTraceView,
@@ -561,7 +562,7 @@ export class PhysicsClient {
         statusMessages: this.statusMessages,
         astraMessages: this.astraMessages,
       });
-    this.snapshotRing = SharedSnapshotRing.create(128,
+    this.snapshotRing = SharedSnapshotRing.create(RING_DEFAULT_CAPACITY,
       SNAPSHOT_PAYLOAD_BYTES);
     this.traceRing = SharedControlTraceRing.create(600);
     this.sab = this.snapshotRing.sab;

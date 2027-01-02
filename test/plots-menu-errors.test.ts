@@ -69,6 +69,7 @@ section("T40 plots section options and visible-only layout");
     + FRAME_RENDER_FACE_HEIGHT + CHART_FACE_GAP
     + WORKER_PUMP_FACE_HEIGHT + CHART_FACE_GAP
     + WORKER_PUMP_FACE_HEIGHT + CHART_FACE_GAP
+    + WORKER_PUMP_FACE_HEIGHT + CHART_FACE_GAP
     + WORKER_PUMP_FACE_HEIGHT + CHART_FACE_GAP + ERRORS_FACE_HEIGHT;
   const allVisible = plotChartLayout(null, PLOT_TENSOR_ORDER);
   check("default layout places all sections in order with positive height",

@@ -46,10 +46,12 @@ export const ERRORS_FACE_HEIGHT = 36;
 export const PHYSICS_RENDER_TIME_LABEL = "Physics Render Time";
 export const WATER_RENDER_TIME_LABEL = "Water Render Time";
 export const LSYSTEMS_RENDER_TIME_LABEL = "L-systems Render Time";
+export const LENS_RENDER_TIME_LABEL = "Lens Render Time";
 export const WORKER_PUMP_FACE_HEIGHT = 36;
 export const PHYSICS_PUMP_COLOR = "#3c82ff";
 export const WATER_PUMP_COLOR = "#ffb84a";
 export const LSYSTEMS_PUMP_COLOR = "#b48cff";
+export const LENS_PUMP_COLOR = "#ff6fb5";
 
 export interface WorkerPumpChartFace {
   readonly points: readonly ChartPoint[];
@@ -194,6 +196,7 @@ export function plotChartLayout(
       + CHART_FACE_GAP + WORKER_PUMP_FACE_HEIGHT
       + CHART_FACE_GAP + WORKER_PUMP_FACE_HEIGHT
       + CHART_FACE_GAP + WORKER_PUMP_FACE_HEIGHT
+      + CHART_FACE_GAP + WORKER_PUMP_FACE_HEIGHT
       + CHART_FACE_GAP + ERRORS_FACE_HEIGHT;
   }
   if (isPlotSectionVisible(visibility, PLOT_SECTION_CONTROL_TRACE)) {
@@ -271,7 +274,7 @@ export function frameTimingChartFace(
 export function workerPumpChartFace(
   samples: readonly FrameTimingSample[],
   height: number,
-  kind: "physics" | "water" | "lsystems",
+  kind: "physics" | "water" | "lsystems" | "lens",
   startIndex: number = 0,
   endIndex: number = samples.length - 1,
 ): WorkerPumpChartFace {
@@ -284,7 +287,8 @@ export function workerPumpChartFace(
     if (sample === undefined) return 0;
     if (kind === "physics") return sample.physicsPumpMs ?? 0;
     if (kind === "water") return sample.waterPumpMs ?? 0;
-    return sample.lsystemsPumpMs ?? 0;
+    if (kind === "lsystems") return sample.lsystemsPumpMs ?? 0;
+    return sample.lensPumpMs ?? 0;
   };
   const points: ChartPoint[] = [];
   for (let index = start; index <= end; index++) {
@@ -622,7 +626,7 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
       contentWidth - 4, timingTop + 3);
     ctx.textAlign = "left";
     const pumpFaces: readonly {
-      kind: "physics" | "water" | "lsystems";
+      kind: "physics" | "water" | "lsystems" | "lens";
       label: string; color: string;
     }[] = [
       { kind: "physics", label: PHYSICS_RENDER_TIME_LABEL,
@@ -631,6 +635,8 @@ export function drawControlCharts(canvas: HTMLCanvasElement,
         color: WATER_PUMP_COLOR },
       { kind: "lsystems", label: LSYSTEMS_RENDER_TIME_LABEL,
         color: LSYSTEMS_PUMP_COLOR },
+      { kind: "lens", label: LENS_RENDER_TIME_LABEL,
+        color: LENS_PUMP_COLOR },
     ];
     let pumpTop = timingTop + FRAME_RENDER_FACE_HEIGHT + gap;
     for (const pump of pumpFaces) {

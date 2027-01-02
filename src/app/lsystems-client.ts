@@ -36,6 +36,7 @@ export class LSystemsClient {
   private lastSent: CameraRequest | null = null;
   private workerError: string | null = null;
   private lastRenderMs = 0;
+  private latestDetail: FloraDetailBuffers | null = null;
 
   constructor(private readonly options: LSystemsClientOptions) {}
 
@@ -46,6 +47,11 @@ export class LSystemsClient {
   /** Duration of the last L-Systems Worker generate pass, milliseconds. */
   get renderMs(): number {
     return this.lastRenderMs;
+  }
+
+  /** Last generated detail buffers; reused until a newer result arrives. */
+  get detail(): FloraDetailBuffers | null {
+    return this.latestDetail;
   }
 
   setEnabled(enabled: boolean): void {
@@ -69,6 +75,7 @@ export class LSystemsClient {
     this.latest = null;
     this.lastSent = null;
     this.lastRenderMs = 0;
+    this.latestDetail = null;
     const worker = new Worker(new URL("./lsystems-worker.js", import.meta.url),
       { type: "module" });
     this.worker = worker;
@@ -85,12 +92,13 @@ export class LSystemsClient {
         this.pending = false;
         this.lastRenderMs = Number.isFinite(message.renderMs)
           ? Math.max(0, message.renderMs) : 0;
-        this.options.onDetail({
+        this.latestDetail = {
           branches: message.branches,
           leaves: message.leaves,
           grass: message.grass,
           rocks: message.rocks,
-        });
+        };
+        this.options.onDetail(this.latestDetail);
         this.pump(false);
       } else if (message.type === "error") {
         this.fail(message.message);
@@ -143,6 +151,8 @@ export class LSystemsClient {
   }
 
   private pump(force: boolean): void {
+    // Never blocks: if the worker is still busy, the renderer keeps the
+    // last detail buffers and the latest camera request waits here.
     if (!this.running || !this.workerReady || this.worker === null
         || this.pending || this.latest === null) {
       return;

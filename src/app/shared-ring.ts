@@ -25,7 +25,7 @@
 export const RING_VERSION = 1;
 export const RING_HEADER_BYTES = 64;
 export const RING_SLOT_METADATA_BYTES = 16;
-export const RING_DEFAULT_CAPACITY = 128;
+export const RING_DEFAULT_CAPACITY = 256;
 export const RING_DEFAULT_LAG_MS = 16;
 
 const H_WRITE_SEQ = 0;

@@ -27,6 +27,8 @@ export class WaterClient {
   private mapCount = 0;
   private lastCameraPostMs = -Infinity;
   private lastNearHalf = Number.NaN;
+  private lastMap: Float32Array | null = null;
+  private lastFresh = false;
 
   constructor(private readonly options: WaterClientOptions) {
     this.ring = SharedWaterMapRing.create();
@@ -65,6 +67,8 @@ export class WaterClient {
     this.mapCount = 0;
     this.lastCameraPostMs = -Infinity;
     this.lastNearHalf = Number.NaN;
+    this.lastMap = null;
+    this.lastFresh = false;
     this.ring.reset();
     const worker = new Worker(new URL("./water-worker.js", import.meta.url),
       { type: "module" });
@@ -109,6 +113,7 @@ export class WaterClient {
     this.workerReady = false;
     const worker = this.worker;
     this.worker = null;
+    this.lastFresh = false;
     if (worker !== null) {
       const command: WaterCommand = { type: "stop" };
       worker.postMessage(command);
@@ -132,15 +137,25 @@ export class WaterClient {
     this.worker.postMessage(command);
   }
 
-  /** Main-thread read: next water heightmap in the ring, or null if none. */
+  /** Whether the last consume() returned a newly published map. */
+  get fresh(): boolean {
+    return this.lastFresh;
+  }
+
+  /** Main-thread non-blocking read: newest ring map, or the last map when
+   *  the render thread has caught up with the producer. */
   consume(): Float32Array | null {
     if (!this.running) {
-      return null;
+      this.lastFresh = false;
+      return this.lastMap;
     }
     const result = this.ring.readNext();
     if (!result.found) {
-      return null;
+      this.lastFresh = false;
+      return this.lastMap;
     }
+    this.lastMap = result.map;
+    this.lastFresh = true;
     this.lastConsumedSeq = result.seq;
     this.mapCount += 1;
     return result.map;

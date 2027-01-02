@@ -35,7 +35,8 @@
 import { mphOf, vsHundredsOf, altFtOf, rpmOf } from "./units.js";
 import {
   HEADING_INDICATION_BOTTOM, drawCockpitView, drawControlsView,
-  drawPanelLensFlare, drawSideViewport, droneViewOf, zenMfdButtonHits,
+  drawPanelLensFlare, drawSideViewport, droneViewOf,
+  panelFlareWorkerRequest, panelSunTarget, zenMfdButtonHits,
   type DroneView,
 } from "./cockpit.js";
 import {
@@ -51,6 +52,7 @@ import { PlayRecorder } from "./play-recorder.js";
 import type { WavesShow } from "./waves-show.js";
 import { PhysicsClient } from "./physics-client.js";
 import { WaterClient } from "./water-client.js";
+import { FlareClient } from "./flare-client.js";
 import { LSystemsClient } from "./lsystems-client.js";
 import { nearHalfForRenderRange }
   from "imperfect-graphics/kernels/terrain-quads.js";
@@ -260,6 +262,11 @@ let wavesEnabled = true;
 /** Dedicated CPU-side L-Systems Worker (cached tree templates + detail). */
 let lsystems: LSystemsClient | null = null;
 let latestFloraDetail: FloraDetailBuffers | null = null;
+/** Dedicated Flare Renderer Worker (CPU geometry + GPU components). */
+let flareCfd: FlareClient | null = null;
+let flareWorkerFailed = false;
+let flareImageSunX = 0;
+let flareImageSunY = 0;
 
 function applyFloraDetail(buffers: FloraDetailBuffers | null): void {
   latestFloraDetail = buffers;
@@ -346,6 +353,15 @@ let sideWorldsUnavailable = false;
       lsystems.setEnabled(renderFeatures.lsystems);
       (window as unknown as { __skynerdLSystems?: () => unknown })
         .__skynerdLSystems = () => lsystems?.status ?? null;
+      flareWorkerFailed = false;
+      flareCfd = new FlareClient({
+        heights: textures.heights,
+        size: 512,
+        texel: world.texel,
+        onError: () => { flareWorkerFailed = true; },
+      });
+      (window as unknown as { __skynerdFlare?: () => unknown })
+        .__skynerdFlare = () => flareCfd?.status ?? null;
       if (!NO_AI) {
         setBrainGpuDevice(gpuWorld.gpuDevice);
         gpuTensorEngine = new GpuTensorEngine({
@@ -388,6 +404,9 @@ let sideWorldsUnavailable = false;
       waterCfd = null;
       lsystems?.terminate();
       lsystems = null;
+      flareCfd?.terminate();
+      flareCfd = null;
+      flareWorkerFailed = true;
       gpuWorld = null;
       gpuWorldUnavailable = true;
       sideWorldsReady = false;
@@ -1262,6 +1281,53 @@ function drawPanel(): void {
   // Shared-device frame gate: all three panes submit at most one frame
   // before waiting for the GPU, preventing Safari's WebGPU queue from
   // building up unbounded work while flying in fullscreen.
+  const threePane = RENDER_STATE.projection !== "flat"
+    && gpuWorld !== null && gpuWorld.ready
+    && sideWorlds.length === 2 && sideWorlds.every((w) => w.ready);
+  const leftW = threePane
+    ? (els.worldCanvasL?.clientWidth ?? 0) : 0;
+  const rightW = threePane
+    ? (els.worldCanvasR?.clientWidth ?? 0) : 0;
+  const panelCentreW = threePane ? centreW : viewW;
+  const layout = {
+    projection: (threePane ? RENDER_STATE.projection : "flat") as
+      "flat" | "three-view" | "partly-curved",
+    viewWidth: viewW,
+    viewHeight: viewH,
+    centerY,
+    focal,
+    leftWidth: leftW,
+    centreWidth: panelCentreW,
+    rightWidth: rightW,
+  };
+  if (flareCfd !== null && !flareWorkerFailed) {
+    const flare = flareCfd.consume();
+    if (flare !== null && flareCfd.fresh) {
+      flareImageSunX = flare.sunX;
+      flareImageSunY = flare.sunY;
+      gpuWorld?.setFlareComponents(flare.bytes, flare.count);
+      for (const side of sideWorlds) {
+        side.setFlareComponents(flare.bytes, flare.count);
+      }
+    }
+  }
+  if (viewW > 0) {
+    const target = panelSunTarget(view, layout);
+    const deltaX = target === null ? 0 : target.x - flareImageSunX;
+    const deltaY = target === null ? 0 : target.y - flareImageSunY;
+    const setPane = (renderer: GpuWorldRenderer | null | undefined,
+                     paneX: number, paneW: number): void => {
+      renderer?.setFlarePane(paneX, 0, paneW, viewH);
+      renderer?.setFlareDelta(deltaX, deltaY);
+    };
+    setPane(gpuWorld, threePane ? leftW : 0, panelCentreW);
+    setPane(sideWorlds[0], 0, threePane ? leftW : viewW);
+    setPane(sideWorlds[1], threePane ? leftW + panelCentreW : 0,
+      threePane ? rightW : viewW);
+  }
+  // Shared-device frame gate: all three panes submit at most one frame
+  // before waiting for the GPU, preventing Safari's WebGPU queue from
+  // building up unbounded work while flying in fullscreen.
   const gpuDevice = gpuWorld?.gpuDevice ?? null;
   gpuDevice?.beginFrame();
   drawCockpitView(els.cockpitCanvas, undefined, view, [], foot,
@@ -1287,21 +1353,24 @@ function drawPanel(): void {
                    els.glareCanvasR, els.objectsCanvasR, sideProjection,
                    centerY);
   gpuDevice?.endFrame();
-  const threePane = RENDER_STATE.projection !== "flat"
-    && gpuWorld !== null && gpuWorld.ready
-    && sideWorlds.length === 2 && sideWorlds.every((w) => w.ready);
-  drawPanelLensFlare(els.flareCanvas, view, {
-    projection: threePane ? RENDER_STATE.projection : "flat",
-    viewWidth: viewW,
-    viewHeight: viewH,
-    centerY,
-    focal,
-    leftWidth: threePane
-      ? (els.worldCanvasL?.clientWidth ?? 0) : 0,
-    centreWidth: threePane ? centreW : viewW,
-    rightWidth: threePane
-      ? (els.worldCanvasR?.clientWidth ?? 0) : 0,
-  });
+  if (flareCfd !== null && !flareWorkerFailed) {
+    flareCfd.setFlare(panelFlareWorkerRequest(view, layout));
+    clearFlareCanvas(els.flareCanvas);
+  } else {
+    drawPanelLensFlare(els.flareCanvas, view, layout);
+  }
+}
+
+function clearFlareCanvas(canvas: HTMLCanvasElement | null): void {
+  if (canvas === null) {
+    return;
+  }
+  const ctx = canvas.getContext("2d");
+  if (ctx === null) {
+    return;
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
 
 // --- narration + status ------------------------------------------------------------
@@ -2048,8 +2117,8 @@ let frameIntervalId: ReturnType<typeof setInterval> | null = null;
 let frameLoopGeneration = 0;
 let rafPending = false;
 let lastPhysicsSpeed = Number.NaN;
-/** Main thread picks the next water map at ~10 fps; rendering stays full fps. */
-const WATER_MAP_PICK_MS = 100;
+/** Main thread picks the next water map at 50 Hz; rendering stays full fps. */
+const WATER_MAP_PICK_MS = 20;
 let lastWaterMapPickMs = -Infinity;
 
 /** Render only: snapshot decode + drawing/UI/panels. Physics and AI run
@@ -2078,7 +2147,7 @@ function renderFrame(_ts: number): void {
     waterCfd.setCamera(camX, camY,
       nearHalfForRenderRange(RENDER_STATE.renderRange));
     const waterMap = waterCfd.consume();
-    if (waterMap !== null) {
+    if (waterMap !== null && waterCfd.fresh) {
       gpuWorld?.setWaterMap(waterMap);
       for (const side of sideWorlds) {
         side.setWaterMap(waterMap);
@@ -2115,7 +2184,8 @@ function renderFrame(_ts: number): void {
   frameTiming.setWorkerTimings(
     state.physics?.physicsPumpMs ?? 0,
     waterCfd?.pumpMs ?? 0,
-    lsystems?.renderMs ?? 0);
+    lsystems?.renderMs ?? 0,
+    flareCfd?.pumpMs ?? 0);
   frameTiming.sample(frameRenderTime, sleepTime, physicsErrorCount);
 }
 

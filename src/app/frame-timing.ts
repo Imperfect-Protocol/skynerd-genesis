@@ -12,6 +12,8 @@ export interface FrameTimingSample {
   readonly waterPumpMs?: number;
   /** Last L-Systems Worker generate duration, milliseconds. */
   readonly lsystemsPumpMs?: number;
+  /** Last Flare Renderer Worker CPU pass duration, milliseconds. */
+  readonly lensPumpMs?: number;
 }
 
 /** Six hundred rendered frames (20 s at 30 FPS, 10 s at 60 FPS). */
@@ -22,18 +24,22 @@ export class FrameTimingTrace {
   private physicsPumpMs = 0;
   private waterPumpMs = 0;
   private lsystemsPumpMs = 0;
+  private lensPumpMs = 0;
 
   constructor(readonly capacity: number = FRAME_TIMING_CAPACITY) {}
 
   /** Latest worker pump durations sampled into each rendered frame. */
   setWorkerTimings(physicsPumpMs: number, waterPumpMs: number,
-                   lsystemsPumpMs: number = 0): void {
+                   lsystemsPumpMs: number = 0,
+                   lensPumpMs: number = 0): void {
     this.physicsPumpMs = Number.isFinite(physicsPumpMs)
       ? Math.max(0, physicsPumpMs) : 0;
     this.waterPumpMs = Number.isFinite(waterPumpMs)
       ? Math.max(0, waterPumpMs) : 0;
     this.lsystemsPumpMs = Number.isFinite(lsystemsPumpMs)
       ? Math.max(0, lsystemsPumpMs) : 0;
+    this.lensPumpMs = Number.isFinite(lensPumpMs)
+      ? Math.max(0, lensPumpMs) : 0;
   }
 
   sample(renderMs: number, sleepMs: number, errorCount: number = 0): void {
@@ -45,7 +51,8 @@ export class FrameTimingTrace {
       errorCount: errors,
       physicsPumpMs: this.physicsPumpMs,
       waterPumpMs: this.waterPumpMs,
-      lsystemsPumpMs: this.lsystemsPumpMs });
+      lsystemsPumpMs: this.lsystemsPumpMs,
+      lensPumpMs: this.lensPumpMs });
     if (this.samples_.length > this.capacity) {
       this.samples_.shift();
     }
@@ -56,6 +63,7 @@ export class FrameTimingTrace {
     this.physicsPumpMs = 0;
     this.waterPumpMs = 0;
     this.lsystemsPumpMs = 0;
+    this.lensPumpMs = 0;
   }
 
   get samples(): readonly FrameTimingSample[] {

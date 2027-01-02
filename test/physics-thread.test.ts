@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { check, section, finish } from "./harness.js";
 import {
-  SharedSnapshotRing, RING_DEFAULT_LAG_MS,
+  SharedSnapshotRing, RING_DEFAULT_CAPACITY, RING_DEFAULT_LAG_MS,
 } from "../src/app/shared-ring.js";
 import {
   SharedControlTraceRing, SharedControlTraceView,
@@ -273,6 +273,18 @@ section("T35 Physics Thread wiring");
     && client.includes('new Worker(new URL("./physics-worker.js"')
     && client.includes("sendCommand")
     && client.includes("requestCorrections"));
+  check("physics ring pop never blocks and reuses the last snapshot",
+    !client.includes("Atomics.wait(") && !client.includes("waitAsync(")
+    && !source("../../src/app/shared-ring.ts").includes("Atomics.wait(")
+    && !source("../../src/app/shared-ring.ts").includes("waitAsync(")
+    && client.includes("this.lastSnapshot = snapshot")
+    && client.includes("if (!result.found)")
+    && client.includes("return false;")
+    && main.includes("state.physics?.consumeSnapshot()")
+    && RING_DEFAULT_CAPACITY >= 256
+    && client.includes("SharedSnapshotRing.create(RING_DEFAULT_CAPACITY")
+    && !worker.includes("Atomics.wait(")
+    && !worker.includes("waitAsync("));
   const chart = source("../../src/app/control-chart.ts");
   check("chart always keeps tensor plot faces laid out when trace is empty",
     chart.includes("TENSOR_SERIES_LABELS")

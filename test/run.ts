@@ -47,3 +47,4 @@ import "./hex-terrain.test.js";
 import "./secondary-heightmap.test.js";
 import "./flora-detail.test.js";
 import "./water-cfd-tile-simulation.test.js";
+import "./flare-worker.test.js";

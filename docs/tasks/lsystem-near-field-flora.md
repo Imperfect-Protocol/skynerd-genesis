@@ -59,9 +59,14 @@ as distance fallbacks.
   render-thread client (`src/app/lsystems-client.ts`) so CPU-side L-system
   synthesis runs off the main thread.
 - The worker builds a compact template cache: **11 seed buckets** (quantised
-  tree seeds) -> **4 LOD levels** per tree (depth 1..4). Trees scale and
-  translate those cached templates instead of growing fresh recursive
-  L-systems, keeping memory bounded.
+  tree seeds) -> **10 LOD levels** per tree (depth 1..10, nested from one
+  full-depth tree). Trees scale and translate those cached templates instead
+  of growing fresh recursive L-systems, keeping memory bounded.
+- 10-level LOD uses bounded 1–2-child branching, keeps the final
+  cone-with-trunk band at 443.6–640 m by scaling the exponential falloff to
+  `TREE_LOD_FALLOFF_M`, and spreads the ~2.4× canopy ball growth across the
+  extra levels (`LEAF_BALL_LEVEL_GROWTH` ≈ 1.116 per level) so balls do not
+  become huge and branch caps do not saturate.
 - Worker requests carry camera position and `hexTerrain`/`erosion` flags;
   replies transfer packed branch/leaf/grass/rock instance buffers directly
   for GPU upload. The main thread only requests at ~10 Hz and uploads the

@@ -133,7 +133,8 @@ export class SharedWaterMapRing {
     return Atomics.load(this.i32, H_PUMP_US) / 1000;
   }
 
-  /** Producer: write the next map payload and publish it. */
+  /** Producer: write the next map payload and publish it; overwrites oldest
+   *  slot when full and never waits for the consumer. */
   publishMap(timeMs: number,
              write: (payload: Float32Array) => void): number {
     const seq = Atomics.load(this.i32, H_WRITE_SEQ) + 1;

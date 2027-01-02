@@ -445,7 +445,9 @@ section("Water CFD Thread ring buffer and worker wiring");
     && WATER_MAP_NORMAL_OFFSET_FLOATS === 4 + WATER_MAP_MAX_CELLS);
   const exhausted = ring.readNext();
   check("water ring has no next map once the published ones are consumed",
-    !exhausted.found && exhausted.cols === 0);
+    !exhausted.found && exhausted.cols === 0
+    && exhausted.map === read2.map
+    && WATER_MAP_RING_CAPACITY >= 8);
   ring.publishPumpMs(2.75);
   check("water ring carries the last Water CFD pump duration",
     ring.pumpMs === 2.75);
@@ -466,7 +468,7 @@ section("Water CFD Thread ring buffer and worker wiring");
     && workerSource.includes("WATER_STEP_SECONDS * 1000")
     && workerSource.includes("case \"camera\"")
     && !workerSource.includes("Physics")
-    && waterTilesSource.includes("export const WATER_STEP_SECONDS = 0.1")
+    && waterTilesSource.includes("export const WATER_STEP_SECONDS = 0.02")
     && clientSource.includes("new Worker(new URL(\"./water-worker.js\"")
     && clientSource.includes("SharedWaterMapRing.create()")
     && clientSource.includes("this.worker.postMessage(command)")
@@ -476,16 +478,30 @@ section("Water CFD Thread ring buffer and worker wiring");
     && clientSource.includes("return this.ring.pumpMs"));
   check("main thread only picks/uploads the next ring map at low rate",
     mainSource.includes("new WaterClient(")
-    && mainSource.includes("const WATER_MAP_PICK_MS = 100")
+    && mainSource.includes("const WATER_MAP_PICK_MS = 20")
     && mainSource.includes("startTime - lastWaterMapPickMs >= WATER_MAP_PICK_MS")
     && mainSource.includes("waterCfd.setCamera(camX, camY,")
     && mainSource.includes("waterCfd.consume()")
+    && mainSource.includes("waterCfd.fresh")
     && mainSource.includes("gpuWorld?.setWaterMap(waterMap)")
     && mainSource.includes("side.setWaterMap(waterMap)")
     && mainSource.includes("frameTiming.setWorkerTimings(")
     && mainSource.includes("state.physics?.physicsPumpMs ?? 0")
     && mainSource.includes("waterCfd?.pumpMs ?? 0")
     && !mainSource.includes("WaterTileSimulation"));
+  check("water ring pop never blocks and reuses the last map when caught up",
+    !clientSource.includes("Atomics.wait(")
+    && !clientSource.includes("waitAsync(")
+    && !source("../../src/app/water-ring.ts").includes("Atomics.wait(")
+    && !source("../../src/app/water-ring.ts").includes("waitAsync(")
+    && clientSource.includes("this.lastMap = result.map")
+    && clientSource.includes("return this.lastMap")
+    && clientSource.includes("get fresh(): boolean")
+    && clientSource.includes("if (!result.found)")
+    && source("../../src/app/water-ring.ts").includes("overwrites oldest")
+    && !workerSource.includes("Atomics.wait(")
+    && !workerSource.includes("waitAsync(")
+    && WATER_MAP_RING_CAPACITY >= 8);
 
   const html = source("../../index.html");
   const erosionAt = html.indexOf('id="cbErosion"');

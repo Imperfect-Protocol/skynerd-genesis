@@ -62,10 +62,10 @@ section("T44 deterministic seed and exponential LOD laws");
     && floraDetailSource.includes("quantised world")
     && floraDetailSource.includes("terrain weight"));
   check("tree LOD is exponential and switches to cone at half-patch",
-    TREE_MAX_DEPTH === 4
+    TREE_MAX_DEPTH === 10
     && TREE_LSYSTEM_RADIUS_M === 640
     && TREE_BRANCH_RADIUS_M > 400 && TREE_BRANCH_RADIUS_M < 500
-    && treeLodDepth(0) === 4
+    && treeLodDepth(0) === 10
     && treeLodDepth(20) > treeLodDepth(120)
     && treeLodDepth(120) >= treeLodDepth(200)
     && treeLodDepth(200) > treeLodDepth(300)
@@ -106,8 +106,8 @@ section("T44 L-system trees, grass and boulder hierarchies");
     x: 1200, y: 1200, z: 100, h: 10, r: 3.5,
     conifer: false, shade: 0.4, seed: floraSeed(0.85, 1200, 1200, 10, 3.5),
   };
-  const deep = generateTreeBranches(tree, 4);
-  const deep2 = generateTreeBranches(tree, 4);
+  const deep = generateTreeBranches(tree, TREE_MAX_DEPTH);
+  const deep2 = generateTreeBranches(tree, TREE_MAX_DEPTH);
   const mid = generateTreeBranches(tree, 2);
   const shallow = generateTreeBranches(tree, 1);
   check("tree branches are deterministic seeded segments",
@@ -161,14 +161,14 @@ section("T44 L-system trees, grass and boulder hierarchies");
     && shallowLeaves.length === 0
     && trunkTipZ > tree.z
     && JSON.stringify(leaves) === JSON.stringify(
-      generateTreeLeaves(tree, deep, 4))
+      generateTreeLeaves(tree, deep, TREE_MAX_DEPTH))
     && JSON.stringify(shallowLeaves) === JSON.stringify(
       generateTreeLeaves(tree, shallow, 1))
     && floraDetailSource.includes("if (level <= 1)")
     && floraDetailSource.includes("final level: trunk + cone fallback"));
   check("leaf balls grow exponentially as branch LOD level falls",
     LEAF_BALL_LEVEL_GROWTH > 1
-    && avgR(midLeaves) > avgR(mid3Leaves) * 1.3
+    && avgR(midLeaves) > avgR(mid3Leaves) * 1.05
     && avgR(mid3Leaves) > avgR(leaves) * 1.3
     && avgR(midLeaves) <= tree.r * 1.3
     && floraDetailSource.includes("Math.pow(LEAF_BALL_LEVEL_GROWTH"));
@@ -383,6 +383,7 @@ section("T44 L-Systems Worker cache and off-thread synthesis");
   let levelsOk = cache.size === TREE_SEED_VALUES;
   let level1TrunkOnly = true;
   let leavesFromLevel2 = true;
+  let monotonic = true;
   for (const levels of cache.values()) {
     if (levels.length !== TREE_MAX_DEPTH) levelsOk = false;
     if (levels[0]!.branches.length !== 1 || levels[0]!.leaves.length !== 0) {
@@ -391,13 +392,19 @@ section("T44 L-Systems Worker cache and off-thread synthesis");
     if (!levels.slice(1).every((l) => l.leaves.length > 0)) {
       leavesFromLevel2 = false;
     }
+    for (let i = 1; i < levels.length; i++) {
+      if (levels[i]!.branches.length < levels[i - 1]!.branches.length
+          || levels[i]!.leaves.length < levels[i - 1]!.leaves.length) {
+        monotonic = false;
+      }
+    }
   }
-  check("seed maps to 11 buckets with 4 cached tree levels",
-    TREE_SEED_VALUES === 11 && TREE_MAX_DEPTH === 4
+  check("seed maps to 11 buckets with 10 cached tree levels",
+    TREE_SEED_VALUES === 11 && TREE_MAX_DEPTH === 10
     && treeSeedBucket(0) === 0
     && treeSeedBucket(0.5) === 5
     && treeSeedBucket(0.999) === 10
-    && levelsOk && level1TrunkOnly && leavesFromLevel2
+    && levelsOk && level1TrunkOnly && leavesFromLevel2 && monotonic
     && JSON.stringify(buildTreeTemplates(3))
       === JSON.stringify(buildTreeTemplates(3)));
   const templates = buildTreeTemplateCache();
@@ -429,6 +436,12 @@ section("T44 L-Systems Worker cache and off-thread synthesis");
     && clientSource.includes("UPDATE_MS = 100")
     && clientSource.includes("setCamera(")
     && clientSource.includes("onDetail")
+    && clientSource.includes("this.latestDetail = {")
+    && clientSource.includes("get detail(): FloraDetailBuffers | null")
+    && !clientSource.includes("Atomics.wait(")
+    && !clientSource.includes("waitAsync(")
+    && !workerSource.includes("Atomics.wait(")
+    && !workerSource.includes("waitAsync(")
     && mainSource.includes("new LSystemsClient(")
     && mainSource.includes("lsystems.setCamera(")
     && mainSource.includes("applyFloraDetail")

@@ -21,10 +21,11 @@ static seed pattern.
 - Move the simulation off the main thread into a dedicated **Water CFD
   Thread** (`src/app/water-worker.ts`) with its own separate heightmap ring
   buffer (`src/app/water-ring.ts`, 4 slots of header + f32 heights):
-  - worker advances the tile simulation at **10 fps** (`WATER_STEP_SECONDS =
-    0.1`) and publishes each next water heightmap into the ring;
+  - worker advances the tile simulation at **50 Hz** (`WATER_STEP_SECONDS =
+    0.02`) and publishes each next water heightmap into the ring (8 slots,
+    lock-free overwrite; producer never waits);
   - main thread (`src/app/water-client.ts` in `main.ts`) picks the **next map
-    in the ring sequentially at ~10 fps** (`WATER_MAP_PICK_MS = 100`),
+    in the ring sequentially at 50 Hz** (`WATER_MAP_PICK_MS = 20`),
     uploads it directly to the GPU storage buffer, and keeps rendering
     everything else at full fps; it never runs water simulation and never
     copies/repacks tiles;
