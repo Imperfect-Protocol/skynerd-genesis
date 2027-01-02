@@ -12,6 +12,7 @@ import type { HouseSpot } from "./land.js";
 import {
   AIRPORT_FLOOD_POLES, airportLightLevel,
 } from "./airport-lights.js";
+import { groundRender } from "./ground-render.js";
 import { CONTROL_TOWER_BOXES, CONTROL_TOWER_POSITION } from "./tower.js";
 
 type RGB = readonly [number, number, number];
@@ -39,6 +40,14 @@ function solid(x: number, y: number, z: number, w: number, d: number,
     x, y, z, w, d, h, kind,
     r: colour[0] / 255, g: colour[1] / 255, b: colour[2] / 255,
   };
+}
+
+function terrainZ(ground: Ground, x: number, y: number,
+                  px: number, py: number): number {
+  const distance = Math.hypot(x - px, y - py);
+  const nearWeight = groundRender.hexTerrain
+    ? ground.land.nearWeightAtDistance(distance) : 0;
+  return ground.heightAt(x, y, nearWeight);
 }
 
 function addWindowRows(out: StructureInstance[], x0: number, x1: number,
@@ -74,13 +83,14 @@ function addWindowRows(out: StructureInstance[], x0: number, x1: number,
   }
 }
 
-function addTower(out: StructureInstance[], ground: Ground): void {
-  const terrainZ = ground.heightAt(CONTROL_TOWER_POSITION.x,
-                                   CONTROL_TOWER_POSITION.y);
+function addTower(out: StructureInstance[], ground: Ground,
+                  px: number, py: number): void {
+  const terrainHeight = terrainZ(ground, CONTROL_TOWER_POSITION.x,
+                                 CONTROL_TOWER_POSITION.y, px, py);
   const base = CONTROL_TOWER_BOXES.find((box) => box.id === "base")!;
   const bx0 = base.x - base.width / 2, bx1 = base.x + base.width / 2;
   const by0 = base.y - base.depth / 2, by1 = base.y + base.depth / 2;
-  const bz0 = terrainZ + base.baseZ;
+  const bz0 = terrainHeight + base.baseZ;
   const bzTop = bz0 + base.height;
   const roofH = 0.55;
   const bzWallTop = bzTop - roofH;
@@ -92,7 +102,7 @@ function addTower(out: StructureInstance[], ground: Ground): void {
     base.width + 2 * bOv, base.depth + 2 * bOv, roofH, TERMINAL_ROOF));
 
   const shaft = CONTROL_TOWER_BOXES.find((box) => box.id === "shaft")!;
-  const sz0 = terrainZ + shaft.baseZ, sz1 = sz0 + shaft.height;
+  const sz0 = terrainHeight + shaft.baseZ, sz1 = sz0 + shaft.height;
   out.push(solid(shaft.x, shaft.y, sz0, shaft.width, shaft.depth,
     shaft.height, SHAFT_WALL));
   const sx0 = shaft.x - shaft.width / 2, sx1 = shaft.x + shaft.width / 2;
@@ -107,7 +117,7 @@ function addTower(out: StructureInstance[], ground: Ground): void {
   const cab = CONTROL_TOWER_BOXES.find((box) => box.id === "cab")!;
   const cx0 = cab.x - cab.width / 2, cx1 = cab.x + cab.width / 2;
   const cy0 = cab.y - cab.depth / 2, cy1 = cab.y + cab.depth / 2;
-  const cz0 = terrainZ + cab.baseZ, cz1 = cz0 + cab.height;
+  const cz0 = terrainHeight + cab.baseZ, cz1 = cz0 + cab.height;
   const glassLow = cz0 + 0.9, glassHigh = cz1 - 0.65;
   out.push(solid(cab.x, cab.y, cz0, cab.width, cab.depth,
     glassLow - cz0, CAB_BASE));
@@ -146,7 +156,7 @@ function addHouses(out: StructureInstance[], flora: Flora, ground: Ground,
   flora.housesNear(px - 2000.0, py - 2000.0,
                    px + 2000.0, py + 2000.0, houses);
   for (const h of houses) {
-    const baseZ = ground.heightAt(h.x, h.y) - 0.25;
+    const baseZ = terrainZ(ground, h.x, h.y, px, py) - 0.25;
     const wallH = h.wallH + 0.25;
     out.push(solid(h.x, h.y, baseZ, h.w, h.d, wallH, HOUSE_WALL));
     out.push(solid(h.x, h.y, baseZ + wallH, h.w, h.d, h.roofH, HOUSE_ROOF,
@@ -155,12 +165,13 @@ function addHouses(out: StructureInstance[], flora: Flora, ground: Ground,
 }
 
 function addFloodPoles(out: StructureInstance[], ground: Ground,
-                       tod: Parameters<typeof airportLightLevel>[0]): void {
+                       tod: Parameters<typeof airportLightLevel>[0],
+                       px: number, py: number): void {
   if (airportLightLevel(tod) <= 0.001) {
     return;
   }
   for (const pole of AIRPORT_FLOOD_POLES) {
-    const baseZ = ground.heightAt(pole.x, pole.y);
+    const baseZ = terrainZ(ground, pole.x, pole.y, px, py);
     out.push(solid(pole.x, pole.y, baseZ, 0.24, 0.24, pole.height, POLE));
     out.push(solid(pole.x, pole.y, baseZ + pole.height - 0.18,
       0.8, 0.45, 0.3, LAMP));
@@ -175,9 +186,9 @@ export function structureInstancesOf(
   const towerDistance = Math.hypot(
     CONTROL_TOWER_POSITION.x - px, CONTROL_TOWER_POSITION.y - py);
   if (towerDistance <= 2400.0) {
-    addTower(out, ground);
+    addTower(out, ground, px, py);
   }
   addHouses(out, flora, ground, px, py);
-  addFloodPoles(out, ground, tod);
+  addFloodPoles(out, ground, tod, px, py);
   return out;
 }

@@ -1893,7 +1893,10 @@ function pushCloud(objects: WorldObject[], cam: Camera, c: CloudSpot): void {
 
 /** Draw solid landscape objects on the normal-blend object layer:
  *  tower, painter trees/boulders (CPU path) and hamlet houses, with
- *  ground shadows first and far-to-near painter sorting. */
+ *  ground shadows first and far-to-near painter sorting. The CPU
+ *  fallback stays a 2D painter; the near-field L-system seed/LOD laws
+ *  are mirrored through Flora.detailSeed/treeLodDepth/grassLodLeaves/
+ *  boulderLodLevel (no CPU 3D branch geometry). */
 function drawSolidObjects(ctx: CanvasRenderingContext2D, cam: Camera,
                           withTrees: boolean): void {
   ctx.save();

@@ -276,6 +276,11 @@ let sideWorldsUnavailable = false;
     heights60: world.heights60Of(),
     heights120: world.heights120Of(),
     erosionMap: world.secondaryHeightmapOf(),
+    heightAt: (x: number, y: number, distance: number): number => {
+      const nearWeight = renderFeatures.hexTerrain
+        ? world.nearWeightAtDistance(distance) : 0;
+      return world.heightAt(x, y, nearWeight);
+    },
   };
   void GpuWorldRenderer.create(gpuCanvas(els.worldCanvas), textures)
     .then(async (renderer) => {
@@ -337,6 +342,7 @@ const FEATURE_CHECKS: readonly (readonly [string,
   ["cbSunShadows", "sunShadows"],
   ["cbHexTerrain", "hexTerrain"],
   ["cbErosion", "erosion"],
+  ["cbLSystems", "lsystems"],
 ];
 /** The toolbar's choices reach EVERY pane: the windshield and the two
  *  side strips — one features object, fanned out. */

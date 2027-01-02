@@ -1433,3 +1433,12 @@
 - **Completed:** 2027-01-02
 - **Details:** [docs/tasks/erosion-push-lift.md](erosion-push-lift.md)
 - **Summary:** Added quadratic strong-push elevation lift (`EROSION_LIFT_M = 2.0 m * weight²`) after the heightmap blend on CPU and GPU, leaving gentle slopes and the flat airfield unchanged; added regression checks. 953 checks green.
+
+## lsystem-near-field-flora
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/lsystem-near-field-flora.md](lsystem-near-field-flora.md)
+- **Summary:** Added deterministic near-field L-system trees, grass blade tufts and dented boulder hierarchies with seeded terrain-texture inputs, exponential distance LOD, existing cone/low-poly fallbacks, tile-index culling, CPU parity mirrors and regression checks; follow-up made branches substantial eight-sided flared geometry with forest-textured trunks, added randomly mapped tree-textured ball foliage on terminal branches at every LOD level with per-level ball growth compensating branch reduction, and doubled all near-field falloff distances (trees 640 m, grass 112 m, boulders 240 m, child rocks 80 m), made the last tree LOD level a trunk-plus-cone canopy, added per-tree detail caching, wired object/flora placement to the final terrain height after erosion and hex near-field transforms, and added an L-systems toolbar checkbox before Water to toggle the near-field detail back to the old cone/boulder rendering.
