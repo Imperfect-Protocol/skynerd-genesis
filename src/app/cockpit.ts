@@ -486,7 +486,8 @@ function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera,
       const dx = (cam.fx + a * cam.rx + b * cam.ux) * invL;
       const dy = (cam.fy + a * cam.ry + b * cam.uy) * invL;
       const dz = (cam.fz + a * cam.rz + b * cam.uz) * invL;
-      const t = ground.intersectRay(cam.px, cam.py, cam.pz, dx, dy, dz);
+      const t = ground.intersectRay(cam.px, cam.py, cam.pz, dx, dy, dz,
+        nowSeconds);
       const i = row + px;
       if (t !== null && t <= K) {
         hitU[i] = cam.px + dx * t;

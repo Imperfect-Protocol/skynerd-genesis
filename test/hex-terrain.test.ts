@@ -201,4 +201,41 @@ section("T43 hex terrain feature toggle");
     on === 1 && off === 0);
 }
 
+section("T43 procedural water relief mapping");
+{
+  const wgsl = source("../../imperfect-graphics/src/core/wgsl.ts");
+  const terrain = source("../../imperfect-graphics/src/kernels/terrain-quads.ts");
+  const ground = source("../../src/app/ground.ts");
+  check("old procedural water normal/colour parameters are restored",
+    wgsl.includes("let dx = dir1.x * w1.y * 19.0 * h1")
+    && wgsl.includes("let blend = (19.0 * h1 * w1")
+    && wgsl.includes("return normalize(vec3f(-dx / 72.0, -dy / 72.0, 1.0))")
+    && !wgsl.includes("struct WaterRelief")
+    && ground.includes("const dx = dx1 * c1 * 19 * h1")
+    && ground.includes("const blend = (19 * h1 * w1")
+    && ground.includes("const nx = -dx / 72;"));
+  check("animated mesh swell contributes effective water normals",
+    wgsl.includes("fn waterMeshHeight(p: vec2f, t: f32, depthM: f32, dist: f32) -> f32")
+    && wgsl.includes("fn waterMeshSlope(p: vec2f, t: f32, depthM: f32, dist: f32) -> vec2f")
+    && wgsl.includes("fn waterEffectiveNormal(p: vec2f, t: f32, depthM: f32, dist: f32,")
+    && wgsl.includes("return normalize(vec3f(pn.x - g.x * pn.z, pn.y - g.y * pn.z, pn.z))")
+    && terrain.includes("let wn = waterEffectiveNormal(p.xy, frame.glare.w, waterDepthM, t,")
+    && ground.includes("private static waterMeshSlope(")
+    && ground.includes("private static waterEffectiveNormal(")
+    && ground.includes("Ground.waterEffectiveNormal(u, v, timeSeconds ?? 0.0,"));
+  check("3D animated waves are limited to nearest tile and neighbours",
+    wgsl.includes("fn waterTileWeight(p: vec2f) -> f32")
+    && wgsl.includes("let limit = nearHalf + 192.0")
+    && wgsl.includes("return 1.0 - smoothstep(nearHalf, limit, edge)")
+    && wgsl.includes("let amp = waterMeshAmp(depthM, dist) * waterTileWeight(p)")
+    && ground.includes("private static waterTileWeight(")
+    && ground.includes("const limit = nearHalf + 192;")
+    && ground.includes("Ground.waterTileWeight(u, v, camX, camY)"));
+  check("shore foam keeps the previous procedural lace formula",
+    terrain.includes("let foam = shoreGate")
+    && !terrain.includes("relief.height * 2.0")
+    && ground.includes("const foam = shoreGate")
+    && !ground.includes("relief.height * 2.0"));
+}
+
 finish("hex-terrain.test");

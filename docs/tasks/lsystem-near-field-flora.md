@@ -53,6 +53,20 @@ as distance fallbacks.
 - `src/app/flora.ts`, `src/app/cockpit.ts`
 - `test/flora-detail.test.ts`
 
+## L-Systems Worker
+
+- Added a dedicated `L-Systems Worker` (`src/app/lsystems-worker.ts`) plus
+  render-thread client (`src/app/lsystems-client.ts`) so CPU-side L-system
+  synthesis runs off the main thread.
+- The worker builds a compact template cache: **11 seed buckets** (quantised
+  tree seeds) -> **4 LOD levels** per tree (depth 1..4). Trees scale and
+  translate those cached templates instead of growing fresh recursive
+  L-systems, keeping memory bounded.
+- Worker requests carry camera position and `hexTerrain`/`erosion` flags;
+  replies transfer packed branch/leaf/grass/rock instance buffers directly
+  for GPU upload. The main thread only requests at ~10 Hz and uploads the
+  latest buffers, with local synthesis retained as a fallback.
+
 ## Toolbar toggle
 
 - Added a `L-systems` checkbox to the render toolbar before the Water/waves

@@ -114,7 +114,8 @@ export class Ground {
    *  once found. Rays that cross ground level inside the airfield's
    *  flat carve are answered analytically — no march at all. */
   intersectRay(ox: number, oy: number, oz: number,
-               dx: number, dy: number, dz: number): number | null {
+               dx: number, dy: number, dz: number,
+               timeSeconds: number = 0): number | null {
     const K = this.drawDistance;
     let t = 0.0;
     if (oz > TERRAIN_MAX) {
@@ -154,8 +155,8 @@ export class Ground {
     let prev = t;
     for (let guard = 0; guard < MAX_GROUND_RAY_MARCH_STEPS; guard++) {
       const z = oz + dz * t;
-      const h = this.land.heightAt(ox + dx * t, oy + dy * t,
-        this.nearWeightAt(t));
+      const h = this.surfaceHeightAt(ox + dx * t, oy + dy * t,
+        timeSeconds, this.nearWeightAt(t), t, ox, oy);
       if (z <= h) {
         // crossed into the hill: refine the crossing between prev..t
         // by FALSE POSITION — the gap to the surface is near-linear,
@@ -165,14 +166,14 @@ export class Ground {
         }
         let lo = prev;
         let hi = t;
-        let flo = (oz + dz * lo) - this.land.heightAt(ox + dx * lo,
-          oy + dy * lo, this.nearWeightAt(lo));
+        let flo = (oz + dz * lo) - this.surfaceHeightAt(ox + dx * lo,
+          oy + dy * lo, timeSeconds, this.nearWeightAt(lo), lo, ox, oy);
         let fhi = z - h;
         const close = Math.max(0.25, 0.001 * t);
         for (let i = 0; i < 6 && hi - lo > close; i++) {
           const mid = lo + (hi - lo) * (flo / (flo - fhi));
-          const fm = (oz + dz * mid) - this.land.heightAt(ox + dx * mid,
-            oy + dy * mid, this.nearWeightAt(mid));
+          const fm = (oz + dz * mid) - this.surfaceHeightAt(ox + dx * mid,
+            oy + dy * mid, timeSeconds, this.nearWeightAt(mid), mid, ox, oy);
           if (fm <= 0.0) {
             hi = mid;
             fhi = fm;
@@ -564,6 +565,117 @@ export class Ground {
     return 1.0 + ((7 / 10) + m * (3 / 5) - 1.0) * gate;
   }
 
+  private static waterTileWeight(u: number, v: number,
+                                  camX: number, camY: number): number {
+    const s = Math.max(0.1, Math.min(4, groundRender.renderRange));
+    const units = Math.max(1, Math.round((80 * s) / 16));
+    const halfCells = Math.min(320, units * 16);
+    const nearHalf = halfCells * 12;
+    const nx = Math.floor(camX / 12) * 12;
+    const ny = Math.floor(camY / 12) * 12;
+    const edge = Math.max(Math.abs(u - nx), Math.abs(v - ny));
+    const limit = nearHalf + 192;
+    if (edge >= limit) {
+      return 0;
+    }
+    const t = Math.max(0, Math.min(1, (edge - nearHalf) / 192));
+    return 1 - t * t * (3 - 2 * t);
+  }
+
+  private static waterMeshHeight(u: number, v: number, t: number,
+                                 depthM: number, dist: number,
+                                 camX: number = 0, camY: number = 0): number {
+    const ds = dist / Math.max(0.05, groundRender.renderRange);
+    const d = Math.max(0.0, Math.min(1.0, depthM / 10.0));
+    const depthAmp = 0.35 + (1.0 - 0.35) * (d * d * (3.0 - 2.0 * d));
+    const tShore = Math.max(0.0, Math.min(1.0, depthM / 3.0));
+    const shoreAmp = 0.25 * (1.0 - tShore * tShore * (3.0 - 2.0 * tShore));
+    const tDist = Math.max(0.0, Math.min(1.0, (ds - 120.0) / 1280.0));
+    const distAmp = 1.65 + (0.10 - 1.65)
+      * (tDist * tDist * (3.0 - 2.0 * tDist));
+    const amp = (depthAmp + shoreAmp) * distAmp
+      * Ground.waterTileWeight(u, v, camX, camY);
+    const DEG = Math.PI / 180;
+    const TAU = Math.PI * 2;
+    const p1 = (u * Math.cos(11 * DEG) + v * Math.sin(11 * DEG))
+      * (TAU / 48.0) + t * 2.0 + 5.0;
+    const p2 = (u * Math.cos(23 * DEG) + v * Math.sin(23 * DEG))
+      * (TAU / 72.0) + t * 3.0 + 7.0;
+    const p3 = (u * Math.cos(35 * DEG) + v * Math.sin(35 * DEG))
+      * (TAU / 108.0) + t * 5.0 + 11.0;
+    const p4 = (u * Math.cos(47 * DEG) + v * Math.sin(47 * DEG))
+      * (TAU / 156.0) + t * 7.0 + 13.0;
+    return amp * (0.55 * Math.sin(p1) + 0.32 * Math.sin(p2)
+      + 0.20 * Math.sin(p3) + 0.12 * Math.sin(p4));
+  }
+
+  private surfaceHeightAt(x: number, y: number, timeSeconds: number,
+                          nearWeight: number, dist: number,
+                          camX: number, camY: number): number {
+    const base = this.land.heightAt(x, y, nearWeight);
+    if (base > 0.001) {
+      return base;
+    }
+    const water = this.land.smoothWeightsAt(x, y, nearWeight)[0];
+    if (water <= 0.001) {
+      return base;
+    }
+    const depthM = this.land.waterDepthAt(x, y, nearWeight) * 10.0;
+    return base + Ground.waterMeshHeight(x, y, timeSeconds, depthM, dist,
+      camX, camY) * water;
+  }
+
+  private static waterMeshAmp(depthM: number, dist: number): number {
+    const ds = dist / Math.max(0.05, groundRender.renderRange);
+    const d = Math.max(0.0, Math.min(1.0, depthM / 10.0));
+    const depthAmp = 0.35 + (1.0 - 0.35) * (d * d * (3.0 - 2.0 * d));
+    const tShore = Math.max(0.0, Math.min(1.0, depthM / 3.0));
+    const shoreAmp = 0.25 * (1.0 - tShore * tShore * (3.0 - 2.0 * tShore));
+    const tDist = Math.max(0.0, Math.min(1.0, (ds - 120.0) / 1280.0));
+    const distAmp = 1.65 + (0.10 - 1.65)
+      * (tDist * tDist * (3.0 - 2.0 * tDist));
+    return (depthAmp + shoreAmp) * distAmp;
+  }
+
+  private static waterMeshSlope(u: number, v: number, t: number,
+                                depthM: number, dist: number,
+                                camX: number = 0,
+                                camY: number = 0): [number, number] {
+    const amp = Ground.waterMeshAmp(depthM, dist)
+      * Ground.waterTileWeight(u, v, camX, camY);
+    const DEG = Math.PI / 180;
+    const TAU = Math.PI * 2;
+    const d1x = Math.cos(11 * DEG), d1y = Math.sin(11 * DEG);
+    const d2x = Math.cos(23 * DEG), d2y = Math.sin(23 * DEG);
+    const d3x = Math.cos(35 * DEG), d3y = Math.sin(35 * DEG);
+    const d4x = Math.cos(47 * DEG), d4y = Math.sin(47 * DEG);
+    const k1 = TAU / 48.0, k2 = TAU / 72.0;
+    const k3 = TAU / 108.0, k4 = TAU / 156.0;
+    const p1 = (u * d1x + v * d1y) * k1 + t * 2.0 + 5.0;
+    const p2 = (u * d2x + v * d2y) * k2 + t * 3.0 + 7.0;
+    const p3 = (u * d3x + v * d3y) * k3 + t * 5.0 + 11.0;
+    const p4 = (u * d4x + v * d4y) * k4 + t * 7.0 + 13.0;
+    const c1 = 0.55 * k1 * Math.cos(p1);
+    const c2 = 0.32 * k2 * Math.cos(p2);
+    const c3 = 0.20 * k3 * Math.cos(p3);
+    const c4 = 0.12 * k4 * Math.cos(p4);
+    return [(d1x * c1 + d2x * c2 + d3x * c3 + d4x * c4) * amp,
+            (d1y * c1 + d2y * c2 + d3y * c3 + d4y * c4) * amp];
+  }
+
+  private static waterEffectiveNormal(u: number, v: number, t: number,
+                                      depthM: number, dist: number,
+                                      footprint: number,
+                                      camX: number = 0,
+                                      camY: number = 0): RGB {
+    const pn = Ground.waterNormal(u, v, t, depthM, dist, footprint);
+    const g = Ground.waterMeshSlope(u, v, t, depthM, dist, camX, camY);
+    const nx = pn[0] - g[0] * pn[2];
+    const ny = pn[1] - g[1] * pn[2];
+    const inv = 1.0 / Math.hypot(nx, ny, pn[2]);
+    return [nx * inv, ny * inv, pn[2] * inv];
+  }
+
   private static waterNormal(u: number, v: number, t: number,
                              depthM: number, dist: number,
                              footprint: number): RGB {
@@ -728,7 +840,6 @@ export class Ground {
          stepYU: number, stepYV: number, distance: number,
          eyeHeight: number, camPos?: readonly [number, number, number],
          timeSeconds?: number, surfaceZ?: number): RGB {
-    void surfaceZ;
     let colour = this.fieldTaps(u, v, stepXU, stepXV, stepYU, stepYV,
       timeSeconds ?? 0.0, distance);
     colour = this.roadOverlay(u, v, Math.hypot(stepXU, stepXV),
@@ -768,15 +879,16 @@ export class Ground {
       const waterDepthM = this.land.waterDepthAt(u, v, nearWeight) * 10.0;
       const footprint = Math.max(Math.hypot(stepXU, stepXV),
         Math.hypot(stepYU, stepYV));
-      const wn = Ground.waterNormal(u, v, timeSeconds ?? 0.0,
-        waterDepthM, distance, footprint);
+      const wn = Ground.waterEffectiveNormal(u, v, timeSeconds ?? 0.0,
+        waterDepthM, distance, footprint,
+        camPos?.[0] ?? 0, camPos?.[1] ?? 0);
       const ndl = Math.max(0,
         wn[0] * sun[0] + wn[1] * sun[1] + wn[2] * sun[2]);
       const waterShade = 0.72 + 0.38 * ndl;
       const shade = 1.0 + (waterShade - 1.0) * waterDetail;
       colour = [colour[0] * shade, colour[1] * shade, colour[2] * shade];
       if (camPos !== undefined) {
-        const gz = this.land.heightAt(u, v, nearWeight);
+        const gz = surfaceZ ?? this.land.heightAt(u, v, nearWeight);
         let vx = camPos[0] - u, vy = camPos[1] - v, vz = camPos[2] - gz;
         const vl = Math.hypot(vx, vy, vz) || 1.0;
         vx /= vl; vy /= vl; vz /= vl;

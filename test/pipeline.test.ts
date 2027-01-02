@@ -264,7 +264,7 @@ section("pipeline: the world renderer's laws, headless");
     && terrainSource.includes(
       "let y0 = ny + floor((p.y - ny) / cell) * cell;")
     && terrainSource.includes("let edgeX = select(right, left,")
-    && terrainSource.includes("h = mix(heightAt(vec2f(edgeX, y0)),")
+    && terrainSource.includes("h = mix(meshHeightAt(vec2f(edgeX, y0)),")
     && terrainSource.includes("let edgeY = select(top, bottom,")
     && terrainSource.includes("clip.z -= 1e-6 * clip.w;")
     && !terrainSource.includes("let overlap =")

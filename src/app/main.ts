@@ -50,6 +50,10 @@ import { FrameTimingTrace } from "./frame-timing.js";
 import { PlayRecorder } from "./play-recorder.js";
 import type { WavesShow } from "./waves-show.js";
 import { PhysicsClient } from "./physics-client.js";
+import { WaterClient } from "./water-client.js";
+import { LSystemsClient } from "./lsystems-client.js";
+import { nearHalfForRenderRange }
+  from "imperfect-graphics/kernels/terrain-quads.js";
 import {
   AstraMonitor, type AstraSnapshot, type AstraTensorView,
 } from "./astra-monitor.js";
@@ -112,7 +116,8 @@ import {
 } from "./map-indicators.js";
 import {
   DEFAULT_FEATURES, GpuWorldRenderer,
-  type RenderFeatures, type TimeOfDay, type WgpuCanvasElement,
+  type FloraDetailBuffers, type RenderFeatures, type TimeOfDay,
+  type WgpuCanvasElement,
 } from "imperfect-graphics";
 import {
   GpuTensorEngine, type WgpuDeviceLike,
@@ -249,6 +254,31 @@ const DEFAULT_SCENARIO = FREE_FLIGHT_1500_SCENARIO;
 // (the cockpit falls back to its CPU path per frame otherwise) --------
 const renderFeatures: RenderFeatures = { ...DEFAULT_FEATURES };
 let gpuWorld: GpuWorldRenderer | null = null;
+/** The separate Water CFD Thread client (heightmap ring buffer). */
+let waterCfd: WaterClient | null = null;
+let wavesEnabled = true;
+/** Dedicated CPU-side L-Systems Worker (cached tree templates + detail). */
+let lsystems: LSystemsClient | null = null;
+let latestFloraDetail: FloraDetailBuffers | null = null;
+
+function applyFloraDetail(buffers: FloraDetailBuffers | null): void {
+  latestFloraDetail = buffers;
+  gpuWorld?.setFloraDetail(buffers);
+  for (const side of sideWorlds) {
+    side.setFloraDetail(buffers);
+  }
+}
+
+function applyWavesEnabled(enabled: boolean): void {
+  wavesEnabled = enabled;
+  waterCfd?.setEnabled(enabled);
+  if (!enabled) {
+    gpuWorld?.clearWaterMap();
+    for (const side of sideWorlds) {
+      side.clearWaterMap();
+    }
+  }
+}
 /** Queued GPU tensor inference on the same device as the renderer. */
 let gpuTensorEngine: GpuTensorEngine | null = null;
 /** The side viewport panes' own renderers — created on the MAIN
@@ -290,6 +320,32 @@ let sideWorldsUnavailable = false;
         sideWorldsUnavailable = true;
         return;
       }
+      waterCfd = new WaterClient({
+        heights: textures.heights,
+        smooth: textures.smooth,
+        depths: textures.depths,
+        size: 512,
+        texel: world.texel,
+      });
+      waterCfd.setEnabled(wavesEnabled);
+      (window as unknown as { __skynerdWater?: () => unknown })
+        .__skynerdWater = () => waterCfd?.status ?? null;
+      lsystems = new LSystemsClient({
+        data: {
+          biomes: textures.biomes,
+          heights: textures.heights,
+          smooth: textures.smooth,
+          bogs: textures.bogs,
+          heights60: textures.heights60,
+          heights120: textures.heights120,
+          erosionMap: textures.erosionMap,
+        },
+        onDetail: (buffers) => applyFloraDetail(buffers),
+        onError: () => applyFloraDetail(null),
+      });
+      lsystems.setEnabled(renderFeatures.lsystems);
+      (window as unknown as { __skynerdLSystems?: () => unknown })
+        .__skynerdLSystems = () => lsystems?.status ?? null;
       if (!NO_AI) {
         setBrainGpuDevice(gpuWorld.gpuDevice);
         gpuTensorEngine = new GpuTensorEngine({
@@ -317,6 +373,9 @@ let sideWorldsUnavailable = false;
           side.setBrightness(RENDER_STATE.brightness);
           side.setRenderRange(RENDER_STATE.renderRange);
           side.setFlare(GPU_FLARE_MODE);
+          if (latestFloraDetail !== null) {
+            side.setFloraDetail(latestFloraDetail);
+          }
           sideWorlds.push(side);
         }
       }
@@ -325,6 +384,10 @@ let sideWorldsUnavailable = false;
       sideWorldsUnavailable = !sideWorldsReady;
     })
     .catch(() => {
+      waterCfd?.terminate();
+      waterCfd = null;
+      lsystems?.terminate();
+      lsystems = null;
       gpuWorld = null;
       gpuWorldUnavailable = true;
       sideWorldsReady = false;
@@ -344,6 +407,14 @@ const FEATURE_CHECKS: readonly (readonly [string,
   ["cbErosion", "erosion"],
   ["cbLSystems", "lsystems"],
 ];
+
+const cbWaves = document.getElementById("cbWaves") as HTMLInputElement | null;
+if (cbWaves !== null) {
+  wavesEnabled = cbWaves.checked;
+  cbWaves.addEventListener("change", () => {
+    applyWavesEnabled(cbWaves.checked);
+  });
+}
 /** The toolbar's choices reach EVERY pane: the windshield and the two
  *  side strips — one features object, fanned out. */
 function applyFeatures(): void {
@@ -353,6 +424,7 @@ function applyFeatures(): void {
   for (const side of sideWorlds) {
     side.setFeatures(renderFeatures);
   }
+  lsystems?.setEnabled(renderFeatures.lsystems);
 }
 
 /** The hour reaches every pane too. */
@@ -1976,6 +2048,9 @@ let frameIntervalId: ReturnType<typeof setInterval> | null = null;
 let frameLoopGeneration = 0;
 let rafPending = false;
 let lastPhysicsSpeed = Number.NaN;
+/** Main thread picks the next water map at ~10 fps; rendering stays full fps. */
+const WATER_MAP_PICK_MS = 100;
+let lastWaterMapPickMs = -Infinity;
 
 /** Render only: snapshot decode + drawing/UI/panels. Physics and AI run
  *  in the dedicated Physics Thread worker. */
@@ -1987,6 +2062,29 @@ function renderFrame(_ts: number): void {
     state.physics?.sendCommand({ type: "speed", value: speed });
   }
   state.physics?.consumeSnapshot();
+  if (lsystems !== null && renderFeatures.lsystems) {
+    const target = followTarget();
+    const camX = target?.aircraft.body.position.x ?? state.camera.x;
+    const camY = target?.aircraft.body.position.y ?? state.camera.y;
+    lsystems.setCamera(camX, camY, renderFeatures.hexTerrain,
+      renderFeatures.erosion);
+  }
+  if (waterCfd !== null && wavesEnabled
+      && startTime - lastWaterMapPickMs >= WATER_MAP_PICK_MS) {
+    lastWaterMapPickMs = startTime;
+    const target = followTarget();
+    const camX = target?.aircraft.body.position.x ?? state.camera.x;
+    const camY = target?.aircraft.body.position.y ?? state.camera.y;
+    waterCfd.setCamera(camX, camY,
+      nearHalfForRenderRange(RENDER_STATE.renderRange));
+    const waterMap = waterCfd.consume();
+    if (waterMap !== null) {
+      gpuWorld?.setWaterMap(waterMap);
+      for (const side of sideWorlds) {
+        side.setWaterMap(waterMap);
+      }
+    }
+  }
   autoSelect();
   layoutSidebar();
   layoutBottom();
@@ -2014,6 +2112,10 @@ function renderFrame(_ts: number): void {
   const sleepTime = targetRenderTime > 0
     ? Math.max(0, targetRenderTime - frameRenderTime) : 0;
   const physicsErrorCount = state.physics?.physicsErrorCount ?? 0;
+  frameTiming.setWorkerTimings(
+    state.physics?.physicsPumpMs ?? 0,
+    waterCfd?.pumpMs ?? 0,
+    lsystems?.renderMs ?? 0);
   frameTiming.sample(frameRenderTime, sleepTime, physicsErrorCount);
 }
 

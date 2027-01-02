@@ -1385,6 +1385,17 @@
 - **Summary:** Added deterministic 60°/120° rotated near-field terrain maps generated from the continuous field, CPU/GPU near-field blending with 960–1280 m crossfade, rotated texture uploads/bindings, normalised weights and consistency across colour/depth/height, plus docs and `hex-terrain.test.ts`; verified in embedded browser with no WebGPU errors.
 
 
+## water-relief
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-01
+- **Status:** Done
+- **Completed:** 2027-01-01
+- **Details:** [docs/tasks/water-relief.md](water-relief.md)
+- **Summary:** Restored the previous procedural water normal/colour parameters and foam formula, added animated long-swell water mesh height displacement, and combined the old procedural normal map with the animated mesh wave slope for effective normals on GPU and CPU; verified tests, builds and browser rendering with no WebGPU errors.
+
+
+
 ## secondary-heightmap
 
 - **Who:** Nexus Auto
@@ -1441,4 +1452,44 @@
 - **Status:** Done
 - **Completed:** 2027-01-02
 - **Details:** [docs/tasks/lsystem-near-field-flora.md](lsystem-near-field-flora.md)
-- **Summary:** Added deterministic near-field L-system trees, grass blade tufts and dented boulder hierarchies with seeded terrain-texture inputs, exponential distance LOD, existing cone/low-poly fallbacks, tile-index culling, CPU parity mirrors and regression checks; follow-up made branches substantial eight-sided flared geometry with forest-textured trunks, added randomly mapped tree-textured ball foliage on terminal branches at every LOD level with per-level ball growth compensating branch reduction, and doubled all near-field falloff distances (trees 640 m, grass 112 m, boulders 240 m, child rocks 80 m), made the last tree LOD level a trunk-plus-cone canopy, added per-tree detail caching, wired object/flora placement to the final terrain height after erosion and hex near-field transforms, and added an L-systems toolbar checkbox before Water to toggle the near-field detail back to the old cone/boulder rendering.
+- **Summary:** Added deterministic near-field L-system trees, grass blade tufts and dented boulder hierarchies with seeded terrain-texture inputs, exponential distance LOD, existing cone/low-poly fallbacks, tile-index culling, CPU parity mirrors and regression checks; follow-up made branches substantial eight-sided flared geometry with forest-textured trunks, added randomly mapped tree-textured ball foliage on terminal branches at every LOD level with per-level ball growth compensating branch reduction, and doubled all near-field falloff distances (trees 640 m, grass 112 m, boulders 240 m, child rocks 80 m), made the last tree LOD level a trunk-plus-cone canopy, added per-tree detail caching, wired object/flora placement to the final terrain height after erosion and hex near-field transforms, added an L-systems toolbar checkbox before Water to toggle the near-field detail back to the old cone/boulder rendering, and moved the CPU L-system synthesis into a dedicated L-Systems Worker with an 11-seed-bucket x 4-level tree template cache.
+
+
+## water-cfd-tile-simulation
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/water-cfd-tile-simulation.md](water-cfd-tile-simulation.md)
+- **Summary:** Added a deterministic visual-only water tile simulation: immutable per-tile static interaction fields (push-away, contact reflection, depth damping/shoaling, procedural seeds/impulses), lazy 192 m water-tile state with near-field + 192 m neighbour-ring seeding, retention, discard and re-seeding, fixed-step fake-CFD wave updates with superposition/reflection, GPU storage-buffer packing and WGSL close-range height/slope sampling fading to the existing analytic water; physics/collision untouched. 988 checks green.
+
+
+## water-cfd-animation
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/water-cfd-animation.md](water-cfd-animation.md)
+- **Summary:** Added precomputed wave amplitude/phase vector field with time-varying forcing so water waves keep animating, then moved the whole simulation to a dedicated 10 fps Water CFD Thread worker publishing a separate 4-slot heightmap ring buffer; main thread picks the next map sequentially at ~10 fps and uploads it to the GPU storage buffer (`array<f32>`) while rendering everything else at full fps; the existing procedural water path stays and the CFD heightmap is added on top at 3x amplitude (`WATER_SEED_AMP_M = 4.95`) with much stronger shore shoaling/contact/reflection; the Water CFD Worker seeds its initial state from the original procedural field (all four long-swell frequencies), discards the procedural forcing, and simulates forward with low damping/shore interactions, outputting its full simulated height + normal map; the render side supplies the mid/high-frequency procedural normal (0.5–7 m) and combines it with the CFD normal map, with no procedural low-frequency mixing in the active region. Physics/collision untouched. 1003 checks green.
+
+
+## waves-worker-toggle
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/waves-worker-toggle.md](waves-worker-toggle.md)
+- **Summary:** Added a `waves` checkbox between `erosion` and `peaks` without changing the rest of the toolbar layout; toggling it starts/stops/terminates the Water CFD Worker, resets its ring, and clears/restores the GPU CFD water map so unchecked rendering falls back to the procedural water only. Physics Thread untouched. Water/secondary tests, builds and browser toggle check passed.
+
+
+## worker-performance-plots
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/worker-performance-plots.md](worker-performance-plots.md)
+- **Summary:** Added Physics Render Time, Water Render Time and L-systems Render Time per-pump performance charts under Frame Render Time, measuring physics pump duration in the Physics Worker snapshot ring, Water CFD pump duration in the water ring header, and L-Systems generate duration in its detail message; updated frame timing trace, chart layout/drawing and tests. Browser verified live values with no console errors.

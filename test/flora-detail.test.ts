@@ -9,15 +9,19 @@ import {
   BOULDER_CHILD_RADIUS_M, BOULDER_DETAIL_RADIUS_M, BRANCH_MAX,
   GRASS_MAX, GRASS_RADIUS_M, LEAF_BALL_LEVEL_GROWTH, LEAF_MAX,
   ROCK_DETAIL_MAX, TREE_BRANCH_RADIUS_M,
-  TREE_LSYSTEM_RADIUS_M, TREE_MAX_DEPTH, boulderLodLevel,
+  TREE_LSYSTEM_RADIUS_M, TREE_MAX_DEPTH, TREE_SEED_VALUES,
+  boulderLodLevel, buildTreeTemplateCache, buildTreeTemplates,
   createFloraDetailCache, floraFieldFromTextures, floraSeed,
   generateFloraDetail, generateTreeBranches, generateTreeLeaves,
-  grassLodLeaves, treeLodDepth, type FloraField,
+  grassLodLeaves, packFloraDetail, treeLodDepth, treeSeedBucket,
+  type FloraField,
 } from "imperfect-graphics/kernels/flora-detail";
 import { BranchGeometry } from "imperfect-graphics/geometries/branch";
 import { BallGeometry } from "imperfect-graphics/geometries/ball";
 import { BladeGeometry } from "imperfect-graphics/geometries/blade";
-import { Flora, LandUse } from "../src/app/land.js";
+import {
+  Flora, LandUse, erosionEnabledOf, setErosionEnabled,
+} from "../src/app/land.js";
 
 function source(rel: string): string {
   return readFileSync(new URL(rel, import.meta.url).pathname, "utf8");
@@ -360,8 +364,9 @@ section("T44 rendering integration, geometry and source wiring");
   check("disabling L-systems restores old cone/boulder rendering",
     floraSource.includes("if (frame.hexTerrain.z > 0.5")
     && floraSource.includes("setLSystems(enabled: boolean)")
-    && floraSource.includes("field === null || !this.lsystems")
-    && floraSource.includes("branches: [], leaves: [], grass: [], rocks: []")
+    && floraSource.includes("if (!this.lsystems)")
+    && floraSource.includes("this.clearDetail()")
+    && floraSource.includes("setFloraDetail(buffers: FloraDetailBuffers | null)")
     && floraSource.includes("pass.drawIndexed(this.cone.indexCount, TREE_MAX)")
     && floraSource.includes("pass.drawIndexed(this.boulder.indexCount, 8192)"));
   check("app CPU path keeps its 2D painter simplification documented",
@@ -369,5 +374,93 @@ section("T44 rendering integration, geometry and source wiring");
     && cockpitSource.includes("no CPU 3D branch geometry"));
 }
 
-void LandUse;
+section("T44 L-Systems Worker cache and off-thread synthesis");
+{
+  const workerSource = source("../../src/app/lsystems-worker.ts");
+  const clientSource = source("../../src/app/lsystems-client.ts");
+  const mainSource = source("../../src/app/main.ts");
+  const cache = buildTreeTemplateCache();
+  let levelsOk = cache.size === TREE_SEED_VALUES;
+  let level1TrunkOnly = true;
+  let leavesFromLevel2 = true;
+  for (const levels of cache.values()) {
+    if (levels.length !== TREE_MAX_DEPTH) levelsOk = false;
+    if (levels[0]!.branches.length !== 1 || levels[0]!.leaves.length !== 0) {
+      level1TrunkOnly = false;
+    }
+    if (!levels.slice(1).every((l) => l.leaves.length > 0)) {
+      leavesFromLevel2 = false;
+    }
+  }
+  check("seed maps to 11 buckets with 4 cached tree levels",
+    TREE_SEED_VALUES === 11 && TREE_MAX_DEPTH === 4
+    && treeSeedBucket(0) === 0
+    && treeSeedBucket(0.5) === 5
+    && treeSeedBucket(0.999) === 10
+    && levelsOk && level1TrunkOnly && leavesFromLevel2
+    && JSON.stringify(buildTreeTemplates(3))
+      === JSON.stringify(buildTreeTemplates(3)));
+  const templates = buildTreeTemplateCache();
+  const forest = fieldOf(3, [0, 0, 0, 1, 0]);
+  const viaTemplates = generateFloraDetail(forest, 1200, 1200,
+    undefined, templates);
+  const viaTemplates2 = generateFloraDetail(forest, 1200, 1200,
+    undefined, templates);
+  const packed = packFloraDetail(viaTemplates);
+  check("worker templates generate deterministic packed detail buffers",
+    viaTemplates.branches.length > 0
+    && viaTemplates.leaves.length > 0
+    && JSON.stringify(viaTemplates.branches)
+      === JSON.stringify(viaTemplates2.branches)
+    && JSON.stringify(viaTemplates.leaves)
+      === JSON.stringify(viaTemplates2.leaves)
+    && packed.branches.length === viaTemplates.branches.length * 8
+    && packed.leaves.length === viaTemplates.leaves.length * 8
+    && packed.grass.length === viaTemplates.grass.length * 8
+    && packed.rocks.length === viaTemplates.rocks.length * 8);
+  check("L-Systems Worker is a dedicated off-thread generator",
+    workerSource.includes("buildTreeTemplateCache()")
+    && workerSource.includes("generateFloraDetail(")
+    && workerSource.includes("packFloraDetail(frame)")
+    && workerSource.includes('type: "detail"')
+    && workerSource.includes("hexTerrain")
+    && workerSource.includes("erosion")
+    && clientSource.includes('new Worker(new URL("./lsystems-worker.js", import.meta.url)')
+    && clientSource.includes("UPDATE_MS = 100")
+    && clientSource.includes("setCamera(")
+    && clientSource.includes("onDetail")
+    && mainSource.includes("new LSystemsClient(")
+    && mainSource.includes("lsystems.setCamera(")
+    && mainSource.includes("applyFloraDetail")
+    && mainSource.includes("setFloraDetail")
+    && rendererSource.includes("setFloraDetail(buffers: FloraDetailBuffers | null)")
+    && floraSource.includes("setFloraDetail(buffers: FloraDetailBuffers | null)"));
+  const land = new LandUse();
+  const previousErosion = erosionEnabledOf();
+  setErosionEnabled(true);
+  const field = floraFieldFromTextures({
+    biomes: land.biomesOf(),
+    heights: land.heightsOf(),
+    smooth: land.smoothWeightsOf(),
+    bogs: land.bogsOf(),
+    heights60: land.heights60Of(),
+    heights120: land.heights120Of(),
+    erosionMap: land.secondaryHeightmapOf(),
+    hexTerrain: true,
+    erosion: true,
+  });
+  let maxHeightDiff = 0;
+  for (const [x, y, d] of [
+    [0, 0, 100], [1200, 1200, 100], [-800, 400, 900],
+    [2000, -600, 1200], [600, 0, 200], [-2200, 1500, 50],
+  ] as const) {
+    const expected = land.heightAt(x, y, land.nearWeightAtDistance(d));
+    maxHeightDiff = Math.max(maxHeightDiff,
+      Math.abs(field.heightAt(x, y, d) - expected));
+  }
+  setErosionEnabled(previousErosion);
+  check("worker terrain field matches final height (erosion + hex)",
+    maxHeightDiff < 1e-6, `max diff ${maxHeightDiff}`);
+}
+
 finish("flora-detail.test");

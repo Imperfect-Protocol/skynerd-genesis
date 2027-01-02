@@ -675,6 +675,11 @@ export class PhysicsClient {
     return this.lastSnapshot?.physicsErrorCount ?? 0;
   }
 
+  /** Duration of the last physics pump, milliseconds. */
+  get physicsPumpMs(): number {
+    return this.lastSnapshot?.physicsPumpMs ?? 0;
+  }
+
   /** Render-thread snapshot read: newest eligible within the lag window. */
   consumeSnapshot(nowMs: number = commonNowMs(),
                   lagMs: number = RING_DEFAULT_LAG_MS): boolean {

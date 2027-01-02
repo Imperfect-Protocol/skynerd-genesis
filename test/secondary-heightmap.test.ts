@@ -260,7 +260,8 @@ section("Erosion toolbar checkbox and GPU sampling wiring");
     && wgslSource.includes("lift = erosionLift(weight)")
     && wgslSource.includes("return base + lift")
     && wgslSource.includes("(n / 3.0) + lift")
-    && !rendererSource.includes("binding: 17"));
+    && rendererSource.includes("binding: 16")
+    && rendererSource.includes('{ binding: 16, resource: { buffer: this.erosionBuffer.raw } }'));
 
   const landSource = source("../../src/app/land.ts");
   check("heightmap generation is unchanged (no baked wall pushing)",
