@@ -10,7 +10,7 @@ import {
 import { SharedWaterMapRing } from "./water-ring.js";
 import { commonNowMs } from "./shared-ring.js";
 
-const WATER_TICK_MS = WATER_STEP_SECONDS * 1000;
+const WATER_DEFAULT_RATE_HZ = 1 / WATER_STEP_SECONDS;
 
 export interface WaterInitMessage {
   readonly type: "init";
@@ -20,10 +20,12 @@ export interface WaterInitMessage {
   readonly depths: Uint8Array;
   readonly size: number;
   readonly texel: number;
+  readonly rateHz?: number;
 }
 
 export type WaterCommand =
   | { type: "camera"; x: number; y: number; nearHalf: number }
+  | { type: "rate"; rateHz: number }
   | { type: "pump" }
   | { type: "stop" };
 
@@ -43,6 +45,8 @@ let camY = 0;
 let nearHalf = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
 let lastError: string | null = null;
+let rateHz = WATER_DEFAULT_RATE_HZ;
+let stepSeconds = WATER_STEP_SECONDS;
 
 function publish(nowMs: number): void {
   if (ring === null || sim === null) {
@@ -58,7 +62,7 @@ function pump(): void {
     return;
   }
   const nowMs = commonNowMs();
-  sim.update(camX, camY, nearHalf, nowMs / 1000);
+  sim.update(camX, camY, nearHalf, nowMs / 1000, stepSeconds);
   publish(nowMs);
 }
 
@@ -92,12 +96,29 @@ function handleInit(message: WaterInitMessage): void {
     texel: message.texel,
   };
   sim = new WaterTileSimulation(data);
+  if (message.rateHz !== undefined) {
+    setRateHz(message.rateHz);
+  }
   publish(commonNowMs());
   ctx.postMessage({ type: "ready" });
+  restartTimer();
+}
+
+function restartTimer(): void {
   if (timer !== null) {
     clearInterval(timer);
+    timer = null;
   }
-  timer = setInterval(safePump, WATER_TICK_MS);
+  timer = setInterval(safePump, 1000 / rateHz);
+}
+
+function setRateHz(next: number): void {
+  rateHz = Number.isFinite(next) && next > 0
+    ? next : WATER_DEFAULT_RATE_HZ;
+  stepSeconds = 1 / rateHz;
+  if (timer !== null) {
+    restartTimer();
+  }
 }
 
 function handleCommand(command: WaterCommand): void {
@@ -106,6 +127,9 @@ function handleCommand(command: WaterCommand): void {
       camX = command.x;
       camY = command.y;
       nearHalf = command.nearHalf;
+      break;
+    case "rate":
+      setRateHz(command.rateHz);
       break;
     case "pump":
       safePump();

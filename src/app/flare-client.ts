@@ -12,12 +12,11 @@ import type {
   FlareCommand, FlareInitMessage,
 } from "./flare-worker.js";
 
-const POST_INTERVAL_MS = 1000 / FLARE_WORKER_FPS;
-
 export interface FlareClientOptions {
   readonly heights: Float32Array;
   readonly size: number;
   readonly texel: number;
+  readonly rateHz?: number;
   readonly onError?: (message: string) => void;
 }
 
@@ -29,6 +28,8 @@ export class FlareClient {
   private workerError: string | null = null;
   private lastPostMs = -Infinity;
   private lastKey = "";
+  private rateHz = FLARE_WORKER_FPS;
+  private postIntervalMs = 1000 / FLARE_WORKER_FPS;
   private mapCount = 0;
   private lastConsumedSeq = 0;
   private lastComponents: {
@@ -38,7 +39,20 @@ export class FlareClient {
 
   constructor(private readonly options: FlareClientOptions) {
     this.ring = SharedFlareRing.create();
+    this.setRateHz(options.rateHz ?? FLARE_WORKER_FPS);
     this.start();
+  }
+
+  /** Set the worker update rate in Hz (main thread's max(100, FPS cap)). */
+  setRateHz(rateHz: number): void {
+    const next = Number.isFinite(rateHz) && rateHz > 0
+      ? rateHz : FLARE_WORKER_FPS;
+    this.rateHz = next;
+    this.postIntervalMs = 1000 / next;
+    if (this.running && this.worker !== null) {
+      const command: FlareCommand = { type: "rate", rateHz: next };
+      this.worker.postMessage(command);
+    }
   }
 
   get isRunning(): boolean {
@@ -102,6 +116,7 @@ export class FlareClient {
       heights: this.options.heights,
       size: this.options.size,
       texel: this.options.texel,
+      rateHz: this.rateHz,
     };
     worker.postMessage(init);
   }
@@ -149,7 +164,7 @@ export class FlareClient {
     if (!activeChanged && key === this.lastKey) {
       return;
     }
-    if (!activeChanged && nowMs - this.lastPostMs < POST_INTERVAL_MS) {
+    if (!activeChanged && nowMs - this.lastPostMs < this.postIntervalMs) {
       return;
     }
     this.lastPostMs = nowMs;

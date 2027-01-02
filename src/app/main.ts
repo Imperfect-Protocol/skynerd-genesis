@@ -132,7 +132,7 @@ function gpuCanvas(canvas: HTMLCanvasElement | null):
   return canvas as unknown as WgpuCanvasElement | null;
 }
 import {
-  FPS_OPTIONS, RENDER_STATE, parseFpsCap, setTimeOfDay,
+  FPS_OPTIONS, RENDER_STATE, parseFpsCap, setTimeOfDay, workerRateHz,
   type FpsCap, type LensFlare, type ProjectionMode,
 } from "./render-state.js";
 import { MAX_BOOT_TRAINING_ITERATIONS } from "../core/loop-limits.js";
@@ -333,6 +333,7 @@ let sideWorldsUnavailable = false;
         depths: textures.depths,
         size: 512,
         texel: world.texel,
+        rateHz: workerRateHz(RENDER_STATE.fpsCap),
       });
       waterCfd.setEnabled(wavesEnabled);
       (window as unknown as { __skynerdWater?: () => unknown })
@@ -358,6 +359,7 @@ let sideWorldsUnavailable = false;
         heights: textures.heights,
         size: 512,
         texel: world.texel,
+        rateHz: workerRateHz(RENDER_STATE.fpsCap),
         onError: () => { flareWorkerFailed = true; },
       });
       (window as unknown as { __skynerdFlare?: () => unknown })
@@ -538,6 +540,9 @@ function applyRenderRange(): void {
 els.renderRange?.addEventListener("input", applyRenderRange);
 applyRenderRange();
 
+/** Main thread picks the next water map at the worker rate. */
+let waterPickMs = 1000 / workerRateHz(RENDER_STATE.fpsCap);
+
 // the FPS cap control: 0 = Off (uncapped); any change resets the frame clock
 function applyFpsCap(value?: string | number): void {
   const raw = value !== undefined ? value
@@ -550,6 +555,10 @@ function applyFpsCap(value?: string | number): void {
   if (els.fullscreenFps !== null) {
     els.fullscreenFps.value = String(cap);
   }
+  const rateHz = workerRateHz(cap);
+  waterPickMs = 1000 / rateHz;
+  flareCfd?.setRateHz(rateHz);
+  waterCfd?.setRateHz(rateHz);
   resetFrameClock();
 }
 
@@ -2117,8 +2126,6 @@ let frameIntervalId: ReturnType<typeof setInterval> | null = null;
 let frameLoopGeneration = 0;
 let rafPending = false;
 let lastPhysicsSpeed = Number.NaN;
-/** Main thread picks the next water map at 50 Hz; rendering stays full fps. */
-const WATER_MAP_PICK_MS = 20;
 let lastWaterMapPickMs = -Infinity;
 
 /** Render only: snapshot decode + drawing/UI/panels. Physics and AI run
@@ -2139,7 +2146,7 @@ function renderFrame(_ts: number): void {
       renderFeatures.erosion);
   }
   if (waterCfd !== null && wavesEnabled
-      && startTime - lastWaterMapPickMs >= WATER_MAP_PICK_MS) {
+      && startTime - lastWaterMapPickMs >= waterPickMs) {
     lastWaterMapPickMs = startTime;
     const target = followTarget();
     const camX = target?.aircraft.body.position.x ?? state.camera.x;

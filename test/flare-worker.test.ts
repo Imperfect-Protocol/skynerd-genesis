@@ -79,7 +79,7 @@ section("Flare Renderer Worker CPU occlusion and GPU component wiring");
     && worker.includes("projectDirectionToPanel(")
     && worker.includes("buildFlareComponents(geometry, tint, strength)")
     && worker.includes("encodeFlareComponents(components, bytes)")
-    && FLARE_WORKER_FPS === 50);
+    && FLARE_WORKER_FPS === 100);
   check("main uploads component records and per-pane panel rects",
     main.includes("new FlareClient(")
     && main.includes("panelFlareWorkerRequest(view, layout)")

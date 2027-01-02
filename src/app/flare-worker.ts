@@ -2,7 +2,8 @@
  * Flare Renderer Worker — CPU geometry/strength/terrain-occlusion pass.
  * Ray-traces the terrain for sun visibility, computes flare geometry and
  * publishes half-float GPU component records into its own ring buffer at
- * max 25 fps. The main thread only uploads and draws the components.
+ * the configured rate (max(100 Hz, selected FPS)). The main thread only
+ * uploads and draws the components.
  */
 import {
   FlareVisibilityEma, flareRayStrength, flareTintFor, lensFlareGeometry,
@@ -28,10 +29,12 @@ export interface FlareInitMessage {
   readonly heights: Float32Array;
   readonly size: number;
   readonly texel: number;
+  readonly rateHz?: number;
 }
 
 export type FlareCommand =
   | { readonly type: "flare"; readonly params: FlareRenderParams | null }
+  | { readonly type: "rate"; readonly rateHz: number }
   | { readonly type: "stop" };
 
 export type FlareWorkerOut =
@@ -43,15 +46,14 @@ const ctx = self as unknown as {
   onmessage: ((event: MessageEvent) => void) | null;
 };
 
-const MIN_FRAME_MS = 1000 / FLARE_WORKER_FPS;
+let rateHz = FLARE_WORKER_FPS;
 let ring: SharedFlareRing | null = null;
 let heights: Float32Array | null = null;
 let terrainSize = 512;
 let terrainTexel = 16;
 let lastError: string | null = null;
-let lastRenderMs = -Infinity;
-let pendingParams: FlareRenderParams | null = null;
-let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+let latestParams: FlareRenderParams | null = null;
+let timer: ReturnType<typeof setInterval> | null = null;
 const visibilityEma = new FlareVisibilityEma();
 let lastVisibilityMs: number | null = null;
 
@@ -114,16 +116,13 @@ function publish(nowMs: number, sunX: number, sunY: number,
   });
 }
 
-function renderPending(): void {
-  pendingTimer = null;
-  if (pendingParams === null || ring === null) {
+function renderLatest(): void {
+  if (latestParams === null || ring === null) {
     return;
   }
   const start = nowMs();
-  const params = pendingParams;
-  pendingParams = null;
+  const params = latestParams;
   const now = commonNowMs();
-  lastRenderMs = now;
   if (!params.active) {
     publish(now, 0, 0, []);
     ring.publishPumpMs(nowMs() - start);
@@ -163,16 +162,12 @@ function renderPending(): void {
   ring.publishPumpMs(nowMs() - start);
 }
 
-function requestPublish(params: FlareRenderParams | null): void {
-  pendingParams = params;
-  const wait = Math.max(0, MIN_FRAME_MS - (commonNowMs() - lastRenderMs));
-  if (wait <= 0) {
-    renderPending();
-    return;
+function restartTimer(): void {
+  if (timer !== null) {
+    clearInterval(timer);
+    timer = null;
   }
-  if (pendingTimer === null) {
-    pendingTimer = setTimeout(renderPending, wait);
-  }
+  timer = setInterval(renderLatest, 1000 / rateHz);
 }
 
 function handleInit(message: FlareInitMessage): void {
@@ -180,7 +175,19 @@ function handleInit(message: FlareInitMessage): void {
   heights = message.heights;
   terrainSize = message.size;
   terrainTexel = message.texel;
+  if (message.rateHz !== undefined) {
+    setRateHz(message.rateHz);
+  }
   ctx.postMessage({ type: "ready" });
+  restartTimer();
+}
+
+function setRateHz(next: number): void {
+  rateHz = Number.isFinite(next) && next > 0
+    ? next : FLARE_WORKER_FPS;
+  if (timer !== null) {
+    restartTimer();
+  }
 }
 
 ctx.onmessage = (event: MessageEvent) => {
@@ -189,7 +196,15 @@ ctx.onmessage = (event: MessageEvent) => {
     if (data.type === "init") {
       handleInit(data);
     } else if (data.type === "flare") {
-      requestPublish(data.params);
+      latestParams = data.params;
+    } else if (data.type === "rate") {
+      setRateHz(data.rateHz);
+    } else if (data.type === "stop") {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+      latestParams = null;
     }
   } catch (error) {
     const message = error instanceof Error

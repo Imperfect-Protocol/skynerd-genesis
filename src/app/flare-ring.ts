@@ -10,8 +10,8 @@ export const FLARE_RING_VERSION = 1;
 export const FLARE_RING_HEADER_BYTES = 64;
 export const FLARE_RING_SLOT_METADATA_BYTES = 32;
 export const FLARE_RING_CAPACITY = 16;
-/** Flare Renderer Worker frame limiter. */
-export const FLARE_WORKER_FPS = 50;
+/** Flare Renderer Worker default frame limiter (at least 100 Hz). */
+export const FLARE_WORKER_FPS = 100;
 
 const H_WRITE_SEQ = 0;
 const H_READ_SEQ = 1;

@@ -25,6 +25,15 @@ export function parseFpsCap(value: string | number | null | undefined): FpsCap {
   return FPS_OPTIONS.find((option) => option === numeric) ?? 0;
 }
 
+/** Lens flare and water simulation never run slower than this rate. */
+export const MIN_WORKER_RATE_HZ = 100;
+
+/** Worker simulation rate: at least 100 Hz, or the selected FPS if higher. */
+export function workerRateHz(fpsCap: number): number {
+  const selected = Number.isFinite(fpsCap) && fpsCap > 0 ? fpsCap : 0;
+  return Math.max(MIN_WORKER_RATE_HZ, selected);
+}
+
 export const RENDER_STATE = {
   /** The sky mood the world wears (uniform on GPU, constants on CPU). */
   tod: DEFAULT_TIME_OF_DAY as TimeOfDay,

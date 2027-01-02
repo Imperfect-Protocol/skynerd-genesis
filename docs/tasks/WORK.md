@@ -1512,3 +1512,21 @@
 - **Completed:** 2027-01-02
 - **Details:** [docs/tasks/nonblocking-worker-rings.md](nonblocking-worker-rings.md)
 - **Summary:** Made all main-thread worker data reads non-blocking with explicit last-data reuse: water and flare clients cache their last payloads and expose `fresh`, lsystems retains its latest detail buffers, physics retains its last snapshot, main only uploads fresh payloads, enlarged ring capacities (physics 256, water 8, flare 16) with overwrite-never-wait producers, and regression checks assert no `Atomics.wait`/`waitAsync` in the ring paths.
+
+## water-procedural-poke
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/water-procedural-poke.md](water-procedural-poke.md)
+- **Summary:** Kept the procedural four-wave phase field as a continuous moving forcing in the Water CFD Worker so the simulated surface keeps being poked and does not calm, and extended the active simulation radius from `nearHalf + 192 m` to `nearHalf + 576 m`. Builds passed.
+
+## worker-rate-min-100
+
+- **Who:** Nexus Auto
+- **Started:** 2027-01-02
+- **Status:** Done
+- **Completed:** 2027-01-02
+- **Details:** [docs/tasks/worker-rate-min-100.md](worker-rate-min-100.md)
+- **Summary:** Set Lens Flare Renderer Worker and Water CFD Worker default rates to `max(100 Hz, selected FPS cap)` with dynamic rate updates from the FPS selector, self-timed flare publishing, and water fixed-step dt matching the configured rate. Builds passed; browser verified rates at selected FPS 100, 120, and 60.

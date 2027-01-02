@@ -15,6 +15,7 @@ export interface WaterClientOptions {
   readonly depths: Uint8Array;
   readonly size: number;
   readonly texel: number;
+  readonly rateHz?: number;
 }
 
 export class WaterClient {
@@ -29,9 +30,23 @@ export class WaterClient {
   private lastNearHalf = Number.NaN;
   private lastMap: Float32Array | null = null;
   private lastFresh = false;
+  private rateHz = 100;
+  private cameraIntervalMs = 10;
 
   constructor(private readonly options: WaterClientOptions) {
     this.ring = SharedWaterMapRing.create();
+    this.setRateHz(options.rateHz ?? 100);
+  }
+
+  /** Set the worker update rate in Hz (main thread's max(100, FPS cap)). */
+  setRateHz(rateHz: number): void {
+    const next = Number.isFinite(rateHz) && rateHz > 0 ? rateHz : 100;
+    this.rateHz = next;
+    this.cameraIntervalMs = 1000 / next;
+    if (this.running && this.worker !== null) {
+      const command: WaterCommand = { type: "rate", rateHz: next };
+      this.worker.postMessage(command);
+    }
   }
 
   get waterSab(): SharedArrayBuffer {
@@ -101,6 +116,7 @@ export class WaterClient {
       depths: this.options.depths,
       size: this.options.size,
       texel: this.options.texel,
+      rateHz: this.rateHz,
     };
     worker.postMessage(init);
   }
@@ -128,7 +144,7 @@ export class WaterClient {
     }
     const nowMs = commonNowMs();
     if (nearHalf === this.lastNearHalf
-        && nowMs - this.lastCameraPostMs < 50) {
+        && nowMs - this.lastCameraPostMs < this.cameraIntervalMs) {
       return;
     }
     this.lastCameraPostMs = nowMs;
