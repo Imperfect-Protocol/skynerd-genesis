@@ -9,6 +9,7 @@
  * the eye's right axis (not a viewport's screen orientation), so rolling,
  * pitching or yawing the aircraft never rotates the flare.
  */
+import { MAX_LENS_FLARE_RAY_STEPS } from "../core/loop-limits.js";
 import type { LensFlare } from "./render-state.js";
 
 export type FlareVec3 = readonly [number, number, number];
@@ -411,7 +412,8 @@ export function terrainRayBlocked(
     return true;                         // below the horizon: earth-blocked
   }
   let t = 4.0;
-  while (t <= maxDistance) {
+  for (let guard = 0;
+       guard < MAX_LENS_FLARE_RAY_STEPS && t <= maxDistance; guard++) {
     const x = eye[0] + direction[0] * t;
     const y = eye[1] + direction[1] * t;
     const z = eye[2] + direction[2] * t;

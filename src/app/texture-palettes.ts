@@ -113,12 +113,30 @@ export const SKY_GROUND_COLOUR: RGB = (() => {
   ];
 })();
 
-function mixRGB(a: RGB, b: RGB, t: number): RGB {
+export function mixRGB(a: RGB, b: RGB, t: number): RGB {
   return [
     a[0] + (b[0] - a[0]) * t,
     a[1] + (b[1] - a[1]) * t,
     a[2] + (b[2] - a[2]) * t,
   ];
+}
+
+/** Frequency-weighted mean colour of every stop in a palette. Distant
+ *  terrain blends toward this mean rather than one endpoint colour. */
+export function paletteMean(stops: readonly PaletteStop[]): RGB {
+  let r = 0.0;
+  let g = 0.0;
+  let b = 0.0;
+  let total = 0.0;
+  for (const stop of stops) {
+    const f = stop.frequency;
+    r += stop.colour[0] * f;
+    g += stop.colour[1] * f;
+    b += stop.colour[2] * f;
+    total += f;
+  }
+  const inv = total > 0.0 ? 1.0 / total : 0.0;
+  return [r * inv, g * inv, b * inv];
 }
 
 /** Sample a weighted palette at t in [0,1]: stops sit at their cumulative

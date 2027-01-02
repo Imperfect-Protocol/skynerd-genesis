@@ -71,9 +71,11 @@ export function trimTabDeflectionRad(normalized: number): number {
  */
 export const TRIM_TAB_ELEVATOR_AUTHORITY = 0.25;
 
-/** Elevator-command bias (radians) produced by a normalized trim input. */
+/** Elevator-command bias (radians) produced by a normalized trim input.
+ *  Positive trim (tab UP) pushes the elevator/nose DOWN; negative trim
+ *  (tab DOWN) pushes the nose UP. */
 export function trimElevatorBiasRad(normalized: number): number {
-  return TRIM_TAB_ELEVATOR_AUTHORITY * trimTabDeflectionRad(normalized);
+  return -TRIM_TAB_ELEVATOR_AUTHORITY * trimTabDeflectionRad(normalized);
 }
 
 /** Recover the normalized trim input from a physical trim-tab angle. */
@@ -87,7 +89,7 @@ export function trimNormalizedFromTabRad(radians: number): number {
 
 /** Recover normalized trim from an elevator-command trim bias. */
 export function trimNormalizedFromElevatorBias(radians: number): number {
-  const tabRad = radians / TRIM_TAB_ELEVATOR_AUTHORITY;
+  const tabRad = -radians / TRIM_TAB_ELEVATOR_AUTHORITY;
   return trimNormalizedFromTabRad(tabRad);
 }
 

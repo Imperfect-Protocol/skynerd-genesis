@@ -11,6 +11,9 @@
  * `finish()` freezes the pool and returns the k best policies, ranked.
  * Deterministic: same seed, same students, same ranking.
  */
+import {
+  MAX_GENETIC_CHUNK_STEPS, MAX_GENETIC_PARENT_RETRIES,
+} from "../core/loop-limits.js";
 import { NumpyPcg64 } from "../core/rng.js";
 import { FlightSchool, RNG0_STATE, RNG0_INC, SchoolSession } from "./school.js";
 import { FlightInstruments } from "./instruments.js";
@@ -122,7 +125,10 @@ export class GeneticClassroom {
   /** Fly within a wall-clock budget; returns the progress snapshot. */
   advanceChunk(budgetMs: number): GaProgress {
     const deadline = performance.now() + Math.max(0, budgetMs);
-    while (!this.stopped && performance.now() < deadline) {
+    for (let guard = 0;
+         guard < MAX_GENETIC_CHUNK_STEPS
+           && !this.stopped && performance.now() < deadline;
+         guard++) {
       const student = this.students[this.studentCursor];
       if (student === undefined) {
         this.breed();                    // generation complete
@@ -185,8 +191,13 @@ export class GeneticClassroom {
       const a = parents[Math.floor(this.rng.uniform() * parents.length)]!;
       let b = parents[Math.floor(this.rng.uniform() * parents.length)]!;
       if (parents.length > 1) {
-        while (b === a) {
+        for (let guard = 0;
+             guard < MAX_GENETIC_PARENT_RETRIES && b === a; guard++) {
           b = parents[Math.floor(this.rng.uniform() * parents.length)]!;
+        }
+        if (b === a) {
+          const index = parents.indexOf(a);
+          b = parents[(index + 1) % parents.length]!;
         }
       }
       const child = weaveBrains(a.policy.snapshot(), b.policy.snapshot(),

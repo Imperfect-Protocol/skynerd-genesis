@@ -157,6 +157,10 @@ export interface SchoolMoment {
   instructorAtControls: boolean;
   /** The flight ended in water (`sunk`, blue) rather than crash/landed. */
   sunk: boolean;
+  /** Flight failure reason (e.g. "waypoint-timeout"), or null. */
+  failureReason: string | null;
+  /** The waypoint label that failed, if any. */
+  failedWaypoint: string | null;
 }
 
 /** Attempt cap for player-only flights (no demonstration pass to time against). */
@@ -267,7 +271,7 @@ export class FlightSchoolShow {
   private entry: SceneAircraft;
   private lastScore: number | null = null;
   private lastScoreByInstructor = false;
-  private readonly tensorMonitor = new AstraMonitor(DEFAULT_PROFILE);
+  private readonly tensorMonitor: AstraMonitor;
   /** The school's monotonic epoch — each attempt's teach pulses land
    * in the next epoch, keeping the memory time-ordered. */
   private demoEpoch = 0;
@@ -285,6 +289,8 @@ export class FlightSchoolShow {
   private freeFlightLanded = false;
   private freeFlightFailed = false;
   private freeFlightFailureReason: string | null = null;
+  private lastFailureReason: string | null = null;
+  private lastFailedWaypoint: string | null = null;
   private freeFlightKind: "runway" | "1500" = "runway";
   private readonly freeFlightLesson: Lesson;
   private readonly freeFlight1500Lesson: Lesson;
@@ -313,6 +319,8 @@ export class FlightSchoolShow {
               readonly recorder: PlayRecorder | null = null,
               students: readonly UnifiedNetworkSnapshot[] = []) {
     this.aiModel = brain;
+    this.tensorMonitor = new AstraMonitor(DEFAULT_PROFILE, undefined,
+      undefined, brain);
     this.studentModels = [...students];
     this.modelCopies = [brain, ...students];
     this.aiLearningModel = cloneUnifiedSnapshot(brain);
@@ -323,6 +331,7 @@ export class FlightSchoolShow {
     school.world.setCollision(collision);
     this.freeFlightSchool = new FlightSchool(school.instruments, undefined, {
       gustSeed: school.gustSeed, halfExtent: 9000.0,
+      synchronousDryRun: school.synchronousDryRun,
     });
     this.freeFlightSchool.world.setCollision(collision);
     this.freeFlightLesson = makeFreeFlightLesson(this.freeFlightSchool.gustSeed);
@@ -357,6 +366,9 @@ export class FlightSchoolShow {
    * dropdown last chose. */
   private startFlight(): void {
     this.controlTrace.clear();
+    this.tensorMonitor.resetChartState();
+    this.lastFailureReason = null;
+    this.lastFailedWaypoint = null;
     const twin = new InstructorTwin(this.lesson);
     const brains = this.buildBrains();
     const school = this.freeFlightActive ? this.freeFlightSchool : this.school;
@@ -668,6 +680,16 @@ export class FlightSchoolShow {
    *  per attempt; read-only to the chart. */
   readonly controlTrace = new ControlTrace();
 
+  /** The instructor twin's current aircraft (for the snapshot HUD delta). */
+  get twinAircraft(): Aircraft | null {
+    return this.flight === null ? null : this.flight.twinAircraft;
+  }
+
+  /** The flying attempt's current phase index (for AstraMonitor). */
+  get phaseIndex(): number {
+    return this.flight === null ? 0 : this.flight.cursor.index;
+  }
+
   /** The Astra monitor's read-only subject: the flying aircraft and its
    *  simulation tick (null while the result holds between attempts). */
   get monitorSubject(): {
@@ -713,14 +735,12 @@ export class FlightSchoolShow {
                 "fly freely", "land and stop on the ground"],
       };
     }
-    const goals = this.aiEnabled
-      ? this.school.goalSpec(this.lesson).goals.map((goal) => goal.label)
-      : this.lesson.phases.flatMap((phase) =>
-          phase.goals?.map((goal) => goal.label) ?? []);
+    const goals = this.lesson.phases.flatMap((phase) =>
+      phase.goals?.map((goal) => goal.label) ?? []);
     return {
       title: LESSON_PHRASES[this.lesson.name] ?? this.lesson.name,
       goal: GOAL_PHRASES[this.lesson.name] ?? this.lesson.name,
-      elements: this.lesson.phases.map((phase) => phase.name),
+      elements: this.lesson.phases.map((phase) => phase.label),
       goals,
     };
   }
@@ -773,7 +793,11 @@ export class FlightSchoolShow {
       const by = this.lastScoreByInstructor ? " (the instructor's hands)" : "";
       const scoreText = this.lastScore !== null
         ? ` \u2014 score ${this.lastScore.toFixed(2)}/6${by}` : "";
-      narration = `${phrase} finished${scoreText}`;
+      narration = this.lastFailureReason === "waypoint-timeout"
+        ? `${phrase} failed \u2014 waypoint timeout`
+          + (this.lastFailedWaypoint === null ? ""
+            : `: ${this.lastFailedWaypoint}`)
+        : `${phrase} finished${scoreText}`;
     } else if (flying) {
       narration = `${phrase}${elementText} \u00b7 ${whoText}`;
     } else {
@@ -810,6 +834,11 @@ export class FlightSchoolShow {
         ? this.freeFlightFailureReason === "sunk"
           || this.entry.sunk === true
         : this.entry.sunk === true,
+      failureReason: this.freeFlightActive
+        ? this.freeFlightFailureReason
+        : this.lastFailureReason,
+      failedWaypoint: this.freeFlightActive
+        ? null : this.lastFailedWaypoint,
     };
   }
 
@@ -876,6 +905,8 @@ export class FlightSchoolShow {
           this.entry.dead = this.school.grounded(flight.aircraft.body);
           this.entry.sunk = flight.aircraft.body.sunk;
           this.entry.outOfBounds = false;
+          this.lastFailureReason = flight.failureReason;
+          this.lastFailedWaypoint = flight.failedWaypoint;
           const byInstructor = flight.controlsMode === "instructor";
           const score = flight.goalScore;
           const name = this.lesson.name;
@@ -944,13 +975,10 @@ export class FlightSchoolShow {
       const report = this.goalReports.get(name);
       const score = this.scores.get(name) ?? null;
       const attempts = this.attempts.get(name) ?? 0;
-      const goals = (report ?? (this.aiEnabled
-        ? this.school.goalSpec(lesson).goals.map((goal) => ({
-            label: goal.label, fraction: -1.0,
-          }))
-        : lesson.phases.flatMap((phase) =>
-            phase.goals?.map((goal) => ({ label: goal.label, fraction: -1.0 }))
-            ?? []))).map((goal) =>
+      const goals = (report ?? lesson.phases.flatMap((phase) =>
+        phase.goals?.map((goal) => ({
+          label: goal.label, fraction: -1.0,
+        })) ?? [])).map((goal) =>
         goal.fraction < 0.0
           ? `\u2013 ${goal.label}`
           : `${goal.fraction >= 1.0 ? "\u2713" : goal.fraction >= 0.5 ? "\u00b1" : "\u2717"} ${goal.label}`)

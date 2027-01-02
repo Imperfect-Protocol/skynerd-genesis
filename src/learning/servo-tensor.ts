@@ -96,6 +96,7 @@
  * - float32 storage exactly like NumPy (scores computed in float64).
  */
 import { NumpyPcg64 } from "../core/rng.js";
+import { MAX_TENSOR_PUMP_STEPS } from "../core/loop-limits.js";
 import { SURFACE_LIMITS } from "../physics/surfaces.js";
 import {
   LOCATION_SHAPE, ENERGY_SHAPE, FLIGHT_SHAPE, CONTROLS_SHAPE,
@@ -1695,7 +1696,7 @@ export class TensorNetwork {
    * cancellation: eight plain fields scanned per step.
    */
   private pump(horizon: number): void {
-    for (;;) {
+    for (let step = 0; step < MAX_TENSOR_PUMP_STEPS; step++) {
       let earliest = Infinity;
       for (const node of this.nodes) {
         if (node.staged !== null && node.relaxAt < earliest) {

@@ -118,13 +118,8 @@ export function stabilizeTargets(capturedAltM: number,
     const [forward] = body.bodyAxes;
     const heading = Math.atan2(forward.y, forward.x);
     const bearingHome = Math.atan2(-body.position.y, -body.position.x);
-    let relative = bearingHome - heading;
-    while (relative > Math.PI) {
-      relative -= 2.0 * Math.PI;
-    }
-    while (relative < -Math.PI) {
-      relative += 2.0 * Math.PI;
-    }
+    const relative = Math.atan2(
+      Math.sin(bearingHome - heading), Math.cos(bearingHome - heading));
     targetBank = -Math.sign(relative) * HOME_BANK;
   }
   const bankError = targetBank - body.bank;

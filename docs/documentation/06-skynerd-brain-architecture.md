@@ -66,6 +66,10 @@ Component edges also wire specs to encoders/feature builders, encoders to percep
 - **Header Documentation link:** opens this documentation index in a new tab.
 - **Boot table:** group 0 lists the same nine tensors in diagram order; group 1 lists flight lessons with per-lesson accuracy and sample/iteration accounting.
 
+## Bounded brain loops
+
+The brain and learning loops are explicitly capped in their headers: `TensorNetwork.pump()` uses `MAX_TENSOR_PUMP_STEPS`, `PlanExecutor.step()` uses `MAX_PLAN_EXECUTOR_STEPS`, headless classroom/exam flights use `MAX_HEADLESS_FLIGHT_TICKS` / `MAX_SESSION_FLIGHTS` / `MAX_SESSION_FLIGHT_TICKS`, genetic breeding uses `MAX_GENETIC_CHUNK_STEPS` / `MAX_GENETIC_PARENT_RETRIES`, and shared RNG/GPU/pretraining loops use the remaining constants in `src/core/loop-limits.ts`. The complete value/loop/rationale table lives in [Loop bounds and safety limits](02-flight-physics-of-skynerd.md#loop-bounds-and-safety-limits).
+
 ## Implementation mapping
 
 - `src/app/architecture-graph.ts` — `ArchitectureNodeSpec`, `specNode`, `fuzzyNode`, `tensorNodes`, `PlanExecutor`, `ARCHITECTURE_EDGES`.

@@ -18,6 +18,7 @@
  * device the gathers dispatch as WGSL; without one, the same queue
  * runs the deterministic CPU reference (exact parity).
  */
+import { MAX_PRETRAIN_CHUNK_STEPS } from "../core/loop-limits.js";
 import { FlightSchool } from "../learning/school.js";
 import { FlightInstruments } from "../learning/instruments.js";
 import { TRIM_SPEED } from "../learning/flight.js";
@@ -226,7 +227,10 @@ function drive(): void {
     return;
   }
   const deadline = Date.now() + 4.0;
-  while (!stopped && classFlying && Date.now() < deadline) {
+  for (let guard = 0;
+       guard < MAX_PRETRAIN_CHUNK_STEPS
+         && !stopped && classFlying && Date.now() < deadline;
+       guard++) {
     tick();
   }
   maybePostProgress();

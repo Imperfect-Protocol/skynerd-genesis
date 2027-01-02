@@ -21,6 +21,11 @@
  * decision timescale (a handful of draws per 0.2 s decision window).
  */
 
+import {
+  MAX_RNG_LINEAR_PROBE_STEPS, MAX_RNG_PERMUTATION_RETRIES,
+  MAX_RNG_REJECTION_ATTEMPTS,
+} from "./loop-limits.js";
+
 const MULTIPLIER = 0x2360ed051fc65da44385df649fccf645n;
 const MOD_128 = 1n << 128n;
 const MASK_64 = (1n << 64n) - 1n;
@@ -92,7 +97,8 @@ export class NumpyPcg64 {
       throw new Error(`integers(n) supports 0 < n < ${TWO_32 / 4096}; got ${n}`);
     }
     const threshold = TWO_32 % n;
-    for (;;) {
+    for (let attempt = 0;
+         attempt < MAX_RNG_REJECTION_ATTEMPTS; attempt++) {
       const word = this.nextUint32();
       const product = word * n;
       const low = product % TWO_32;
@@ -100,6 +106,7 @@ export class NumpyPcg64 {
         return Math.floor(product / TWO_32);
       }
     }
+    throw new Error("NumpyPcg64.integers: rejection attempt cap exceeded");
   }
 
   /** Lemire bounded draw in [0, maxv] (inclusive) — numpy's
@@ -116,7 +123,8 @@ export class NumpyPcg64 {
       return 0;
     }
     const threshold = TWO_32 % n;
-    for (;;) {
+    for (let attempt = 0;
+         attempt < MAX_RNG_REJECTION_ATTEMPTS; attempt++) {
       const word = this.nextUint32();
       const product = word * n;
       const low = product % TWO_32;
@@ -124,6 +132,7 @@ export class NumpyPcg64 {
         return Math.floor(product / TWO_32);
       }
     }
+    throw new Error("NumpyPcg64.lemire: rejection attempt cap exceeded");
   }
 
   /**
@@ -137,10 +146,14 @@ export class NumpyPcg64 {
       let mask = i;
       mask |= mask >> 1; mask |= mask >> 2; mask |= mask >> 4;
       mask |= mask >> 8; mask |= mask >> 16;
-      let j: number;
-      do {
+      let j = this.nextUint32() & mask;
+      for (let guard = 0;
+           guard < MAX_RNG_PERMUTATION_RETRIES && j > i; guard++) {
         j = this.nextUint32() & mask;
-      } while (j > i);
+      }
+      if (j > i) {
+        j = i;
+      }
       const tmp = a[i];
       a[i] = a[j];
       a[j] = tmp;
@@ -168,7 +181,10 @@ export class NumpyPcg64 {
     for (let j = n - k; j < n; j++) {
       const val = this.lemireInclusive(j);
       let loc = val & mask;
-      while (table[loc] !== EMPTY && table[loc] !== val) {
+      for (let guard = 0;
+           guard < MAX_RNG_LINEAR_PROBE_STEPS
+             && table[loc] !== EMPTY && table[loc] !== val;
+           guard++) {
         loc = (loc + 1) & mask;
       }
       if (table[loc] === EMPTY) {
@@ -176,8 +192,14 @@ export class NumpyPcg64 {
         idx[j - (n - k)] = val;
       } else {
         loc = j & mask;
-        while (table[loc] !== EMPTY) {
+        for (let guard = 0;
+             guard < MAX_RNG_LINEAR_PROBE_STEPS
+               && table[loc] !== EMPTY;
+             guard++) {
           loc = (loc + 1) & mask;
+        }
+        if (table[loc] !== EMPTY) {
+          throw new Error("NumpyPcg64.choice: linear probe cap exceeded");
         }
         table[loc] = j;
         idx[j - (n - k)] = j;

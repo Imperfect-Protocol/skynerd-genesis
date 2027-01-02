@@ -83,6 +83,13 @@ function measureLesson(school, lesson, maxTicks) {
       break;
     }
   }
+  if (flight.failed) {
+    completed = false;
+    stopReason = `waypoint-timeout:${flight.failedWaypoint}`;
+  } else if (!flight.cursor.finished) {
+    completed = false;
+    if (stopReason === "finished") stopReason = "ended";
+  }
   return { phaseTicks, totalTicks, completed, stopReason, flight };
 }
 

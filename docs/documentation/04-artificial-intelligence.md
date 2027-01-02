@@ -77,6 +77,10 @@ The canonical `weights/unified-tensor-network.csv` checkpoint contains **214,932
 
 `getAiBaselineSnapshot()` returns a fresh deep clone of the loaded CSV model. Instance zero (`AI`) remains bit-equal to the CSV baseline after pre-training, GA and live flights. Students are independent deep copies; `cloneUnifiedSnapshot` copies every bank so mutation cannot alias another instance.
 
+## AI and tensor loop bounds
+
+The AI/tensor paths use explicit bounded loops so malformed plans, cascades, learning retries or headless exams cannot spin forever. The constants are defined in `src/core/loop-limits.ts`: `MAX_TENSOR_PUMP_STEPS` (tensor cascade sweep), `MAX_PLAN_EXECUTOR_STEPS` (mission plan legs), `MAX_HEADLESS_FLIGHT_TICKS`, `MAX_SESSION_FLIGHTS` and `MAX_SESSION_FLIGHT_TICKS` (headless school/exam flights), `MAX_GENETIC_CHUNK_STEPS` and `MAX_GENETIC_PARENT_RETRIES` (genetic classroom), plus the shared RNG/GPU and pretraining limits. See [Loop bounds and safety limits](02-flight-physics-of-skynerd.md#loop-bounds-and-safety-limits) for every constant's value, loop site and rationale.
+
 ## Implementation mapping
 
 - `src/app/unified-brain.ts` (`UnifiedManoeuvreBrain`, `makeUnifiedBrainFromSnapshot`).

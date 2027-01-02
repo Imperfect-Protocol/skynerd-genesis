@@ -26,11 +26,14 @@
  * as a height field (heightAt) with a marching intersectRay, and the
  * cockpit pipeline does not change.
  */
+import {
+  MAX_GROUND_RAY_MARCH_STEPS, MAX_GROUND_VISIBILITY_RAY_STEPS,
+} from "../core/loop-limits.js";
 import { APRONS, Biome, FIELD, FIELD_ELEV, LandUse, MAXMIP_LEVELS, RUNWAY, SUN_DIR, TAXIWAYS, TERRAIN_MAX, hash01, type Apron, type Taxiway } from "./land.js";
 import { groundRender } from "./ground-render.js";
 import {
   FOREST_TREE_MIX, TARMAC_PALETTE, TEXTURE_PALETTES, TREE_PALETTE,
-  samplePalette, type RGB,
+  mixRGB, paletteMean, samplePalette, type RGB,
 } from "./texture-palettes.js";
 
 /** The roads: tarmac.jpg sampled colours along the land-use grid lines,
@@ -142,7 +145,7 @@ export class Ground {
       }
     }
     let prev = t;
-    while (true) {
+    for (let guard = 0; guard < MAX_GROUND_RAY_MARCH_STEPS; guard++) {
       const z = oz + dz * t;
       const h = this.land.heightAt(ox + dx * t, oy + dy * t);
       if (z <= h) {
@@ -238,6 +241,7 @@ export class Ground {
       prev = t;
       t = Math.min(t + step, end);
     }
+    return null;
   }
 
   /** Shadow-field altitude level for an eye height: one cached field
@@ -259,16 +263,25 @@ export class Ground {
     const w2 = Ground.waterValue(o2[0] * 7 * mul, o2[1] * 7 * mul, 907);
     const m = (3 * w1 + 7 * w2) / 10;
     const noiseT = Math.max(0, Math.min(1, (m - 0.2) / 0.6));
-    const strength = Math.max(0, Math.min(1, (2000 - dist) / 1800));
-    const t = 1 + (noiseT - 1) * strength;
-    const base = samplePalette(TEXTURE_PALETTES[biome], t);
+    // Fast exponential approximation over base rangeDist 200 -> 2000 m
+    // (world 480 -> 4800 m at default render range 2.4x): 3 linear segments
+    // 1.0 -> 0.335 -> 0.090 -> 0.0, no exp() per pixel.
+    const s = Math.max(0, Math.min(3, (dist - 200) / 600));
+    const strength = s < 1
+      ? 1 + (0.335 - 1) * s
+      : s < 2
+        ? 0.335 + (0.090 - 0.335) * (s - 1)
+        : 0.090 + (0 - 0.090) * (s - 2);
+    const base = mixRGB(
+      paletteMean(TEXTURE_PALETTES[biome]),
+      samplePalette(TEXTURE_PALETTES[biome], noiseT),
+      strength);
     if (biome === Biome.Forest) {
-      const tree = samplePalette(TREE_PALETTE, t);
-      return [
-        base[0] + (tree[0] - base[0]) * FOREST_TREE_MIX,
-        base[1] + (tree[1] - base[1]) * FOREST_TREE_MIX,
-        base[2] + (tree[2] - base[2]) * FOREST_TREE_MIX,
-      ];
+      const tree = mixRGB(
+        paletteMean(TREE_PALETTE),
+        samplePalette(TREE_PALETTE, noiseT),
+        strength);
+      return mixRGB(base, tree, FOREST_TREE_MIX);
     }
     return base;
   }
@@ -476,7 +489,9 @@ export class Ground {
               if (rz <= 0) continue;
               let rayVis = 1.0;
               let t = 8.0;
-              while (t < 2000.0) {
+              for (let guard = 0;
+                   guard < MAX_GROUND_VISIBILITY_RAY_STEPS && t < 2000.0;
+                   guard++) {
                 const qz = h + 0.25 + rz * t;
                 if (qz > TERRAIN_MAX) break;
                 if (qz < this.land.heightAt(px + rx * t, py + ry * t)) {

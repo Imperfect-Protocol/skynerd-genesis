@@ -367,20 +367,24 @@ section("T23 physics closure: trim authority, aero damping, thrust/ISA, mission 
   };
   const lowSpeedElevator = trimElevatorForMph(70);
   const highSpeedElevator = trimElevatorForMph(125);
-  const maxUp = trimElevatorBiasRad(1);
-  const maxDown = trimElevatorBiasRad(-1);
+  // Positive trim (tab up) pushes the nose down (negative elevator bias);
+  // negative trim (tab down) pushes the nose up (positive elevator bias).
+  const maxNoseDown = trimElevatorBiasRad(1);
+  const maxNoseUp = trimElevatorBiasRad(-1);
   check("trim tab effective authority covers 70-125 mph without full elevator travel",
-    maxUp > lowSpeedElevator && lowSpeedElevator > 0
-    && maxDown < highSpeedElevator && highSpeedElevator < 0
-    && Math.abs(maxUp - TRIM_TAB_ELEVATOR_AUTHORITY * TRIM_TAB_UP_RAD) < 1e-12
-    && Math.abs(maxDown + TRIM_TAB_ELEVATOR_AUTHORITY * TRIM_TAB_DOWN_RAD) < 1e-12
-    && maxUp < 0.25 * SURFACE_LIMITS[1]![1]
-    && Math.abs(maxDown) < 0.25 * Math.abs(SURFACE_LIMITS[1]![0])
+    maxNoseUp > lowSpeedElevator && lowSpeedElevator > 0
+    && maxNoseDown < highSpeedElevator && highSpeedElevator < 0
+    && Math.abs(maxNoseDown + TRIM_TAB_ELEVATOR_AUTHORITY * TRIM_TAB_UP_RAD)
+      < 1e-12
+    && Math.abs(maxNoseUp - TRIM_TAB_ELEVATOR_AUTHORITY * TRIM_TAB_DOWN_RAD)
+      < 1e-12
+    && maxNoseUp < 0.25 * SURFACE_LIMITS[1]![1]
+    && Math.abs(maxNoseDown) < 0.25 * Math.abs(SURFACE_LIMITS[1]![0])
     && Math.abs(trimNormalizedFromElevatorBias(trimElevatorBiasRad(0.6)) - 0.6)
       < 1e-12);
 
-  // Full nose-up trim is a bounded effective bias, not full tab travel added
-  // to the elevator command.
+  // Positive trim pushes nose down; negative trim pulls nose up, each a
+  // bounded effective bias rather than full tab travel added to the command.
   const trimInput = new PlayerInput();
   const trimPilot = new PlayerPilot(trimInput);
   const trimSighting = { dt: 0.01 } as PilotSighting;
@@ -389,10 +393,19 @@ section("T23 physics closure: trim authority, aero damping, thrust/ISA, mission 
   for (let i = 0; i < 1000; i++) {
     trimCommands = trimPilot.step(trimSighting, trimCommands);
   }
-  check("PlayerPilot full nose-up trim uses the calibrated effective bias",
-    Math.abs(trimCommands[1]! - maxUp) < 1e-6
-    && Math.abs(trimPilot.trim - TRIM_TAB_UP_RAD) < 1e-9
-    && maxUp < 0.5 * SURFACE_LIMITS[1]![1]);
+  const downInput = new PlayerInput();
+  const downPilot = new PlayerPilot(downInput);
+  let downCommands = Float64Array.of(0, 0, 0, 0.8);
+  downInput.setKey("KeyE", true);
+  for (let i = 0; i < 1000; i++) {
+    downCommands = downPilot.step(trimSighting, downCommands);
+  }
+  check("positive trim pushes nose down and negative trim pulls nose up",
+    Math.abs(trimCommands[1]! - maxNoseUp) < 1e-6
+    && Math.abs(trimPilot.trim + TRIM_TAB_DOWN_RAD) < 1e-9
+    && Math.abs(downCommands[1]! - maxNoseDown) < 1e-6
+    && Math.abs(downPilot.trim - TRIM_TAB_UP_RAD) < 1e-9
+    && maxNoseUp < 0.5 * SURFACE_LIMITS[1]![1]);
 
   const aeroSource = readFileSync(
     new URL("../../src/physics/aero.ts", import.meta.url).pathname, "utf8");

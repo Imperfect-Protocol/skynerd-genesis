@@ -35,18 +35,21 @@
 import { mphOf, vsHundredsOf, altFtOf, rpmOf } from "./units.js";
 import {
   HEADING_INDICATION_BOTTOM, drawCockpitView, drawControlsView,
-  drawPanelLensFlare, drawSideViewport, droneViewOf, type DroneView,
+  drawPanelLensFlare, drawSideViewport, droneViewOf, zenMfdButtonHits,
+  type DroneView,
 } from "./cockpit.js";
 import {
   PROJECTION_FOV, clampProjectionFov, focalForFov,
 } from "./windshield-projection.js";
-import { FlightSchoolShow } from "./school-show.js";
-import { drawControlCharts } from "./control-chart.js";
-import { PlayRecorder } from "./play-recorder.js";
+import type { FlightSchoolShow } from "./school-show.js";
 import {
-  buildCorrectionExport, correctionFilename, correctionsCsv,
-} from "./correction-recorder.js";
-import { WavesShow } from "./waves-show.js";
+  PLOT_SECTION_OPTIONS, drawControlCharts, isPlotSectionVisible,
+  plotSelectionState, setAllPlotSections, type PlotVisibility,
+} from "./control-chart.js";
+import { FrameTimingTrace } from "./frame-timing.js";
+import { PlayRecorder } from "./play-recorder.js";
+import type { WavesShow } from "./waves-show.js";
+import { PhysicsClient } from "./physics-client.js";
 import {
   AstraMonitor, type AstraSnapshot, type AstraTensorView,
 } from "./astra-monitor.js";
@@ -59,7 +62,7 @@ import {
 import {
   pretrainBootRows, pretrainDiagramActivity,
 } from "./pretrain-boot-rows.js";
-import { FlightSchool, elementNameOf, RNG0_STATE, RNG0_INC }
+import { elementNameOf, RNG0_STATE, RNG0_INC }
   from "../learning/school.js";
 import { NumpyPcg64 } from "../core/rng.js";
 import { DEFAULT_PROFILE } from "../brain/config/profile.js";
@@ -70,8 +73,6 @@ import type { HudDelta } from "./hud-delta.js";
 import type { ControlMode } from "../learning/guardian.js";
 import { controlModeLabel } from "../learning/guardian.js";
 import { PLAYER_CONTROL_CODES, playerInput } from "../learning/player-pilot.js";
-import { FlightInstruments } from "../learning/instruments.js";
-import { TRIM_SPEED } from "../learning/flight.js";
 import {
   ASTRA_CUBE_SPOTS, drawBrainView, setBrainGpuDevice,
 } from "./boot-brain.js";
@@ -86,16 +87,29 @@ import {
   FREE_FLIGHT_1500_SCENARIO, FREE_FLIGHT_SCENARIO, WAVES_SCENARIO,
   isFreeFlightScenario, scenarioOptions,
 } from "./scenario-options.js";
-import { PANEL_HIDE_PX, dragPanelWidth } from "./panel-layout.js";
+import {
+  MFD_BEZEL_CHROME_PX, MFD_PANEL_PAD_PX, PANEL_HIDE_PX, dragPanelWidth,
+  mfdDisplaySize,
+} from "./panel-layout.js";
+import type { ZenCockpitLayout } from "./cockpit.js";
 import { syncLessonScenario } from "./scenario-sync.js";
 import {
   resolveSeatingDefaults, scenarioDefaultsFor,
 } from "./scenario-defaults.js";
-import { preloadInstructorData } from "../learning/instructor-data.js";
+import {
+  getInstructorData, preloadInstructorData,
+} from "../learning/instructor-data.js";
 import type { UnifiedNetworkSnapshot } from "../brain/learning/unified-network.js";
 import { cloneUnifiedSnapshot } from "../brain/learning/unified-network.js";
 import type { Scene, SceneAircraft } from "./scene.js";
 import { LandUse } from "./land.js";
+import {
+  drawPeakTriangles, isMapMode, renderTerrainMap, terrainMapKey,
+  type MapMode, type TerrainMapFrame,
+} from "./map-terrain.js";
+import {
+  drawAirportOnMap, drawMapIndicators,
+} from "./map-indicators.js";
 import {
   DEFAULT_FEATURES, GpuWorldRenderer,
   type RenderFeatures, type TimeOfDay, type WgpuCanvasElement,
@@ -114,9 +128,7 @@ import {
   FPS_OPTIONS, RENDER_STATE, parseFpsCap, setTimeOfDay,
   type FpsCap, type LensFlare, type ProjectionMode,
 } from "./render-state.js";
-import {
-  advancePhysics, nextFrameDue, simulationWallSeconds,
-} from "./frame-pacing.js";
+import { MAX_BOOT_TRAINING_ITERATIONS } from "../core/loop-limits.js";
 import { groundRender } from "./ground-render.js";
 import {
   FLIGHT_LOADING_MIN_VISIBLE_MS, FLIGHT_LOADING_PREPARING_TITLE,
@@ -131,7 +143,6 @@ interface GoldenLesson {
   goals: { label: string; fraction: number }[];
 }
 
-const DT = 0.01;
 
 const els = {
   app: document.getElementById("app")!,
@@ -164,6 +175,8 @@ const els = {
   zoomIn: document.getElementById("zoomIn") as HTMLButtonElement,
   zoomOut: document.getElementById("zoomOut") as HTMLButtonElement,
   zoomReset: document.getElementById("zoomReset") as HTMLButtonElement,
+  mapMode: document.getElementById("mapMode") as HTMLSelectElement | null,
+  zen: document.getElementById("zen") as HTMLButtonElement | null,
   fullscreen: document.getElementById("fullscreen") as HTMLButtonElement | null,
   fullscreenRestart: document.getElementById("fullscreenRestart") as
     HTMLButtonElement | null,
@@ -184,14 +197,18 @@ const els = {
   tabAi: document.getElementById("tabAi")!,
   stage: document.getElementById("stage") as HTMLElement,
   leftPanel: document.getElementById("leftPanel") as HTMLElement,
+  plotsMenuButton:
+    document.getElementById("plotsMenuButton") as HTMLButtonElement | null,
+  plotsMenu: document.getElementById("plotsMenu") as HTMLElement | null,
   aiControlPanel: document.getElementById("aiControlPanel") as HTMLElement,
   aiControlsChart: document.getElementById("aiControlsChart") as HTMLCanvasElement,
   aiTable: document.getElementById("aiTable")!,
   results: document.getElementById("results") as HTMLElement,
   cockpit: document.getElementById("cockpit") as HTMLElement,
-  cockpitTitle: document.getElementById("cockpit-title")!,
   cockpitFoot: document.getElementById("cockpit-foot")!,
   cockpitView: document.getElementById("cockpit-view") as HTMLElement | null,
+  mfd: document.getElementById("mfd") as HTMLElement | null,
+  mfdCanvas: document.getElementById("mfdCanvas") as HTMLCanvasElement | null,
   worldCanvas: document.getElementById("worldCanvas") as HTMLCanvasElement | null,
   objectsCanvas: document.getElementById("objectsCanvas") as HTMLCanvasElement | null,
   lightCanvas: document.getElementById("lightCanvas") as HTMLCanvasElement | null,
@@ -563,6 +580,8 @@ const state = {
   school: null as FlightSchoolShow | null,
   /** The drone attack waves (or null). */
   waves: null as WavesShow | null,
+  /** T35 render-side physics client (worker + SAB rings). */
+  physics: null as PhysicsClient | null,
   /** Instance 0: the pristine whole AI model loaded from the CSV. */
   brain: null as UnifiedNetworkSnapshot | null,
   /** Stage A frozen backprop-pretrained perception classifiers for the
@@ -655,21 +674,32 @@ let mapWidth: number | null = null;
 let mapHidden = false;
 let plotsHidden = false;
 let plotsDataVisible = true;
+const frameTiming = new FrameTimingTrace();
+let plotVisibility: PlotVisibility = Object.fromEntries(
+  PLOT_SECTION_OPTIONS.map((section) => [section.id, true]));
 let fullscreenMode = false;
+let zenMode = false;
+let cockpitZenLayout: ZenCockpitLayout | null = null;
 
 function layoutSidebar(): void {
   const aside = els.cockpit;
+  const mfdVisible = fullscreenMode || zenMode;
+  if (els.mfd !== null) {
+    els.mfd.hidden = !mfdVisible;
+  }
   const style = getComputedStyle(aside);
   const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
   const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
   const gap = parseFloat(style.rowGap) || 8.0;
   // The flow children that are not the view: the title head and the
   // foot readout. The controls strip FLOATS on the view now — it is
-  // not a row, so the view takes every metre the column has.
+  // not a row, so the view takes every metre the column has. The MFD is
+  // sized explicitly as its own bottom strip, never double-counted here.
   const others = [...aside.children].filter(
     (child): child is HTMLElement =>
       child instanceof HTMLElement
       && !(child instanceof HTMLCanvasElement) && child !== els.cockpitView
+      && child !== els.mfd
       && child.offsetHeight > 0);
   const used = others.reduce((sum, child) => sum + child.offsetHeight, 0.0);
   const gaps = gap * others.length;   // head|view and view|foot
@@ -689,8 +719,10 @@ function layoutSidebar(): void {
   let viewW = Math.round(viewH * 16 / 9);
   // the grid gives the cockpit the middle flexible track; fill it
   const colW = Math.round(aside.clientWidth - padX);
-  if (fullscreenMode) {
+  if (fullscreenMode || zenMode) {
     viewW = Math.max(2.0, colW);
+    // The MFD is a centered instrument bezel over the lower dashboard;
+    // the cockpit view and all side viewports keep their full height.
     viewH = Math.max(2.0, avail - used - gaps);
   } else if (colW > 0) {
     if (colW < viewW) {
@@ -704,10 +736,7 @@ function layoutSidebar(): void {
     && gpuWorld !== null && gpuWorld.ready
     && sideWorlds.length === 2 && sideWorlds.every((w) => w.ready);
   let centreW = viewW;
-  if (els.cockpitView !== null) {
-    els.cockpitView.style.width = `${Math.round(viewW)}px`;
-    els.cockpitView.style.height = `${Math.round(viewH)}px`;
-  }
+  let centerX = 0;
   if (thirds) {
     // the three panes tile the view exactly — widths rounded so they
     // SUM to the view (no subpixel seams), the centre keeps the rest
@@ -715,19 +744,43 @@ function layoutSidebar(): void {
     const wR = Math.floor((viewW - wL) / 2.0);
     const wC = Math.round(viewW - wL - wR);
     centreW = wC;
+    centerX = wL;
+  }
+  if (els.cockpitView !== null) {
+    els.cockpitView.style.width = `${Math.round(viewW)}px`;
+    els.cockpitView.style.height = `${Math.round(viewH)}px`;
+  }
+  const stripH = Math.max(48.0,
+    Math.min(140.0, Math.round(viewH * 0.22)));
+  const stripW = Math.min(viewW, Math.round(centreW * 1.5));
+  const stripLeft = Math.round((viewW - stripW) / 2);
+  const mfdSize = mfdVisible
+    ? mfdDisplaySize(viewH, stripW)
+    : { width: 0, height: 0 };
+  const hasMfd = mfdVisible && mfdSize.width > 0 && mfdSize.height > 0;
+  // All three viewports keep the full cockpit height (no black bar above
+  // the cockpit; the middle is not taller than the sides). The whole
+  // cockpit overlay renders on top of them at the original cockpit width
+  // with rounded shoulders: controls around the centered MFD.
+  const panelH = hasMfd
+    ? mfdSize.height + 2 * MFD_PANEL_PAD_PX
+    : stripH;
+  if (thirds) {
+    const wL = Math.floor(viewW / 3.0);
+    const wR = Math.floor((viewW - wL) / 2.0);
     placeCanvas(els.worldCanvasL, 0, wL, viewH);
     placeCanvas(els.objectsCanvasL, 0, wL, viewH);
     placeCanvas(els.lightCanvasL, 0, wL, viewH);
     placeCanvas(els.glareCanvasL, 0, wL, viewH);
-    placeCanvas(els.worldCanvas, wL, wC, viewH);
-    placeCanvas(els.objectsCanvas, wL, wC, viewH);
-    placeCanvas(els.lightCanvas, wL, wC, viewH);
-    placeCanvas(els.cockpitCanvas, wL, wC, viewH);
-    placeCanvas(els.glareCanvas, wL, wC, viewH);
-    placeCanvas(els.worldCanvasR, wL + wC, wR, viewH);
-    placeCanvas(els.objectsCanvasR, wL + wC, wR, viewH);
-    placeCanvas(els.lightCanvasR, wL + wC, wR, viewH);
-    placeCanvas(els.glareCanvasR, wL + wC, wR, viewH);
+    placeCanvas(els.worldCanvas, centerX, centreW, viewH);
+    placeCanvas(els.objectsCanvas, centerX, centreW, viewH);
+    placeCanvas(els.lightCanvas, centerX, centreW, viewH);
+    placeCanvas(els.cockpitCanvas, centerX, centreW, viewH);
+    placeCanvas(els.glareCanvas, centerX, centreW, viewH);
+    placeCanvas(els.worldCanvasR, centerX + centreW, wR, viewH);
+    placeCanvas(els.objectsCanvasR, centerX + centreW, wR, viewH);
+    placeCanvas(els.lightCanvasR, centerX + centreW, wR, viewH);
+    placeCanvas(els.glareCanvasR, centerX + centreW, wR, viewH);
     placeCanvas(els.flareCanvas, 0, viewW, viewH);
   } else {
     hideCanvas(els.worldCanvasL);
@@ -745,16 +798,43 @@ function layoutSidebar(): void {
     placeCanvas(els.glareCanvas, 0, viewW, viewH);
     placeCanvas(els.flareCanvas, 0, viewW, viewH);
   }
-  // THE FLOATING CONTROLS: the console slab over the view's bottom —
-  // WIDER than the centre pane (it reaches half-way across each side
-  // pane), centred on the windshield, its own height law
-  const stripW = Math.min(viewW, Math.round(centreW * 1.5));
-  const stripH = Math.max(48.0,
-    Math.min(140.0, Math.round(viewH * 0.22)));
-  els.controlsCanvas.style.left =
-    `${Math.round((viewW - stripW) / 2)}px`;
+  // THE WHOLE COCKPIT OVERLAY: original cockpit width, rounded shoulders,
+  // rendered on top of the views. In Zen/Fullscreen it holds the MFD
+  // bezel centered with button strips and controls around it.
+  els.controlsCanvas.style.left = `${stripLeft}px`;
   els.controlsCanvas.style.width = `${Math.round(stripW)}px`;
-  els.controlsCanvas.style.height = `${Math.round(stripH)}px`;
+  els.controlsCanvas.style.height = `${Math.round(panelH)}px`;
+  els.controlsCanvas.style.bottom = "0px";
+  const mfdPxW = Math.round(mfdSize.width);
+  const mfdPxH = Math.round(mfdSize.height);
+  cockpitZenLayout = hasMfd
+    ? { mfdWidth: mfdPxW, mfdHeight: mfdPxH, activeMapMode: mapMode }
+    : null;
+  if (els.mfd !== null && els.mfdCanvas !== null) {
+    if (hasMfd) {
+      els.mfd.style.width = `${mfdPxW}px`;
+      els.mfd.style.height = `${mfdPxH}px`;
+      els.mfd.style.left = `${Math.round(stripLeft + (stripW - mfdPxW) / 2)}px`;
+      els.mfd.style.bottom = `${MFD_PANEL_PAD_PX}px`;
+      els.mfd.style.transform = "none";
+      const innerW = Math.max(1, mfdPxW - 2 * MFD_BEZEL_CHROME_PX);
+      const innerH = Math.max(1, mfdPxH - 2 * MFD_BEZEL_CHROME_PX);
+      els.mfdCanvas.style.width = `${innerW}px`;
+      els.mfdCanvas.style.height = `${innerH}px`;
+      const dpr = window.devicePixelRatio || 1;
+      const backingW = Math.max(1, Math.round(innerW * dpr));
+      const backingH = Math.max(1, Math.round(innerH * dpr));
+      if (els.mfdCanvas.width !== backingW) {
+        els.mfdCanvas.width = backingW;
+      }
+      if (els.mfdCanvas.height !== backingH) {
+        els.mfdCanvas.height = backingH;
+      }
+    } else {
+      els.mfd.style.width = "0px";
+      els.mfd.style.height = "0px";
+    }
+  }
 }
 
 /** Place one pane canvas inside the view (guarded: an unchanged
@@ -825,14 +905,83 @@ function drawDroneTriangle(ctx: CanvasRenderingContext2D, px: number, py: number
 
 // --- the sky -----------------------------------------------------------------------
 
-function drawSky(): void {
-  const ctx = fitCanvas(els.sky);
-  const W = els.sky.clientWidth;
-  const H = els.sky.clientHeight;
+let mapMode: MapMode = "grid";
+let mapPeaksEnabled = true;
+const mapLand = new LandUse();
+let mapTerrainCache: {
+  key: string; canvas: HTMLCanvasElement; frame: TerrainMapFrame;
+} | null = null;
+
+/** Draw the map's background layer: grid, topographic or hypsometric. */
+function drawMapBackground(ctx: CanvasRenderingContext2D,
+                           W: number, H: number,
+                           cx: number, cy: number, span: number,
+                           sx: (y: number) => number,
+                           sy: (x: number) => number): void {
+  if (mapMode === "grid") {
+    const scale = W / span;
+    const halfY = H / 2 / scale;
+    ctx.strokeStyle = "#0c2334";
+    ctx.lineWidth = 1;
+    for (let gy = Math.floor((cy - span / 2) / 50) * 50;
+         gy <= cy + span / 2; gy += 50) {
+      ctx.beginPath();
+      ctx.moveTo(sx(gy), 0);
+      ctx.lineTo(sx(gy), H);
+      ctx.stroke();
+    }
+    for (let gx = Math.floor((cx - halfY) / 50) * 50;
+         gx <= cx + halfY; gx += 50) {
+      ctx.beginPath();
+      ctx.moveTo(0, sy(gx));
+      ctx.lineTo(W, sy(gx));
+      ctx.stroke();
+    }
+    return;
+  }
+  if (W <= 0 || H <= 0) {
+    return;
+  }
+  const maxPixels = 60000;
+  const rasterScale = Math.min(1,
+    Math.sqrt(maxPixels / Math.max(1, W * H)));
+  const view = {
+    width: W, height: H,
+    pixelWidth: Math.max(1, Math.round(W * rasterScale)),
+    pixelHeight: Math.max(1, Math.round(H * rasterScale)),
+    cameraX: cx, cameraY: cy, span,
+  };
+  const key = terrainMapKey(mapMode, view);
+  if (mapTerrainCache === null || mapTerrainCache.key !== key) {
+    const frame = renderTerrainMap(mapMode, mapLand, view,
+      { peaks: mapPeaksEnabled });
+    const canvas = mapTerrainCache?.canvas ?? document.createElement("canvas");
+    canvas.width = frame.width;
+    canvas.height = frame.height;
+    const octx = canvas.getContext("2d");
+    if (octx !== null) {
+      const image = octx.createImageData(frame.width, frame.height);
+      image.data.set(frame.pixels);
+      octx.putImageData(image, 0, 0);
+    }
+    mapTerrainCache = { key, canvas, frame };
+  }
+  ctx.drawImage(mapTerrainCache.canvas, 0, 0, W, H);
+  drawPeakTriangles(ctx, mapTerrainCache.frame.peaks, sx, sy);
+}
+
+/** One reusable live map renderer: the main map panel and the Zen/
+ *  Fullscreen MFD both draw through this exact function, sharing the map
+ *  mode, camera centre/span, terrain cache, airport, indicators, trails
+ *  and swarm links. */
+function drawMapCanvas(canvas: HTMLCanvasElement): void {
+  const ctx = fitCanvas(canvas);
+  const W = canvas.clientWidth;
+  const H = canvas.clientHeight;
   ctx.clearRect(0, 0, W, H);
   const world = scene();
   const focus = followTarget() ?? world?.current ?? null;
-  if (world === null) {
+  if (world === null || W <= 0 || H <= 0) {
     return;
   }
   // follow camera: the selected aircraft stays centred. FROM-SKY top view:
@@ -847,34 +996,41 @@ function drawSky(): void {
   const cy = state.camera.y;
   const span = state.span;                    // metres across the canvas (zoom)
   const scale = W / span;
-  const halfY = H / 2 / scale;
   // Right-handed FLU top-down projection: +X (forward) up, +Y (left) left.
   const sx = (y: number) => W / 2 - (y - cy) * scale;
   const sy = (x: number) => H / 2 - (x - cx) * scale;
 
-  // world grid, fixed to the ground
-  ctx.strokeStyle = "#0c2334";
-  ctx.lineWidth = 1;
-  for (let gy = Math.floor((cy - span / 2) / 50) * 50;
-       gy <= cy + span / 2; gy += 50) {
-    ctx.beginPath();
-    ctx.moveTo(sx(gy), 0);
-    ctx.lineTo(sx(gy), H);
-    ctx.stroke();
-  }
-  for (let gx = Math.floor((cx - halfY) / 50) * 50;
-       gx <= cx + halfY; gx += 50) {
-    ctx.beginPath();
-    ctx.moveTo(0, sy(gx));
-    ctx.lineTo(W, sy(gx));
-    ctx.stroke();
-  }
+  // map background: grid, topographic or hypsometric terrain
+  drawMapBackground(ctx, W, H, cx, cy, span, sx, sy);
 
+  // Airport footprint stays over the map background in every map mode.
+  drawAirportOnMap(ctx, sx, sy, scale);
   if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
     drawWavesSky(ctx, sx, sy, state.waves);
+  } else {
+    drawSchoolSky(ctx, sx, sy);
+  }
+  drawMapIndicators(ctx, {
+    width: W, height: H, sx, sy, scale,
+    cameraX: cx, cameraY: cy,
+    aircraft: focus === null ? null : {
+      x: focus.aircraft.body.position.x,
+      y: focus.aircraft.body.position.y,
+    },
+  });
+}
+
+function drawSky(): void {
+  drawMapCanvas(els.sky);
+}
+
+/** The MFD map (Zen / Fullscreen): same renderer and camera centre/span
+ *  as the map panel, drawn live into the cockpit's bottom strip. */
+function drawMfd(): void {
+  if (els.mfd === null || els.mfdCanvas === null || els.mfd.hidden) {
     return;
   }
-  drawSchoolSky(ctx, sx, sy);
+  drawMapCanvas(els.mfdCanvas);
 }
 
 /** The classroom's sky: the ONE aircraft's flight path. */
@@ -969,9 +1125,6 @@ function drawPanel(): void {
     return;
   }
   const view = droneViewOf(entry);
-  const title = `${entry.label.toUpperCase()} \u00b7 ` +
-    `${view.outOfBounds ? "OUT OF AREA"
-      : view.alive ? "AIRBORNE" : view.sunk ? "SUNK" : "DOWN"}`;
   const foot = view.outOfBounds
     ? "left mission area \u2014 the flight ended in bounds"
     : view.alive
@@ -999,6 +1152,8 @@ function drawPanel(): void {
     viewW, paneW);
   const viewH = els.cockpitCanvas.clientHeight;
   const stripH = els.controlsCanvas.clientHeight;
+  // HUD centre = midpoint between the bottom of the bearing indication
+  // (HEADING_INDICATION_BOTTOM) and the top edge of the cockpit panel.
   const centerY = stripH > 0 && stripH < viewH
     ? ((viewH - stripH) + HEADING_INDICATION_BOTTOM) * 0.5 : viewH * 0.5;
   // Shared-device frame gate: all three panes submit at most one frame
@@ -1006,8 +1161,8 @@ function drawPanel(): void {
   // building up unbounded work while flying in fullscreen.
   const gpuDevice = gpuWorld?.gpuDevice ?? null;
   gpuDevice?.beginFrame();
-  drawCockpitView(els.cockpitCanvas, title, view, [], foot,
-                  els.cockpitTitle, els.cockpitFoot, gpuWorld,
+  drawCockpitView(els.cockpitCanvas, undefined, view, [], foot,
+                  undefined, els.cockpitFoot, gpuWorld,
                   els.lightCanvas, focal, els.glareCanvas,
                   els.objectsCanvas, centerY);
   const snapshot = astraSnapshotFor(aiSubject().subject);
@@ -1017,7 +1172,7 @@ function drawPanel(): void {
     stall: snapshot.interoceptive.stall,
     spinLeft: snapshot.interoceptive.spinLeft,
     spinRight: snapshot.interoceptive.spinRight,
-  });
+  }, cockpitZenLayout);
   const sideProjection = RENDER_STATE.projection === "three-view"
     ? "three-view" : "partly-curved";
   drawSideViewport(els.worldCanvasL, els.lightCanvasL, view,
@@ -1190,7 +1345,13 @@ function astraSnapshotFor(
   subject: { aircraft: Aircraft; tick: number; missionName?: string;
     phaseIndex?: number; snapshot?: UnifiedNetworkSnapshot | null } | null,
 ): AstraSnapshot | null {
-  if (NO_AI || subject === null) {
+  if (NO_AI) {
+    return null;
+  }
+  if (state.physics !== null) {
+    return state.physics.astraSnapshot;
+  }
+  if (subject === null) {
     return null;
   }
   let monitor = astraMonitors.get(subject.aircraft);
@@ -1423,7 +1584,8 @@ function renderTabs(): void {
     plotsDataVisible = trace !== null;
     syncPlotsVisibility();
     if (trace !== null) {
-      drawControlCharts(els.aiControlsChart, trace);
+      drawControlCharts(els.aiControlsChart, trace, frameTiming,
+        plotVisibility);
     }
     return;
   }
@@ -1464,7 +1626,8 @@ function renderTabs(): void {
   plotsDataVisible = trace !== null;
   syncPlotsVisibility();
   if (trace !== null) {
-    drawControlCharts(els.aiControlsChart, trace);
+    drawControlCharts(els.aiControlsChart, trace, frameTiming,
+      plotVisibility);
   }
   const bodyHtml = tabs.rows.length > 0
     ? `<table>${AI_TABLE_HEAD}<tbody>` +
@@ -1487,9 +1650,17 @@ function updateBadge(): void {
     els.badge.className = "";
     return;
   }
+  // No golden reference yet: nothing to compare, and reportRows must
+  // not walk every lesson just to render an empty badge.
+  const golden = state.golden;
+  if (golden === null || golden.length === 0) {
+    els.badge.textContent = "";
+    els.badge.className = "";
+    return;
+  }
   // Live against the frozen reference: every maneuver the student has
   // already repeated is compared as it happens.
-  const graded = school.reportRows(state.golden ?? [])
+  const graded = school.reportRows(golden)
     .filter((r) => r.exact !== null);
   if (graded.length === 0) {
     els.badge.textContent = "";
@@ -1594,6 +1765,48 @@ function showFlightLoading(): void {
   refreshFlightLoading(flightLoadingShownAt);
 }
 
+let delayedRevealTimer: ReturnType<typeof setTimeout> | null = null;
+let delayedRevealSeq = 0;
+
+/** Start a 1 s delayed Rendering reveal. Fast switches finish before the
+ *  timer fires and skip the overlay entirely. */
+function beginDelayedFlightLoading(): { token: number; startedAt: number } {
+  const token = ++delayedRevealSeq;
+  const startedAt = performance.now();
+  if (delayedRevealTimer !== null) {
+    clearTimeout(delayedRevealTimer);
+    delayedRevealTimer = null;
+  }
+  if (!flightLoadingVisible) {
+    delayedRevealTimer = setTimeout(() => {
+      delayedRevealTimer = null;
+      if (token === delayedRevealSeq && !flightLoadingVisible) {
+        showFlightLoading();
+      }
+    }, FLIGHT_LOADING_SHOW_DELAY_MS);
+  }
+  return { token, startedAt };
+}
+
+/** Cancel the delay timer; reveal now only if the work already took at
+ *  least the delay (the main thread was blocked and could not paint it). */
+function settleDelayedFlightLoading(state: {
+  token: number; startedAt: number;
+}): boolean {
+  if (state.token !== delayedRevealSeq) {
+    return flightLoadingVisible;
+  }
+  if (delayedRevealTimer !== null) {
+    clearTimeout(delayedRevealTimer);
+    delayedRevealTimer = null;
+  }
+  if (!flightLoadingVisible
+      && performance.now() - state.startedAt >= FLIGHT_LOADING_SHOW_DELAY_MS) {
+    showFlightLoading();
+  }
+  return flightLoadingVisible;
+}
+
 /** The new world is installed: allow the next rendered frame to settle
  *  the readiness gate. */
 function completeFlightEntry(): void {
@@ -1602,12 +1815,32 @@ function completeFlightEntry(): void {
   refreshFlightLoading(performance.now());
 }
 
+let flightEntryFrameWaiters: Array<() => void> = [];
+
+function waitForFlightEntryFrame(): Promise<void> {
+  if (!flightLoadingVisible) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    flightEntryFrameWaiters.push(resolve);
+  });
+}
+
+function resolveFlightEntryFrameWaiters(): void {
+  const waiters = flightEntryFrameWaiters;
+  flightEntryFrameWaiters = [];
+  for (const resolve of waiters) {
+    resolve();
+  }
+}
+
 function hideFlightLoading(): void {
   const overlay = els.flightLoading;
   if (overlay === null || !flightLoadingVisible) {
     return;
   }
   flightLoadingVisible = false;
+  resolveFlightEntryFrameWaiters();
   if (flightLoadingTimeoutTimer !== null) {
     clearTimeout(flightLoadingTimeoutTimer);
     flightLoadingTimeoutTimer = null;
@@ -1707,40 +1940,27 @@ function refreshFlightLoading(nowMs: number): void {
 
 // --- the clock -----------------------------------------------------------------------
 
-let lastTs = 0;
-let lastFrameTs: number | null = null;
-function resetFrameClock(): void {
-  lastTs = 0;
-  lastFrameTs = null;
-  state.acc = 0.0;
-}
-function frame(ts: number): void {
-  if (lastTs === 0) {
-    lastTs = ts;
-  }
-  if (!nextFrameDue(ts, lastFrameTs, RENDER_STATE.fpsCap)) {
-    requestAnimationFrame(frame);
-    return;
-  }
-  const wall = simulationWallSeconds(ts, lastTs);
-  lastTs = ts;
-  lastFrameTs = ts;
+let frameRunning = false;
+let frameIntervalId: ReturnType<typeof setInterval> | null = null;
+let frameLoopGeneration = 0;
+let rafPending = false;
+let lastPhysicsSpeed = Number.NaN;
+
+/** Render only: snapshot decode + drawing/UI/panels. Physics and AI run
+ *  in the dedicated Physics Thread worker. */
+function renderFrame(_ts: number): void {
+  const startTime = performance.now();
   const speed = Number(els.speed.value);
-  if (state.playing) {
-    const advance = advancePhysics(wall, speed, state.acc, DT);
-    state.acc = advance.accumulator;
-    for (let i = 0; i < advance.steps; i++) {
-      if (state.scenario === WAVES_SCENARIO) {
-        state.waves?.step();
-      } else {
-        state.school?.step();
-      }
-    }
+  if (speed !== lastPhysicsSpeed) {
+    lastPhysicsSpeed = speed;
+    state.physics?.sendCommand({ type: "speed", value: speed });
   }
+  state.physics?.consumeSnapshot();
   autoSelect();
   layoutSidebar();
   layoutBottom();
   drawSky();
+  drawMfd();
   drawPanel();
   finishDelayedFlightLoading();
   renderNarration();
@@ -1752,10 +1972,79 @@ function frame(ts: number): void {
   if (flightLoadingVisible) {
     if (!flightLoadingEntryPending && !flightLoadingFirstFrame) {
       flightLoadingFirstFrame = true;
+      resolveFlightEntryFrameWaiters();
     }
     refreshFlightLoading(performance.now());
   }
-  requestAnimationFrame(frame);
+  const endTime = performance.now();
+  const frameRenderTime = endTime - startTime;
+  const targetRenderTime = RENDER_STATE.fpsCap > 0
+    ? 1000 / RENDER_STATE.fpsCap : 0;
+  const sleepTime = targetRenderTime > 0
+    ? Math.max(0, targetRenderTime - frameRenderTime) : 0;
+  const physicsErrorCount = state.physics?.physicsErrorCount ?? 0;
+  frameTiming.sample(frameRenderTime, sleepTime, physicsErrorCount);
+}
+
+/** One frame preparation: request one rAF render. In capped mode the
+ *  setInterval drives this; Off re-arms after each render. Physics/AI
+ *  live in the Physics Thread worker. */
+function prepareNextFrame(f: (ts: number) => void): void {
+  if (!frameRunning || rafPending) {
+    return;
+  }
+  const generation = frameLoopGeneration;
+  rafPending = true;
+  requestAnimationFrame((ts) => {
+    if (generation !== frameLoopGeneration) {
+      return;
+    }
+    rafPending = false;
+    if (!frameRunning) {
+      return;
+    }
+    f(ts);
+    if (RENDER_STATE.fpsCap <= 0 && generation === frameLoopGeneration) {
+      prepareNextFrame(renderFrame);
+    }
+  });
+}
+
+function clearFrameScheduler(): void {
+  frameLoopGeneration += 1;
+  if (frameIntervalId !== null) {
+    clearInterval(frameIntervalId);
+    frameIntervalId = null;
+  }
+  rafPending = false;
+}
+
+function startFrameScheduler(): void {
+  clearFrameScheduler();
+  if (!frameRunning) {
+    return;
+  }
+  if (RENDER_STATE.fpsCap > 0) {
+    frameIntervalId = setInterval(() => prepareNextFrame(renderFrame), 1000 / RENDER_STATE.fpsCap);
+  } else {
+    prepareNextFrame(renderFrame);
+  }
+}
+
+function resetFrameClock(): void {
+  if (frameRunning && !document.hidden) {
+    startFrameScheduler();
+  } else {
+    clearFrameScheduler();
+  }
+}
+
+function ensureFrameLoop(): void {
+  if (frameRunning) {
+    return;
+  }
+  frameRunning = true;
+  startFrameScheduler();
 }
 
 // --- scenario plumbing ----------------------------------------------------------------
@@ -1764,14 +2053,7 @@ function frame(ts: number): void {
  *  waves each keep living across switches — resuming is not restarting.
  *  The chosen maneuver begins: the instructor demonstrates and the
  *  student launches 10 s behind it. */
-function makeWavesShow(): WavesShow | null {
-  if (state.seed === null) {
-    return null;
-  }
-  return new WavesShow(state.seed, state.brain ?? null, state.students);
-}
-
-function applyScenario(id: string): void {
+async function applyScenario(id: string): Promise<void> {
   state.scenario = id;
   els.scenario.value = id;
   if (els.fullscreenScenario !== null) {
@@ -1781,34 +2063,34 @@ function applyScenario(id: string): void {
   state.pinned = false;
   state.reportKey = "";
   state.camera.tracking = true;   // a fresh world: the view follows the action
-  if (id === WAVES_SCENARIO) {
-    if (state.waves === null && state.seed !== null) {
-      state.waves = makeWavesShow();
-    }
-  } else if (id === FREE_FLIGHT_SCENARIO) {
-    state.school?.enterFreeFlight("runway");
-  } else if (id === FREE_FLIGHT_1500_SCENARIO) {
-    state.school?.enterFreeFlight("1500");
-  } else {
-    state.school?.switchToManeuver(id);     // the SAME student, into the chosen lesson
-  }
+  state.physics?.sendCommand({ type: "scenario", id });
   els.next.disabled = id === WAVES_SCENARIO || isFreeFlightScenario(id);
-  state.acc = 0.0;
   state.playing = true;
+  state.physics?.sendCommand({ type: "play", playing: true });
   els.play.textContent = "\u23f8 pause";
 }
 
-/** Switch scenario with a delayed Rendering overlay: quick switches finish
- *  before the delay and never flash it; slower switches (including the next
- *  frame's GPU shadow-field regeneration) reveal it until that frame renders. */
-function setScenario(id: string): void {
-  if (flightLoadingVisible) {
-    applyScenario(id);
-    completeFlightEntry();
+let scenarioSwitchSeq = 0;
+
+/** Switch scenario asynchronously. The Rendering overlay waits a full
+ *  second before appearing and is skipped entirely when the switch and
+ *  first frame finish before then. If it does appear, it stays up until
+ *  the first frame of the new world has rendered. */
+async function setScenario(id: string): Promise<void> {
+  const seq = ++scenarioSwitchSeq;
+  const reveal = beginDelayedFlightLoading();
+  await nextPaint();
+  if (seq !== scenarioSwitchSeq) {
     return;
   }
-  scheduleDelayedFlightLoading();
-  applyScenario(id);
+  await applyScenario(id);
+  if (seq !== scenarioSwitchSeq) {
+    return;
+  }
+  if (settleDelayedFlightLoading(reveal)) {
+    completeFlightEntry();
+    await waitForFlightEntryFrame();
+  }
 }
 
 /** The developer's fast path: ?boot=skip — no offline pre-learning,
@@ -1843,18 +2125,50 @@ function markSplashDismissed(): void {
   }
 }
 
+/** Released by boot() only after every required preload succeeds. Until
+ *  then the splash stays up (and clicks cannot skip the preload). */
+let releaseSplashGate: (() => void) | null = null;
+const splashPreloadGate = new Promise<void>((resolve) => {
+  releaseSplashGate = resolve;
+});
+function allowSplashDismiss(): void {
+  if (releaseSplashGate !== null) {
+    const resolve = releaseSplashGate;
+    releaseSplashGate = null;
+    resolve();
+  }
+}
+
+function showBootFailure(error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  els.status.textContent = `boot failed: ${message}`;
+  const status = els.splash?.querySelector<HTMLElement>(".splash-status")
+    ?? null;
+  if (status !== null) {
+    status.textContent = `failed to load: ${message}`;
+    status.classList.add("error");
+  }
+}
+
 /** THE SPLASH SCREEN: the poster's own moment — the page loads behind
- *  the full-bleed splash.png, it holds a beat, then fades out (the
- *  vite app's law) while the Rendering overlay shows on top of it. A
- *  click dismisses it at once; the developer's ?boot=skip fast path (and
- *  every probe that rides it) never sees it at all. */
+ *  the full-bleed splash.png and stays there until boot() confirms the
+ *  instructor metadata and network weights have preloaded successfully.
+ *  It then holds a beat and fades out while the Rendering overlay shows
+ *  on top of it. The developer's ?boot=skip fast path never sees it. */
 (function mountSplash(): void {
   const splash = els.splash;
   if (splash === null) { markSplashDismissed(); return; }
+  if (BOOT_SKIP) {
+    splash.classList.add("gone");
+    markSplashDismissed();
+    return;
+  }
   let clock: ReturnType<typeof setTimeout> | null = null;
   let dismissed = false;
+  let gateOpen = false;
+  let clicked = false;
   const dismiss = (): void => {
-    if (dismissed) { return; }
+    if (dismissed || !gateOpen) { return; }
     dismissed = true;
     if (clock !== null) { clearTimeout(clock); }
     splash.classList.add("fading");
@@ -1863,21 +2177,25 @@ function markSplashDismissed(): void {
       splash.classList.add("gone");
     }, 900);
   };
-  if (BOOT_SKIP || NO_AI) {
-    splash.classList.add("gone");
-    markSplashDismissed();
-    return;
-  }
-  clock = setTimeout(dismiss, 2600);
-  splash.addEventListener("click", dismiss);
+  splash.addEventListener("click", () => {
+    clicked = true;
+    dismiss();
+  });
+  void splashPreloadGate.then(() => {
+    gateOpen = true;
+    if (clicked) {
+      dismiss();
+      return;
+    }
+    clock = setTimeout(dismiss, 2600);
+  });
 })();
 
 /** Skip mode's world: a new classroom around a beginner's brain — the
  *  same world shape bootTraining lands, minus the training. */
 async function startUntrainedWorld(): Promise<void> {
-  showFlightLoading();
+  const reveal = beginDelayedFlightLoading();
   await nextPaint();
-  const curriculum = new FlightSchool(new FlightInstruments(TRIM_SPEED));
   const brain = getAiBaselineSnapshot();
   if (brain === null) {
     throw new Error("unified network weights not loaded");
@@ -1888,23 +2206,26 @@ async function startUntrainedWorld(): Promise<void> {
   state.students = students;
   state.pretrained = null;
   state.golden = [];
-  state.school = new FlightSchoolShow(curriculum, brain, !NO_AI,
-    playRecorder, students);
+  state.physics?.terminate();
+  const client = await PhysicsClient.create({
+    seed: state.seed,
+    brain,
+    students,
+    aiEnabled: !NO_AI,
+    instructorData: getInstructorData(),
+  });
+  state.physics = client;
+  state.school = client.school as unknown as FlightSchoolShow;
+  state.waves = client.waves as unknown as WavesShow;
   if (NO_AI) {
     state.school.setSeating("player", "none");
   }
-  populateScenarioDropdown([...curriculum.lessons.keys()]);
+  populateScenarioDropdown(client.lessonNames);
   populateSeatingDropdowns(students.length);
   els.boot.classList.add("hidden");
-  setScenario(els.scenario.value || DEFAULT_SCENARIO);
-  if (!frameRunning) {
-    frameRunning = true;
-    requestAnimationFrame((ts) => {
-      lastTs = ts;
-      requestAnimationFrame(frame);
-    });
-  }
-  completeFlightEntry();
+  ensureFrameLoop();
+  settleDelayedFlightLoading(reveal);
+  await setScenario(els.scenario.value || DEFAULT_SCENARIO);
 }
 
 /** The restart button: start the CURRENT SCENARIO over — and only
@@ -1915,19 +2236,7 @@ async function startUntrainedWorld(): Promise<void> {
 function restart(): void {
   state.reportKey = "";
   state.camera.tracking = true;
-  if (state.scenario === WAVES_SCENARIO) {
-    if (state.seed !== null) {
-      state.waves = makeWavesShow();
-    }
-    return;
-  }
-  if (isFreeFlightScenario(state.scenario)) {
-    state.school?.restartFreeFlight();
-    return;
-  }
-  if (state.school !== null && state.scenario !== "") {
-    state.school.switchToManeuver(state.scenario);
-  }
+  state.physics?.sendCommand({ type: "restart" });
 }
 
 function populateScenarioDropdown(lessons: readonly string[]): void {
@@ -1968,34 +2277,29 @@ function populateSeatingDropdowns(studentCount: number): void {
 
 /** Download all recorded Second Seat = Player runs + Student snapshots. */
 function downloadCorrections(): void {
-  const school = state.school;
-  if (school === null) return;
-  const recorder = school.correctionRecorder;
-  if (recorder.count === 0) return;
-  const exported = buildCorrectionExport(recorder, {
-    students: state.students.map((snapshot, index) => ({
-      id: index + 1, snapshot,
-    })),
-    ai: state.brain,
-    pretraining: {
-      checkpoint: "weights/unified-tensor-network.csv",
-      trainingSeed: state.brain?.trainingSeed ?? null,
-      students: state.students.length,
-    },
+  const client = state.physics;
+  if (client === null) {
+    return;
+  }
+  const count = state.school?.correctionRecorder.count ?? 0;
+  if (count === 0) {
+    return;
+  }
+  void client.requestCorrections().then(({ filename, csv }) => {
+    if (csv === "") {
+      return;
+    }
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.style.display = "none";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   });
-  const filename = correctionFilename(exported.exportedAt);
-  const blob = new Blob([correctionsCsv(exported)], {
-    type: "text/csv;charset=utf-8",
-  });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.style.display = "none";
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 function updateCorrectionDownloads(): void {
@@ -2017,6 +2321,7 @@ els.fullscreenDownloadCorrections?.addEventListener("click", downloadCorrections
 
 els.play.addEventListener("click", () => {
   state.playing = !state.playing;
+  state.physics?.sendCommand({ type: "play", playing: state.playing });
   els.play.textContent = state.playing ? "\u23f8 pause" : "\u25b6 play";
 });
 els.restart.addEventListener("click", restart);
@@ -2028,9 +2333,11 @@ els.fullscreenRestart?.addEventListener("click", restart);
     speed.value = els.speed.value;
     speed.addEventListener("change", () => {
       els.speed.value = speed.value;
+      state.physics?.sendCommand({ type: "speed", value: Number(speed.value) });
     });
     els.speed.addEventListener("change", () => {
       speed.value = els.speed.value;
+      state.physics?.sendCommand({ type: "speed", value: Number(speed.value) });
     });
   }
   const fps = els.fullscreenFps;
@@ -2072,15 +2379,18 @@ function refreshScenarioDropdown(): void {
     applyScenarioDefaults(school.currentScenario());
   }
 }
-els.scenario.addEventListener("change", () => setScenario(els.scenario.value));
+els.scenario.addEventListener("change", () => {
+  void setScenario(els.scenario.value);
+});
 els.fullscreenScenario?.addEventListener("change", () => {
-  setScenario(els.fullscreenScenario!.value);
+  void setScenario(els.fullscreenScenario!.value);
 });
 els.aircraft.addEventListener("change", () => {
   // The panel follows the chosen aircraft from here on (pin).
   const world = scene();
   if (world !== null) {
     world.selectLabel(els.aircraft.value);
+    state.physics?.sendCommand({ type: "select", label: els.aircraft.value });
     state.pinned = true;
   }
   if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
@@ -2104,6 +2414,7 @@ function applySeatingDefaults(pic: string, secondSeat: string): void {
     return;
   }
   playerInput.clear();
+  state.physics?.clearInput();
   els.pic.value = pic;
   els.secondSeat.value = secondSeat;
   state.school?.setSeating(pic, secondSeat);
@@ -2111,6 +2422,7 @@ function applySeatingDefaults(pic: string, secondSeat: string): void {
 
 function applySeatingSelection(): void {
   playerInput.clear();
+  state.physics?.clearInput();
   const pic = els.pic.value;
   const secondSeat = els.secondSeat.value;
   if (state.scenario === WAVES_SCENARIO && state.waves !== null) {
@@ -2207,9 +2519,70 @@ els.sky.addEventListener("wheel", (event) => {
 }, { passive: false });
 els.zoomIn.addEventListener("click", () => {
   state.span = Math.max(60.0, state.span / 1.3);
-});els.zoomOut.addEventListener("click", () => {
+});
+els.zoomOut.addEventListener("click", () => {
   state.span = Math.min(4000.0, state.span * 1.3);
 });
+if (els.mapMode !== null) {
+  els.mapMode.value = mapMode;
+  els.mapMode.addEventListener("change", () => {
+    const value = els.mapMode!.value;
+    mapMode = isMapMode(value) ? value : "grid";
+  });
+}
+// Zen/Fullscreen MFD bezel buttons: zoom out/in on the left, map mode
+// selection (Grid/Topographic/Hypsometric) on the right.
+els.controlsCanvas.addEventListener("click", (event) => {
+  if (cockpitZenLayout === null) {
+    return;
+  }
+  const W = els.controlsCanvas.clientWidth;
+  const H = els.controlsCanvas.clientHeight;
+  if (W <= 0 || H <= 0) {
+    return;
+  }
+  const rect = els.controlsCanvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return;
+  }
+  const x = (event.clientX - rect.left) * W / rect.width;
+  const y = (event.clientY - rect.top) * H / rect.height;
+  const hit = zenMfdButtonHits(W, H, cockpitZenLayout).find((button) =>
+    Math.hypot(x - button.cx, y - button.cy) <= button.radius + 4);
+  if (hit === undefined) {
+    return;
+  }
+  switch (hit.action) {
+    case "zoom-out":
+      state.span = Math.min(4000.0, state.span * 1.3);
+      break;
+    case "zoom-in":
+      state.span = Math.max(60.0, state.span / 1.3);
+      break;
+    case "map-grid":
+      mapMode = "grid";
+      if (els.mapMode !== null) els.mapMode.value = "grid";
+      break;
+    case "map-topographic":
+      mapMode = "topographic";
+      if (els.mapMode !== null) els.mapMode.value = "topographic";
+      break;
+    case "map-hypsometric":
+      mapMode = "hypsometric";
+      if (els.mapMode !== null) els.mapMode.value = "hypsometric";
+      break;
+    default:
+      break;
+  }
+});
+const peaksToggle = document.getElementById("cbPeaks") as HTMLInputElement | null;
+if (peaksToggle !== null) {
+  mapPeaksEnabled = peaksToggle.checked;
+  peaksToggle.addEventListener("change", () => {
+    mapPeaksEnabled = peaksToggle.checked;
+    mapTerrainCache = null;
+  });
+}
 
 // --- the resize grips --------------------------------------------------------
 // The bottom panel's height and the sidebar's width are the user's, by
@@ -2414,11 +2787,32 @@ function exitNativeFullscreen(): void {
   }
 }
 
+/** Relayout now and again after the browser has applied the new
+ *  fullscreen/zen box dimensions. */
+function scheduleSidebarLayout(): void {
+  layoutSidebar();
+  requestAnimationFrame(() => {
+    layoutSidebar();
+    requestAnimationFrame(() => layoutSidebar());
+  });
+}
+
 function setFullscreenMode(on: boolean): void {
   fullscreenMode = on;
   els.app.classList.toggle("fullscreen", on);
-  layoutSidebar();
+  scheduleSidebarLayout();
 }
+
+function setZenMode(on: boolean): void {
+  zenMode = on;
+  els.app.classList.toggle("zen", on);
+  els.zen?.setAttribute("aria-pressed", on ? "true" : "false");
+  scheduleSidebarLayout();
+}
+
+els.zen?.addEventListener("click", () => {
+  setZenMode(!zenMode);
+});
 
 function enterFullscreen(): void {
   els.app.classList.remove("plots-closed");
@@ -2439,6 +2833,11 @@ function exitFullscreen(): void {
 function syncNativeFullscreen(): void {
   if (nativeFullscreenElement() !== null) {
     nativeFullscreenActive = true;
+    if (!fullscreenMode) {
+      fullscreenMode = true;
+      els.app.classList.add("fullscreen");
+    }
+    scheduleSidebarLayout();
     return;
   }
   // Only a real native-fullscreen exit clears the CSS presentation; a
@@ -2458,6 +2857,73 @@ els.fullscreen?.addEventListener("click", () => {
     enterFullscreen();
   }
 });
+/** The plots section menu: triangle button + per-section checkboxes. */
+function setPlotsMenuOpen(open: boolean): void {
+  if (els.plotsMenu === null || els.plotsMenuButton === null) {
+    return;
+  }
+  els.plotsMenu.hidden = !open;
+  els.plotsMenuButton.setAttribute("aria-expanded", String(open));
+}
+
+function initPlotsMenu(): void {
+  if (els.plotsMenu === null) {
+    return;
+  }
+  const selectAll = els.plotsMenu.querySelector<HTMLInputElement>(
+    "#plotsSelectAll");
+  const inputs = [...els.plotsMenu.querySelectorAll<HTMLInputElement>(
+    'input[type="checkbox"][data-plot-section]')];
+  const syncSelectAll = (): void => {
+    if (selectAll === null) {
+      return;
+    }
+    const state = plotSelectionState(plotVisibility);
+    selectAll.checked = state.checked;
+    selectAll.indeterminate = state.indeterminate;
+  };
+  for (const input of inputs) {
+    const id = input.dataset.plotSection ?? "";
+    input.checked = isPlotSectionVisible(plotVisibility, id);
+    input.addEventListener("change", () => {
+      plotVisibility = { ...plotVisibility, [id]: input.checked };
+      syncSelectAll();
+    });
+  }
+  selectAll?.addEventListener("change", () => {
+    const visible = selectAll.checked;
+    selectAll.indeterminate = false;
+    plotVisibility = setAllPlotSections(visible);
+    for (const input of inputs) {
+      input.checked = visible;
+    }
+    syncSelectAll();
+  });
+  syncSelectAll();
+  els.plotsMenuButton?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setPlotsMenuOpen(els.plotsMenu?.hidden ?? false);
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (els.plotsMenu === null || els.plotsMenu.hidden) {
+      return;
+    }
+    const target = event.target;
+    if (target instanceof Node
+        && (els.plotsMenu.contains(target)
+          || els.plotsMenuButton?.contains(target))) {
+      return;
+    }
+    setPlotsMenuOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      setPlotsMenuOpen(false);
+    }
+  });
+}
+initPlotsMenu();
+
 document.getElementById("plotsClose")?.addEventListener("click", () => {
   els.app.classList.add("plots-closed");
 });
@@ -2486,7 +2952,16 @@ window.addEventListener("resize", () => {
   }
   applyPanelWidths();
   layoutBottom();
+  requestAnimationFrame(() => layoutSidebar());
 });
+if (typeof ResizeObserver !== "undefined") {
+  const sidebarObserver = new ResizeObserver(() => {
+    layoutSidebar();
+    layoutBottom();
+  });
+  sidebarObserver.observe(els.app);
+  sidebarObserver.observe(els.cockpit);
+}
 window.addEventListener("keydown", (event) => {
   if (!isEditableTarget(event.target) && event.code === "KeyH") {
     if (!event.repeat) {
@@ -2499,12 +2974,16 @@ window.addEventListener("keydown", (event) => {
   if (!isEditableTarget(event.target)
       && PLAYER_CONTROL_CODES.includes(event.code)) {
     playerInput.setKey(event.code, true);
+    state.physics?.sendInput(event.code, true);
     event.preventDefault();
     return;
   }
   if (event.key === "Escape" && fullscreenMode) {
     event.preventDefault();
     exitFullscreen();
+  } else if (event.key === "Escape" && zenMode) {
+    event.preventDefault();
+    setZenMode(false);
   } else if (event.code === "Space") {
     event.preventDefault();
     els.play.click();
@@ -2517,6 +2996,7 @@ window.addEventListener("keydown", (event) => {
 window.addEventListener("keyup", (event) => {
   if (PLAYER_CONTROL_CODES.includes(event.code)) {
     playerInput.setKey(event.code, false);
+    state.physics?.sendInput(event.code, false);
     if (!isEditableTarget(event.target)) {
       event.preventDefault();
     }
@@ -2530,6 +3010,7 @@ document.addEventListener("change", (event) => {
 });
 window.addEventListener("blur", () => {
   playerInput.clear();
+  state.physics?.clearInput();
   resetFrameClock();
 });
 document.addEventListener("visibilitychange", () => {
@@ -2594,8 +3075,6 @@ els.bootExpand.addEventListener("click", () => {
   els.bootExpand.textContent = expanded ? "HIDE DETAILS" : "SHOW DETAILS";
 });
 
-let frameRunning = false;
-
 /**
  * THE OFFLINE PRE-LEARNING — ENDLESS STAGE A BACKPROPAGATION (plan §5.1):
  * the original Flight School screen trains the grouped curriculum —
@@ -2646,13 +3125,11 @@ async function bootTraining(): Promise<void> {
     requestedDone = true;
     done = true;
     els.bootDone.disabled = true;
-    if (!flightLoadingVisible) {
-      showFlightLoading();
-    }
   };
   const t0 = performance.now();
   const bootActivity: Record<string, number> = {};
-  while (!done) {
+  for (let guard = 0;
+       guard < MAX_BOOT_TRAINING_ITERATIONS && !done; guard++) {
     // The WORKERS fly the class in the background; the main thread
     // keeps painting the dialog between ticks — the cubes rotate and
     // the synapses pulse while the four cores fill the table.
@@ -2683,31 +3160,30 @@ async function bootTraining(): Promise<void> {
   // ALL N STUDENTS: Done freezes every student's individual brain in
   // stable id order (Student 1..N); the AI slot stays the trained-
   // weights baseline from file so AI is distinct from Student i.
-  if (!flightLoadingVisible) {
-    showFlightLoading();
-  }
+  const reveal = beginDelayedFlightLoading();
   await nextPaint();
   const survivors = await trainer.finish();
   trainer.dispose();
   state.brain = baseline;
   state.students = survivors;
   state.golden = [];
-  const school = new FlightSchool(new FlightInstruments(TRIM_SPEED),
-    undefined, { gustSeed: 0 });
-  state.school = new FlightSchoolShow(school, baseline, true,
-    playRecorder, survivors);
-  populateScenarioDropdown([...school.lessons.keys()]);
+  state.physics?.terminate();
+  const client = await PhysicsClient.create({
+    seed: state.seed,
+    brain: baseline,
+    students: survivors,
+    aiEnabled: true,
+    instructorData: getInstructorData(),
+  });
+  state.physics = client;
+  state.school = client.school as unknown as FlightSchoolShow;
+  state.waves = client.waves as unknown as WavesShow;
+  populateScenarioDropdown(client.lessonNames);
   populateSeatingDropdowns(survivors.length);
   els.boot.classList.add("hidden");
-  setScenario(els.scenario.value || DEFAULT_SCENARIO);
-  if (!frameRunning) {
-    frameRunning = true;
-    requestAnimationFrame((ts) => {
-      lastTs = ts;
-      requestAnimationFrame(frame);
-    });
-  }
-  completeFlightEntry();
+  ensureFrameLoop();
+  settleDelayedFlightLoading(reveal);
+  await setScenario(els.scenario.value || DEFAULT_SCENARIO);
 }
 
 let trainingRunning = false;
@@ -2757,28 +3233,39 @@ function configureNoAiUi(): void {
   }
 }
 
+function assertSharedMemoryAvailable(): void {
+  if (typeof SharedArrayBuffer !== "function"
+      || !(globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated) {
+    throw new Error(
+      "Physics Thread requires SharedArrayBuffer and cross-origin isolation (COOP/COEP headers)");
+  }
+}
+
 async function boot(): Promise<void> {
+  assertSharedMemoryAvailable();
   if (NO_AI) {
     await preloadUnifiedNetwork();
     configureNoAiUi();
-    await splashDismissed;
-    await startUntrainedWorld();
-    return;
+  } else {
+    // The splash stays up until both required preloads succeed; a failure
+    // is surfaced explicitly instead of silently entering synchronous
+    // lesson dry-runs.
+    await Promise.all([
+      preloadUnifiedNetwork(),
+      preloadInstructorData(),
+    ]);
+    const rngRef = await fetchJson("/reference/rng-ref.json");
+    // The waves' master dice: the reference seed stream (seed 42).
+    const seed42 = rngRef.seeds.find((s: { seed: number }) => s.seed === 42);
+    state.seed = seed42 ?? rngRef.seeds[0];
   }
-  await Promise.all([
-    preloadUnifiedNetwork(),
-    preloadInstructorData(),
-  ]);
-  const rngRef = await fetchJson("/reference/rng-ref.json");
-  // The waves' master dice: the reference seed stream (seed 42).
-  const seed42 = rngRef.seeds.find((s: { seed: number }) => s.seed === 42);
-  state.seed = seed42 ?? rngRef.seeds[0];
   // Straight to the in-flight screen: pre-training is on demand via Train.
-  // Once the splash starts fading, show Rendering on top of it.
+  // Release the splash only now that preloads succeeded.
+  allowSplashDismiss();
   await splashDismissed;
   await startUntrainedWorld();
 }
 
 boot().catch((error) => {
-  els.status.textContent = `boot failed: ${error}`;
+  showBootFailure(error);
 });

@@ -64,12 +64,10 @@
           </select>
         </label>
         <label class="brightness-wrap" title="HDR brightness gain (dB, -12 to +6 dB)"><input type="range" id="brightness" min="-12" max="6" step="0.5" value="-3"><span id="brightnessOut" class="brightness-balloon" role="tooltip">-3.0 dB</span></label>
+        <button id="zen" title="zen mode — hide/show all panels" aria-pressed="false">zen</button>
         <button id="fullscreen" title="full screen (Esc to exit)">&#x26F6; full screen</button>
       </div>
       <div class="bar-row">
-        <button id="zoomIn" title="zoom in">+</button>
-        <button id="zoomOut" title="zoom out">&minus;</button>
-        <button id="zoomReset" title="reset view">reset</button>
         <label title="FPS cap (Off is uncapped)" aria-label="FPS cap">FPS
           <select id="fpsCap" aria-label="FPS cap">
             <option value="0">Off</option>
@@ -77,11 +75,11 @@
             <option value="15">15</option>
             <option value="20">20</option>
             <option value="25">25</option>
-            <option value="30" selected>30</option>
+            <option value="30">30</option>
             <option value="40">40</option>
             <option value="50">50</option>
             <option value="60">60</option>
-            <option value="100">100</option>
+            <option value="100" selected>100</option>
             <option value="120">120</option>
           </select>
         </label>
@@ -130,6 +128,7 @@
         <label class="cb" title="the horizon's fog dissolve"><input type="checkbox" id="cbHaze" checked>haze</label>
         <label class="cb" title="hill shading from the surface normal"><input type="checkbox" id="cbRelief" checked>relief</label>
         <label class="cb" title="hill shadows (the corner-ray field)"><input type="checkbox" id="cbSunShadows" checked>shadows</label>
+        <label class="cb" title="show high peak markers on terrain maps"><input type="checkbox" id="cbPeaks" checked>peaks</label>
         <span id="badge"></span>
       </div>
     </div>
@@ -137,6 +136,26 @@
     <aside id="leftPanel" aria-label="Instructor and AI controls">
       <button id="plotsClose" class="plots-close" title="exit full screen"
               aria-label="exit full screen">&times;</button>
+      <button id="plotsMenuButton" class="plots-menu-button"
+              title="plot sections" aria-label="plot sections"
+              aria-haspopup="true" aria-expanded="false"
+              aria-controls="plotsMenu">&#9654;</button>
+      <div id="plotsMenu" class="plots-menu" role="menu"
+           aria-label="Plot sections" hidden>
+        <label class="plots-select-all"><input type="checkbox" id="plotsSelectAll" checked>Select All</label>
+        <label><input type="checkbox" data-plot-section="performance" checked>Performance</label>
+        <label><input type="checkbox" data-plot-section="control-trace" checked>Control Trace</label>
+        <label><input type="checkbox" data-plot-section="surface-aoa" checked>Surface AoA</label>
+        <label><input type="checkbox" data-plot-section="tensor:InertialTensor" checked>InertialTensor</label>
+        <label><input type="checkbox" data-plot-section="tensor:NavigationTensor" checked>NavigationTensor</label>
+        <label><input type="checkbox" data-plot-section="tensor:InteroceptiveTensor" checked>InteroceptiveTensor</label>
+        <label><input type="checkbox" data-plot-section="tensor:ControlsTensor" checked>ControlsTensor</label>
+        <label><input type="checkbox" data-plot-section="tensor:TemporalTensor" checked>TemporalTensor</label>
+        <label><input type="checkbox" data-plot-section="tensor:ManoeuvreTensor" checked>ManoeuvreTensor</label>
+        <label><input type="checkbox" data-plot-section="tensor:SkillsTensor" checked>SkillsTensor</label>
+        <label><input type="checkbox" data-plot-section="tensor:IntuitionTensor" checked>IntuitionTensor</label>
+        <label><input type="checkbox" data-plot-section="tensor:ExecutiveTensor" checked>ExecutiveTensor</label>
+      </div>
       <section id="aiControlPanel">
         <div id="aiControlScroll">
           <canvas id="aiControlsChart"></canvas>
@@ -147,15 +166,22 @@
     <div id="leftGrip" class="grip" title="drag to resize the control plot panel"></div>
 
     <div id="stage">
+      <div id="mapBar" aria-label="Map controls">
+        <button id="zoomIn" title="zoom in">+</button>
+        <button id="zoomOut" title="zoom out">&minus;</button>
+        <button id="zoomReset" title="reset view">reset</button>
+        <select id="mapMode" aria-label="Map mode">
+          <option value="grid" selected>Grid</option>
+          <option value="topographic">Topographic</option>
+          <option value="hypsometric">Hypsometric</option>
+        </select>
+      </div>
       <canvas id="sky"></canvas>
     </div>
 
     <div id="sideGrip" class="grip" title="drag to resize the side panel — under 10% of the screen it hides"></div>
 
     <aside id="cockpit">
-      <div class="cockpit-head">
-        <span id="cockpit-title">—</span>
-      </div>
       <div class="cockpit-view" id="cockpit-view">
         <canvas id="worldCanvasL"></canvas>
         <canvas id="objectsCanvasL"></canvas>
@@ -172,6 +198,9 @@
         <canvas id="glareCanvasL"></canvas>
         <canvas id="glareCanvas"></canvas>
         <canvas id="glareCanvasR"></canvas>
+      </div>
+      <div id="mfd" hidden>
+        <canvas id="mfdCanvas"></canvas>
       </div>
       <div id="cockpit-foot"></div>
       <div id="narration" class="narration"></div>

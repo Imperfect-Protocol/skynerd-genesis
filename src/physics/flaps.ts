@@ -7,6 +7,8 @@
  * always available. These are airframe actuator properties, not pilot
  * control logic.
  */
+import { MAX_FLAP_NOTCH_STEPS } from "../core/loop-limits.js";
+
 const DEG = Math.PI / 180.0;
 const KNOTS_TO_MPS = 0.514444;
 
@@ -59,8 +61,11 @@ export class FlapActuator {
     const deployedNotch = this.deployedNotch();
     let targetNotch = this.selected;
     if (targetNotch > deployedNotch) {
-      while (targetNotch > deployedNotch
-          && airspeedMps > FLAP_VFE_MPS[targetNotch]!) {
+      for (let guard = 0;
+           guard < MAX_FLAP_NOTCH_STEPS
+             && targetNotch > deployedNotch
+             && airspeedMps > FLAP_VFE_MPS[targetNotch]!;
+           guard++) {
         targetNotch -= 1;
       }
     }

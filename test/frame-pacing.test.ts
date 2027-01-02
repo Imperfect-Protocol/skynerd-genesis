@@ -17,7 +17,7 @@ section("FPS pacing helpers");
 {
   check("FPS options are exactly Off/10/15/20/25/30/40/50/60/100/120",
     FPS_OPTIONS.join(",") === "0,10,15,20,25,30,40,50,60,100,120"
-    && RENDER_STATE.fpsCap === 30
+    && RENDER_STATE.fpsCap === 100
     && parseFpsCap("0") === 0
     && parseFpsCap("60") === 60
     && parseFpsCap("7") === 0
@@ -60,9 +60,12 @@ section("FPS pacing helpers");
   }
   {
     const capped = advancePhysics(10, 10, 0, 0.01);
-    check("catch-up step cap drops backlog instead of spiralling",
-      capped.steps === MAX_PHYSICS_STEPS_PER_FRAME
-      && capped.accumulator === 0);
+    check("catch-up step cap is 100 steps (1 simulated second) and drops backlog",
+      MAX_PHYSICS_STEPS_PER_FRAME === 100
+      && capped.steps === 100
+      && capped.accumulator === 0
+      && advancePhysics(1.01, 1, 0, 0.01).steps === 100
+      && advancePhysics(1.01, 1, 0, 0.01).accumulator === 0);
   }
 }
 
@@ -77,13 +80,13 @@ section("FPS control DOM and main-loop wiring");
   const optionPairs = [...capSelect.matchAll(
     /<option value="(\d+)"([^>]*)>([^<]+)<\/option>/g)]
     .map((m) => [m[1], m[3]] as const);
-  check("toolbar FPS control has exactly the required options, default 30",
+  check("toolbar FPS control has exactly the required options, default 100",
     optionPairs.length === 11
     && optionPairs.map((p) => p[0]).join(",") === "0,10,15,20,25,30,40,50,60,100,120"
     && optionPairs.map((p) => p[1]).join(",") ===
       "Off,10,15,20,25,30,40,50,60,100,120"
     && optionPairs[0]![1] === "Off"
-    && /<option value="30" selected>30<\/option>/.test(capSelect));
+    && /<option value="100" selected>100<\/option>/.test(capSelect));
   check("FPS control is labelled/accessible and mirrored in fullscreen",
     /<label[^>]*aria-label="FPS cap"[^>]*>FPS/.test(html)
     && html.includes('id="fpsCap" aria-label="FPS cap"')
@@ -91,13 +94,21 @@ section("FPS control DOM and main-loop wiring");
     && main.includes("fps.innerHTML = els.fpsCap.innerHTML")
     && main.includes("applyFpsCap(fps.value)")
     && main.includes("RENDER_STATE.fpsCap = cap"));
-  check("main frame loop paces full frames and keeps physics real-time",
-    main.includes("nextFrameDue(ts, lastFrameTs, RENDER_STATE.fpsCap)")
-    && main.includes("simulationWallSeconds(ts, lastTs)")
-    && main.includes("advancePhysics(wall, speed, state.acc, DT)")
+  check("main capped loop uses setInterval + prepareNextFrame and renders snapshots only",
+    main.includes("setInterval(() => prepareNextFrame(renderFrame), 1000 / RENDER_STATE.fpsCap)")
+    && main.includes("function prepareNextFrame(f: (ts: number) => void): void")
+    && main.includes("function renderFrame(_ts: number): void")
+    && main.includes("state.physics?.consumeSnapshot()")
+    && main.includes("prepareNextFrame(renderFrame);")
+    && main.includes("clearInterval(frameIntervalId)")
+    && main.includes("rafPending")
     && main.includes("function resetFrameClock()")
     && main.includes('document.addEventListener("visibilitychange"')
     && main.includes("resetFrameClock();")
+    && !main.includes("doPhysics")
+    && !main.includes("advancePhysics")
+    && !main.includes("simulationWallSeconds")
+    && !main.includes("nextFrameDue")
     && !main.includes("Math.min(0.05"));
 }
 

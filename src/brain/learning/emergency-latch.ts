@@ -12,7 +12,9 @@ import {
   LEVEL_FLIGHT_SPEED_MPS, LEVEL_FLIGHT_TOLERANCES, levelAttitudeRad,
 } from "../../learning/school.js";
 
-const LEVEL_HOLD_SECONDS = LEVEL_FLIGHT_TOLERANCES.holdTicks * 0.01;
+/** The emergency latch has its own 10 s level-flight recovery window;
+ *  lesson waypoint holds are 3 s and must not shorten it. */
+const LEVEL_HOLD_SECONDS = 10.0;
 
 function reading(frame: SensorFrame, name: string): number | null {
   const value = frame.get(name);

@@ -15,6 +15,7 @@ import {
   defaultManoeuvreParameters, type ManoeuvreParameterValues,
   type ManoeuvreTensorEncoding,
 } from "../tensors/manoeuvre.js";
+import { MAX_PLAN_EXECUTOR_STEPS } from "../../core/loop-limits.js";
 import { wrapPi } from "../../learning/school.js";
 
 export interface NavigationObservation {
@@ -245,7 +246,8 @@ export class PlanExecutor {
     if (this.enteredTick === null) {
       this.enteredTick = tick;
     }
-    while (!this.finished) {
+    for (let step = 0;
+         step < MAX_PLAN_EXECUTOR_STEPS && !this.finished; step++) {
       const leg = this.currentLeg;
       const elapsed = tick - (this.enteredTick ?? tick);
       const trigger = leg.trigger ?? { kind: "none" as const };
